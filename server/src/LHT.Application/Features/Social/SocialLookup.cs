@@ -38,10 +38,12 @@ public class SocialLookup(IAppDbContext db, IRealtimeNotifier realtime)
             .Select(f => f.RequesterId == userId ? f.AddresseeId : f.RequesterId)
             .ToListAsync(ct);
 
+    /// <summary>Bạn bè còn hoạt động (bỏ người đã xoá tài khoản: bảng người dùng lọc sẵn bản ghi đã xoá mềm).</summary>
     public Task<List<Guid>> FriendIdsAsync(Guid userId, CancellationToken ct)
         => db.Set<Friendship>().AsNoTracking()
             .Where(f => f.Status == FriendshipStatus.Accepted && (f.RequesterId == userId || f.AddresseeId == userId))
             .Select(f => f.RequesterId == userId ? f.AddresseeId : f.RequesterId)
+            .Where(id => db.Set<User>().Any(u => u.Id == id))
             .ToListAsync(ct);
 
     public Task<bool> AreFriendsAsync(Guid a, Guid b, CancellationToken ct)

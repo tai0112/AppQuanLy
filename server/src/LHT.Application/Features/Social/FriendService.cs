@@ -41,6 +41,7 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
     {
         var reqs = await db.Set<Friendship>().AsNoTracking()
             .Where(f => f.Status == FriendshipStatus.Pending && (f.RequesterId == me || f.AddresseeId == me))
+            .Where(f => db.Set<User>().Any(u => u.Id == (f.RequesterId == me ? f.AddresseeId : f.RequesterId))) // bỏ người đã xoá tài khoản
             .OrderByDescending(f => f.CreatedAt).ToListAsync(ct);
         var users = await lookup.UsersAsync(reqs.Select(r => r.RequesterId == me ? r.AddresseeId : r.RequesterId), ct);
         return reqs.Select(r =>
@@ -119,7 +120,9 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
     public async Task<CoupleState> GetCoupleAsync(Guid me, CancellationToken ct)
     {
         var rows = await db.Set<Friendship>().AsNoTracking()
-            .Where(x => x.Status == FriendshipStatus.Accepted && x.CoupleStatus != null && (x.RequesterId == me || x.AddresseeId == me)).ToListAsync(ct);
+            .Where(x => x.Status == FriendshipStatus.Accepted && x.CoupleStatus != null && (x.RequesterId == me || x.AddresseeId == me))
+            .Where(x => db.Set<User>().Any(u => u.Id == (x.RequesterId == me ? x.AddresseeId : x.RequesterId))) // bỏ người đã xoá tài khoản
+            .ToListAsync(ct);
         Guid Other(Friendship f) => f.RequesterId == me ? f.AddresseeId : f.RequesterId;
         var users = await lookup.UsersAsync(rows.Select(Other), ct);
         var accepted = rows.FirstOrDefault(r => r.CoupleStatus == CoupleStatus.Accepted);
