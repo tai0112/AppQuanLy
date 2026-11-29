@@ -13,10 +13,9 @@ namespace LHT.Application.Features.AccountDeletion;
 
 /// <summary>
 /// Xoá tài khoản ngay trong app (App Store Review Guideline 5.1.1(v)).
-/// - Dữ liệu cá nhân (tài chính, lịch trình, chu kỳ, cài đặt, ảnh...) bị XOÁ VĨNH VIỄN khỏi CSDL, file ảnh bị xoá khỏi ổ đĩa.
-/// - Bài viết của mình (kèm bình luận / cảm xúc trên đó) bị xoá; bình luận / tin nhắn mình gửi ở chỗ người khác bị xoá nội dung.
-/// - Hồ sơ người dùng bị ẩn danh hoá + đánh dấu xoá (chỉ giữ Id để tin nhắn cũ của người khác không bị lỗi tham chiếu);
-///   email / tên đăng nhập được giải phóng để có thể đăng ký lại.
+/// Mặc định là XOÁ MỀM (<see cref="SoftDeleteAsync"/>): đánh dấu NgayXoa trên người dùng, thu hồi mọi phiên đăng nhập,
+/// không đăng nhập / làm mới phiên / gọi API được nữa; toàn bộ dữ liệu giữ nguyên.
+/// <see cref="PurgeAsync"/> (xoá vĩnh viễn + ẩn danh hoá) vẫn giữ lại để dùng khi cần xoá hẳn theo yêu cầu.
 /// </summary>
 public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider clock, ILogger<AccountService> log)
 {
@@ -27,7 +26,24 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
         var user = await db.Set<User>().FirstOrDefaultAsync(u => u.Id == me, ct) ?? throw AppException.NotFound();
         if (string.IsNullOrEmpty(password) || Hasher.VerifyHashedPassword(user, user.PasswordHash, password) == PasswordVerificationResult.Failed)
             throw AppException.Validation(new { password = "Mật khẩu không đúng" });
-        await PurgeAsync(me, ct);
+        await SoftDeleteAsync(me, ct);
+    }
+
+    /// <summary>
+    /// Xoá mềm tài khoản: bật cờ xoá (NgayXoa) cho người dùng, thu hồi mọi phiên đăng nhập và chặn ngay token đang dùng.
+    /// Dữ liệu (tài chính, lịch trình, ảnh, bài viết...) giữ nguyên. Email / tên đăng nhập được đăng ký lại cho tài khoản mới
+    /// (chỉ mục duy nhất chỉ tính người dùng chưa xoá); tài khoản cũ vẫn ở trạng thái đã xoá.
+    /// </summary>
+    public async Task SoftDeleteAsync(Guid me, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var n = await db.Set<User>().Where(u => u.Id == me)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.DeletedAt, now).SetProperty(u => u.UpdatedAt, now), ct);
+        if (n == 0) throw AppException.NotFound();
+        await db.Set<RefreshToken>().Where(t => t.UserId == me && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
+        DeletedUsers.Add(me);
+        log.LogInformation("Đã xoá mềm tài khoản {User}", me);
     }
 
     /// <summary>Xoá vĩnh viễn dữ liệu + ẩn danh hoá hồ sơ (dùng cho người dùng tự xoá và quản trị viên xoá người dùng).</summary>

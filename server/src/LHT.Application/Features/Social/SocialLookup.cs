@@ -12,9 +12,16 @@ public class SocialLookup(IAppDbContext db, IRealtimeNotifier realtime)
     {
         var list = ids.Distinct().ToList();
         if (list.Count == 0) return [];
-        return await db.Set<User>().AsNoTracking().Where(u => list.Contains(u.Id))
-            .Select(u => new { u.Id, u.Username, u.DisplayName, u.AvatarFileId, u.LastSeenAt })
-            .ToDictionaryAsync(u => u.Id, u => new UserSummary(u.Id, u.Username, u.DisplayName, u.AvatarFileId, realtime.IsOnline(u.Id), u.LastSeenAt), ct);
+        // Gồm cả người dùng đã xoá (mềm): bạn bè, tin nhắn, bài viết, lịch chung của họ vẫn còn nên phải tra được,
+        // nhưng chỉ hiện "Người dùng đã xoá", không ảnh, không trạng thái trực tuyến.
+        var rows = await db.Set<User>().IgnoreQueryFilters().AsNoTracking().Where(u => list.Contains(u.Id))
+            .Select(u => new { u.Id, u.Username, u.DisplayName, u.AvatarFileId, u.LastSeenAt, u.DeletedAt })
+            .ToListAsync(ct);
+        return rows.ToDictionary(
+            u => u.Id,
+            u => u.DeletedAt is null
+                ? new UserSummary(u.Id, u.Username, u.DisplayName, u.AvatarFileId, realtime.IsOnline(u.Id), u.LastSeenAt)
+                : new UserSummary(u.Id, "?", "Người dùng đã xoá", null, false));
     }
 
     public async Task<UserSummary> UserAsync(Guid id, CancellationToken ct)

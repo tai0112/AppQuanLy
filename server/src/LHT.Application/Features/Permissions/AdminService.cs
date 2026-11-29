@@ -152,12 +152,12 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
         if (locked) await auth.RevokeSessionsAsync(userId, null, ct);
     }
 
-    /// <summary>Xoá người dùng (xoá vĩnh viễn dữ liệu như khi họ tự xoá tài khoản).</summary>
+    /// <summary>Xoá người dùng: xoá mềm như khi họ tự xoá tài khoản (không đăng nhập được, dữ liệu giữ nguyên).</summary>
     public async Task DeleteUserAsync(Guid adminId, Guid userId, CancellationToken ct)
     {
         if (userId == adminId) throw AppException.Validation(new { userId = "Muốn xoá tài khoản của chính mình, dùng Cài đặt → Xoá tài khoản" });
         await EnsureOtherAdminAsync(userId, ct);
-        await accounts.PurgeAsync(userId, ct);
+        await accounts.SoftDeleteAsync(userId, ct);
         permissions.InvalidateAll();
     }
 

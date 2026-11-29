@@ -59,6 +59,13 @@ builder.Services
                     ctx.Token = token;
                 return Task.CompletedTask;
             },
+            // Tài khoản vừa bị xoá (mềm): từ chối ngay token còn hạn, không chờ hết hạn
+            OnTokenValidated = ctx =>
+            {
+                if (Guid.TryParse(ctx.Principal?.FindFirst("sub")?.Value, out var uid) && LHT.Application.Features.AccountDeletion.DeletedUsers.Contains(uid))
+                    ctx.Fail("Tài khoản đã bị xoá");
+                return Task.CompletedTask;
+            },
         };
     });
 

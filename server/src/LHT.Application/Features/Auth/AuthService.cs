@@ -98,6 +98,13 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
     {
         var login = req.Login.Trim().ToLowerInvariant();
         var user = await db.Set<User>().FirstOrDefaultAsync(u => u.Email == login || u.Username == login, ct);
+        if (user is null)
+        {
+            // Tài khoản đã xoá (mềm): đúng mật khẩu thì báo rõ đã xoá, sai thì báo chung như mọi trường hợp khác
+            var deleted = await db.Set<User>().IgnoreQueryFilters().Where(u => u.DeletedAt != null && (u.Email == login || u.Username == login)).ToListAsync(ct);
+            if (deleted.Any(d => Hasher.VerifyHashedPassword(d, d.PasswordHash, req.Password) != PasswordVerificationResult.Failed))
+                throw new AppException(ErrorCodes.Forbidden, "Tài khoản này đã bị xoá nên không thể đăng nhập.", 403);
+        }
         if (user is null || Hasher.VerifyHashedPassword(user, user.PasswordHash, req.Password) == PasswordVerificationResult.Failed)
             throw new AppException(ErrorCodes.Unauthorized, "Sai tên đăng nhập hoặc mật khẩu", 401);
         if (user.IsLocked) throw new AppException(ErrorCodes.Forbidden, "Tài khoản đã bị khoá. Vui lòng liên hệ quản trị viên.", 403);
