@@ -79,6 +79,7 @@ const financeTables = [
   E.transactions,
   E.attachments,
   E.jarTransactions,
+  E.savingsJars,
   E.budgets,
   E.recurringRules,
 ];

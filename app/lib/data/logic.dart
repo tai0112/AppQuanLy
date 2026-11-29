@@ -131,7 +131,13 @@ class Finance {
   List<String> photosOf(String txnId) => _photosByTxn[txnId] ?? const [];
 
   /// Biến động số dư theo tài khoản — quét giao dịch MỘT lần cho mọi tài khoản.
-  late final Map<String, double> _moves = _m('moves', [E.transactions, E.jarTransactions], () {
+  /// Lần nạp / rút hũ còn hiệu lực: bỏ qua lịch sử của hũ đã xoá (dữ liệu cũ, trước khi xoá hũ xoá kèm lịch sử).
+  late final List<JarTxn> _liveJarTxns = _m('liveJarTxns', [E.savingsJars, E.jarTransactions], () {
+    final jars = {for (final j in store.all(E.savingsJars)) j['id'] as String};
+    return store.all(E.jarTransactions).map(JarTxn.new).where((j) => jars.contains(j.jarId)).toList();
+  });
+
+  late final Map<String, double> _moves = _m('moves', [E.transactions, E.jarTransactions, E.savingsJars], () {
     final m = <String, double>{};
     for (final t in transactions) {
       m[t.accountId] = (m[t.accountId] ?? 0) + (t.type == TxType.income ? t.amount : -t.amount);
@@ -139,7 +145,7 @@ class Finance {
         m[t.toAccountId!] = (m[t.toAccountId!] ?? 0) + (t.toAmount ?? t.amount);
       }
     }
-    for (final j in store.all(E.jarTransactions).map(JarTxn.new)) {
+    for (final j in _liveJarTxns) {
       if (j.accountId != null) m[j.accountId!] = (m[j.accountId!] ?? 0) - j.amount; // nạp hũ trừ tiền tài khoản
     }
     return m;
@@ -284,9 +290,9 @@ class Finance {
 
   // ---------------------------------------------------- Hũ
 
-  late final Map<String, double> _jarSaved = _m('jarSaved', [E.jarTransactions], () {
+  late final Map<String, double> _jarSaved = _m('jarSaved', [E.jarTransactions, E.savingsJars], () {
     final m = <String, double>{};
-    for (final j in store.all(E.jarTransactions).map(JarTxn.new)) {
+    for (final j in _liveJarTxns) {
       m[j.jarId] = (m[j.jarId] ?? 0) + j.amount;
     }
     return m;

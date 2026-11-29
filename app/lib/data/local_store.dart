@@ -216,6 +216,12 @@ class LocalStore extends ChangeNotifier {
       for (final a in atts) {
         remove(E.attachments, a['id'] as String, notify: notify);
       }
+    } else if (entity == E.savingsJars) {
+      // Xoá hũ → xoá luôn lịch sử nạp / rút của hũ: tiền đã nạp quay về số dư tài khoản nguồn
+      final moves = all(E.jarTransactions).where((j) => j['jarId'] == id).toList();
+      for (final j in moves) {
+        remove(E.jarTransactions, j['id'] as String, notify: notify);
+      }
     } else if (entity == E.events) {
       final photos = all(E.eventPhotos).where((p) => p['eventId'] == id).toList();
       for (final p in photos) {

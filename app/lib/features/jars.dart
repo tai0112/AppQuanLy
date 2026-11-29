@@ -264,7 +264,13 @@ class JarDetailPage extends ConsumerWidget {
           IconButton(onPressed: () => editJar(context, ref, j), icon: const Icon(Icons.edit_rounded)),
           IconButton(
             onPressed: () async {
-              if (await confirm(context, 'Xoá hũ "${j.name}"?', danger: true, ok: 'Xoá')) {
+              if (await confirm(
+                context,
+                'Xoá hũ "${j.name}"?',
+                message: 'Lịch sử nạp / rút của hũ cũng bị xoá; số tiền đã nạp được trả lại vào tài khoản nguồn.',
+                danger: true,
+                ok: 'Xoá',
+              )) {
                 store.remove(E.savingsJars, id);
                 if (context.mounted) context.pop();
               }
