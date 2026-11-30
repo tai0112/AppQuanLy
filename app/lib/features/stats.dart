@@ -9,6 +9,7 @@ import '../core/ui.dart';
 import '../data/logic.dart';
 import '../data/models.dart';
 import '../providers.dart';
+import 'date_range_sheet.dart';
 import 'transactions.dart';
 
 /// Thống kê: theo tháng, theo danh mục (bấm để xem mục con), theo tài khoản, theo năm.
@@ -37,6 +38,49 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
   /// Tháng đem ra so sánh; null = tháng liền trước tháng đang xem (tự đi theo khi đổi tháng).
   DateTime? cmpMonth;
   bool cmpAll = false;
+
+  /// Khoảng ngày tự chọn (từ ngày → đến ngày, tính cả hai đầu); null = xem theo tháng.
+  DateTimeRange? range;
+
+  /// Kỳ đang xem [from, to): khoảng ngày tự chọn hoặc tháng tài chính.
+  (DateTime, DateTime) _period(Finance f) {
+    final r = range;
+    if (r == null) return f.monthRange(month);
+    return (dateOnly(r.start), dateOnly(r.end).add(const Duration(days: 1)));
+  }
+
+  /// Nhãn ngắn của một kỳ: "11/2026" khi xem theo tháng, "01/11 – 15/11" khi là khoảng ngày.
+  String _label(DateTime from, DateTime to) =>
+      range == null ? Fmt.month(from) : '${Fmt.dateShort(from)} – ${Fmt.dateShort(to.subtract(const Duration(days: 1)))}';
+
+  Future<void> _pickRange() async {
+    final f = ref.read(financeProvider);
+    final (from, to) = _period(f);
+    final r = await showDateRangeSheet(
+      context,
+      ref,
+      initial: DateTimeRange(start: from, end: to.subtract(const Duration(days: 1))),
+    );
+    if (r == null || !mounted) return;
+    setState(() {
+      range = r;
+      drillParent = null;
+      touched = -1;
+      cmpAll = false;
+    });
+  }
+
+  /// ‹ ›: theo tháng thì lùi / tiến một tháng; khoảng ngày thì dời cả khoảng sang kỳ liền kề cùng độ dài.
+  void _shift(int delta) => setState(() {
+    touched = -1;
+    final r = range;
+    if (r == null) {
+      month = DateTime(month.year, month.month + delta, 15);
+      return;
+    }
+    final d = Duration(days: (r.end.difference(r.start).inDays + 1) * delta);
+    range = DateTimeRange(start: r.start.add(d), end: r.end.add(d));
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -75,12 +119,18 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
 
   Widget _month() {
     final f = ref.watch(financeProvider);
-    final (from, to) = f.monthRange(month);
+    final (from, to) = _period(f);
     final list = f.inRange(from, to);
-    final cmp = cmpMonth ?? DateTime(month.year, month.month - 1, 15);
-    final (pFrom, pTo) = f.monthRange(cmp);
+    // So sánh: theo tháng → tháng tuỳ chọn (mặc định tháng trước); khoảng ngày → kỳ liền trước cùng số ngày.
+    final DateTime pFrom, pTo;
+    if (range != null) {
+      pTo = from;
+      pFrom = from.subtract(to.difference(from));
+    } else {
+      (pFrom, pTo) = f.monthRange(cmpMonth ?? DateTime(month.year, month.month - 1, 15));
+    }
     final prev = f.totalsIn(pFrom, pTo);
-    final cmpLabel = cmpMonth == null ? 'tháng trước' : 'tháng ${Fmt.month(pFrom)}';
+    final cmpLabel = range != null ? 'kỳ trước (${_label(pFrom, pTo)})' : (cmpMonth == null ? 'tháng trước' : 'tháng ${Fmt.month(pFrom)}');
     final cur = f.totalsIn(from, to);
     final groups = f.byCategoryIn(from, to, type, parentId: drillParent);
     final total = groups.fold(0.0, (s, g) => s + g.amount);
@@ -151,27 +201,66 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
       children: [
         Row(
           children: [
-            IconButton(onPressed: () => setState(() => month = DateTime(month.year, month.month - 1, 15)), icon: const Icon(Icons.chevron_left_rounded)),
+            IconButton(onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left_rounded)),
             Expanded(
-              child: Center(
-                child: Text('Tháng ${Fmt.month(from)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              ),
-            ),
-            IconButton(onPressed: () => setState(() => month = DateTime(month.year, month.month + 1, 15)), icon: const Icon(Icons.chevron_right_rounded)),
-            const SizedBox(width: 4),
-            // Nút so sánh ngay đầu trang: bấm để chọn tháng đem ra so sánh.
-            Tooltip(
-              message: 'So sánh với tháng khác',
-              child: ActionChip(
-                visualDensity: VisualDensity.compact,
-                avatar: const Icon(Icons.compare_arrows_rounded, size: 16),
-                label: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: Text(cmpMonth == null ? 'Tháng trước' : Fmt.month(pFrom), key: ValueKey(pFrom)),
+              // Bấm tiêu đề → chọn khoảng ngày (từ ngày → đến ngày).
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _pickRange,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(range == null ? Icons.event_note_rounded : Icons.date_range_rounded, size: 16, color: Theme.of(context).colorScheme.primary),
+                            const SizedBox(width: 4),
+                            Text(
+                              range == null ? 'Tháng ${Fmt.month(from)}' : _label(from, to),
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                            ),
+                            Icon(Icons.arrow_drop_down_rounded, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                          ],
+                        ),
+                      ),
+                      if (range != null)
+                        Text('${to.difference(from).inDays} ngày', style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                    ],
+                  ),
                 ),
-                onPressed: () => _pickCompareMonth(f, from, pFrom),
               ),
             ),
+            IconButton(onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right_rounded)),
+            const SizedBox(width: 4),
+            // Khoảng ngày: nút quay về xem theo tháng. Theo tháng: nút so sánh — bấm để chọn tháng đem ra so sánh.
+            if (range != null)
+              ActionChip(
+                visualDensity: VisualDensity.compact,
+                avatar: const Icon(Icons.close_rounded, size: 16),
+                label: const Text('Theo tháng'),
+                onPressed: () => setState(() {
+                  month = DateTime(range!.end.year, range!.end.month, 15);
+                  range = null;
+                  drillParent = null;
+                  touched = -1;
+                }),
+              )
+            else
+              Tooltip(
+                message: 'So sánh với tháng khác',
+                child: ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.compare_arrows_rounded, size: 16),
+                  label: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: Text(cmpMonth == null ? 'Tháng trước' : Fmt.month(pFrom), key: ValueKey(pFrom)),
+                  ),
+                  onPressed: () => _pickCompareMonth(f, from, pFrom),
+                ),
+              ),
           ],
         ),
         Row(
@@ -431,10 +520,19 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
         const SectionTitle('So sánh'),
         _compareCard(f, from, to, pFrom, pTo, cur, prev),
         const SectionTitle('Theo ngày'),
-        AppCard(
-          padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-          child: _MonthCalendar(from: from, daily: daily, color: color, onTapDay: (d) => _showDay(d, list)),
-        ),
+        // Khoảng quá dài (hơn ~4 tháng) thì lịch ngày quá dài, không hiện.
+        if (days <= 124)
+          AppCard(
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
+            child: _MonthCalendar(from: from, daily: daily, color: color, onTapDay: (d) => _showDay(d, list)),
+          )
+        else
+          AppCard(
+            child: Text(
+              'Khoảng ngày dài hơn 4 tháng: xem chi tiết từng tháng ở tab Năm.',
+              style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ),
       ],
     );
   }
@@ -534,7 +632,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                   TextSpan(
                     children: [
                       TextSpan(
-                        text: Fmt.month(from),
+                        text: _label(from, to),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       TextSpan(
@@ -545,18 +643,22 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                   ),
                 ),
               ),
-              if (cmpMonth != null)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Về tháng trước',
-                  onPressed: () => setState(() => cmpMonth = null),
-                  icon: const Icon(Icons.restart_alt_rounded, size: 20),
+              if (range != null)
+                Text(_label(pFrom, pTo), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))
+              else ...[
+                if (cmpMonth != null)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Về tháng trước',
+                    onPressed: () => setState(() => cmpMonth = null),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 20),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.compare_arrows_rounded, size: 16),
+                  label: Text(Fmt.month(pFrom)),
+                  onPressed: () => _pickCompareMonth(f, from, pFrom),
                 ),
-              ActionChip(
-                avatar: const Icon(Icons.compare_arrows_rounded, size: 16),
-                label: Text(Fmt.month(pFrom)),
-                onPressed: () => _pickCompareMonth(f, from, pFrom),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: 4),
@@ -569,9 +671,9 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
               Expanded(
                 child: Text('${type == TxType.expense ? 'Chi' : 'Thu'} theo danh mục', style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
-              _legendDot(color, Fmt.month(from)),
+              _legendDot(color, range == null ? Fmt.month(from) : 'Kỳ này'),
               const SizedBox(width: 10),
-              _legendDot(scheme.outline, Fmt.month(pFrom)),
+              _legendDot(scheme.outline, range == null ? Fmt.month(pFrom) : 'Kỳ trước'),
             ],
           ),
           const SizedBox(height: 6),
@@ -832,7 +934,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                     children: [
                       Text(c?.name ?? 'Không có danh mục', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
                       Text(
-                        '${items.length} giao dịch · Tháng ${Fmt.month(f.monthRange(month).$1)}',
+                        '${items.length} giao dịch · ${range == null ? 'Tháng ${Fmt.month(f.monthRange(month).$1)}' : _label(_period(f).$1, _period(f).$2)}',
                         style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
                       ),
                     ],
@@ -1328,7 +1430,8 @@ class _MonthCalendar extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '${d.day}',
+                      // Khoảng ngày qua nhiều tháng: ngày đầu khoảng và ngày 1 mỗi tháng ghi kèm tháng để dễ đọc.
+                      (idx == 0 && d.day != 1 && daily.length > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,

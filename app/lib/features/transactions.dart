@@ -24,6 +24,7 @@ import '../data/notify_prefs.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'date_range_sheet.dart';
 
 Color txColor(int type) => switch (type) {
   TxType.income => AppColors.income,
@@ -339,6 +340,9 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   bool calendar = true;
   DateTime month = DateTime.now();
   DateTime selectedDay = dateOnly(DateTime.now());
+
+  /// Khoảng ngày tự chọn (từ ngày → đến ngày, tính cả hai đầu); null = xem theo tháng.
+  DateTimeRange? range;
   int? type;
   MoneySource source = MoneySource.all;
 
@@ -378,9 +382,11 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
 
   @override
   Widget build(BuildContext context) {
-    txAddDate.value = calendar ? selectedDay : null; // nút + ở thanh dưới thêm vào ngày đang chọn
+    // Đang xem khoảng ngày tự chọn → luôn dạng danh sách (lịch chỉ hiện được một tháng).
+    final showCal = calendar && range == null;
+    txAddDate.value = showCal ? selectedDay : null; // nút + ở thanh dưới thêm vào ngày đang chọn
     final f = ref.watch(financeProvider);
-    final (from, to) = f.monthRange(month);
+    final (from, to) = _period(f);
     var list = f.inRange(from, to);
     if (source != MoneySource.all) list = list.where((t) => f.account(t.accountId)?.matches(source) ?? false).toList();
     if (cats.isNotEmpty) list = list.where((t) => _inCats(f, cats, t)).toList();
@@ -434,10 +440,13 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: PillToggle<bool>(
-              value: calendar,
+              value: showCal,
               values: const [false, true],
               icons: const [Icons.view_agenda_rounded, Icons.calendar_month_rounded],
-              onChanged: (v) => setState(() => calendar = v),
+              onChanged: (v) => setState(() {
+                calendar = v;
+                if (v) range = null; // xem lịch → quay về theo tháng
+              }),
             ),
           ),
         ],
@@ -525,6 +534,14 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                           spacing: 6,
                           runSpacing: 6,
                           children: [
+                            if (range != null)
+                              InputChip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: const Icon(Icons.date_range_rounded, size: 16),
+                                label: Text('${Fmt.dateShort(range!.start)} – ${Fmt.dateShort(range!.end)}'),
+                                onPressed: _pickRange,
+                                onDeleted: () => _setRange(null),
+                              ),
                             if (type != null)
                               InputChip(visualDensity: VisualDensity.compact, label: Text(_typeLabel(type!)), onDeleted: () => setState(() => type = null)),
                             if (source != MoneySource.all)
@@ -566,8 +583,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 // Dạng lịch: KHÔNG đổi key theo tháng → giữ một lịch duy nhất, đổi tháng bằng hiệu ứng trượt trang có sẵn của lịch
                 // (trước đây vừa trượt trang vừa mờ chéo cả khối lịch → hai hiệu ứng chồng nhau, giật).
                 child: KeyedSubtree(
-                  key: ValueKey(calendar ? 'view-cal' : 'view-list-$from'),
-                  child: calendar ? _calendarView(list, from, _wideList(f, from, to)) : _listView(list),
+                  key: ValueKey(showCal ? 'view-cal' : 'view-list-$from-$to'),
+                  child: showCal ? _calendarView(list, from, _wideList(f, from, to)) : _listView(list),
                 ),
               ),
             ),
@@ -593,7 +610,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                   switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeInCubic,
                   transitionBuilder: (c, a) {
-                    final incoming = c.key == ValueKey(from);
+                    final incoming = c.key == ValueKey((from, to));
                     final dx = 0.35 * _dir;
                     return FadeTransition(
                       // Vào: chờ tháng cũ ra gần hết mới hiện (không chồng chữ).
@@ -605,31 +622,40 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                     );
                   },
                   layoutBuilder: (cur, prev) => Stack(alignment: Alignment.center, children: [...prev, ?cur]),
-                  child: Column(
-                    key: ValueKey(from),
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.event_note_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'Tháng ${Fmt.month(from)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  // Bấm tiêu đề → chọn khoảng ngày (từ ngày → đến ngày).
+                  child: InkWell(
+                    key: ValueKey((from, to)),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: _pickRange,
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(range == null ? Icons.event_note_rounded : Icons.date_range_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                range == null ? 'Tháng ${Fmt.month(from)}' : '${Fmt.dateShort(from)} – ${Fmt.dateShort(to.subtract(const Duration(days: 1)))}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        '${Fmt.dateShort(from)} – ${Fmt.dateShort(to.subtract(const Duration(days: 1)))} · $count giao dịch',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                      ),
-                    ],
+                            const SizedBox(width: 2),
+                            Icon(Icons.arrow_drop_down_rounded, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                          ],
+                        ),
+                        Text(
+                          range == null
+                              ? '${Fmt.dateShort(from)} – ${Fmt.dateShort(to.subtract(const Duration(days: 1)))} · $count giao dịch'
+                              : '${to.difference(from).inDays} ngày · $count giao dịch',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -678,7 +704,37 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     );
   }
 
-  int get _activeFilters => (type != null ? 1 : 0) + (source != MoneySource.all ? 1 : 0) + cats.length;
+  int get _activeFilters => (type != null ? 1 : 0) + (source != MoneySource.all ? 1 : 0) + cats.length + (range != null ? 1 : 0);
+
+  /// Khoảng đang xem [from, to): khoảng ngày tự chọn hoặc tháng tài chính.
+  (DateTime, DateTime) _period(Finance f) {
+    final r = range;
+    if (r == null) return f.monthRange(month);
+    return (dateOnly(r.start), dateOnly(r.end).add(const Duration(days: 1)));
+  }
+
+  /// Chọn khoảng ngày (từ ngày → đến ngày). Đang xem theo tháng thì gợi ý sẵn tháng đó.
+  Future<void> _pickRange() async {
+    final f = ref.read(financeProvider);
+    final (from, to) = _period(f);
+    final r = await showDateRangeSheet(
+      context,
+      ref,
+      initial: DateTimeRange(start: from, end: to.subtract(const Duration(days: 1))),
+    );
+    if (r == null || !mounted) return;
+    _setRange(r);
+  }
+
+  void _setRange(DateTimeRange? r) {
+    _pageTimer?.cancel();
+    _headerMonth.value = null;
+    _calFocus = null;
+    setState(() {
+      range = r;
+      if (r != null) month = DateTime(r.end.year, r.end.month, 15);
+    });
+  }
 
   /// Giao dịch thuộc một trong [ids]: chính danh mục đó hoặc một danh mục cha của nó.
   static bool _inCats(Finance f, Set<String> ids, Txn t) {
@@ -859,6 +915,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                   type = null;
                                   source = MoneySource.all;
                                   cats.clear();
+                                  range = null;
                                 }),
                           child: const Text('Đặt lại'),
                         ),
@@ -870,6 +927,23 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            group('Thời gian', [
+                              ChoiceChip(
+                                avatar: const Icon(Icons.event_note_rounded, size: 16),
+                                label: const Text('Theo tháng'),
+                                selected: range == null,
+                                onSelected: (_) => apply(() => range = null),
+                              ),
+                              ChoiceChip(
+                                avatar: const Icon(Icons.date_range_rounded, size: 16),
+                                label: Text(range == null ? 'Từ ngày – đến ngày' : '${Fmt.dateShort(range!.start)} – ${Fmt.dateShort(range!.end)}'),
+                                selected: range != null,
+                                onSelected: (_) async {
+                                  await _pickRange();
+                                  setSheet(() {});
+                                },
+                              ),
+                            ]),
                             group('Loại giao dịch', [
                               for (final (label, icon, v) in [
                                 ('Tất cả', Icons.all_inclusive_rounded, null),
@@ -965,6 +1039,14 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
 
   void _goMonth(int delta) {
     final f = ref.read(financeProvider);
+    // Đang xem khoảng ngày: ‹ › (và vuốt mép) dời cả khoảng sang kỳ liền trước / liền sau cùng độ dài.
+    if (range != null) {
+      final len = range!.end.difference(range!.start).inDays + 1;
+      _dir = delta.sign;
+      final shift = Duration(days: len * delta);
+      _setRange(DateTimeRange(start: range!.start.add(shift), end: range!.end.add(shift)));
+      return;
+    }
     _pageTimer?.cancel();
     if (_headerMonth.value == null) _dir = delta.sign == 0 ? _dir : delta.sign;
     setState(() {
