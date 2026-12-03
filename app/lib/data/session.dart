@@ -44,12 +44,33 @@ class Session extends ChangeNotifier {
       notifyListeners();
     };
     _loadCached();
+    _profileEvents = realtime.events.listen((e) {
+      if (e.method == 'ProfileUpdated' && e.data['userId'] == userId) {
+        unawaited(refreshProfile());
+      }
+    });
+    realtime.addListener(_onRealtimeChanged);
   }
 
   final LocalStore store;
   final ApiClient api;
   final SyncEngine sync;
   final Realtime realtime;
+  late final StreamSubscription<RtEvent> _profileEvents;
+  bool _wasConnected = false;
+
+  void _onRealtimeChanged() {
+    final connected = realtime.connected;
+    if (connected && !_wasConnected) unawaited(refreshProfile());
+    _wasConnected = connected;
+  }
+
+  @override
+  void dispose() {
+    realtime.removeListener(_onRealtimeChanged);
+    unawaited(_profileEvents.cancel());
+    super.dispose();
+  }
 
   Map<String, dynamic>? user;
   Set<String> codes = {};
@@ -87,6 +108,18 @@ class Session extends ChangeNotifier {
     if (isLoggedIn) {
       unawaited(_connectRealtime());
       unawaited(refreshPermissions());
+      unawaited(refreshProfile());
+    }
+  }
+
+  Future<void> refreshProfile() async {
+    final id = userId;
+    if (!isLoggedIn || id == null) return;
+    try {
+      final profile = await api.get<Map<String, dynamic>>('/me');
+      if (userId == id && profile['id'] == id) updateUser(profile);
+    } on ApiException catch (_) {
+      // Offline: giữ hồ sơ đã cache.
     }
   }
 
@@ -129,7 +162,7 @@ class Session extends ChangeNotifier {
     }
     api.saveTokens(r);
     store.setMeta('lastUserId', newUser);
-    user = Map<String, dynamic>.from(r['user'] as Map);
+    updateUser(Map<String, dynamic>.from(r['user'] as Map));
     expired = false;
     await refreshPermissions();
     notifyListeners();

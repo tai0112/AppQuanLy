@@ -16,12 +16,13 @@ class Realtime extends ChangeNotifier {
   HubConnection? _notify;
   final _events = StreamController<RtEvent>.broadcast();
   final Set<String> online = {};
+  final Map<String, String?> avatarUpdates = {};
 
   Stream<RtEvent> get events => _events.stream;
   bool get connected => _notify?.state == HubConnectionState.Connected;
 
   static const _chatMethods = ['MessageReceived', 'MessageRead', 'Typing', 'ConversationCreated'];
-  static const _notifyMethods = ['Notification', 'PostCreated', 'SyncHint', 'PresenceChanged'];
+  static const _notifyMethods = ['Notification', 'PostCreated', 'SyncHint', 'PresenceChanged', 'ProfileUpdated'];
 
   Future<void> connect(String baseUrl, Future<String> Function() token) async {
     await disconnect();
@@ -58,12 +59,20 @@ class Realtime extends ChangeNotifier {
       if (id != null) data['isOnline'] == true ? online.add(id) : online.remove(id);
       notifyListeners();
     }
+    if (method == 'ProfileUpdated') {
+      final id = data['userId'] as String?;
+      if (id != null && data.containsKey('avatarFileId')) {
+        avatarUpdates[id] = data['avatarFileId'] as String?;
+        notifyListeners();
+      }
+    }
     _events.add(RtEvent(method, data));
   }
 
   Future<void> disconnect() async {
     final c = _chat, n = _notify;
     _chat = _notify = null;
+    avatarUpdates.clear();
     try {
       await c?.stop();
       await n?.stop();

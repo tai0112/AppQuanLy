@@ -17,6 +17,7 @@ import '../data/calendar_look.dart';
 import '../data/time_config.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'avatar_editor.dart';
 import 'registry.dart';
 import 'shell.dart';
 import 'social.dart';
@@ -612,7 +613,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final user = session.user ?? {};
     final name = TextEditingController(text: user['displayName'] as String?);
     final bio = TextEditingController(text: user['bio'] as String?);
-    String? avatarFid = user['avatarFileId'] as String?;
+    
 
     final ok = await showModalBottomSheet<bool>(
       sheetAnimationStyle: kSheetAnim,
@@ -658,17 +659,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         shape: BoxShape.circle,
                         border: Border.all(color: scheme.primary.withValues(alpha: 0.3), width: 2),
                       ),
-                      child: avatarFid != null ? ClipOval(child: SizedBox(width: 80, height: 80, child: FileImage2(avatarFid!))) : UserAvatar(user, radius: 40),
+                      child: UserAvatar(session.user ?? user, radius: 40),
                     ),
                     Positioned(
                       right: 0,
                       bottom: 0,
                       child: GestureDetector(
                         onTap: () async {
-                          final picked = await pickPhotos(ctx, ref, multiple: false);
-                          if (picked.isNotEmpty) {
-                            set(() => avatarFid = picked.first);
-                          }
+                          await editAvatar(ctx, ref);
+                           if (ctx.mounted) set(() {});
                         },
                         child: Container(
                           padding: const EdgeInsets.all(8),
@@ -721,7 +720,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final u = await ref.read(apiProvider).put<Map<String, dynamic>>('/me', {
         'displayName': name.text.trim().isEmpty ? user['displayName'] : name.text.trim(),
         'bio': bio.text.trim(),
-        'avatarFileId': avatarFid,
+        'avatarFileId': session.user?['avatarFileId'],
+        'birthday': session.user?['birthday'],
       });
       session.updateUser(u);
       if (context.mounted) showToast(context, 'Đã cập nhật hồ sơ');
