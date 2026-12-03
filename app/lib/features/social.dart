@@ -17,6 +17,7 @@ import '../data/logic.dart';
 import '../data/models.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'avatar_editor.dart';
 import 'moderation.dart';
 
 /// Màu đại diện cố định theo tên (để mỗi người một màu, lần nào cũng giống nhau).
@@ -36,7 +37,9 @@ class UserAvatar extends ConsumerWidget {
     final online = user['isOnline'] == true || ref.watch(realtimeProvider).online.contains(user['id']);
     final name = (user['displayName'] as String?) ?? '?';
     final isPartner = user['id'] != null && user['id'] == myPartnerId(ref);
-    final fid = user['avatarFileId'] as String?;
+    final session = ref.watch(sessionProvider);
+    final current = user['id'] != null && user['id'] == session.userId ? (session.user ?? user) : user;
+    final fid = current['avatarFileId'] as String?;
     final scheme = Theme.of(context).colorScheme;
     final c = avatarColor(name);
     Widget avatar = Container(
@@ -583,7 +586,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
 
   @override
   Widget build(BuildContext context) {
-    final u = widget.user;
+    final session = ref.watch(sessionProvider);
+    final u = widget.user['id'] == session.userId ? (session.user ?? widget.user) : widget.user;
     final scheme = Theme.of(context).colorScheme;
     final isMe = u['id'] == ref.watch(sessionProvider).userId;
     final isPartner = u['id'] == myPartnerId(ref);
@@ -622,7 +626,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
                 shape: BoxShape.circle,
                 border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
               ),
-              child: UserAvatar(u, radius: 44),
+              child: isMe ? InkWell(onTap: () => editAvatar(context, ref), child: Stack(clipBehavior: Clip.none, children: [UserAvatar(u, radius: 44), const Positioned(right: -2, bottom: -2, child: CircleAvatar(radius: 13, child: Icon(Icons.camera_alt, size: 15)))])) : UserAvatar(u, radius: 44),
             ).animate().scaleXY(begin: 0.8, end: 1, duration: 450.ms, curve: Curves.easeOutBack),
             const SizedBox(height: 10),
             Text(
