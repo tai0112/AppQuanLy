@@ -5,12 +5,13 @@ using LHT.Application.Abstractions;
 using LHT.Application.Common;
 using LHT.Application.Features.Permissions;
 using LHT.Domain.Entities;
+using LHT.Domain.Enums;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Auth;
 
-public partial class AuthService(IAppDbContext db, ITokenService tokens, TimeProvider clock)
+public partial class AuthService(IAppDbContext db, ITokenService tokens, TimeProvider clock, IRealtimeNotifier realtime)
 {
     private static readonly PasswordHasher<User> Hasher = new();
     private const int RefreshDays = 30;
@@ -148,9 +149,21 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
         u.Bio = req.Bio;
         if (req.AvatarFileId is Guid avatarId && !await db.Set<StoredFile>().AnyAsync(f => f.Id == avatarId && f.UserId == userId && f.MimeType.StartsWith("image/"), ct))
             throw AppException.Validation(new { avatarFileId = "Ảnh đại diện không hợp lệ" });
+        var avatarChanged = u.AvatarFileId != req.AvatarFileId;
         u.AvatarFileId = req.AvatarFileId;
         u.Birthday = req.Birthday;
         await db.SaveChangesAsync(ct);
+        if (avatarChanged)
+        {
+            var friends = await db.Set<Friendship>().Where(f => f.Status == FriendshipStatus.Accepted &&
+                (f.RequesterId == userId || f.AddresseeId == userId))
+                .Select(f => f.RequesterId == userId ? f.AddresseeId : f.RequesterId).ToListAsync(ct);
+            var conversations = db.Set<ConversationMember>().Where(m => m.MemberUserId == userId).Select(m => m.ConversationId);
+            var members = await db.Set<ConversationMember>().Where(m => conversations.Contains(m.ConversationId))
+                .Select(m => m.MemberUserId).Distinct().ToListAsync(ct);
+            await realtime.ToUsersAsync(friends.Concat(members).Append(userId).Distinct(), "ProfileUpdated",
+                new { userId, avatarFileId = u.AvatarFileId }, ct);
+        }
         return ToProfile(u);
     }
 
