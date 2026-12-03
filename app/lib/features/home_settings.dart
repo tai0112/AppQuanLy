@@ -1,0 +1,81 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers.dart';
+import 'registry.dart';
+
+class HomeSettingsPage extends ConsumerStatefulWidget {
+  const HomeSettingsPage({super.key});
+  @override
+  ConsumerState<HomeSettingsPage> createState() => _HomeSettingsPageState();
+}
+
+class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
+  late HomeLayout layout;
+  @override
+  void initState() {
+    super.initState();
+    layout = HomeLayout.of(ref.read(storeProvider));
+  }
+
+  void preset(List<String> visible) {
+    setState(() {
+      layout = HomeLayout(
+        order: [...visible, ...HomeLayout.labels.keys.where((id) => !visible.contains(id))],
+        hidden: HomeLayout.labels.keys.where((id) => !visible.contains(id)).toSet(),
+        compact: layout.compact,
+        recentCount: layout.recentCount,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cấu hình trang chủ')),
+      body: ReorderableListView(
+        padding: const EdgeInsets.all(16),
+        buildDefaultDragHandles: false,
+        header: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Mẫu bố cục', style: TextStyle(fontWeight: FontWeight.bold)),
+          Wrap(spacing: 8, children: [
+            ActionChip(label: const Text('Tài chính'), onPressed: () => preset(['balance', 'quick', 'budgets', 'recent', 'utilities'])),
+            ActionChip(label: const Text('Tối giản'), onPressed: () => preset(['balance', 'quick', 'utilities'])),
+            ActionChip(label: const Text('Cuộc sống'), onPressed: () => preset(['today', 'quick', 'utilities', 'love', 'balance'])),
+            ActionChip(label: const Text('Cặp đôi'), onPressed: () => preset(['love', 'today', 'utilities', 'quick'])),
+          ]),
+          SwitchListTile(title: const Text('Bố cục thu gọn'), value: layout.compact, onChanged: (v) => setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: v, recentCount: layout.recentCount))),
+          ListTile(title: const Text('Giao dịch gần đây'), trailing: DropdownButton<int>(
+            value: layout.recentCount,
+            items: [for (final n in [3, 6, 10]) DropdownMenuItem(value: n, child: Text('$n'))],
+            onChanged: (n) { if (n != null) setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: layout.compact, recentCount: n)); },
+          )),
+          const Divider(),
+          const Text('Kéo thả để sắp xếp. Bật hoặc tắt từng khối.'),
+        ]),
+        onReorder: (oldIndex, newIndex) => setState(() {
+          if (newIndex > oldIndex) newIndex--;
+          layout.order.insert(newIndex, layout.order.removeAt(oldIndex));
+        }),
+        children: [
+          for (final (i, id) in layout.order.indexed)
+            ListTile(
+              key: ValueKey(id),
+              leading: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle)),
+              title: Text(HomeLayout.labels[id]!),
+              trailing: Switch(value: !layout.hidden.contains(id), onChanged: (v) => setState(() {
+                if (v) { layout.hidden.remove(id); } else { layout.hidden.add(id); }
+              })),
+            ),
+        ],
+        footer: TextButton.icon(onPressed: () => setState(() => layout = HomeLayout.defaults()), icon: const Icon(Icons.restart_alt), label: const Text('Khôi phục mặc định')),
+      ),
+      bottomNavigationBar: SafeArea(child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: FilledButton(onPressed: () {
+          layout.save(ref.read(storeProvider));
+          Navigator.of(context).pop();
+        }, child: const Text('Lưu cấu hình')),
+      )),
+    );
+  }
+}
