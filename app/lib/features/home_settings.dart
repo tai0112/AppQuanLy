@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers.dart';
 import 'registry.dart';
+import 'home.dart';
 
 class HomeSettingsPage extends ConsumerStatefulWidget {
   const HomeSettingsPage({super.key});
@@ -23,6 +24,8 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
         order: [...visible, ...HomeLayout.labels.keys.where((id) => !visible.contains(id))],
         hidden: HomeLayout.labels.keys.where((id) => !visible.contains(id)).toSet(),
         compact: layout.compact,
+        detailed: layout.detailed,
+        hideMoney: layout.hideMoney,
         recentCount: layout.recentCount,
       );
     });
@@ -31,7 +34,9 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Cấu hình trang chủ')),
+      appBar: AppBar(title: const Text('Cấu hình trang chủ'), actions: [
+        IconButton(tooltip: 'Xem trước', icon: const Icon(Icons.visibility_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Scaffold(appBar: AppBar(title: const Text('Xem trước trang chủ')), body: HomePage(previewLayout: layout))))),
+      ]),
       body: ReorderableListView(
         padding: const EdgeInsets.all(16),
         buildDefaultDragHandles: false,
@@ -43,11 +48,16 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
             ActionChip(label: const Text('Cuộc sống'), onPressed: () => preset(['today', 'quick', 'utilities', 'love', 'balance'])),
             ActionChip(label: const Text('Cặp đôi'), onPressed: () => preset(['love', 'today', 'utilities', 'quick'])),
           ]),
-          SwitchListTile(title: const Text('Bố cục thu gọn'), value: layout.compact, onChanged: (v) => setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: v, recentCount: layout.recentCount))),
+          ListTile(title: const Text('Kiểu hiển thị'), trailing: DropdownButton<String>(
+            value: layout.compact ? 'compact' : layout.detailed ? 'detail' : 'normal',
+            items: const [DropdownMenuItem(value: 'compact', child: Text('Thu gọn')), DropdownMenuItem(value: 'normal', child: Text('Tiêu chuẩn')), DropdownMenuItem(value: 'detail', child: Text('Chi tiết'))],
+            onChanged: (v) { if (v != null) setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: v == 'compact', detailed: v == 'detail', hideMoney: layout.hideMoney, recentCount: layout.recentCount)); },
+          )),
+          SwitchListTile(title: const Text('Ẩn số tiền trên trang chủ'), subtitle: const Text('Không phải khóa bảo mật'), value: layout.hideMoney, onChanged: (v) => setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: layout.compact, detailed: layout.detailed, hideMoney: v, recentCount: layout.recentCount))),
           ListTile(title: const Text('Giao dịch gần đây'), trailing: DropdownButton<int>(
             value: layout.recentCount,
             items: [for (final n in [3, 6, 10]) DropdownMenuItem(value: n, child: Text('$n'))],
-            onChanged: (n) { if (n != null) setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: layout.compact, recentCount: n)); },
+            onChanged: (n) { if (n != null) setState(() => layout = HomeLayout(order: layout.order, hidden: layout.hidden, compact: layout.compact, detailed: layout.detailed, hideMoney: layout.hideMoney, recentCount: n)); },
           )),
           const Divider(),
           const Text('Kéo thả để sắp xếp. Bật hoặc tắt từng khối.'),
