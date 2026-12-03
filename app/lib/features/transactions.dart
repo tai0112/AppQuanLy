@@ -337,7 +337,9 @@ class TransactionsPage extends ConsumerStatefulWidget {
 }
 
 class _TransactionsPageState extends ConsumerState<TransactionsPage> {
-  bool calendar = true;
+  late bool calendar = ref.read(storeProvider).meta('transactionsView') != 'list';
+  Timer? _searchTimer;
+  String? accountFilter;
   DateTime month = DateTime.now();
   DateTime selectedDay = dateOnly(DateTime.now());
 
@@ -375,6 +377,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   @override
   void dispose() {
     _pageTimer?.cancel();
+    _searchTimer?.cancel();
     _headerMonth.dispose();
     search.dispose();
     super.dispose();
@@ -387,22 +390,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     txAddDate.value = showCal ? selectedDay : null; // nút + ở thanh dưới thêm vào ngày đang chọn
     final f = ref.watch(financeProvider);
     final (from, to) = _period(f);
-    var list = f.inRange(from, to);
-    if (source != MoneySource.all) list = list.where((t) => f.account(t.accountId)?.matches(source) ?? false).toList();
-    if (cats.isNotEmpty) list = list.where((t) => _inCats(f, cats, t)).toList();
-    if (query.isNotEmpty) {
-      final q = query.toLowerCase();
-      list = list
-          .where(
-            (t) =>
-                (t.note ?? '').toLowerCase().contains(q) ||
-                (t.location ?? '').toLowerCase().contains(q) ||
-                (f.category(t.categoryId)?.name ?? '').toLowerCase().contains(q),
-          )
-          .toList();
-    }
-    // Tổng tính trước khi lọc theo loại để các ô Thu/Chi luôn có số. Không lọc gì → dùng tổng đã nhớ của tháng.
-    final unfiltered = source == MoneySource.all && cats.isEmpty && query.isEmpty;
+    var list = _filtered(f, f.inRange(from, to), withType: false);
+    final unfiltered = source == MoneySource.all && accountFilter == null && cats.isEmpty && query.isEmpty;
     final totals = unfiltered ? f.totalsIn(from, to) : f.totals(list);
     if (type != null) list = list.where((t) => t.type == type).toList();
 
@@ -445,6 +434,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
               icons: const [Icons.view_agenda_rounded, Icons.calendar_month_rounded],
               onChanged: (v) => setState(() {
                 calendar = v;
+                ref.read(storeProvider).setMeta('transactionsView', v ? 'calendar' : 'list');
                 if (v) range = null; // xem lịch → quay về theo tháng
               }),
             ),
@@ -469,7 +459,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                     if (preview == null) return _header(f, from, to, list.length, totals);
                     final (pf, pt) = f.monthRange(preview);
                     final range = f.inRange(pf, pt);
-                    final unfilteredP = source == MoneySource.all && cats.isEmpty && query.isEmpty;
+                    final unfilteredP = source == MoneySource.all && accountFilter == null && cats.isEmpty && query.isEmpty;
                     // Như phần chính: tổng tính trước khi lọc theo loại, số giao dịch đếm sau khi lọc.
                     final pTotals = unfilteredP ? f.totalsIn(pf, pt) : f.totals(_filtered(f, range, withType: false));
                     return _header(f, pf, pt, _filtered(f, range).length, pTotals);
@@ -484,10 +474,15 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                   Expanded(
                     child: TextField(
                       controller: search,
-                      onChanged: (v) => setState(() => query = v.trim()),
+                      onChanged: (v) {
+                        _searchTimer?.cancel();
+                        _searchTimer = Timer(const Duration(milliseconds: 180), () {
+                          if (mounted) setState(() => query = v.trim());
+                        });
+                      },
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'Tìm ghi chú, danh mục...',
+                        hintText: 'Tìm giao dịch, số tiền...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 200),
@@ -498,6 +493,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                   key: const ValueKey('clear'),
                                   icon: const Icon(Icons.close_rounded, size: 18),
                                   onPressed: () => setState(() {
+                                    _searchTimer?.cancel();
                                     search.clear();
                                     query = '';
                                   }),
@@ -544,6 +540,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                               ),
                             if (type != null)
                               InputChip(visualDensity: VisualDensity.compact, label: Text(_typeLabel(type!)), onDeleted: () => setState(() => type = null)),
+                            if (accountFilter != null)
+                              InputChip(label: Text(f.account(accountFilter)?.name ?? 'Tài khoản'), onDeleted: () => setState(() => accountFilter = null)),
                             if (source != MoneySource.all)
                               InputChip(
                                 visualDensity: VisualDensity.compact,
@@ -704,7 +702,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     );
   }
 
-  int get _activeFilters => (type != null ? 1 : 0) + (source != MoneySource.all ? 1 : 0) + cats.length + (range != null ? 1 : 0);
+  int get _activeFilters => (type != null ? 1 : 0) + (source != MoneySource.all ? 1 : 0) + cats.length + (range != null ? 1 : 0) + (accountFilter != null ? 1 : 0);
 
   /// Khoảng đang xem [from, to): khoảng ngày tự chọn hoặc tháng tài chính.
   (DateTime, DateTime) _period(Finance f) {
@@ -930,6 +928,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                               : () => apply(() {
                                   type = null;
                                   source = MoneySource.all;
+                                  accountFilter = null;
                                   cats.clear();
                                   range = null;
                                 }),
@@ -984,7 +983,11 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                 ('Tiền mặt', Icons.payments_rounded, MoneySource.cash),
                                 ('Tài khoản (NH, ví, thẻ)', Icons.account_balance_rounded, MoneySource.account),
                               ])
-                                ChoiceChip(avatar: Icon(icon, size: 16), label: Text(label), selected: source == v, onSelected: (_) => apply(() => source = v)),
+                                ChoiceChip(avatar: Icon(icon, size: 16), label: Text(label), selected: source == v, onSelected: (_) => apply(() { source = v; accountFilter = null; })),
+                            ]),
+                            group('Tài khoản cụ thể', [
+                              ChoiceChip(label: const Text('Tất cả'), selected: accountFilter == null, onSelected: (_) => apply(() => accountFilter = null)),
+                              for (final a in f.accounts) ChoiceChip(label: Text(a.name), selected: accountFilter == a.id, onSelected: (_) => apply(() { accountFilter = a.id; source = MoneySource.all; })),
                             ]),
                             if (showCats && roots.isNotEmpty)
                               Padding(
@@ -1038,19 +1041,24 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   }
 
   /// Áp các bộ lọc đang bật (nguồn tiền, danh mục, loại, tìm kiếm); không lọc gì thì trả nguyên danh sách.
+  bool _matchesQuery(Finance f, Txn t, String q) {
+    if (q.isEmpty) return true;
+    final values = [t.note ?? '', t.location ?? '', f.category(t.categoryId)?.name ?? t.categoryName ?? '', f.account(t.accountId)?.name ?? '', f.account(t.toAccountId)?.name ?? '', t.amount.toString(), f.money(t.amount, t.currencyCode)];
+    if (values.any((v) => Fmt.fold(v).contains(q))) return true;
+    final digits = q.replaceAll(RegExp(r'[.,\s]'), '');
+    return RegExp(r'^\d+$').hasMatch(digits) && t.amount == double.tryParse(digits);
+  }
+
   List<Txn> _filtered(Finance f, List<Txn> all, {bool withType = true}) {
-    final q = query.toLowerCase();
+    final q = Fmt.fold(query);
     final ty = withType ? type : null;
-    if (source == MoneySource.all && cats.isEmpty && ty == null && q.isEmpty) return all;
-    bool pass(Txn t) =>
-        (source == MoneySource.all || (f.account(t.accountId)?.matches(source) ?? false)) &&
-        (cats.isEmpty || _inCats(f, cats, t)) &&
-        (ty == null || t.type == ty) &&
-        (q.isEmpty ||
-            (t.note ?? '').toLowerCase().contains(q) ||
-            (t.location ?? '').toLowerCase().contains(q) ||
-            (f.category(t.categoryId)?.name ?? '').toLowerCase().contains(q));
-    return all.where(pass).toList();
+    if (source == MoneySource.all && accountFilter == null && cats.isEmpty && ty == null && q.isEmpty) return all;
+    return all.where((t) =>
+      (source == MoneySource.all || (f.account(t.accountId)?.matches(source) ?? false)) &&
+      (accountFilter == null || t.accountId == accountFilter || t.toAccountId == accountFilter) &&
+      (cats.isEmpty || _inCats(f, cats, t)) &&
+      (ty == null || t.type == ty) &&
+      _matchesQuery(f, t, q)).toList();
   }
 
   void _goMonth(int delta) {
@@ -1167,15 +1175,13 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   /// Mở bảng giao dịch của [day] (giữ bộ lọc loại / nguồn tiền / tìm kiếm đang áp dụng).
   void _openDay(DateTime day) {
     final f = ref.read(financeProvider);
-    final src = source, ty = type, q = query.toLowerCase(), cs = {...cats};
+    final src = source, ty = type, q = Fmt.fold(query), cs = {...cats}, acc = accountFilter;
     bool keep(Txn t) =>
         (src == MoneySource.all || (f.account(t.accountId)?.matches(src) ?? false)) &&
+        (acc == null || t.accountId == acc || t.toAccountId == acc) &&
         (cs.isEmpty || _inCats(f, cs, t)) &&
         (ty == null || t.type == ty) &&
-        (q.isEmpty ||
-            (t.note ?? '').toLowerCase().contains(q) ||
-            (t.location ?? '').toLowerCase().contains(q) ||
-            (f.category(t.categoryId)?.name ?? '').toLowerCase().contains(q));
+        _matchesQuery(f, t, q);
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
       context: context,
@@ -1384,7 +1390,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                             ),
                             TextButton(
                               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                              onPressed: () => setState(() => calendar = false),
+                              onPressed: () => setState(() { calendar = false; ref.read(storeProvider).setMeta('transactionsView', 'list'); }),
                               child: Text('Xem tất cả (${recent.length})', maxLines: 1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                             ),
                           ],
