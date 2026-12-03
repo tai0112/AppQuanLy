@@ -113,7 +113,7 @@ class HomeLayout {
     'today': 'Lịch trình hôm nay',
     'recent': 'Giao dịch gần đây',
   };
-  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'chart', 'jars'});
+  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'jars'});
   factory HomeLayout.of(LocalStore store) {
     return HomeLayout.fromJson(menuLayoutData(store)['home']);
   }
@@ -126,7 +126,7 @@ class HomeLayout {
     final newIds = labels.keys.where((id) => !order.contains(id)).toList();
     order.addAll(labels.keys);
     final hidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : <String>{};
-    hidden.addAll(newIds.where((id) => id == 'chart' || id == 'jars'));
+    hidden.addAll(newIds.where((id) => id == 'jars'));
     return HomeLayout(
       order: order.toList(),
       hidden: hidden,
