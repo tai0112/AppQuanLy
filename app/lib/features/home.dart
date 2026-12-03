@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -229,17 +230,11 @@ if (budgets.isNotEmpty) ...[
                     
     ],
     'chart': <Widget>[
-      SectionTitle('Thu chi tháng này', trailing: TextButton(onPressed: () => context.push('/stats'), child: const Text('Thống kê'))),
-      AppCard(child: homeLayout.hideMoney
-        ? const Text('Số tiền đang được ẩn')
-        : Column(children: [
-          for (final (label, value, color) in [('Thu', month.income, AppColors.income), ('Chi', month.expense, AppColors.expense)]) ...[
-            Row(children: [Text(label), const Spacer(), Text(money(value))]),
-            const SizedBox(height: 6),
-            LinearProgressIndicator(value: month.income + month.expense <= 0 ? 0 : (value / (month.income + month.expense)).clamp(0.0, 1.0).toDouble(), color: color),
-            const SizedBox(height: 10),
-          ],
-        ])),
+      SectionTitle('Biến động thu chi', trailing: TextButton(onPressed: () => context.push('/stats'), child: const Text('Thống kê'))),
+      if (!homeLayout.hidden.contains('chart'))
+        AppCard(child: homeLayout.hideMoney
+          ? const Center(child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('Số tiền đang được ẩn')))
+          : _HomeCashFlow(finance: f, compact: homeLayout.compact)),
     ],
     'jars': <Widget>[
       SectionTitle('Hũ tiết kiệm', trailing: TextButton(onPressed: () => context.push('/jars'), child: const Text('Xem tất cả'))),
@@ -608,5 +603,101 @@ class _AllFeaturesSheetState extends State<_AllFeaturesSheet> {
         ],
       ),
     );
+  }
+}
+
+
+/// Sáu kỳ tài chính, dùng cùng cách tính với trang Thống kê.
+class _HomeCashFlow extends StatelessWidget {
+  const _HomeCashFlow({required this.finance, required this.compact});
+  final Finance finance;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final now = DateTime.now();
+    final data = [
+      for (var i = 5; i >= 0; i--)
+        (() {
+          final date = DateTime(now.year, now.month - i, 15);
+          final (from, to) = finance.monthRange(date);
+          final total = finance.totalsIn(from, to);
+          return (date: date, income: total.income, expense: total.expense);
+        })(),
+    ];
+    var peak = 0.0;
+    for (final item in data) {
+      if (item.income > peak) peak = item.income;
+      if (item.expense > peak) peak = item.expense;
+    }
+    final maxY = peak > 0 ? peak * 1.15 : 1.0;
+    final current = data.last;
+    Widget legend(String label, Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(width: 9, height: 9, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
+      const SizedBox(width: 6),
+      Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+    ]);
+    Widget total(String label, double value, Color color) => Expanded(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        const SizedBox(height: 4),
+        Text(finance.money(value), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15)),
+      ],
+    ));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('6 tháng gần đây', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+      const SizedBox(height: 10),
+      Wrap(spacing: 16, runSpacing: 6, children: [legend('Thu nhập', AppColors.income), legend('Chi tiêu', AppColors.expense)]),
+      const SizedBox(height: 16),
+      if (peak == 0)
+        SizedBox(height: compact ? 100 : 140, child: Center(child: Text('Chưa có thu chi trong 6 tháng gần đây', textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant))))
+      else
+        SizedBox(height: compact ? 158 : 200, child: LayoutBuilder(builder: (context, constraints) {
+          final width = ((constraints.maxWidth - 48) / 19).clamp(4.0, 13.0).toDouble();
+          return BarChart(BarChartData(
+            minY: 0,
+            maxY: maxY,
+            alignment: BarChartAlignment.spaceAround,
+            borderData: FlBorderData(show: false),
+            gridData: FlGridData(show: true, drawVerticalLine: false, horizontalInterval: maxY / 4,
+              getDrawingHorizontalLine: (_) => FlLine(color: scheme.outlineVariant.withValues(alpha: .55), strokeWidth: 1, dashArray: [3, 3])),
+            titlesData: FlTitlesData(
+              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 40, interval: maxY / 4,
+                getTitlesWidget: (value, meta) => Text(Fmt.compact(value), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant)))),
+              bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 26, interval: 1,
+                getTitlesWidget: (value, meta) {
+                  final index = value.toInt();
+                  if (index < 0 || index >= data.length || value != index) return const SizedBox.shrink();
+                  return Padding(padding: const EdgeInsets.only(top: 8), child: Text('T${data[index].date.month}', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)));
+                })),
+            ),
+            barTouchData: BarTouchData(touchTooltipData: BarTouchTooltipData(
+              getTooltipItem: (group, groupIndex, rod, rodIndex) => BarTooltipItem(
+                '${rodIndex == 0 ? 'Thu' : 'Chi'} T${data[group.x].date.month}\n${finance.money(rod.toY)}',
+                const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12),
+              ),
+            )),
+            barGroups: [
+              for (final (i, item) in data.indexed)
+                BarChartGroupData(x: i, barsSpace: 4, barRods: [
+                  BarChartRodData(toY: item.income, width: width, color: AppColors.income, borderRadius: const BorderRadius.vertical(top: Radius.circular(4))),
+                  BarChartRodData(toY: item.expense, width: width, color: AppColors.expense, borderRadius: const BorderRadius.vertical(top: Radius.circular(4))),
+                ]),
+            ],
+          ));
+        })),
+      const SizedBox(height: 10),
+      const Divider(),
+      const SizedBox(height: 6),
+      Row(children: [
+        total('Thu tháng này', current.income, AppColors.income),
+        const SizedBox(width: 10),
+        total('Chi tháng này', current.expense, AppColors.expense),
+      ]),
+    ]);
   }
 }
