@@ -14,7 +14,9 @@ import 'transactions.dart';
 
 /// Thống kê: theo tháng, theo danh mục (bấm để xem mục con), theo tài khoản, theo năm.
 class StatsPage extends ConsumerStatefulWidget {
-  const StatsPage({super.key});
+  const StatsPage({super.key, this.initialMonth, this.initialType});
+  final DateTime? initialMonth;
+  final int? initialType;
 
   @override
   ConsumerState<StatsPage> createState() => _StatsPageState();
@@ -29,9 +31,9 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
   }
 
   late final tabs = TabController(length: 3, vsync: this);
-  DateTime month = DateTime.now();
-  int year = DateTime.now().year;
-  int type = TxType.expense;
+  late DateTime month = widget.initialMonth ?? DateTime.now();
+  late int year = month.year;
+  late int type = widget.initialType == TxType.income ? TxType.income : TxType.expense;
   String? drillParent;
   int touched = -1;
 
@@ -75,7 +77,9 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
     touched = -1;
     final r = range;
     if (r == null) {
-      month = DateTime(month.year, month.month + delta, 15);
+      final f = ref.read(financeProvider);
+      final (start, _) = f.monthRange(month);
+      month = DateTime(start.year, start.month + delta, start.day);
       return;
     }
     final d = Duration(days: (r.end.difference(r.start).inDays + 1) * delta);
@@ -127,7 +131,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
       pTo = from;
       pFrom = from.subtract(to.difference(from));
     } else {
-      (pFrom, pTo) = f.monthRange(cmpMonth ?? DateTime(month.year, month.month - 1, 15));
+      (pFrom, pTo) = f.monthRange(cmpMonth ?? DateTime(from.year, from.month - 1, from.day));
     }
     final prev = f.totalsIn(pFrom, pTo);
     final cmpLabel = range != null ? 'kỳ trước (${_label(pFrom, pTo)})' : (cmpMonth == null ? 'tháng trước' : 'tháng ${Fmt.month(pFrom)}');
