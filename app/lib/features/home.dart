@@ -25,7 +25,7 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(financeProvider);
-    final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars]);
+    final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars, E.jarTransactions]);
     final session = ref.watch(sessionProvider);
     final scheme = Theme.of(context).colorScheme;
     final (from, to) = f.monthRange(DateTime.now());
@@ -100,8 +100,7 @@ class HomePage extends ConsumerWidget {
     'quick': <Widget>[
 // Thao tác nhanh: luôn hiện, không phụ thuộc cấu hình menu
                     if (quickActions.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Row(
+                        Row(
                         children: [
                           for (final (i, a) in quickActions.indexed) ...[
                             if (i > 0) const SizedBox(width: 8),
@@ -229,6 +228,32 @@ if (budgets.isNotEmpty) ...[
 
                     
     ],
+    'chart': <Widget>[
+      SectionTitle('Thu chi tháng này', trailing: TextButton(onPressed: () => context.push('/stats'), child: const Text('Thống kê'))),
+      AppCard(child: homeLayout.hideMoney
+        ? const Text('Số tiền đang được ẩn')
+        : Column(children: [
+          for (final (label, value, color) in [('Thu', month.income, AppColors.income), ('Chi', month.expense, AppColors.expense)]) ...[
+            Row(children: [Text(label), const Spacer(), Text(money(value))]),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: month.income + month.expense <= 0 ? 0 : (value / (month.income + month.expense)).clamp(0.0, 1.0).toDouble(), color: color),
+            const SizedBox(height: 10),
+          ],
+        ])),
+    ],
+    'jars': <Widget>[
+      SectionTitle('Hũ tiết kiệm', trailing: TextButton(onPressed: () => context.push('/jars'), child: const Text('Xem tất cả'))),
+      for (final j in store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).take(homeLayout.detailed ? 6 : 3))
+        AppCard(onTap: () => context.push('/jars'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(j.name),
+          if (!homeLayout.hideMoney) ...[
+            const SizedBox(height: 8),
+            Text('${f.money(f.jarSaved(j.id), j.currencyCode)} / ${f.money(j.target, j.currencyCode)}'),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: j.target <= 0 ? 0 : (f.jarSaved(j.id) / j.target).clamp(0.0, 1.0).toDouble()),
+          ],
+        ])),
+    ],
     'recent': <Widget>[
 SectionTitle(
                       'Gần đây',
@@ -245,12 +270,13 @@ SectionTitle(
     ],
     };
     return Scaffold(
-      body: AbsorbPointer(absorbing: previewLayout != null, child: RefreshIndicator(
-        onRefresh: () => ref.read(syncProvider).sync(),
+      body: RefreshIndicator(
+        onRefresh: () async { if (previewLayout == null) await ref.read(syncProvider).sync(); },
         child: CustomScrollView(
           slivers: [
             SliverAppBar(
               floating: true,
+              automaticallyImplyLeading: previewLayout == null,
               title: Row(children: [
                 if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
                 Expanded(child: Column(
@@ -288,7 +314,8 @@ SectionTitle(
                     for (final id in homeLayout.order)
                       if (!homeLayout.hidden.contains(id) && (blocks[id]?.isNotEmpty ?? false)) ...[
                         SizedBox(height: homeLayout.compact ? 6 : homeLayout.detailed ? 20 : 14),
-                        ...blocks[id]!,
+                        for (final widget in blocks[id]!)
+                          IgnorePointer(ignoring: previewLayout != null, child: widget),
                       ],
                   ].map((w) => w is SizedBox || w is SectionTitle ? w : RepaintBoundary(child: w)).toList(),
                 ),
@@ -296,7 +323,7 @@ SectionTitle(
             ),
           ],
         ),
-      )),
+      ),
     );
   }
 }
