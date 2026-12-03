@@ -232,7 +232,7 @@ if (budgets.isNotEmpty) ...[
     'chart': <Widget>[
       SectionTitle('Biến động thu chi', trailing: TextButton(onPressed: () => context.push('/stats'), child: const Text('Thống kê'))),
       if (!homeLayout.hidden.contains('chart'))
-        AppCard(child: homeLayout.hideMoney
+        AppCard(onTap: () => context.push('/stats'), child: homeLayout.hideMoney
           ? const Center(child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('Số tiền đang được ẩn')))
           : _HomeCashFlow(finance: f, compact: homeLayout.compact)),
     ],
@@ -620,7 +620,8 @@ class _HomeCashFlow extends StatelessWidget {
     final data = [
       for (var i = 5; i >= 0; i--)
         (() {
-          final date = DateTime(now.year, now.month - i, 15);
+          final (currentStart, _) = finance.monthRange(now);
+          final date = DateTime(currentStart.year, currentStart.month - i, currentStart.day);
           final (from, to) = finance.monthRange(date);
           final total = finance.totalsIn(from, to);
           return (date: date, income: total.income, expense: total.expense);
@@ -647,7 +648,10 @@ class _HomeCashFlow extends StatelessWidget {
       ],
     ));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('6 tháng gần đây', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+      Row(children: [
+        Expanded(child: Text('6 tháng gần đây', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12))),
+        Icon(Icons.chevron_right_rounded, size: 20, color: scheme.onSurfaceVariant),
+      ]),
       const SizedBox(height: 10),
       Wrap(spacing: 16, runSpacing: 6, children: [legend('Thu nhập', AppColors.income), legend('Chi tiêu', AppColors.expense)]),
       const SizedBox(height: 16),
@@ -675,12 +679,8 @@ class _HomeCashFlow extends StatelessWidget {
                   return Padding(padding: const EdgeInsets.only(top: 8), child: Text('T${data[index].date.month}', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)));
                 })),
             ),
-            barTouchData: BarTouchData(touchTooltipData: BarTouchTooltipData(
-              getTooltipItem: (group, groupIndex, rod, rodIndex) => BarTooltipItem(
-                '${rodIndex == 0 ? 'Thu' : 'Chi'} T${data[group.x].date.month}\n${finance.money(rod.toY)}',
-                const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12),
-              ),
-            )),
+            // Để toàn bộ biểu đồ nhận thao tác mở trang Thống kê qua AppCard.
+            barTouchData: BarTouchData(enabled: false),
             barGroups: [
               for (final (i, item) in data.indexed)
                 BarChartGroupData(x: i, barsSpace: 4, barRods: [
