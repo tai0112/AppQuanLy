@@ -39,7 +39,9 @@ class UserAvatar extends ConsumerWidget {
     final isPartner = user['id'] != null && user['id'] == myPartnerId(ref);
     final session = ref.watch(sessionProvider);
     final current = user['id'] != null && user['id'] == session.userId ? (session.user ?? user) : user;
-    final fid = current['avatarFileId'] as String?;
+    final id = current['id'] as String?;
+    final update = ref.watch(realtimeProvider.select((r) => (r.avatarUpdates.containsKey(id), r.avatarUpdates[id])));
+    final fid = id == session.userId || !update.$1 ? current['avatarFileId'] as String? : update.$2;
     final scheme = Theme.of(context).colorScheme;
     final c = avatarColor(name);
     Widget avatar = Container(
