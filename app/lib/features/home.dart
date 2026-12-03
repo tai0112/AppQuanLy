@@ -15,10 +15,12 @@ import 'budgets.dart';
 import 'registry.dart';
 import 'schedule.dart';
 import 'shell.dart';
+import 'social.dart';
 import 'transactions.dart';
 
 class HomePage extends ConsumerWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.previewLayout});
+  final HomeLayout? previewLayout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -49,13 +51,14 @@ class HomePage extends ConsumerWidget {
         _QA('Sự kiện', Icons.event_available_rounded, const Color(0xFF0090FF), () => context.push('/schedule/edit', extra: {'date': DateTime.now()})),
     ];
     ref.watchTables(const [E.appSettings]);
-    final homeLayout = HomeLayout.of(store);
+    final homeLayout = previewLayout ?? HomeLayout.of(store);
+    String money(double value) => homeLayout.hideMoney ? '••••••' : f.money(value);
     final recent = f.transactions.take(homeLayout.recentCount).toList();
     final love = store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
     final today = dateOnly(DateTime.now());
     // Dùng chỉ mục lịch trình (đã chia sẵn theo ngày) thay vì quét + tính lặp toàn bộ lịch mỗi lần dựng.
     final todayEvents = occurrencesIn(store, today, today.add(const Duration(days: 1)));
-    final budgets = f.budgets.take(3).toList();
+    final budgets = f.budgets.take(homeLayout.detailed ? 6 : 3).toList();
     final name = session.user?['displayName'] as String?;
 
     final blocks = <String, List<Widget>>{
@@ -63,7 +66,7 @@ class HomePage extends ConsumerWidget {
 // Thẻ số dư
                     AppCard(
                       onTap: () => context.push('/accounts'),
-                      padding: const EdgeInsets.all(20),
+                      padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
                       gradient: LinearGradient(
                         colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)],
                         begin: Alignment.topLeft,
@@ -76,15 +79,15 @@ class HomePage extends ConsumerWidget {
                           const SizedBox(height: 4),
                           AnimatedAmount(
                             value: f.totalBalance,
-                            format: (v) => f.money(v),
+                            format: (v) => money(v),
                             style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 16),
                           Row(
                             children: [
-                              _MiniStat(label: 'Thu tháng này', value: month.income, format: f.money, icon: Icons.south_west_rounded, color: Colors.white),
+                              _MiniStat(label: 'Thu tháng này', value: month.income, format: money, icon: Icons.south_west_rounded, color: Colors.white),
                               const SizedBox(width: 12),
-                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: f.money, icon: Icons.north_east_rounded, color: Colors.white),
+                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: money, icon: Icons.north_east_rounded, color: Colors.white),
                             ],
                           ),
                         ],
@@ -186,7 +189,7 @@ if (todayEvents.isNotEmpty) ...[
                         'Hôm nay',
                         trailing: TextButton(onPressed: () => context.push('/schedule'), child: const Text('Lịch trình')),
                       ),
-                      for (final (i, (o, e)) in todayEvents.take(3).indexed)
+                      for (final (i, (o, e)) in todayEvents.take(homeLayout.detailed ? 6 : 3).indexed)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: OpenCard(
@@ -220,7 +223,7 @@ if (budgets.isNotEmpty) ...[
                       for (final (i, b) in budgets.indexed)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: BudgetCard(budget: b).stagger(i),
+                          child: homeLayout.hideMoney ? AppCard(child: Text(b.name)) : BudgetCard(budget: b).stagger(i),
                         ),
                     ],
 
@@ -236,26 +239,29 @@ SectionTitle(
                     else
                       AppCard(
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Column(children: [for (final (i, t) in recent.indexed) TxTile(txn: t).stagger(i)]),
+                        child: Column(children: [for (final (i, t) in recent.indexed) homeLayout.hideMoney ? ListTile(title: Text(t.categoryName ?? 'Giao dịch'), trailing: const Text('••••••')) : TxTile(txn: t).stagger(i)]),
                       ),
 
     ],
     };
     return Scaffold(
-      body: RefreshIndicator(
+      body: AbsorbPointer(absorbing: previewLayout != null, child: RefreshIndicator(
         onRefresh: () => ref.read(syncProvider).sync(),
         child: CustomScrollView(
           slivers: [
             SliverAppBar(
               floating: true,
-              title: Column(
+              title: Row(children: [
+                if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
+                Expanded(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(name == null ? 'Xin chào 👋' : 'Chào $name 👋', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  Text(name == null ? 'Xin chào 👋' : 'Chào $name 👋', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                   Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
                 ],
-              ),
+              )),]),
               actions: [
+                if (previewLayout == null) ...[
                 IconButton(tooltip: 'Cấu hình trang chủ', onPressed: () => context.push('/settings/home'), icon: const Icon(Icons.tune_rounded)),
                 if (session.isLoggedIn)
                   IconButton(
@@ -268,6 +274,7 @@ SectionTitle(
                     ),
                   ),
                 IconButton(onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
+                ],
               ],
             ),
             SliverPadding(
@@ -277,10 +284,10 @@ SectionTitle(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const LiveSyncBanner(),
+                    if (previewLayout == null) const LiveSyncBanner(),
                     for (final id in homeLayout.order)
                       if (!homeLayout.hidden.contains(id) && (blocks[id]?.isNotEmpty ?? false)) ...[
-                        SizedBox(height: homeLayout.compact ? 6 : 14),
+                        SizedBox(height: homeLayout.compact ? 6 : homeLayout.detailed ? 20 : 14),
                         ...blocks[id]!,
                       ],
                   ].map((w) => w is SizedBox || w is SectionTitle ? w : RepaintBoundary(child: w)).toList(),
@@ -289,7 +296,7 @@ SectionTitle(
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 }
