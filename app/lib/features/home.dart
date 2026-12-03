@@ -679,8 +679,23 @@ class _HomeCashFlow extends StatelessWidget {
                   return Padding(padding: const EdgeInsets.only(top: 8), child: Text('T${data[index].date.month}', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)));
                 })),
             ),
-            // Để toàn bộ biểu đồ nhận thao tác mở trang Thống kê qua AppCard.
-            barTouchData: BarTouchData(enabled: false),
+            barTouchData: BarTouchData(
+              enabled: true,
+              handleBuiltInTouches: false,
+              touchCallback: (event, response) {
+                if (event is! FlTapUpEvent) return;
+                final spot = response?.spot;
+                final index = spot?.touchedBarGroupIndex;
+                if (index == null || index < 0 || index >= data.length) {
+                  context.push('/stats');
+                  return;
+                }
+                context.push('/stats', extra: <String, dynamic>{
+                  'month': data[index].date,
+                  'type': spot!.touchedRodDataIndex == 0 ? TxType.income : TxType.expense,
+                });
+              },
+            ),
             barGroups: [
               for (final (i, item) in data.indexed)
                 BarChartGroupData(x: i, barsSpace: 4, barRods: [
