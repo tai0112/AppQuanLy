@@ -77,9 +77,77 @@ class MenuLayout {
 
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};
+    final data = menuLayoutData(store);
     store.put(E.appSettings, {
       ...s,
-      'menuLayoutJson': jsonEncode({'tabs': tabs, 'shortcuts': shortcuts}),
+      'menuLayoutJson': jsonEncode({...data, 'tabs': tabs, 'shortcuts': shortcuts}),
+    });
+  }
+}
+
+Map<String, dynamic> menuLayoutData(LocalStore store) {
+  try {
+    return jsonDecode(store.all(E.appSettings).firstOrNull?['menuLayoutJson'] as String? ?? '{}') as Map<String, dynamic>;
+  } catch (_) {
+    return {};
+  }
+}
+
+/// Cấu hình trang chủ dùng chung JSON với menu, giữ nguyên các khóa khác.
+class HomeLayout {
+  HomeLayout({required this.order, required this.hidden, this.compact = true, this.recentCount = 6, this.detailed = false, this.hideMoney = false});
+  final List<String> order;
+  final Set<String> hidden;
+  final bool compact;
+  final bool detailed;
+  final bool hideMoney;
+  final int recentCount;
+  static const labels = <String, String>{
+    'balance': 'Tổng quan tài chính',
+    'quick': 'Thao tác nhanh',
+    'utilities': 'Tiện ích',
+    'budgets': 'Định mức chi tiêu',
+    'chart': 'Biểu đồ thu chi',
+    'jars': 'Hũ tiết kiệm',
+    'love': 'Ngày yêu',
+    'today': 'Lịch trình hôm nay',
+    'recent': 'Giao dịch gần đây',
+  };
+  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'chart', 'jars'});
+  factory HomeLayout.of(LocalStore store) {
+    return HomeLayout.fromJson(menuLayoutData(store)['home']);
+  }
+  factory HomeLayout.fromJson(Object? raw) {
+    if (raw is! Map) return HomeLayout.defaults();
+    final order = <String>{};
+    if (raw['order'] is List) {
+      order.addAll((raw['order'] as List).whereType<String>().where(labels.containsKey));
+    }
+    final newIds = labels.keys.where((id) => !order.contains(id)).toList();
+    order.addAll(labels.keys);
+    final hidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : <String>{};
+    hidden.addAll(newIds.where((id) => id == 'chart' || id == 'jars'));
+    return HomeLayout(
+      order: order.toList(),
+      hidden: hidden,
+      compact: raw['compact'] != false,
+      detailed: raw['detailed'] == true,
+      hideMoney: raw['hideMoney'] == true,
+      recentCount: raw['recentCount'] is int && [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
+    );
+  }
+  Map<String, dynamic> toJson() => {'order': order.toList(), 'hidden': hidden.toList(), 'compact': compact, 'recentCount': recentCount, 'detailed': detailed, 'hideMoney': hideMoney};
+  void save(LocalStore store) {
+    final s = store.all(E.appSettings).firstOrNull ?? {};
+    final menu = MenuLayout.of(store);
+    store.put(E.appSettings, {
+      ...s,
+      'menuLayoutJson': jsonEncode({
+        ...menuLayoutData(store),
+        'tabs': menu.tabs,
+        'shortcuts': menu.shortcuts,
+        'home': toJson(),
+      }),
     });
   }
 }

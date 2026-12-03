@@ -178,6 +178,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         'Ứng dụng',
         [
           _S(
+            icon: Icons.home_outlined,
+            color: const Color(0xFF168C78),
+            title: 'Cấu hình trang chủ',
+            subtitle: 'Bật tắt và sắp xếp các khối nội dung',
+            keywords: 'home trang chu giao dien',
+            onTap: () => context.push('/settings/home'),
+          ),
+          _S(
             icon: Icons.dashboard_customize_rounded,
             color: const Color(0xFF3E63DD),
             title: 'Tuỳ chỉnh menu',

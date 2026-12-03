@@ -15,15 +15,17 @@ import 'budgets.dart';
 import 'registry.dart';
 import 'schedule.dart';
 import 'shell.dart';
+import 'social.dart';
 import 'transactions.dart';
 
 class HomePage extends ConsumerWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.previewLayout});
+  final HomeLayout? previewLayout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(financeProvider);
-    final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars]);
+    final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars, E.jarTransactions]);
     final session = ref.watch(sessionProvider);
     final scheme = Theme.of(context).colorScheme;
     final (from, to) = f.monthRange(DateTime.now());
@@ -48,53 +50,23 @@ class HomePage extends ConsumerWidget {
       if (session.can(Perm.lichTrinh))
         _QA('Sự kiện', Icons.event_available_rounded, const Color(0xFF0090FF), () => context.push('/schedule/edit', extra: {'date': DateTime.now()})),
     ];
-    final recent = f.transactions.take(6).toList();
+    ref.watchTables(const [E.appSettings]);
+    final homeLayout = previewLayout ?? HomeLayout.of(store);
+    String money(double value) => homeLayout.hideMoney ? '••••••' : f.money(value);
+    final recent = f.transactions.take(homeLayout.recentCount).toList();
     final love = store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
     final today = dateOnly(DateTime.now());
     // Dùng chỉ mục lịch trình (đã chia sẵn theo ngày) thay vì quét + tính lặp toàn bộ lịch mỗi lần dựng.
     final todayEvents = occurrencesIn(store, today, today.add(const Duration(days: 1)));
-    final budgets = f.budgets.take(3).toList();
+    final budgets = f.budgets.take(homeLayout.detailed ? 6 : 3).toList();
     final name = session.user?['displayName'] as String?;
 
-    return Scaffold(
-      body: RefreshIndicator(
-        onRefresh: () => ref.read(syncProvider).sync(),
-        child: CustomScrollView(
-          slivers: [
-            SliverAppBar(
-              floating: true,
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(name == null ? 'Xin chào 👋' : 'Chào $name 👋', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                  Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-                ],
-              ),
-              actions: [
-                if (session.isLoggedIn)
-                  IconButton(
-                    tooltip: 'Thông báo',
-                    onPressed: () => context.push('/notifications'),
-                    icon: Badge(
-                      isLabelVisible: featureCount(ref, 'notifications') > 0,
-                      label: Text(featureCount(ref, 'notifications') > 99 ? '99+' : '${featureCount(ref, 'notifications')}'),
-                      child: Icon(featureCount(ref, 'notifications') > 0 ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
-                    ),
-                  ),
-                IconButton(onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
-              ],
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-              // Trang chủ ngắn: dựng một lần (không huỷ/dựng lại khi cuộn), mỗi khối có ranh giới vẽ lại riêng.
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Thẻ số dư
+    final blocks = <String, List<Widget>>{
+    'balance': <Widget>[
+// Thẻ số dư
                     AppCard(
                       onTap: () => context.push('/accounts'),
-                      padding: const EdgeInsets.all(20),
+                      padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
                       gradient: LinearGradient(
                         colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)],
                         begin: Alignment.topLeft,
@@ -107,27 +79,28 @@ class HomePage extends ConsumerWidget {
                           const SizedBox(height: 4),
                           AnimatedAmount(
                             value: f.totalBalance,
-                            format: (v) => f.money(v),
+                            format: (v) => money(v),
                             style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 16),
                           Row(
                             children: [
-                              _MiniStat(label: 'Thu tháng này', value: month.income, format: f.money, icon: Icons.south_west_rounded, color: Colors.white),
+                              _MiniStat(label: 'Thu tháng này', value: month.income, format: money, icon: Icons.south_west_rounded, color: Colors.white),
                               const SizedBox(width: 12),
-                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: f.money, icon: Icons.north_east_rounded, color: Colors.white),
+                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: money, icon: Icons.north_east_rounded, color: Colors.white),
                             ],
                           ),
                         ],
                       ),
                     ).animate().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
-                    const SizedBox(height: 12),
-                    const LiveSyncBanner(),
+                    
 
-                    // Thao tác nhanh: luôn hiện, không phụ thuộc cấu hình menu
+                    
+    ],
+    'quick': <Widget>[
+// Thao tác nhanh: luôn hiện, không phụ thuộc cấu hình menu
                     if (quickActions.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Row(
+                        Row(
                         children: [
                           for (final (i, a) in quickActions.indexed) ...[
                             if (i > 0) const SizedBox(width: 8),
@@ -137,7 +110,10 @@ class HomePage extends ConsumerWidget {
                       ),
                     ],
 
-                    SectionTitle(
+                    
+    ],
+    'utilities': <Widget>[
+SectionTitle(
                       'Tiện ích',
                       trailing: TextButton.icon(
                         style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -164,7 +140,10 @@ class HomePage extends ConsumerWidget {
                       ],
                     ),
 
-                    if (love != null) ...[
+                    
+    ],
+    'love': <Widget>[
+if (love != null) ...[
                       const SizedBox(height: 12),
                       AppCard(
                         onTap: () => context.push('/love'),
@@ -201,12 +180,15 @@ class HomePage extends ConsumerWidget {
                       ),
                     ],
 
-                    if (todayEvents.isNotEmpty) ...[
+                    
+    ],
+    'today': <Widget>[
+if (todayEvents.isNotEmpty) ...[
                       SectionTitle(
                         'Hôm nay',
                         trailing: TextButton(onPressed: () => context.push('/schedule'), child: const Text('Lịch trình')),
                       ),
-                      for (final (i, (o, e)) in todayEvents.take(3).indexed)
+                      for (final (i, (o, e)) in todayEvents.take(homeLayout.detailed ? 6 : 3).indexed)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: OpenCard(
@@ -229,7 +211,10 @@ class HomePage extends ConsumerWidget {
                         ),
                     ],
 
-                    if (budgets.isNotEmpty) ...[
+                    
+    ],
+    'budgets': <Widget>[
+if (budgets.isNotEmpty) ...[
                       SectionTitle(
                         'Định mức',
                         trailing: TextButton(onPressed: () => context.push('/budgets'), child: const Text('Xem tất cả')),
@@ -237,11 +222,40 @@ class HomePage extends ConsumerWidget {
                       for (final (i, b) in budgets.indexed)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: BudgetCard(budget: b).stagger(i),
+                          child: homeLayout.hideMoney ? AppCard(child: Text(b.name)) : BudgetCard(budget: b).stagger(i),
                         ),
                     ],
 
-                    SectionTitle(
+                    
+    ],
+    'chart': <Widget>[
+      SectionTitle('Thu chi tháng này', trailing: TextButton(onPressed: () => context.push('/stats'), child: const Text('Thống kê'))),
+      AppCard(child: homeLayout.hideMoney
+        ? const Text('Số tiền đang được ẩn')
+        : Column(children: [
+          for (final (label, value, color) in [('Thu', month.income, AppColors.income), ('Chi', month.expense, AppColors.expense)]) ...[
+            Row(children: [Text(label), const Spacer(), Text(money(value))]),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: month.income + month.expense <= 0 ? 0 : (value / (month.income + month.expense)).clamp(0.0, 1.0).toDouble(), color: color),
+            const SizedBox(height: 10),
+          ],
+        ])),
+    ],
+    'jars': <Widget>[
+      SectionTitle('Hũ tiết kiệm', trailing: TextButton(onPressed: () => context.push('/jars'), child: const Text('Xem tất cả'))),
+      for (final j in store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).take(homeLayout.detailed ? 6 : 3))
+        AppCard(onTap: () => context.push('/jars'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(j.name),
+          if (!homeLayout.hideMoney) ...[
+            const SizedBox(height: 8),
+            Text('${f.money(f.jarSaved(j.id), j.currencyCode)} / ${f.money(j.target, j.currencyCode)}'),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: j.target <= 0 ? 0 : (f.jarSaved(j.id) / j.target).clamp(0.0, 1.0).toDouble()),
+          ],
+        ])),
+    ],
+    'recent': <Widget>[
+SectionTitle(
                       'Gần đây',
                       trailing: TextButton(onPressed: () => context.push('/transactions'), child: const Text('Xem tất cả')),
                     ),
@@ -250,8 +264,59 @@ class HomePage extends ConsumerWidget {
                     else
                       AppCard(
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Column(children: [for (final (i, t) in recent.indexed) TxTile(txn: t).stagger(i)]),
+                        child: Column(children: [for (final (i, t) in recent.indexed) homeLayout.hideMoney ? ListTile(title: Text(t.categoryName ?? 'Giao dịch'), trailing: const Text('••••••')) : TxTile(txn: t).stagger(i)]),
                       ),
+
+    ],
+    };
+    return Scaffold(
+      body: RefreshIndicator(
+        onRefresh: () async { if (previewLayout == null) await ref.read(syncProvider).sync(); },
+        child: CustomScrollView(
+          slivers: [
+            SliverAppBar(
+              floating: true,
+              automaticallyImplyLeading: previewLayout == null,
+              title: Row(children: [
+                if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
+                Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name == null ? 'Xin chào 👋' : 'Chào $name 👋', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                ],
+              )),]),
+              actions: [
+                if (previewLayout == null) ...[
+                IconButton(tooltip: 'Cấu hình trang chủ', onPressed: () => context.push('/settings/home'), icon: const Icon(Icons.tune_rounded)),
+                if (session.isLoggedIn)
+                  IconButton(
+                    tooltip: 'Thông báo',
+                    onPressed: () => context.push('/notifications'),
+                    icon: Badge(
+                      isLabelVisible: featureCount(ref, 'notifications') > 0,
+                      label: Text(featureCount(ref, 'notifications') > 99 ? '99+' : '${featureCount(ref, 'notifications')}'),
+                      child: Icon(featureCount(ref, 'notifications') > 0 ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
+                    ),
+                  ),
+                IconButton(onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
+                ],
+              ],
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+              // Trang chủ ngắn: dựng một lần (không huỷ/dựng lại khi cuộn), mỗi khối có ranh giới vẽ lại riêng.
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (previewLayout == null) const LiveSyncBanner(),
+                    for (final id in homeLayout.order)
+                      if (!homeLayout.hidden.contains(id) && (blocks[id]?.isNotEmpty ?? false)) ...[
+                        SizedBox(height: homeLayout.compact ? 6 : homeLayout.detailed ? 20 : 14),
+                        for (final widget in blocks[id]!)
+                          IgnorePointer(ignoring: previewLayout != null, child: widget),
+                      ],
                   ].map((w) => w is SizedBox || w is SectionTitle ? w : RepaintBoundary(child: w)).toList(),
                 ),
               ),
