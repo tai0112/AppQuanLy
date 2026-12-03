@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../providers.dart';
-import '../data/models.dart';
+import 'package:uuid/uuid.dart';
+import 'package:image/image.dart' as img;
 import '../core/ui.dart';
 
 /// Chọn ảnh, căn khung vuông và lưu trực tiếp lên máy chủ.
@@ -32,8 +33,8 @@ Future<void> editAvatar(BuildContext context, WidgetRef ref) async {
       if (!context.mounted) return;
       final cropped = await showDialog<Uint8List>(context: context, builder: (_) => _AvatarCrop(bytes));
       if (cropped == null || !context.mounted || session.userId != user['id']) return;
-      fid = newId();
-      await api.upload(fid, cropped, 'image/png', 'avatar.png');
+      fid = const Uuid().v7();
+      await api.upload(fid, cropped, 'image/jpeg', 'avatar.jpg');
     }
     if (session.userId != user['id']) return;
     final current = session.user!;
@@ -93,7 +94,10 @@ class _AvatarCropState extends State<_AvatarCrop> {
       picture.dispose();
       final data = await output.toByteData(format: ui.ImageByteFormat.png);
       output.dispose();
-      if (mounted) Navigator.pop(context, data?.buffer.asUint8List());
+      final decoded = data == null ? null : img.decodePng(data.buffer.asUint8List());
+      if (decoded == null) throw StateError('Không thể xử lý ảnh');
+      final jpeg = img.encodeJpg(decoded, quality: 85);
+      if (mounted) Navigator.pop(context, jpeg);
     } catch (_) {
       if (mounted) setState(() => saving = false);
     }
