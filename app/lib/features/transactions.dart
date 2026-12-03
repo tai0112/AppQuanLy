@@ -713,17 +713,33 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     return (dateOnly(r.start), dateOnly(r.end).add(const Duration(days: 1)));
   }
 
-  /// Chọn khoảng ngày (từ ngày → đến ngày). Đang xem theo tháng thì gợi ý sẵn tháng đó.
+  /// Chọn tháng hoặc khoảng ngày (từ ngày → đến ngày).
   Future<void> _pickRange() async {
     final f = ref.read(financeProvider);
     final (from, to) = _period(f);
-    final r = await showDateRangeSheet(
+    final res = await showPeriodSheet(
       context,
       ref,
-      initial: DateTimeRange(start: from, end: to.subtract(const Duration(days: 1))),
+      initialMonth: month,
+      initialRange: range == null ? null : DateTimeRange(start: from, end: to.subtract(const Duration(days: 1))),
     );
-    if (r == null || !mounted) return;
-    _setRange(r);
+    if (res == null || !mounted) return;
+    if (res.month != null) {
+      final m = res.month!;
+      _pageTimer?.cancel();
+      _dir = m.isBefore(DateTime(month.year, month.month, 1)) ? -1 : 1;
+      setState(() {
+        _calFocus = null;
+        _headerMonth.value = null;
+        range = null;
+        month = m;
+        final (mFrom, mTo) = f.monthRange(m);
+        final today = dateOnly(DateTime.now());
+        selectedDay = !today.isBefore(mFrom) && today.isBefore(mTo) ? today : mFrom;
+      });
+    } else if (res.range != null) {
+      _setRange(res.range);
+    }
   }
 
   void _setRange(DateTimeRange? r) {
@@ -2199,6 +2215,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   List<String> photos = [];
   List<String> removedAttachments = [];
   List<double> ocrCandidates = [];
+  DateTime? ocrSuggestedDate;
   final Map<String, double> photoOcrAmounts = {};
   bool ocrBusy = false;
   double? _calcLeft;
@@ -2357,6 +2374,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       ref.read(notifierProvider).show('Cảnh báo định mức', w, inApp: false, kind: NotifyKind.finance);
       showToast(context, w, error: w.startsWith('Đã vượt'));
     }
+    final now = DateTime.now();
+    if (at.year != now.year || at.month != now.month) {
+      showToast(context, 'Đã lưu giao dịch vào ngày ${Fmt.dateShort(at)}');
+    }
     final route = ModalRoute.of(context);
     Navigator.of(context).maybePop().then((popped) {
       if (!popped) return store.commit(); // không đóng được (vd màn gốc) → báo ngay
@@ -2473,12 +2494,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       type = TxType.income;
       done.add('khoản thu');
     }
-    // Ngày giờ trên chứng từ (khi người dùng chủ động bấm Quét, hoặc giao dịch mới)
+    // Ngày giờ trên chứng từ: giữ nguyên ngày mặc định (hôm nay hoặc ngày đã chọn trên lịch),
+    // chỉ lưu gợi ý để người dùng tự chạm chip nếu muốn áp dụng ngày trên ảnh.
     final d = r.date;
     if (d != null && (forceFill || widget.id == null)) {
       final hasTime = d.hour != 0 || d.minute != 0;
-      at = hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
-      done.add(hasTime ? Fmt.dateTime(at) : Fmt.dateShort(at));
+      ocrSuggestedDate = hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
     }
     // Ghi chú: nội dung chuyển khoản, hoặc tên cửa hàng / người nhận
     if (note.text.trim().isEmpty) {
@@ -2599,6 +2620,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       } else if (photoOcrAmounts.isEmpty && hadOcr) {
         ocrCandidates = [];
       }
+      if (photos.isEmpty) ocrSuggestedDate = null;
     });
   }
 
@@ -2918,9 +2940,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
               ),
             ),
             const SizedBox(height: 12),
-            if (ocrCandidates.isNotEmpty) ...[
+            if (ocrCandidates.isNotEmpty || ocrSuggestedDate != null) ...[
               Text(
-                'Số đọc được từ ảnh (chạm để chọn):',
+                'Thông tin đọc được từ ảnh (chạm để chọn):',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: scheme.primary),
               ),
               const SizedBox(height: 6),
@@ -2940,6 +2962,19 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                           _setAmount(v);
                         },
                       ),
+                    if (ocrSuggestedDate != null)
+                      ChoiceChip(
+                        avatar: const Icon(Icons.event_rounded, size: 15),
+                        label: Text(
+                          'Ngày trên ảnh: ${(ocrSuggestedDate!.hour != 0 || ocrSuggestedDate!.minute != 0) ? Fmt.dateTime(ocrSuggestedDate!) : Fmt.dateShort(ocrSuggestedDate!)}',
+                        ),
+                        selected: at.year == ocrSuggestedDate!.year &&
+                            at.month == ocrSuggestedDate!.month &&
+                            at.day == ocrSuggestedDate!.day,
+                        onSelected: (sel) => setState(() {
+                          at = sel ? ocrSuggestedDate! : DateTime.now();
+                        }),
+                      ),
                   ],
                 ),
               ),
@@ -2950,15 +2985,45 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: TextField(
-                    controller: note,
-                    maxLines: 3,
-                    minLines: 1,
-                    decoration: const InputDecoration(
-                      hintText: 'Ghi chú (ăn gì, mua gì, với ai…)',
-                      prefixIcon: Icon(Icons.edit_note_rounded),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  child: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: note,
+                    builder: (_, val, _) => TextField(
+                      controller: note,
+                      maxLines: 3,
+                      minLines: 1,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
+                      decoration: InputDecoration(
+                        hintText: 'Ghi chú (ăn gì, mua gì…)',
+                        hintStyle: TextStyle(color: scheme.onSurfaceVariant.withValues(alpha: 0.7), fontWeight: FontWeight.w400),
+                        prefixIcon: Padding(
+                          padding: const EdgeInsets.only(left: 12, right: 6),
+                          child: Icon(Icons.edit_note_rounded, size: 20, color: scheme.primary),
+                        ),
+                        prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 48),
+                        suffixIcon: val.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Xoá ghi chú',
+                                icon: Icon(Icons.close_rounded, size: 18, color: scheme.onSurfaceVariant),
+                                onPressed: note.clear,
+                              ),
+                        filled: true,
+                        fillColor: scheme.surfaceContainerHigh,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+                        ),
+                      ),
                     ),
                   ),
                 ),
