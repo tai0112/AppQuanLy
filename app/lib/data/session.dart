@@ -87,6 +87,18 @@ class Session extends ChangeNotifier {
     if (isLoggedIn) {
       unawaited(_connectRealtime());
       unawaited(refreshPermissions());
+      unawaited(refreshProfile());
+    }
+  }
+
+  Future<void> refreshProfile() async {
+    final id = userId;
+    if (!isLoggedIn || id == null) return;
+    try {
+      final profile = await api.get<Map<String, dynamic>>('/me');
+      if (userId == id && profile['id'] == id) updateUser(profile);
+    } on ApiException catch (_) {
+      // Offline: giữ hồ sơ đã cache.
     }
   }
 
@@ -129,7 +141,7 @@ class Session extends ChangeNotifier {
     }
     api.saveTokens(r);
     store.setMeta('lastUserId', newUser);
-    user = Map<String, dynamic>.from(r['user'] as Map);
+    updateUser(Map<String, dynamic>.from(r['user'] as Map));
     expired = false;
     await refreshPermissions();
     notifyListeners();
