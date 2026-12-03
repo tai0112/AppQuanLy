@@ -18,6 +18,7 @@ import 'features/budgets.dart';
 import 'features/categories.dart';
 import 'features/chat.dart';
 import 'features/cycle.dart';
+import 'features/debts.dart';
 import 'features/electricity.dart';
 import 'features/import_mm.dart';
 import 'features/notify_settings.dart';
@@ -114,6 +115,15 @@ final router = GoRouter(
     ),
     GoRoute(path: '/budgets', pageBuilder: (c, s) => _page(s, const BudgetsPage())),
     GoRoute(path: '/jars', pageBuilder: (c, s) => _page(s, const JarsPage())),
+    GoRoute(path: '/debts', pageBuilder: (c, s) => _page(s, const DebtsPage())),
+    GoRoute(
+      path: '/debts/edit',
+      pageBuilder: (c, s) => _page(s, DebtEditPage(id: _extra(s)['id'] as String?)),
+    ),
+    GoRoute(
+      path: '/debts/detail',
+      pageBuilder: (c, s) => _page(s, DebtDetailPage(id: _extra(s)['id'] as String)),
+    ),
     GoRoute(path: '/recurring', pageBuilder: (c, s) => _page(s, const RecurringPage())),
     GoRoute(
       path: '/jars/detail',

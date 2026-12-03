@@ -38,6 +38,7 @@ const features = <Feature>[
   Feature('categories', 'Danh mục', Icons.category_rounded, '/categories', perm: Perm.danhMuc, color: Color(0xFFF76B15)),
   Feature('budgets', 'Định mức', Icons.speed_rounded, '/budgets', perm: Perm.dinhMuc, color: Color(0xFFE5484D)),
   Feature('jars', 'Hũ tiết kiệm', Icons.savings_rounded, '/jars', perm: Perm.huTietKiem, color: Color(0xFFF5A524)),
+  Feature('debts', 'Công nợ', Icons.handshake_rounded, '/debts', perm: Perm.congNo, color: Color(0xFF0EA5E9)),
   Feature('recurring', 'Định kỳ', Icons.event_repeat_rounded, '/recurring', perm: Perm.giaoDich, color: Color(0xFF0090FF)),
   Feature('electricity', 'Tiền điện', Icons.bolt_rounded, '/electricity', perm: Perm.tienDien, color: Color(0xFFFFB224)),
   Feature('love', 'Ngày yêu', Icons.favorite_rounded, '/love', perm: Perm.ngayYeu, color: Color(0xFFE93D82)),
@@ -109,11 +110,12 @@ class HomeLayout {
     'budgets': 'Định mức chi tiêu',
     'chart': 'Biểu đồ thu chi',
     'jars': 'Hũ tiết kiệm',
+    'debts': 'Công nợ',
     'love': 'Ngày yêu',
     'today': 'Lịch trình hôm nay',
     'recent': 'Giao dịch gần đây',
   };
-  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'chart', 'jars'});
+  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'chart', 'jars', 'debts'});
   factory HomeLayout.of(LocalStore store) {
     return HomeLayout.fromJson(menuLayoutData(store)['home']);
   }
@@ -126,7 +128,7 @@ class HomeLayout {
     final newIds = labels.keys.where((id) => !order.contains(id)).toList();
     order.addAll(labels.keys);
     final hidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : <String>{};
-    hidden.addAll(newIds.where((id) => id == 'chart' || id == 'jars'));
+    hidden.addAll(newIds.where((id) => id == 'chart' || id == 'jars' || id == 'debts'));
     return HomeLayout(
       order: order.toList(),
       hidden: hidden,

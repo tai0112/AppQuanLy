@@ -11,5 +11,8 @@ public interface IAppDbContext
     EntityEntry<T> Entry<T>(T entity) where T : class;
     ChangeTracker ChangeTracker { get; }
     DatabaseFacade Database { get; }
+    bool IsRelationalDatabase { get; }
+    /// <summary>Khoá ứng dụng theo tài nguyên trong phạm vi transaction hiện tại (SQL Server sp_getapplock).</summary>
+    Task AcquireAppLockAsync(string resource, CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }

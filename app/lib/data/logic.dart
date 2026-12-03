@@ -58,7 +58,8 @@ class Finance {
   List<ExchangeRate> _pair(String f, String t) => _ratePairs.putIfAbsent('$f>$t', () => _rates.where((r) => r.from == f && r.to == t).toList());
 
   /// Quy đổi theo tỷ giá nhập tay gần nhất (trước hoặc bằng ngày giao dịch), hỗ trợ cả chiều ngược.
-  double convert(double amount, String from, String to, [DateTime? at]) {
+  /// Quy đổi tiền tệ; trả về null nếu không tìm thấy tỷ giá hợp lệ (không giả định 1:1).
+  double? tryConvert(double amount, String from, String to, [DateTime? at]) {
     if (from == to) return amount;
     final when = at ?? DateTime.now();
     ExchangeRate? pick(String f, String t) {
@@ -67,11 +68,13 @@ class Finance {
     }
 
     final direct = pick(from, to);
-    if (direct != null) return amount * direct.rate;
+    if (direct != null && direct.rate > 0) return amount * direct.rate;
     final inverse = pick(to, from);
-    if (inverse != null && inverse.rate != 0) return amount / inverse.rate;
-    return amount; // chưa có tỷ giá
+    if (inverse != null && inverse.rate > 0) return amount / inverse.rate;
+    return null;
   }
+
+  double convert(double amount, String from, String to, [DateTime? at]) => tryConvert(amount, from, to, at) ?? amount;
 
   double toBase(Txn t) => t.currencyCode == baseCurrency ? t.amount : convert(t.amount, t.currencyCode, baseCurrency, at(t));
 
@@ -137,7 +140,152 @@ class Finance {
     return store.all(E.jarTransactions).map(JarTxn.new).where((j) => jars.contains(j.jarId)).toList();
   });
 
-  late final Map<String, double> _moves = _m('moves', [E.transactions, E.jarTransactions, E.savingsJars], () {
+  /// Quy đổi tiền tệ công nợ sang đơn vị nhỏ nhất (10^-4, khớp decimal(19,4) của SQL Server) để tránh sai số dấu phẩy động.
+  static const int debtUnitScale = 10000;
+  static const double maxDebtAmount = 999999999999999.0;
+
+  static int toDebtUnits(double value) {
+    if (!value.isFinite) return 0;
+    return (value * debtUnitScale).round();
+  }
+
+  static double fromDebtUnits(int units) => units / debtUnitScale;
+
+  /// Toàn bộ khoản công nợ chưa xoá (kể cả bản ghi có lỗi đồng bộ để UI cảnh báo).
+  late final List<Debt> allDebtsIncludingErrors = _m('allDebtsErr', [E.debts], () {
+    final list = store.all(E.debts).map(Debt.new).toList();
+    list.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    return list;
+  });
+
+  /// Các khoản công nợ hợp lệ (chưa xoá và không bị server từ chối) — dùng tính số dư & tổng hợp.
+  late final List<Debt> debts = _m('debts', [E.debts], () => allDebtsIncludingErrors.where((d) => d.syncError == null).toList());
+
+  late final Map<String, Debt> _debtById = _m('debtById', [E.debts], () => {for (final d in debts) d.id: d});
+  Debt? debt(String? id) => id == null ? null : _debtById[id];
+
+  /// Thanh toán công nợ hợp lệ (không mồ côi, không bị từ chối).
+  late final List<DebtPayment> _liveDebtPayments = _m('liveDebtPayments', [E.debts, E.debtPayments], () {
+    final validDebtIds = _debtById.keys.toSet();
+    final list = store.all(E.debtPayments).map(DebtPayment.new).where((p) => p.syncError == null && validDebtIds.contains(p.debtId)).toList();
+    list.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    return list;
+  });
+
+  late final Map<String, List<DebtPayment>> _paymentsByDebt = _m('paymentsByDebt', [E.debts, E.debtPayments], () {
+    final map = <String, List<DebtPayment>>{};
+    for (final p in _liveDebtPayments) {
+      (map[p.debtId] ??= []).add(p);
+    }
+    return map;
+  });
+
+  /// Lịch sử thanh toán của một khoản nợ (có thể kèm bản ghi lỗi đồng bộ để UI cho phép xử lý).
+  List<DebtPayment> debtPaymentsOf(String debtId, {bool includeErrors = false}) {
+    if (!includeErrors) return _paymentsByDebt[debtId] ?? const [];
+    final list = store.all(E.debtPayments).map(DebtPayment.new).where((p) => p.debtId == debtId).toList();
+    list.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    return list;
+  }
+
+  /// Tổng tiền đã thanh toán của khoản nợ theo đơn vị nhỏ nhất (10^-4).
+  int debtPaidUnits(String debtId) => (_paymentsByDebt[debtId] ?? const []).fold(0, (s, p) => s + toDebtUnits(p.amount));
+  double debtPaid(String debtId) => fromDebtUnits(debtPaidUnits(debtId));
+
+  /// Dư nợ còn lại theo đơn vị nhỏ nhất (>= 0).
+  int debtRemainingUnits(Debt d) {
+    final rem = toDebtUnits(d.amount) - debtPaidUnits(d.id);
+    return rem < 0 ? 0 : rem;
+  }
+
+  double debtRemaining(Debt d) => fromDebtUnits(debtRemainingUnits(d));
+
+  /// Trạng thái khoản nợ suy ra từ dư nợ còn lại và ngày hạn.
+  DebtStatus debtStatus(Debt d, {DateTime? now, int dueSoonDays = 3}) {
+    if (debtRemainingUnits(d) <= 0) return DebtStatus.settled;
+    if (d.dueDate != null) {
+      final today = dateOnly(now ?? DateTime.now());
+      final due = dateOnly(d.dueDate!);
+      if (due.isBefore(today)) return DebtStatus.overdue;
+      if (!due.isAfter(today.add(Duration(days: dueSoonDays)))) return DebtStatus.dueSoon;
+    }
+    return DebtStatus.open;
+  }
+
+  /// Tổng hợp phải thu, phải trả và chênh lệch theo từng loại tiền tệ.
+  Map<String, ({double receivable, double payable, double net, int openCount, int overdueCount})> debtSummaryByCurrency({DateTime? now}) {
+    final recU = <String, int>{};
+    final payU = <String, int>{};
+    final openC = <String, int>{};
+    final overC = <String, int>{};
+    final curSet = <String>{};
+    for (final d in debts) {
+      final rem = debtRemainingUnits(d);
+      if (rem <= 0) continue;
+      final c = d.currencyCode;
+      curSet.add(c);
+      openC[c] = (openC[c] ?? 0) + 1;
+      if (debtStatus(d, now: now) == DebtStatus.overdue) overC[c] = (overC[c] ?? 0) + 1;
+      if (d.isLend) {
+        recU[c] = (recU[c] ?? 0) + rem;
+      } else {
+        payU[c] = (payU[c] ?? 0) + rem;
+      }
+    }
+    return {
+      for (final c in curSet)
+        c: (
+          receivable: fromDebtUnits(recU[c] ?? 0),
+          payable: fromDebtUnits(payU[c] ?? 0),
+          net: fromDebtUnits((recU[c] ?? 0) - (payU[c] ?? 0)),
+          openCount: openC[c] ?? 0,
+          overdueCount: overC[c] ?? 0,
+        ),
+    };
+  }
+
+  /// Tổng hợp công nợ quy về tiền cơ sở (chỉ quy đổi khi có tỷ giá hợp lệ; liệt kê tiền thiếu tỷ giá, không giả định 1:1).
+  ({double receivable, double payable, double net, int openCount, int overdueCount, List<String> missingRateCurrencies}) debtSummaryInBase({DateTime? now}) {
+    final byCur = debtSummaryByCurrency(now: now);
+    var rec = 0.0;
+    var pay = 0.0;
+    var open = 0;
+    var overdue = 0;
+    final missing = <String>[];
+    for (final e in byCur.entries) {
+      open += e.value.openCount;
+      overdue += e.value.overdueCount;
+      if (e.key == baseCurrency) {
+        rec += e.value.receivable;
+        pay += e.value.payable;
+      } else {
+        final rConv = tryConvert(e.value.receivable, e.key, baseCurrency, now);
+        final pConv = tryConvert(e.value.payable, e.key, baseCurrency, now);
+        if (rConv == null || pConv == null) {
+          missing.add(e.key);
+        } else {
+          rec += rConv;
+          pay += pConv;
+        }
+      }
+    }
+    return (receivable: rec, payable: pay, net: rec - pay, openCount: open, overdueCount: overdue, missingRateCurrencies: missing);
+  }
+
+  /// Ước tính tài sản ròng tái sử dụng được = tài sản thực có + phải thu - phải trả.
+  ({double netWorth, double assets, double receivable, double payable, List<String> missingRateCurrencies}) netWorthEstimate({DateTime? now}) {
+    final debtSum = debtSummaryInBase(now: now);
+    final assets = totalBalance;
+    return (
+      netWorth: assets + debtSum.receivable - debtSum.payable,
+      assets: assets,
+      receivable: debtSum.receivable,
+      payable: debtSum.payable,
+      missingRateCurrencies: debtSum.missingRateCurrencies,
+    );
+  }
+
+  late final Map<String, double> _moves = _m('moves', [E.transactions, E.jarTransactions, E.savingsJars, E.debts, E.debtPayments], () {
     final m = <String, double>{};
     for (final t in transactions) {
       m[t.accountId] = (m[t.accountId] ?? 0) + (t.type == TxType.income ? t.amount : -t.amount);
@@ -147,6 +295,20 @@ class Finance {
     }
     for (final j in _liveJarTxns) {
       if (j.accountId != null) m[j.accountId!] = (m[j.accountId!] ?? 0) - j.amount; // nạp hũ trừ tiền tài khoản
+    }
+    // Biến động công nợ: cho vay (-X), đi vay (+X); thu nợ (+X), trả nợ (-X).
+    for (final d in debts) {
+      if (d.accountId != null) {
+        m[d.accountId!] = (m[d.accountId!] ?? 0) + (d.isLend ? -d.amount : d.amount);
+      }
+    }
+    for (final p in _liveDebtPayments) {
+      if (p.accountId != null) {
+        final parent = _debtById[p.debtId];
+        if (parent != null) {
+          m[p.accountId!] = (m[p.accountId!] ?? 0) + (parent.isLend ? p.amount : -p.amount);
+        }
+      }
     }
     return m;
   });

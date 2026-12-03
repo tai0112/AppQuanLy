@@ -152,6 +152,24 @@ Future<void> _scheduleReminders(Services s) async {
       count++;
     }
   }
+
+  // Công nợ: nhắc trước 3 ngày và đúng ngày đến hạn (chỉ nhắc khoản còn dư nợ, nội dung trung tính tránh lộ tên/số tiền trên màn hình khoá).
+  final f = Finance(s.store);
+  for (final d in f.debts) {
+    if (d.dueDate == null || f.debtRemainingUnits(d) <= 0 || count >= 62) continue;
+    final due = dateOnly(d.dueDate!);
+    final baseId = 700000 + (d.id.hashCode.abs() % 45000) * 2;
+    final before3 = DateTime(due.year, due.month, due.day - 3, 9, 0);
+    if (before3.isAfter(now) && count < 62) {
+      await n.schedule(baseId, before3, 'Nhắc hạn công nợ', 'Bạn có một khoản công nợ sắp đến hạn sau 3 ngày.', kind: NotifyKind.finance);
+      count++;
+    }
+    final onDue = DateTime(due.year, due.month, due.day, 9, 0);
+    if (onDue.isAfter(now) && count < 62) {
+      await n.schedule(baseId + 1, onDue, 'Nhắc hạn công nợ', 'Bạn có một khoản công nợ đến hạn hôm nay.', kind: NotifyKind.finance);
+      count++;
+    }
+  }
 }
 
 Future<void> _updateHomeWidget(Services s) async {

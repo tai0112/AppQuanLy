@@ -80,6 +80,8 @@ const financeTables = [
   E.attachments,
   E.jarTransactions,
   E.savingsJars,
+  E.debts,
+  E.debtPayments,
   E.budgets,
   E.recurringRules,
 ];

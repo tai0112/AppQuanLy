@@ -20,6 +20,8 @@ internal static class DbNames
         ["Budget"] = "DinhMuc",
         ["SavingsJar"] = "HuTietKiem",
         ["JarTransaction"] = "LichSuHu",
+        ["Debt"] = "CongNo",
+        ["DebtPayment"] = "ThanhToanCongNo",
         ["StoredFile"] = "TepTin",
         ["Attachment"] = "AnhDinhKem",
         ["ElectricityPriceTable"] = "BangGiaDien",
@@ -296,6 +298,11 @@ internal static class DbNames
         ["RequestBody"] = "DuLieuYeuCau",
         ["ResponseBody"] = "DuLieuTraVe",
         ["ErrorMessage"] = "ThongDiepLoi",
+
+        // Công nợ
+        ["Person"] = "NguoiLienQuan",
+        ["DueDate"] = "HanTra",
+        ["DebtId"] = "CongNoId",
     };
 
     public static string Table(Type clr)

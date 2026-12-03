@@ -73,6 +73,9 @@ const Map<String, IconData> appIcons = {
   'self_improvement': Icons.self_improvement_rounded,
   'directions_run': Icons.directions_run_rounded,
   'notifications': Icons.notifications_rounded,
+  'handshake': Icons.handshake_rounded,
+  'south_west': Icons.south_west_rounded,
+  'north_east': Icons.north_east_rounded,
 };
 
 IconData iconOf(String? name) => appIcons[name] ?? Icons.circle_outlined;

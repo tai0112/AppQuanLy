@@ -24,6 +24,8 @@ class E {
   static const recurringRules = 'recurringRules';
   static const transactions = 'transactions';
   static const jarTransactions = 'jarTransactions';
+  static const debts = 'debts';
+  static const debtPayments = 'debtPayments';
   static const budgets = 'budgets';
   static const attachments = 'attachments';
   static const priceTables = 'electricityPriceTables';
@@ -51,6 +53,8 @@ class E {
     recurringRules,
     transactions,
     jarTransactions,
+    debts,
+    debtPayments,
     budgets,
     attachments,
     priceTables,
@@ -181,6 +185,7 @@ class LocalStore extends ChangeNotifier {
     final id = (data['id'] as String?) ?? newId();
     final existing = _cache[entity]?[id];
     final rec = <String, dynamic>{...?existing, ...data, 'id': id, 'updatedAt': now};
+    rec.remove('_syncError');
     rec['createdAt'] ??= now;
     if (localOnly) rec[kLocalOnly] = true;
     _write(entity, rec);
@@ -320,15 +325,37 @@ class LocalStore extends ChangeNotifier {
   /// Lưu ảnh vào tệp trên máy mà KHÔNG xếp hàng tải lên (dữ liệu chỉ lưu trên máy).
   Future<void> saveLocalFile(String id, Uint8List bytes, String mime) => saveDownloadedFile(id, bytes, mime);
 
-  /// Bản ghi bị server từ chối: thử lại tối đa 5 lần rồi bỏ cờ.
+  /// Xoá hẳn bản ghi cục bộ (chỉ dùng để dọn bản ghi bị server từ chối chưa bao giờ lên server).
+  void discardLocal(String entity, String id) {
+    final key = '$entity|$id';
+    _dirty.delete(key);
+    _cache[entity]?.remove(id);
+    _bump(entity);
+    _records.delete(key);
+    notifyListeners();
+  }
+
+  /// Bản ghi bị server từ chối: với lỗi nghiệp vụ công nợ thì gắn cờ `_syncError` để UI hiển thị & loại khỏi số dư;
+  /// các lỗi conflict/forbidden thì bỏ bản local chờ pull; lỗi khác thử lại tối đa 5 lần.
   void markRejected(String entity, String id, String reason) {
     final key = '$entity|$id';
+    const debtErrors = {'overpayment', 'locked_has_payments', 'amount_below_paid', 'currency_mismatch', 'debt_deleted', 'invalid_date', 'invalid_due_date'};
+    if ((entity == E.debts || entity == E.debtPayments) && debtErrors.contains(reason)) {
+      _dirty.delete(key);
+      final existing = _cache[entity]?[id];
+      if (existing != null) {
+        _write(entity, {...existing, '_syncError': reason});
+        notifyListeners();
+      }
+      return;
+    }
     if (reason == 'conflict' || reason == 'forbidden') {
       // Server đã có bản khác → bỏ bản local, lần pull tới sẽ lấy bản server.
       _dirty.delete(key);
       _cache[entity]?.remove(id);
       _bump(entity);
       _records.delete(key);
+      notifyListeners();
       return;
     }
     final tries = (_dirty.get(key) ?? 0) + 1;

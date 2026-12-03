@@ -2553,12 +2553,15 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       type = TxType.income;
       done.add('khoản thu');
     }
-    // Ngày giờ trên chứng từ: giữ nguyên ngày mặc định (hôm nay hoặc ngày đã chọn trên lịch),
-    // chỉ lưu gợi ý để người dùng tự chạm chip nếu muốn áp dụng ngày trên ảnh.
+    // Ngày giờ trên chứng từ: tự động điền vào thời gian giao dịch khi đọc được từ ảnh
+    // (ô thời gian đặt ngay dưới Ghi chú để người dùng thấy ngay và sửa lại nếu OCR đọc nhầm).
     final d = r.date;
     if (d != null && (forceFill || widget.id == null)) {
       final hasTime = d.hour != 0 || d.minute != 0;
-      ocrSuggestedDate = hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
+      final detected = hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
+      ocrSuggestedDate = detected;
+      at = detected;
+      done.add(hasTime ? Fmt.dateTime(at) : Fmt.dateShort(at));
     }
     // Ghi chú: nội dung chuyển khoản, hoặc tên cửa hàng / người nhận
     if (note.text.trim().isEmpty) {
@@ -3152,6 +3155,59 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                       child: PhotoGrid(fileIds: photos, size: 68, onAdd: _addPhotos, onRemove: _removePhoto),
                     ),
             ),
+            // Thời gian: đặt ngay dưới Ghi chú & Ảnh để khi quét ảnh thấy ngay thời gian tự điền và dễ sửa lại nếu sai
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(
+                children: [
+                  for (final (label, d) in [('Hôm nay', today), ('Hôm qua', today.subtract(const Duration(days: 1)))])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(label),
+                        selected: dateOnly(at) == d,
+                        onSelected: (_) => setState(() => at = DateTime(d.year, d.month, d.day, at.hour, at.minute)),
+                      ),
+                    ),
+                  Expanded(
+                    child: Pressable(
+                      onTap: () async {
+                        final d = await pickDateTime(context, at);
+                        if (d != null) setState(() => at = d);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(14),
+                          border: ocrSuggestedDate != null &&
+                                  at.year == ocrSuggestedDate!.year &&
+                                  at.month == ocrSuggestedDate!.month &&
+                                  at.day == ocrSuggestedDate!.day
+                              ? Border.all(color: scheme.primary.withValues(alpha: 0.6))
+                              : null,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.event_rounded, size: 17, color: scheme.primary),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${Fmt.time(at)} · ${at.year == today.year ? Fmt.dateShort(at) : Fmt.date(at)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             // Danh mục: đặt ngay dưới Ghi chú & Ảnh để thấy trọn vẹn trong màn đầu
             if (type != TxType.transfer)
               Padding(
@@ -3437,49 +3493,6 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                       ),
                     )
                   : const SizedBox(width: double.infinity),
-            ),
-            // Thời gian: chọn nhanh + chọn cụ thể
-            section(
-              'Thời gian',
-              Row(
-                children: [
-                  for (final (label, d) in [('Hôm nay', today), ('Hôm qua', today.subtract(const Duration(days: 1)))])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(label),
-                        selected: dateOnly(at) == d,
-                        onSelected: (_) => setState(() => at = DateTime(d.year, d.month, d.day, at.hour, at.minute)),
-                      ),
-                    ),
-                  Expanded(
-                    child: Pressable(
-                      onTap: () async {
-                        final d = await pickDateTime(context, at);
-                        if (d != null) setState(() => at = d);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
-                        child: Row(
-                          children: [
-                            Icon(Icons.event_rounded, size: 18, color: scheme.primary),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '${Fmt.time(at)} · ${at.year == today.year ? Fmt.dateShort(at) : Fmt.date(at)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
             if (event != null)
               Padding(

@@ -109,7 +109,7 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
             //    lượt nào vướng khoá ngoại thì để lượt sau, tới khi xoá sạch.
             var owned = new List<(string Name, Func<Task<int>> Delete)>
             {
-                Owned<Attachment>(me, ct), Owned<Transaction>(me, ct), Owned<RecurringRule>(me, ct), Owned<JarTransaction>(me, ct), Owned<Budget>(me, ct),
+                Owned<Attachment>(me, ct), Owned<Transaction>(me, ct), Owned<RecurringRule>(me, ct), Owned<JarTransaction>(me, ct), Owned<DebtPayment>(me, ct), Owned<Debt>(me, ct), Owned<Budget>(me, ct),
                 Owned<ElectricityBill>(me, ct), Owned<ElectricityTier>(me, ct), Owned<ElectricityMeter>(me, ct), Owned<ElectricityPriceTable>(me, ct),
                 Owned<CycleLog>(me, ct), Owned<CyclePeriod>(me, ct), Owned<CycleSettings>(me, ct), Owned<LoveCounter>(me, ct), Owned<Reminder>(me, ct), Owned<AppSettings>(me, ct),
                 ("Post", () => db.Set<Post>().IgnoreQueryFilters().Where(p => p.AuthorId == me).ExecuteDeleteAsync(ct)), Owned<Event>(me, ct), Owned<Plan>(me, ct), Owned<SavingsJar>(me, ct), Owned<Category>(me, ct),

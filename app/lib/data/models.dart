@@ -134,6 +134,40 @@ extension type JarTxn(Map<String, dynamic> m) {
   DateTime get occurredAt => _dt(m['occurredAt']) ?? DateTime.now();
 }
 
+/// Hướng công nợ: 1 = Cho vay (phải thu), 2 = Đi vay (phải trả).
+class DebtKind {
+  static const lend = 1;
+  static const borrow = 2;
+  static const names = {lend: 'Cho vay', borrow: 'Đi vay'};
+}
+
+enum DebtStatus { open, dueSoon, overdue, settled }
+
+extension type Debt(Map<String, dynamic> m) {
+  String get id => m['id'];
+  int get kind => (m['kind'] as num?)?.toInt() ?? DebtKind.lend;
+  bool get isLend => kind == DebtKind.lend;
+  bool get isBorrow => kind == DebtKind.borrow;
+  String get person => (m['person'] as String?) ?? '';
+  double get amount => _num(m['amount']);
+  String get currencyCode => (m['currencyCode'] as String?) ?? 'VND';
+  String? get accountId => m['accountId'] as String?;
+  DateTime get occurredAt => _dt(m['occurredAt']) ?? DateTime.now();
+  DateTime? get dueDate => _d(m['dueDate']);
+  String? get note => m['note'] as String?;
+  String? get syncError => m['_syncError'] as String?;
+}
+
+extension type DebtPayment(Map<String, dynamic> m) {
+  String get id => m['id'];
+  String get debtId => m['debtId'];
+  double get amount => _num(m['amount']);
+  String? get accountId => m['accountId'] as String?;
+  DateTime get occurredAt => _dt(m['occurredAt']) ?? DateTime.now();
+  String? get note => m['note'] as String?;
+  String? get syncError => m['_syncError'] as String?;
+}
+
 extension type PriceTable(Map<String, dynamic> m) {
   String get id => m['id'];
   String get name => m['name'] ?? '';

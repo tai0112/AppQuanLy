@@ -25,7 +25,7 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(financeProvider);
-    final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars, E.jarTransactions]);
+    final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars, E.jarTransactions, E.debts, E.debtPayments]);
     final session = ref.watch(sessionProvider);
     final scheme = Theme.of(context).colorScheme;
     final (from, to) = f.monthRange(DateTime.now());
@@ -242,9 +242,9 @@ if (budgets.isNotEmpty) ...[
         ])),
     ],
     'jars': <Widget>[
-      SectionTitle('Hũ tiết kiệm', trailing: TextButton(onPressed: () => context.push('/jars'), child: const Text('Xem tất cả'))),
+      SectionTitle('Hũ tiết kiệm', trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/jars'), child: const Text('Xem tất cả'))),
       for (final j in store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).take(homeLayout.detailed ? 6 : 3))
-        AppCard(onTap: () => context.push('/jars'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AppCard(onTap: previewLayout != null ? null : () => context.push('/jars'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(j.name),
           if (!homeLayout.hideMoney) ...[
             const SizedBox(height: 8),
@@ -253,6 +253,83 @@ if (budgets.isNotEmpty) ...[
             LinearProgressIndicator(value: j.target <= 0 ? 0 : (f.jarSaved(j.id) / j.target).clamp(0.0, 1.0).toDouble()),
           ],
         ])),
+    ],
+    'debts': <Widget>[
+      if (session.can(Perm.congNo)) ...[
+        SectionTitle(
+          'Công nợ',
+          trailing: TextButton(
+            onPressed: previewLayout != null ? null : () => context.push('/debts'),
+            child: const Text('Chi tiết'),
+          ),
+        ),
+        Builder(
+          builder: (_) {
+            final ds = f.debtSummaryInBase();
+            return AppCard(
+              onTap: previewLayout != null ? null : () => context.push('/debts'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Phải thu', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                            const SizedBox(height: 2),
+                            Text(
+                              money(ds.receivable),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.income),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Phải trả', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                            const SizedBox(height: 2),
+                            Text(
+                              money(ds.payable),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.expense),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text(
+                        '${ds.openCount} khoản đang mở',
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                      if (ds.overdueCount > 0) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.expense.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${ds.overdueCount} quá hạn',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.expense),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
     ],
     'recent': <Widget>[
 SectionTitle(

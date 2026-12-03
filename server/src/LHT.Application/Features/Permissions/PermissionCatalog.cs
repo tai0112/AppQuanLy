@@ -16,6 +16,7 @@ public static class PermissionCatalog
             new(Perm.DanhMuc, "Danh mục", "/categories", "category"),
             new(Perm.DinhMuc, "Định mức", "/budgets", "speed"),
             new(Perm.HuTietKiem, "Hũ tiết kiệm", "/jars", "savings"),
+            new(Perm.CongNo, "Công nợ", "/debts", "handshake"),
         ]),
         new("TIEN_ICH", "Tiện ích", "widgets", 2,
         [

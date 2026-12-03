@@ -24,6 +24,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Budget> Budgets => Set<Budget>();
     public DbSet<SavingsJar> SavingsJars => Set<SavingsJar>();
     public DbSet<JarTransaction> JarTransactions => Set<JarTransaction>();
+    public DbSet<Debt> Debts => Set<Debt>();
+    public DbSet<DebtPayment> DebtPayments => Set<DebtPayment>();
 
     // File
     public DbSet<StoredFile> StoredFiles => Set<StoredFile>();
@@ -72,6 +74,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     // Nhật ký hệ thống
     public DbSet<ApiLog> ApiLogs => Set<ApiLog>();
 
+    public bool IsRelationalDatabase => Database.IsRelational();
+
+    public async Task AcquireAppLockAsync(string resource, CancellationToken ct = default)
+    {
+        if (Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            await Database.ExecuteSqlInterpolatedAsync(
+                $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;",
+                ct);
+        }
+    }
+
     /// <summary>Tên cột dạng văn bản dài → nvarchar(max).</summary>
     private static readonly HashSet<string> LongTextColumns =
         ["Content", "Note", "Description", "Body", "Bio", "RRule", "RequestBody", "ResponseBody", "ErrorMessage", "QueryString"];
@@ -114,10 +128,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             // Lọc bỏ bản ghi đã xoá mềm khỏi mọi truy vấn.
             entity.HasQueryFilter(SoftDeleteFilter(clr));
 
-            // Bản ghi thuộc người dùng: FK tới Users + index phục vụ đồng bộ (pull theo UpdatedAt).
+            // Bản ghi thuộc người dùng: index phục vụ đồng bộ (pull theo UpdatedAt).
+            // Công nợ (Debt / DebtPayment) không dùng khoá ngoại ở tầng CSDL.
             if (typeof(OwnedEntity).IsAssignableFrom(clr))
             {
-                entity.HasOne(typeof(User)).WithMany().HasForeignKey(nameof(OwnedEntity.UserId));
+                if (clr != typeof(Debt) && clr != typeof(DebtPayment))
+                    entity.HasOne(typeof(User)).WithMany().HasForeignKey(nameof(OwnedEntity.UserId));
                 entity.HasIndex(nameof(OwnedEntity.UserId), nameof(BaseEntity.UpdatedAt));
             }
             else

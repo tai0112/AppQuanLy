@@ -1,7 +1,9 @@
+using System.Data;
 using System.Reflection;
 using System.Text.Json;
 using LHT.Application.Abstractions;
 using LHT.Application.Common;
+using LHT.Application.Features.Permissions;
 using LHT.Domain.Common;
 using LHT.Domain.Entities;
 using LHT.Domain.Enums;
@@ -15,8 +17,10 @@ namespace LHT.Application.Features.Sync;
 /// - Pull: app lấy mọi bản ghi có UpdatedAt &gt; mốc lần trước (gồm bản ghi đã xoá để app xoá theo).
 /// Lịch trình được chia sẻ: người tham gia cũng pull được, người có quyền sửa cũng push được.
 /// </summary>
-public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier realtime, IFileStorage storage)
+public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier realtime, IFileStorage storage, IPermissionService? perms = null)
 {
+    private const decimal MaxDebtAmount = 999_999_999_999_999m;
+
     /// <summary>Danh sách bảng được đồng bộ, theo thứ tự phụ thuộc (bảng cha trước).</summary>
     public static readonly (string Name, Type Type, bool PullOnly)[] Entities =
     [
@@ -34,6 +38,8 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         ("recurringRules", typeof(RecurringRule), false),
         ("transactions", typeof(Transaction), false),
         ("jarTransactions", typeof(JarTransaction), false),
+        ("debts", typeof(Debt), false),
+        ("debtPayments", typeof(DebtPayment), false),
         ("budgets", typeof(Budget), false),
         ("attachments", typeof(Attachment), false),
         ("electricityPriceTables", typeof(ElectricityPriceTable), false),
@@ -78,68 +84,103 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         var accepted = new List<Guid>();
         var sharedEvents = new HashSet<Guid>();
         var candidateFileIds = new HashSet<Guid>();
-
-        // Lượt 1: lưu cả lô. Nếu lỗi → lượt 2 lưu từng bản ghi để tách bản ghi lỗi.
         var batchRejected = new List<SyncRejected>();
-        foreach (var (change, id) in ordered)
-        {
-            if (change.Entity == "attachments" && change.Data.TryGetProperty("fileId", out var fidEl) && fidEl.TryGetGuid(out var fid))
-            {
-                candidateFileIds.Add(fid);
-            }
-            else if (change.Entity == "eventPhotos" && change.Data.TryGetProperty("fileId", out var pidEl) && pidEl.TryGetGuid(out var pid))
-            {
-                candidateFileIds.Add(pid);
-            }
-            else if (change.Entity == "transactions" && change.Data.TryGetProperty("deletedAt", out var dAt) && dAt.ValueKind != JsonValueKind.Null)
-            {
-                var atts = await db.Set<Attachment>().Where(a => a.OwnerId == id && a.OwnerType == AttachmentOwnerType.Transaction && a.DeletedAt == null).ToListAsync(ct);
-                var now = clock.GetUtcNow();
-                foreach (var a in atts)
-                {
-                    a.DeletedAt = now;
-                    candidateFileIds.Add(a.FileId);
-                }
-            }
-            else if (change.Entity == "events" && change.Data.TryGetProperty("deletedAt", out var dAtEv) && dAtEv.ValueKind != JsonValueKind.Null)
-            {
-                var photos = await db.Set<EventPhoto>().Where(p => p.EventId == id && p.DeletedAt == null).ToListAsync(ct);
-                var now = clock.GetUtcNow();
-                foreach (var p in photos)
-                {
-                    p.DeletedAt = now;
-                    candidateFileIds.Add(p.FileId);
-                }
-            }
 
-            var reason = await RunUpsert(me, change, sharedEvents, ct);
-            if (reason is null) accepted.Add(id); else batchRejected.Add(new(change.Entity, id, reason));
-        }
-        try
+        var hasDebtChanges = ordered.Any(v => v.Change.Entity is "debts" or "debtPayments");
+        var canUseDebt = !hasDebtChanges || perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
+        if (!canUseDebt)
         {
-            await db.SaveChangesAsync(ct);
+            foreach (var item in ordered.Where(v => v.Change.Entity is "debts" or "debtPayments").ToList())
+            {
+                rejected.Add(new(item.Change.Entity, item.Id, "forbidden"));
+                ordered.Remove(item);
+            }
+            hasDebtChanges = false;
         }
-        catch (DbUpdateException)
+
+        async Task ExecuteBatchAsync()
         {
-            db.ChangeTracker.Clear();
-            accepted.Clear();
-            batchRejected.Clear();
+            // Lượt 1: lưu cả lô. Nếu lỗi → lượt 2 lưu từng bản ghi để tách bản ghi lỗi.
             foreach (var (change, id) in ordered)
             {
-                var reason = await RunUpsert(me, change, sharedEvents, ct);
-                if (reason is null)
+                if (change.Entity == "attachments" && change.Data.TryGetProperty("fileId", out var fidEl) && fidEl.TryGetGuid(out var fid))
                 {
-                    try { await db.SaveChangesAsync(ct); accepted.Add(id); }
-                    catch (DbUpdateException ex)
+                    candidateFileIds.Add(fid);
+                }
+                else if (change.Entity == "eventPhotos" && change.Data.TryGetProperty("fileId", out var pidEl) && pidEl.TryGetGuid(out var pid))
+                {
+                    candidateFileIds.Add(pid);
+                }
+                else if (change.Entity == "transactions" && change.Data.TryGetProperty("deletedAt", out var dAt) && dAt.ValueKind != JsonValueKind.Null)
+                {
+                    var atts = await db.Set<Attachment>().Where(a => a.OwnerId == id && a.OwnerType == AttachmentOwnerType.Transaction && a.DeletedAt == null).ToListAsync(ct);
+                    var now = clock.GetUtcNow();
+                    foreach (var a in atts)
                     {
-                        db.ChangeTracker.Clear();
-                        var msg = ex.InnerException?.Message ?? ex.Message;
-                        Console.WriteLine($"[Sync Rejected] Entity: {change.Entity}, Id: {id}, Error: {msg}");
-                        reason = msg.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ? "conflict" : "invalid";
+                        a.DeletedAt = now;
+                        candidateFileIds.Add(a.FileId);
                     }
                 }
-                if (reason is not null) batchRejected.Add(new(change.Entity, id, reason));
+                else if (change.Entity == "events" && change.Data.TryGetProperty("deletedAt", out var dAtEv) && dAtEv.ValueKind != JsonValueKind.Null)
+                {
+                    var photos = await db.Set<EventPhoto>().Where(p => p.EventId == id && p.DeletedAt == null).ToListAsync(ct);
+                    var now = clock.GetUtcNow();
+                    foreach (var p in photos)
+                    {
+                        p.DeletedAt = now;
+                        candidateFileIds.Add(p.FileId);
+                    }
+                }
+
+                var reason = await RunUpsert(me, change, sharedEvents, ct);
+                if (reason is null) accepted.Add(id); else batchRejected.Add(new(change.Entity, id, reason));
             }
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                db.ChangeTracker.Clear();
+                accepted.Clear();
+                batchRejected.Clear();
+                foreach (var (change, id) in ordered)
+                {
+                    var reason = await RunUpsert(me, change, sharedEvents, ct);
+                    if (reason is null)
+                    {
+                        try { await db.SaveChangesAsync(ct); accepted.Add(id); }
+                        catch (DbUpdateException ex)
+                        {
+                            db.ChangeTracker.Clear();
+                            var msg = ex.InnerException?.Message ?? ex.Message;
+                            Console.WriteLine($"[Sync Rejected] Entity: {change.Entity}, Id: {id}, Error: {msg}");
+                            reason = msg.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ? "conflict" : "invalid";
+                        }
+                    }
+                    if (reason is not null) batchRejected.Add(new(change.Entity, id, reason));
+                }
+            }
+        }
+
+        if (hasDebtChanges && db.IsRelationalDatabase)
+        {
+            // Khoá tuần tự theo người dùng trong transaction SQL Server để chống 2 thiết bị đồng thời trả vượt dư nợ.
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                accepted.Clear();
+                batchRejected.Clear();
+                db.ChangeTracker.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await db.AcquireAppLockAsync($"debt:{me:N}", ct);
+                await ExecuteBatchAsync();
+                await tx.CommitAsync(ct);
+            });
+        }
+        else
+        {
+            await ExecuteBatchAsync();
         }
         rejected.AddRange(batchRejected);
 
@@ -167,8 +208,10 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         var serverTime = clock.GetUtcNow();
         var from = since ?? DateTimeOffset.MinValue;
         var result = new Dictionary<string, List<JsonElement>>();
+        var canPullDebt = perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
         foreach (var (name, type, _) in Entities)
         {
+            if (!canPullDebt && (type == typeof(Debt) || type == typeof(DebtPayment))) continue;
             var task = (Task<List<JsonElement>>)PullMethod.MakeGenericMethod(type).Invoke(this, [me, from, ct])!;
             var items = await task;
             if (items.Count > 0) result[name] = items;
@@ -227,6 +270,18 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 if (existing is EventItem oldItem && oldItem.EventId != item.EventId) return "forbidden";
                 item.AddedByUserId = existing is EventItem o3 ? o3.AddedByUserId : me;
                 sharedEvents.Add(item.EventId);
+                break;
+
+            case Debt debt:
+                if (existing is Debt exDebt && exDebt.UserId != me) return "forbidden";
+                var debtErr = await ValidateDebtAsync(me, debt, existing as Debt, ct);
+                if (debtErr is not null) return debtErr;
+                break;
+
+            case DebtPayment payment:
+                if (existing is DebtPayment exPay && exPay.UserId != me) return "forbidden";
+                var payErr = await ValidateDebtPaymentAsync(me, payment, existing as DebtPayment, ct);
+                if (payErr is not null) return payErr;
                 break;
 
             case OwnedEntity:
@@ -525,5 +580,117 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------------- Công nợ (Validation & Toàn vẹn)
+
+    private async Task<Account?> FindAccountAsync(Guid accountId, CancellationToken ct)
+        => db.Set<Account>().Local.FirstOrDefault(a => a.Id == accountId)
+           ?? await db.Set<Account>().IgnoreQueryFilters().FirstOrDefaultAsync(a => a.Id == accountId, ct);
+
+    private async Task<Debt?> FindDebtAsync(Guid debtId, CancellationToken ct)
+        => db.Set<Debt>().Local.FirstOrDefault(d => d.Id == debtId)
+           ?? await db.Set<Debt>().IgnoreQueryFilters().FirstOrDefaultAsync(d => d.Id == debtId, ct);
+
+    /// <summary>Tổng tiền đã thanh toán còn hiệu lực của khoản nợ (loại trừ [excludePaymentId], gộp cả bản ghi đang staged trong Local).</summary>
+    private async Task<decimal> SumOtherActivePaymentsAsync(Guid debtId, Guid? excludePaymentId, CancellationToken ct)
+    {
+        var dbPayments = await db.Set<DebtPayment>()
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(p => p.DebtId == debtId && p.Id != excludePaymentId)
+            .Select(p => new { p.Id, p.Amount, p.DeletedAt })
+            .ToListAsync(ct);
+
+        var map = new Dictionary<Guid, decimal>();
+        foreach (var p in dbPayments)
+        {
+            if (p.DeletedAt is null) map[p.Id] = p.Amount;
+        }
+        foreach (var lp in db.Set<DebtPayment>().Local.Where(p => p.DebtId == debtId && p.Id != excludePaymentId))
+        {
+            if (lp.DeletedAt is null) map[lp.Id] = lp.Amount;
+            else map.Remove(lp.Id);
+        }
+        return map.Values.Sum();
+    }
+
+    private async Task<string?> ValidateDebtAsync(Guid me, Debt d, Debt? existing, CancellationToken ct)
+    {
+        d.Person = d.Person?.Trim() ?? "";
+        d.CurrencyCode = d.CurrencyCode?.Trim().ToUpperInvariant() ?? "";
+
+        if (d.DeletedAt is not null)
+        {
+            // Xoá mềm khoản nợ → xoá mềm toàn bộ thanh toán con còn hiệu lực để không bao giờ còn payment mồ côi.
+            if (existing is not null)
+            {
+                var now = clock.GetUtcNow();
+                var childPayments = await db.Set<DebtPayment>().Where(p => p.DebtId == d.Id && p.DeletedAt == null).ToListAsync(ct);
+                foreach (var cp in childPayments)
+                {
+                    cp.DeletedAt = now;
+                    cp.UpdatedAt = now;
+                }
+            }
+            return null;
+        }
+
+        if (d.Kind is not (1 or 2)) return "invalid";
+        if (string.IsNullOrWhiteSpace(d.Person) || d.Person.Length > 200) return "invalid";
+        if (string.IsNullOrWhiteSpace(d.CurrencyCode) || d.CurrencyCode.Length > 10) return "invalid";
+        if (d.Amount <= 0 || d.Amount > MaxDebtAmount) return "invalid";
+        if (d.DueDate.HasValue && d.DueDate.Value < DateOnly.FromDateTime(d.OccurredAt.DateTime)) return "invalid_due_date";
+
+        if (d.AccountId.HasValue)
+        {
+            var acc = await FindAccountAsync(d.AccountId.Value, ct);
+            if (acc is null || acc.UserId != me) return "forbidden";
+            if (!string.Equals(acc.CurrencyCode, d.CurrencyCode, StringComparison.OrdinalIgnoreCase)) return "currency_mismatch";
+        }
+
+        if (existing is not null)
+        {
+            var activePaid = await SumOtherActivePaymentsAsync(d.Id, null, ct);
+            if (activePaid > 0)
+            {
+                // Khóa các trường tài chính cốt lõi sau khi đã có thanh toán để bảo toàn sổ tiền.
+                if (existing.Kind != d.Kind
+                    || !string.Equals(existing.CurrencyCode, d.CurrencyCode, StringComparison.OrdinalIgnoreCase)
+                    || existing.AccountId != d.AccountId)
+                    return "locked_has_payments";
+
+                if (d.Amount < activePaid) return "amount_below_paid";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<string?> ValidateDebtPaymentAsync(Guid me, DebtPayment p, DebtPayment? existing, CancellationToken ct)
+    {
+        if (existing is not null && existing.DebtId != p.DebtId) return "forbidden";
+
+        var debt = await FindDebtAsync(p.DebtId, ct);
+        if (debt is null || debt.UserId != me) return "forbidden";
+
+        // Xoá mềm thanh toán luôn hợp lệ (nếu thuộc chủ sở hữu).
+        if (p.DeletedAt is not null) return null;
+
+        if (debt.DeletedAt is not null) return "debt_deleted";
+        if (p.Amount <= 0 || p.Amount > MaxDebtAmount) return "invalid";
+        if (DateOnly.FromDateTime(p.OccurredAt.DateTime) < DateOnly.FromDateTime(debt.OccurredAt.DateTime)) return "invalid_date";
+
+        if (p.AccountId.HasValue)
+        {
+            var acc = await FindAccountAsync(p.AccountId.Value, ct);
+            if (acc is null || acc.UserId != me) return "forbidden";
+            if (!string.Equals(acc.CurrencyCode, debt.CurrencyCode, StringComparison.OrdinalIgnoreCase)) return "currency_mismatch";
+        }
+
+        var otherPaid = await SumOtherActivePaymentsAsync(p.DebtId, p.Id, ct);
+        if (otherPaid + p.Amount > debt.Amount) return "overpayment";
+
+        return null;
     }
 }

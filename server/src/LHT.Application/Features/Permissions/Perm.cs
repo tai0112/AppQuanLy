@@ -9,6 +9,7 @@ public static class Perm
     public const string DanhMuc = "TAI_CHINH.DANH_MUC";
     public const string DinhMuc = "TAI_CHINH.DINH_MUC";
     public const string HuTietKiem = "TAI_CHINH.HU_TIET_KIEM";
+    public const string CongNo = "TAI_CHINH.CONG_NO";
     public const string TienDien = "TIEN_ICH.TIEN_DIEN";
     public const string NgayYeu = "TIEN_ICH.NGAY_YEU";
     public const string ChuKy = "TIEN_ICH.CHU_KY";
