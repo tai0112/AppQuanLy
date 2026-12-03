@@ -146,6 +146,8 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
         if (string.IsNullOrWhiteSpace(req.DisplayName)) throw AppException.Validation(new { displayName = "Bắt buộc" });
         u.DisplayName = req.DisplayName.Trim();
         u.Bio = req.Bio;
+        if (req.AvatarFileId is Guid avatarId && !await db.Set<StoredFile>().AnyAsync(f => f.Id == avatarId && f.UserId == userId && f.MimeType.StartsWith("image/"), ct))
+            throw AppException.Validation(new { avatarFileId = "Ảnh đại diện không hợp lệ" });
         u.AvatarFileId = req.AvatarFileId;
         u.Birthday = req.Birthday;
         await db.SaveChangesAsync(ct);
