@@ -77,9 +77,65 @@ class MenuLayout {
 
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};
+    final data = menuLayoutData(store);
     store.put(E.appSettings, {
       ...s,
-      'menuLayoutJson': jsonEncode({'tabs': tabs, 'shortcuts': shortcuts}),
+      'menuLayoutJson': jsonEncode({...data, 'tabs': tabs, 'shortcuts': shortcuts}),
+    });
+  }
+}
+
+Map<String, dynamic> menuLayoutData(LocalStore store) {
+  try {
+    return jsonDecode(store.all(E.appSettings).firstOrNull?['menuLayoutJson'] as String? ?? '{}') as Map<String, dynamic>;
+  } catch (_) {
+    return {};
+  }
+}
+
+/// Cấu hình trang chủ dùng chung JSON với menu, giữ nguyên các khóa khác.
+class HomeLayout {
+  HomeLayout({required this.order, required this.hidden, this.compact = true, this.recentCount = 6});
+  final List<String> order;
+  final Set<String> hidden;
+  final bool compact;
+  final int recentCount;
+  static const labels = <String, String>{
+    'balance': 'Tổng quan tài chính',
+    'quick': 'Thao tác nhanh',
+    'utilities': 'Tiện ích',
+    'budgets': 'Định mức chi tiêu',
+    'love': 'Ngày yêu',
+    'today': 'Lịch trình hôm nay',
+    'recent': 'Giao dịch gần đây',
+  };
+  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {});
+  factory HomeLayout.of(LocalStore store) {
+    final raw = menuLayoutData(store)['home'];
+    if (raw is! Map) return HomeLayout.defaults();
+    final order = <String>{};
+    if (raw['order'] is List) {
+      order.addAll((raw['order'] as List).whereType<String>().where(labels.containsKey));
+    }
+    order.addAll(labels.keys);
+    return HomeLayout(
+      order: order.toList(),
+      hidden: raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : {},
+      compact: raw['compact'] != false,
+      recentCount: [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
+    );
+  }
+  void save(LocalStore store) {
+    final s = store.all(E.appSettings).firstOrNull ?? {};
+    final menu = MenuLayout.of(store);
+    store.put(E.appSettings, {
+      ...s,
+      'menuLayoutJson': jsonEncode({
+        ...menuLayoutData(store),
+        'tabs': menu.tabs,
+        'shortcuts': menu.shortcuts,
+        'home': {'order': order, 'hidden': hidden.toList(), 'compact': compact, 'recentCount': recentCount},
+      }),
     });
   }
 }
