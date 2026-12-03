@@ -2224,6 +2224,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   DateTime? ocrSuggestedDate;
   final Map<String, double> photoOcrAmounts = {};
   bool ocrBusy = false;
+  bool _saving = false;
+  bool _allowExit = false;
+  late String _initialDraft;
+  int _locationGeneration = 0;
+  String _draft() => jsonEncode([type, amount.text, toAmount.text, note.text, location.text, latitude, longitude, category?.id, account?.id, toAccount?.id, at.toIso8601String(), eventId, repeatFreq, photos]);
   double? _calcLeft;
   String? _calcOp;
   String? _expandedParentId;
@@ -2273,38 +2278,56 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       if (widget.preset['categoryName'] != null) {
         category = f.categories.where((c) => c.name == widget.preset['categoryName']).firstOrNull;
       }
-      if (location.text.isEmpty) _startAutoLocation(store);
+      if (location.text.isEmpty && store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
     }
+    _initialDraft = _draft();
   }
 
   /// Giao dịch mới: tự lấy vị trí hiện tại ở nền (không hiện thông báo). Chỉ xin quyền vị trí một lần duy nhất.
   void _startAutoLocation(LocalStore store) {
+    final generation = ++_locationGeneration;
     final asked = store.meta('txLocAsked') == '1';
     // Đợi màn trượt vào xong để hộp thoại xin quyền (nếu có) không chen giữa hiệu ứng.
     _autoLocation = Future<void>.delayed(const Duration(milliseconds: 450))
         .then((_) => fetchLocationSilently(mayAsk: !asked, onAsked: () => store.setMeta('txLocAsked', '1')));
     _autoLocation!.then((r) {
-      if (r == null || !mounted || location.text.isNotEmpty) return;
+      if (r == null || !mounted || generation != _locationGeneration || location.text.isNotEmpty) return;
+      final clean = _draft() == _initialDraft;
       setState(() {
         location.text = r.address;
         latitude = r.latitude;
         longitude = r.longitude;
+        if (clean) _initialDraft = _draft();
       });
     });
   }
 
-  void _save() {
+  Future<void> _save({bool again = false}) async {
+    if (_saving || ocrBusy) return;
     if (_calcOp != null && _calcLeft != null) {
       _evalCalc();
+      if (_calcOp != null) return;
     }
     final f = ref.read(financeProvider);
     final store = ref.read(storeProvider);
     final value = parseAmount(amount.text);
-    if (value <= 0) return showToast(context, 'Nhập số tiền', error: true);
+    if (!value.isFinite || value <= 0) return showToast(context, 'Nhập số tiền', error: true);
     if (account == null) return showToast(context, 'Chọn tài khoản', error: true);
     if (type != TxType.transfer && category == null) return showToast(context, 'Chọn danh mục', error: true);
     if (type == TxType.transfer && (toAccount == null || toAccount!.id == account!.id)) {
       return showToast(context, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
+    }
+    setState(() => _saving = true);
+    try {
+    final duplicate = widget.id == null && Finance(store).transactions.any((t) =>
+      t.type == type && t.amount == value && t.accountId == account!.id &&
+      t.categoryId == (type == TxType.transfer ? null : category?.id) &&
+      t.toAccountId == (type == TxType.transfer ? toAccount?.id : null) &&
+      (t.note ?? '').trim() == note.text.trim() &&
+      t.occurredAt.difference(at).inSeconds.abs() <= 120);
+    if (duplicate) {
+      final proceed = await confirm(context, 'Giao dịch có thể bị trùng', message: 'Đã có giao dịch tương tự trong vòng 2 phút. Bạn vẫn muốn lưu?', ok: 'Vẫn lưu');
+      if (!mounted || !proceed) return;
     }
     final crossCurrency = type == TxType.transfer && toAccount!.currencyCode != account!.currencyCode;
     // Ghi xuống máy NGAY (không mất dữ liệu) nhưng CHƯA báo cho các màn khác: báo sau khi màn này trượt ra xong,
@@ -2384,13 +2407,37 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     if (at.year != now.year || at.month != now.month) {
       showToast(context, 'Đã lưu giao dịch vào ngày ${Fmt.dateShort(at)}');
     }
+    if (again && widget.id == null) {
+      store.commit();
+      ++_locationGeneration;
+      _autoLocation = null;
+      setState(() {
+        amount.clear(); toAmount.clear(); note.clear(); location.clear();
+        latitude = null; longitude = null; category = null; toAccount = null;
+        eventId = null; repeatFreq = 'NONE'; photos = []; removedAttachments = [];
+        ocrCandidates = []; ocrSuggestedDate = null; photoOcrAmounts.clear();
+        _calcLeft = null; _calcOp = null; _expandedParentId = null; _typed = false;
+        at = atDay(at); _initialDraft = _draft();
+      });
+      if (store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
+      _amountFocus.requestFocus();
+      showToast(context, 'Đã lưu, nhập giao dịch tiếp theo');
+      return;
+    }
+    _allowExit = true;
     final route = ModalRoute.of(context);
-    Navigator.of(context).maybePop().then((popped) {
+    setState(() {});
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) { store.commit(); return; }
+    await Navigator.of(context).maybePop().then((popped) {
       if (!popped) return store.commit(); // không đóng được (vd màn gốc) → báo ngay
       // Đợi hiệu ứng đóng màn xong (tối đa 600 ms) rồi mới báo cập nhật + đồng bộ.
       final done = route is TransitionRoute ? (route as TransitionRoute).completed : Future<void>.delayed(const Duration(milliseconds: 350));
       done.timeout(const Duration(milliseconds: 600), onTimeout: () => null).whenComplete(store.commit);
     });
+    } finally {
+      if (mounted && !_allowExit) setState(() => _saving = false);
+    }
   }
 
   /// Danh mục cha hay dùng nhất của loại hiện tại (đếm theo cả giao dịch của các danh mục con), tối đa [n].
@@ -2676,7 +2723,17 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       ),
     );
 
-    return Scaffold(
+    return PopScope(
+      canPop: _allowExit,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop || _saving) return;
+        if (_draft() != _initialDraft && !await confirm(context, 'Bỏ thay đổi?', message: 'Giao dịch chưa được lưu.', ok: 'Bỏ thay đổi', danger: true)) return;
+        if (!mounted) return;
+        setState(() => _allowExit = true);
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted) Navigator.of(context).maybePop();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(widget.id == null ? 'Thêm giao dịch' : 'Sửa giao dịch'),
         actions: [
@@ -2684,10 +2741,14 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
             IconButton(
               tooltip: 'Xoá',
               icon: const Icon(Icons.delete_outline_rounded, color: AppColors.expense),
-              onPressed: () async {
+              onPressed: _saving ? null : () async {
                 if (await confirm(context, 'Xoá giao dịch này?', danger: true, ok: 'Xoá')) {
                   ref.read(storeProvider).remove(E.transactions, widget.id!);
-                  if (context.mounted) Navigator.of(context).maybePop();
+                  if (context.mounted) {
+                    setState(() => _allowExit = true);
+                    await WidgetsBinding.instance.endOfFrame;
+                    if (context.mounted) Navigator.of(context).maybePop();
+                  }
                 }
               },
             ),
@@ -2696,8 +2757,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       // Nút lưu cố định dưới cùng, màu theo loại giao dịch (tự nổi lên trên bàn phím)
       bottomNavigationBar: KeyboardAvoidBottomBar(
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Pressable(
-          onTap: _save,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (widget.id == null)
+            TextButton(onPressed: _saving || ocrBusy ? null : () => _save(again: true), child: const Text('Lưu và thêm tiếp')),
+          Pressable(
+          onTap: _saving || ocrBusy ? null : () => _save(),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 300),
             height: 56,
@@ -2735,7 +2799,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
               ],
             ),
           ),
-        ),
+        ),]),
       ),
       // SingleChildScrollView (không phải ListView): các khối không bị huỷ khi cuộn khuất → cuộn lại không dựng lại,
       // ô số tiền không tự bật bàn phím lần nữa, lưới danh mục không chạy lại hiệu ứng.
@@ -3485,7 +3549,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
