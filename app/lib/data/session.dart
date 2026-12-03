@@ -44,12 +44,33 @@ class Session extends ChangeNotifier {
       notifyListeners();
     };
     _loadCached();
+    _profileEvents = realtime.events.listen((e) {
+      if (e.method == 'ProfileUpdated' && e.data['userId'] == userId) {
+        unawaited(refreshProfile());
+      }
+    });
+    realtime.addListener(_onRealtimeChanged);
   }
 
   final LocalStore store;
   final ApiClient api;
   final SyncEngine sync;
   final Realtime realtime;
+  late final StreamSubscription<RtEvent> _profileEvents;
+  bool _wasConnected = false;
+
+  void _onRealtimeChanged() {
+    final connected = realtime.connected;
+    if (connected && !_wasConnected) unawaited(refreshProfile());
+    _wasConnected = connected;
+  }
+
+  @override
+  void dispose() {
+    realtime.removeListener(_onRealtimeChanged);
+    unawaited(_profileEvents.cancel());
+    super.dispose();
+  }
 
   Map<String, dynamic>? user;
   Set<String> codes = {};
