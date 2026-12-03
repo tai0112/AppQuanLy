@@ -2226,6 +2226,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   bool ocrBusy = false;
   bool _saving = false;
   bool _allowExit = false;
+  bool _exitConfirming = false;
   late String _initialDraft;
   int _locationGeneration = 0;
   String _draft() => jsonEncode([type, amount.text, toAmount.text, note.text, location.text, latitude, longitude, category?.id, account?.id, toAccount?.id, at.toIso8601String(), eventId, repeatFreq, photos]);
@@ -2289,7 +2290,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final asked = store.meta('txLocAsked') == '1';
     // Đợi màn trượt vào xong để hộp thoại xin quyền (nếu có) không chen giữa hiệu ứng.
     _autoLocation = Future<void>.delayed(const Duration(milliseconds: 450))
-        .then((_) => fetchLocationSilently(mayAsk: !asked, onAsked: () => store.setMeta('txLocAsked', '1')));
+        .then((_) async {
+          if (!mounted || generation != _locationGeneration || store.meta('txAutoLocation') == 'off') return null;
+          return fetchLocationSilently(mayAsk: !asked, onAsked: () => store.setMeta('txLocAsked', '1'));
+        });
     _autoLocation!.then((r) {
       if (r == null || !mounted || generation != _locationGeneration || location.text.isNotEmpty) return;
       final clean = _draft() == _initialDraft;
@@ -2303,7 +2307,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   }
 
   Future<void> _save({bool again = false}) async {
-    if (_saving || ocrBusy) return;
+    if (_saving || ocrBusy || _exitConfirming) return;
     if (_calcOp != null && _calcLeft != null) {
       _evalCalc();
       if (_calcOp != null) return;
@@ -2371,7 +2375,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       final id = saved['id'] as String;
       _autoLocation!.then((r) {
         final cur = store.get(E.transactions, id);
-        if (r == null || cur == null || cur['location'] != null) return;
+        if (r == null || cur == null || cur['deletedAt'] != null || cur['location'] != null || store.meta('txAutoLocation') == 'off') return;
         store.put(E.transactions, {'id': id, 'location': r.address, 'latitude': r.latitude, 'longitude': r.longitude});
       });
     }
@@ -2422,6 +2426,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       });
       if (store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
       _amountFocus.requestFocus();
+      _syncKeyboardCalc();
       showToast(context, 'Đã lưu, nhập giao dịch tiếp theo');
       return;
     }
@@ -2727,12 +2732,17 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     return PopScope(
       canPop: _allowExit,
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop || _saving) return;
-        if (_draft() != _initialDraft && !await confirm(context, 'Bỏ thay đổi?', message: 'Giao dịch chưa được lưu.', ok: 'Bỏ thay đổi', danger: true)) return;
-        if (!mounted) return;
-        setState(() => _allowExit = true);
-        await WidgetsBinding.instance.endOfFrame;
-        if (mounted) Navigator.of(context).maybePop();
+        if (didPop || _saving || _exitConfirming) return;
+        _exitConfirming = true;
+        try {
+          if (_draft() != _initialDraft && !await confirm(context, 'Bỏ thay đổi?', message: 'Giao dịch chưa được lưu.', ok: 'Bỏ thay đổi', danger: true)) return;
+          if (!mounted) return;
+          setState(() => _allowExit = true);
+          await WidgetsBinding.instance.endOfFrame;
+          if (mounted) Navigator.of(context).maybePop();
+        } finally {
+          _exitConfirming = false;
+        }
       },
       child: Scaffold(
       appBar: AppBar(
