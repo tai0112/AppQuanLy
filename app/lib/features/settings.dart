@@ -178,6 +178,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         'Ứng dụng',
         [
           _S(
+            icon: Icons.location_on_outlined,
+            color: const Color(0xFF168C78),
+            title: 'Tự động lấy vị trí giao dịch',
+            subtitle: 'Chỉ lấy khi mở màn hình thêm giao dịch',
+            keywords: 'vi tri giao dich gps',
+            switchValue: store.meta('txAutoLocation') != 'off',
+            onSwitch: (v) => setState(() => store.setMeta('txAutoLocation', v ? 'on' : 'off')),
+          ),
+          _S(
             icon: Icons.home_outlined,
             color: const Color(0xFF168C78),
             title: 'Cấu hình trang chủ',
