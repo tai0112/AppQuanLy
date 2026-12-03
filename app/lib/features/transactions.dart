@@ -2311,11 +2311,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final f = ref.read(financeProvider);
     final store = ref.read(storeProvider);
     final value = parseAmount(amount.text);
-    if (!value.isFinite || value <= 0) return showToast(context, 'Nhập số tiền', error: true);
-    if (account == null) return showToast(context, 'Chọn tài khoản', error: true);
-    if (type != TxType.transfer && category == null) return showToast(context, 'Chọn danh mục', error: true);
+    if (!value.isFinite || value <= 0) { showToast(context, 'Nhập số tiền', error: true); return; }
+    if (account == null) { showToast(context, 'Chọn tài khoản', error: true); return; }
+    if (type != TxType.transfer && category == null) { showToast(context, 'Chọn danh mục', error: true); return; }
     if (type == TxType.transfer && (toAccount == null || toAccount!.id == account!.id)) {
-      return showToast(context, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
+      showToast(context, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
+      return;
     }
     setState(() => _saving = true);
     try {
@@ -2430,7 +2431,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) { store.commit(); return; }
     await Navigator.of(context).maybePop().then((popped) {
-      if (!popped) return store.commit(); // không đóng được (vd màn gốc) → báo ngay
+      if (!popped) { store.commit(); if (mounted) setState(() { _saving = false; _allowExit = false; _initialDraft = _draft(); }); return; }
       // Đợi hiệu ứng đóng màn xong (tối đa 600 ms) rồi mới báo cập nhật + đồng bộ.
       final done = route is TransitionRoute ? (route as TransitionRoute).completed : Future<void>.delayed(const Duration(milliseconds: 350));
       done.timeout(const Duration(milliseconds: 600), onTimeout: () => null).whenComplete(store.commit);
@@ -3515,6 +3516,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                               location.clear();
                               latitude = null;
                               longitude = null;
+                              ++_locationGeneration;
                               _autoLocation = null; // không gắn lại vị trí sau khi người dùng đã bỏ
                             }),
                             icon: const Icon(Icons.close_rounded, size: 16),
