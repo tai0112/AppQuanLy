@@ -95,10 +95,12 @@ Map<String, dynamic> menuLayoutData(LocalStore store) {
 
 /// Cấu hình trang chủ dùng chung JSON với menu, giữ nguyên các khóa khác.
 class HomeLayout {
-  HomeLayout({required this.order, required this.hidden, this.compact = true, this.recentCount = 6});
+  HomeLayout({required this.order, required this.hidden, this.compact = true, this.recentCount = 6, this.detailed = false, this.hideMoney = false});
   final List<String> order;
   final Set<String> hidden;
   final bool compact;
+  final bool detailed;
+  final bool hideMoney;
   final int recentCount;
   static const labels = <String, String>{
     'balance': 'Tổng quan tài chính',
@@ -122,7 +124,9 @@ class HomeLayout {
       order: order.toList(),
       hidden: raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : {},
       compact: raw['compact'] != false,
-      recentCount: [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
+      detailed: raw['detailed'] == true,
+      hideMoney: raw['hideMoney'] == true,
+      recentCount: raw['recentCount'] is int && [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
     );
   }
   void save(LocalStore store) {
@@ -134,7 +138,7 @@ class HomeLayout {
         ...menuLayoutData(store),
         'tabs': menu.tabs,
         'shortcuts': menu.shortcuts,
-        'home': {'order': order, 'hidden': hidden.toList(), 'compact': compact, 'recentCount': recentCount},
+        'home': {'order': order, 'hidden': hidden.toList(), 'compact': compact, 'recentCount': recentCount, 'detailed': detailed, 'hideMoney': hideMoney},
       }),
     });
   }
