@@ -12,10 +12,14 @@ class HomeSettingsPage extends ConsumerStatefulWidget {
 
 class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
   late HomeLayout layout;
+  late String original;
+  bool saved = false;
+  bool get dirty => layout.toJson().toString() != original;
   @override
   void initState() {
     super.initState();
     layout = HomeLayout.of(ref.read(storeProvider));
+    original = layout.toJson().toString();
   }
 
   void preset(List<String> visible) {
@@ -33,7 +37,17 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: saved || !dirty,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final discard = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('Bỏ thay đổi?'), content: const Text('Cấu hình chưa được lưu.'), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Tiếp tục chỉnh sửa')), TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Bỏ thay đổi'))]));
+        if (discard == true && mounted) {
+          setState(() => saved = true);
+          WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) Navigator.of(context).pop(); });
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(title: const Text('Cấu hình trang chủ'), actions: [
         IconButton(tooltip: 'Xem trước', icon: const Icon(Icons.visibility_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Scaffold(appBar: AppBar(title: const Text('Xem trước trang chủ')), body: HomePage(previewLayout: layout))))),
       ]),
@@ -43,7 +57,7 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
         header: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Mẫu bố cục', style: TextStyle(fontWeight: FontWeight.bold)),
           Wrap(spacing: 8, children: [
-            ActionChip(label: const Text('Tài chính'), onPressed: () => preset(['balance', 'quick', 'budgets', 'recent', 'utilities'])),
+            ActionChip(label: const Text('Tài chính'), onPressed: () => preset(['balance', 'quick', 'chart', 'budgets', 'jars', 'recent', 'utilities'])),
             ActionChip(label: const Text('Tối giản'), onPressed: () => preset(['balance', 'quick', 'utilities'])),
             ActionChip(label: const Text('Cuộc sống'), onPressed: () => preset(['today', 'quick', 'utilities', 'love', 'balance'])),
             ActionChip(label: const Text('Cặp đôi'), onPressed: () => preset(['love', 'today', 'utilities', 'quick'])),
@@ -83,9 +97,10 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
         padding: const EdgeInsets.all(16),
         child: FilledButton(onPressed: () {
           layout.save(ref.read(storeProvider));
-          Navigator.of(context).pop();
+          setState(() => saved = true);
+          WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) Navigator.of(context).pop(); });
         }, child: const Text('Lưu cấu hình')),
       )),
-    );
+    ));
   }
 }
