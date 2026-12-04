@@ -16,6 +16,9 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 
+// Log ra console + file (logs/app-*.log, logs/errors-*.log) — cấu hình ở mục "Logs" trong appsettings
+builder.AddFileLogging();
+
 // Tầng nghiệp vụ + hạ tầng (SQL Server, file, push)
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(config);

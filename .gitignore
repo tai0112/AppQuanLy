@@ -32,3 +32,6 @@ dist/
 
 # Bản sao lưu cá nhân (Money Manager)
 *.mmbackup
+
+# Log hệ thống của API
+server/src/LHT.Api/logs/

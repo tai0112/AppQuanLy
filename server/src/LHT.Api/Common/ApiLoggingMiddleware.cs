@@ -73,6 +73,8 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
         {
             sw.Stop();
             var statusCode = context.Response.StatusCode;
+            // Lỗi 500 đã được ExceptionMiddleware (bên trong) bắt và trả câu báo chung → lấy chi tiết lỗi nó để lại
+            if (errorMessage is null && context.Items[ExceptionMiddleware.ErrorItemKey] is Exception handled) errorMessage = handled.ToString();
 
             try
             {
@@ -109,8 +111,9 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
             // Ghi console logger
             if (statusCode >= 500)
             {
+                // Chi tiết lỗi đầy đủ đã được ExceptionMiddleware ghi; ở đây chỉ ghi dòng đầu để không lặp lại cả trang
                 logger.LogError("[API] {Method} {Path} -> {StatusCode} ({DurationMs}ms) | User={User} IP={Ip} | Err={Error}",
-                    method, path, statusCode, sw.ElapsedMilliseconds, username ?? "guest", ip, errorMessage ?? responseBody);
+                    method, path, statusCode, sw.ElapsedMilliseconds, username ?? "guest", ip, FirstLine(errorMessage) ?? responseBody);
             }
             else if (statusCode >= 400)
             {
@@ -175,5 +178,11 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
 
         return ctx.Connection.RemoteIpAddress?.ToString();
     }
-}
 
+    private static string? FirstLine(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return null;
+        var i = s.IndexOf('\n');
+        return (i < 0 ? s : s[..i]).TrimEnd('\r');
+    }
+}
