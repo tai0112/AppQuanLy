@@ -285,6 +285,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 keywords: 'nhat ky he thong log api audit system',
                 onTap: () => context.push('/admin/logs'),
               ),
+            if (session.can(Perm.qtNhatKy) || session.isAdmin)
+              _S(
+                icon: Icons.bug_report_rounded,
+                color: const Color(0xFFDC2626),
+                title: 'Log hệ thống (máy chủ)',
+                subtitle: 'Đọc file log lỗi trên máy chủ: lỗi khởi động, tác vụ nền, CSDL',
+                keywords: 'log he thong loi file server may chu error',
+                onTap: () => context.push('/admin/system-logs'),
+              ),
           ],
         ),
       if (session.isLoggedIn)
@@ -630,7 +639,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final user = session.user ?? {};
     final name = TextEditingController(text: user['displayName'] as String?);
     final bio = TextEditingController(text: user['bio'] as String?);
-    
 
     final ok = await showModalBottomSheet<bool>(
       sheetAnimationStyle: kSheetAnim,
@@ -684,7 +692,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       child: GestureDetector(
                         onTap: () async {
                           await editAvatar(ctx, ref);
-                           if (ctx.mounted) set(() {});
+                          if (ctx.mounted) set(() {});
                         },
                         child: Container(
                           padding: const EdgeInsets.all(8),

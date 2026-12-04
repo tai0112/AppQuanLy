@@ -53,6 +53,9 @@ class ApiClient {
   late final Dio _dio;
   Completer<bool>? _refreshing;
 
+  /// Chỉ dùng trong test: thay đường truyền HTTP bằng bản giả.
+  set testAdapter(HttpClientAdapter adapter) => _dio.httpClientAdapter = adapter;
+
   /// Gọi khi phiên đăng nhập hết hạn hẳn.
   void Function()? onSessionExpired;
 

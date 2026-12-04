@@ -13,6 +13,9 @@ namespace LHT.Api.Common;
 /// </summary>
 public static class FileLogging
 {
+    /// <summary>Thư mục đang ghi log (đường dẫn tuyệt đối) — màn "Log hệ thống" đọc từ đây.</summary>
+    public static string Directory { get; private set; } = "";
+
     private const string Template = "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} {Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}";
 
     public static void AddFileLogging(this WebApplicationBuilder builder)
@@ -21,7 +24,8 @@ public static class FileLogging
         var dir = cfg["Logs:Directory"];
         dir = string.IsNullOrWhiteSpace(dir) ? "logs" : dir.Trim();
         if (!Path.IsPathRooted(dir)) dir = Path.Combine(builder.Environment.ContentRootPath, dir);
-        Directory.CreateDirectory(dir);
+        System.IO.Directory.CreateDirectory(dir);
+        Directory = dir;
         var days = cfg.GetValue("Logs:RetainDays", 30);
 
         var log = new LoggerConfiguration().Enrich.FromLogContext();
