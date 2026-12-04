@@ -1429,13 +1429,18 @@ class _MonthCalendar extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      // Khoảng ngày qua nhiều tháng: ngày đầu khoảng và ngày 1 mỗi tháng ghi kèm tháng để dễ đọc.
-                      (idx == 0 && d.day != 1 && daily.length > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
-                        color: isToday ? scheme.primary : (d.weekday == 7 ? AppColors.expense.withValues(alpha: 0.85) : scheme.onSurface),
+                    // "1/12", "30/11" dài hơn ô hẹp → thu nhỏ trên một dòng thay vì xuống dòng làm tràn ô
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        // Khoảng ngày qua nhiều tháng: ngày đầu khoảng và ngày 1 mỗi tháng ghi kèm tháng để dễ đọc.
+                        (idx == 0 && d.day != 1 && daily.length > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+                          color: isToday ? scheme.primary : (d.weekday == 7 ? AppColors.expense.withValues(alpha: 0.85) : scheme.onSurface),
+                        ),
                       ),
                     ),
                     FittedBox(

@@ -66,6 +66,11 @@ void main() {
   Future<void> choose7Days(WidgetTester t, Finder title) async {
     await t.tap(title);
     await frames(t);
+    // Màn Giao dịch mở bảng ở chế độ "Theo tháng" → chuyển sang "Khoảng ngày"
+    if (find.text('Khoảng ngày').evaluate().isNotEmpty) {
+      await t.tap(find.text('Khoảng ngày'));
+      await frames(t, 20);
+    }
     expect(find.text('Chọn khoảng ngày'), findsOneWidget);
     await t.tap(find.text('7 ngày qua'));
     await frames(t, 20);

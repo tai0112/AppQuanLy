@@ -234,20 +234,23 @@ class _TxMetaColumn extends StatelessWidget {
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: scheme.primary.withValues(alpha: 0.16), width: 0.8),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.account_balance_wallet_outlined, size: 10.5, color: scheme.primary),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            accLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: scheme.primary),
+                    // Icon + tên gộp chung một dòng chữ: chip hẹp đến đâu cũng chỉ cắt "…", không bị tràn như Row(icon, chữ)
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: Icon(Icons.account_balance_wallet_outlined, size: 10.5, color: scheme.primary),
+                            ),
                           ),
-                        ),
-                      ],
+                          TextSpan(text: accLabel),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: scheme.primary),
                     ),
                   ),
                 ),

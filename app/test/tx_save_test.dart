@@ -125,6 +125,9 @@ void main() {
     await t.enterText(find.byType(TextField).first, '45000');
     FocusManager.instance.primaryFocus?.unfocus();
     await t.pumpAndSettle(const Duration(milliseconds: 50));
+    // Ô danh mục nằm dưới nút Lưu ghim ở đáy (màn test chỉ cao 600) → cuộn lên cho lộ ra rồi mới bấm
+    await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+    await t.pumpAndSettle(const Duration(milliseconds: 50));
     await t.tap(find.text('Ăn uống').first);
     await t.pump(const Duration(milliseconds: 300));
 

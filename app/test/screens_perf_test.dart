@@ -77,7 +77,7 @@ Future<void> seed() async {
   for (var i = 0; i < 8; i++) {
     store.put(E.categories, {'name': 'Lịch $i', 'type': 3, 'icon': 'event', 'color': '#0090FF', 'sortOrder': 1000 + i}, notify: false);
   }
-  final now = DateTime(2026, 11, 20, 12);
+  final now = _anchor.add(const Duration(hours: 12));
   for (var i = 0; i < 5000; i++) {
     final t = store.put(E.transactions, {
       'type': i % 9 == 0 ? 2 : (i % 41 == 0 ? 3 : 1),
@@ -164,6 +164,10 @@ Widget app() => ProviderScope(
 
 var _n = 0;
 
+/// Mốc dữ liệu giả: ngày 20 của THÁNG HIỆN TẠI (trước đây gán cứng 20/11/2026 → sang tháng sau màn Giao dịch / Thống kê
+/// không còn dữ liệu tháng đang xem, test cuộn hỏng).
+final _anchor = DateTime(DateTime.now().year, DateTime.now().month, 20);
+
 /// Thay đổi giả lập: "đồng bộ xong" (không đổi bảng nào) hoặc "vừa thêm 1 giao dịch".
 bool addTxn = false;
 void change() {
@@ -174,7 +178,7 @@ void change() {
       'currencyCode': 'VND',
       'accountId': store.all(E.accounts).first['id'],
       'categoryId': store.all(E.categories).first['id'],
-      'occurredAt': DateTime(2026, 11, 20, 8).toUtc().toIso8601String(),
+      'occurredAt': _anchor.add(const Duration(hours: 8)).toUtc().toIso8601String(),
       'note': 'Mới ${_n++}',
     });
   } else {
