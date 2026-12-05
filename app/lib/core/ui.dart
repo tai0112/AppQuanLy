@@ -89,36 +89,81 @@ class _PressableState extends State<Pressable> {
   }
 }
 
-/// Thẻ bo góc có thể bấm.
+/// Vai trò bề mặt của một thẻ.
+/// - [auto]: tự nhận — nằm trong thẻ khác thì là phần nhúng, không thì là thẻ độc lập (mặc định, tương thích cũ).
+/// - [standalone]: luôn là thẻ riêng (có nền / viền / bóng theo kiểu thẻ).
+/// - [embedded]: phần nằm trong một bề mặt cha (dòng trong nhóm) — không vẽ thêm lớp nền, viền, bóng.
+enum SurfaceRole { auto, standalone, embedded }
+
+/// Đánh dấu "đang ở trong một bề mặt" (thẻ / nhóm) để thẻ con không vẽ chồng thêm một lớp nền nữa
+/// (lớp nền mờ chồng lên lớp nền mờ = mảng bo góc nổi lên từng dòng, nhất là kiểu thẻ mềm / kính).
+class SurfaceScope extends InheritedWidget {
+  const SurfaceScope({super.key, required this.fill, required super.child});
+
+  /// Màu ĐẶC tương đương bề mặt cha (đã trộn lên nền trang) — dùng làm màu chuyển cảnh khi dòng "biến hình",
+  /// để không bao giờ lộ nền trong suốt / màn cũ giữa chừng.
+  final Color fill;
+
+  /// Hộp thoại / bảng / trang mở ra là route mới (nằm ngoài cây của thẻ) → tự là bề mặt mới, không bị coi là "nhúng".
+  static SurfaceScope? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<SurfaceScope>();
+
+  @override
+  bool updateShouldNotify(SurfaceScope old) => old.fill != fill;
+}
+
+/// Vai trò hiệu lực: [SurfaceRole.auto] → nhúng nếu đang nằm trong một [SurfaceScope] (và màu không chỉ định riêng).
+bool surfaceEmbedded(BuildContext context, SurfaceRole role, {bool explicitColor = false}) {
+  if (role == SurfaceRole.embedded) return true;
+  if (role == SurfaceRole.standalone || explicitColor) return false;
+  return SurfaceScope.maybeOf(context) != null;
+}
+
+/// Thẻ bo góc có thể bấm. Trong một thẻ khác ([SurfaceRole.auto]) thì thành phần nhúng: không nền / viền / bóng riêng.
 class AppCard extends StatelessWidget {
-  const AppCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.color, this.gradient});
+  const AppCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.color, this.gradient, this.role = SurfaceRole.auto});
   final Widget child;
   final VoidCallback? onTap;
   final EdgeInsetsGeometry padding;
   final Color? color;
   final Gradient? gradient;
+  final SurfaceRole role;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    // Trang chủ đã cá nhân hóa: thẻ mềm / kính nhẹ (chỉ thẻ nền mặc định; thẻ có màu / gradient riêng giữ nguyên)
-    final skin = gradient == null && color == null ? BackdropSkin.of(context) : null;
-    final card = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: gradient == null
-            ? (color ?? skin?.cardColor ?? (Theme.of(context).brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest))
-            : null,
-        gradient: gradient,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        // Tối: viền sáng rất mảnh tạo chiều sâu; sáng: bóng mềm
-        border: skin?.cardBorder ?? (Theme.of(context).brightness == Brightness.dark ? Border.all(color: Colors.white.withValues(alpha: 0.05)) : null),
-        boxShadow: Theme.of(context).brightness == Brightness.dark || (skin?.flat ?? false)
-            ? null
-            : [BoxShadow(color: scheme.primary.withValues(alpha: 0.06), blurRadius: 24, offset: const Offset(0, 8))],
-      ),
-      child: Material(type: MaterialType.transparency, child: child),
-    );
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final embedded = surfaceEmbedded(context, role, explicitColor: color != null || gradient != null);
+    final Widget card;
+    if (embedded) {
+      // Thẻ lồng trong thẻ: bề mặt cha đã có nền — chỉ giữ bố cục / bo góc, không chồng thêm lớp nền mờ
+      card = Padding(
+        padding: padding,
+        child: Material(type: MaterialType.transparency, child: child),
+      );
+    } else {
+      // Trang đã cá nhân hóa: thẻ mềm / kính nhẹ (chỉ thẻ nền mặc định; thẻ có màu / gradient riêng giữ nguyên)
+      final skin = gradient == null && color == null ? BackdropSkin.of(context) : null;
+      final bg = gradient == null ? (color ?? skin?.cardColor ?? cardBaseOf(scheme, dark)) : null;
+      final solid = AppStyleTokens.solidOf(context);
+      card = Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: bg,
+          gradient: gradient,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          // Tối: viền sáng rất mảnh tạo chiều sâu; sáng: bóng mềm
+          border: skin?.cardBorder ?? (dark ? Border.all(color: Colors.white.withValues(alpha: 0.05)) : null),
+          boxShadow: dark || (skin?.flat ?? false)
+              ? null
+              : [BoxShadow(color: scheme.primary.withValues(alpha: 0.06), blurRadius: 24, offset: const Offset(0, 8))],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SurfaceScope(fill: Color.alphaBlend(bg ?? gradient!.colors.first, solid), child: child),
+        ),
+      );
+    }
     return onTap == null ? card : Pressable(onTap: onTap, scale: 0.98, child: card);
   }
 }
@@ -816,7 +861,16 @@ Future<bool> confirm(BuildContext context, String title, {String? message, Strin
 
 /// Thẻ "biến hình" thành trang chi tiết khi bấm (container transform) — quay lại thì thu về đúng chỗ.
 class OpenCard extends StatelessWidget {
-  const OpenCard({super.key, required this.child, required this.page, this.padding = const EdgeInsets.all(16), this.color, this.radius = 10, this.onClosed});
+  const OpenCard({
+    super.key,
+    required this.child,
+    required this.page,
+    this.padding = const EdgeInsets.all(16),
+    this.color,
+    this.radius = 10,
+    this.onClosed,
+    this.role = SurfaceRole.auto,
+  });
   final Widget child;
   final Widget page;
   final EdgeInsetsGeometry padding;
@@ -824,19 +878,28 @@ class OpenCard extends StatelessWidget {
   final double radius;
   final VoidCallback? onClosed;
 
+  /// [SurfaceRole.auto]: trong một thẻ / nhóm (vd dòng giao dịch trong nhóm ngày) → dòng phẳng, không nền riêng.
+  final SurfaceRole role;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bg = color ?? BackdropSkin.of(context)?.cardColor ?? (theme.brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
+    final embedded = surfaceEmbedded(context, role, explicitColor: color != null);
+    final solid = AppStyleTokens.solidOf(context);
+    final scope = SurfaceScope.maybeOf(context);
+    // Thẻ độc lập: nền theo kiểu thẻ. Dòng nhúng: trong suốt (bề mặt cha lo nền), nhưng màu chuyển cảnh là màu
+    // ĐẶC của bề mặt cha → lúc biến hình không lộ nền trong suốt / màn cũ.
+    final closed = embedded ? Colors.transparent : (color ?? BackdropSkin.of(context)?.cardColor ?? cardBaseOf(scheme, theme.brightness == Brightness.dark));
+    final middle = embedded ? (scope?.fill ?? solid) : (closed.a < 1 ? Color.alphaBlend(closed, solid) : closed);
     return OpenContainer(
       transitionDuration: Motion.of(context) ? const Duration(milliseconds: 150) : const Duration(milliseconds: 520),
       transitionType: ContainerTransitionType.fadeThrough,
       closedElevation: 0,
       openElevation: 0,
-      closedColor: bg,
-      middleColor: bg,
-      openColor: AppStyleTokens.solidOf(context),
+      closedColor: closed,
+      middleColor: middle,
+      openColor: solid,
       closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
       onClosed: (_) => onClosed?.call(),
       openBuilder: (context, _) => page,
