@@ -4,7 +4,8 @@ import 'package:hive_ce/hive.dart';
 
 import 'file_store.dart';
 
-Future<FileStore> openFileStore({String? dir}) async => _WebFileStore(await Hive.openLazyBox<Uint8List>('file_blobs'));
+Future<FileStore> openFileStore({String? dir, String? name}) async =>
+    _WebFileStore(await Hive.openLazyBox<Uint8List>(name == null ? 'file_blobs' : name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '_')));
 
 /// LazyBox: chỉ khoá nằm trong RAM, nội dung ảnh đọc từ IndexedDB khi cần.
 class _WebFileStore implements FileStore {

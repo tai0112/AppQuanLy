@@ -82,6 +82,33 @@ class _MarketPageState extends ConsumerState<MarketPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Thị trường'),
+        actions: [
+          // Chỉ nhóm có nguồn tự động (tỷ giá) mới có gì để lấy; vàng / xăng do quản trị viên nhập
+          if (group != null && group.instruments.any((i) => !i.manual) && services.api.isLoggedIn)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: AnimatedSwitcher(
+                duration: Motion.d(context, const Duration(milliseconds: 200)),
+                child: m.fetchingNow
+                    ? const Padding(
+                        key: ValueKey('busy'),
+                        padding: EdgeInsets.all(14),
+                        child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2)),
+                      )
+                    : TextButton.icon(
+                        key: const ValueKey('btn'),
+                        onPressed: () async {
+                          Haptic.lightImpact();
+                          final messenger = ScaffoldMessenger.of(context);
+                          final msg = await ref.read(marketProvider).fetchNow();
+                          messenger.showSnackBar(SnackBar(content: Text(msg)));
+                        },
+                        icon: const Icon(Icons.cloud_sync_rounded, size: 20),
+                        label: const Text('Lấy giá ngay'),
+                      ),
+              ),
+            ),
+        ],
         bottom: m.loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
       body: RefreshIndicator(
@@ -200,6 +227,7 @@ class _StatusLine extends StatelessWidget {
     final quotes = [for (final id in ids) ...?latest?.bySeries[id]?.values];
     final newest = quotes.isEmpty ? null : quotes.map((q) => q.fetchedAt ?? q.observedAt).reduce((a, b) => a.isAfter(b) ? a : b);
     final stale = quotes.any((q) => q.stale);
+    final auto = cfg?.group(kind)?.instruments.any((i) => !i.manual) ?? false;
     final srcErr = latest?.sources.any((s) => s.error && quotes.any((q) => q.source == s.source)) ?? false;
     final (IconData icon, Color color, String text) = switch (repo.issue) {
       MarketIssue.offline => (
@@ -220,7 +248,13 @@ class _StatusLine extends StatelessWidget {
         AppColors.warning,
         'Nguồn đang lỗi · giá lấy lúc ${newest == null ? '—' : Fmt.dateTime(newest)}',
       ),
-      _ => (Icons.check_circle_outline_rounded, scheme.onSurfaceVariant, newest == null ? 'Chưa có dữ liệu' : 'Cập nhật lúc ${Fmt.dateTime(newest)}'),
+      _ => (
+        Icons.check_circle_outline_rounded,
+        scheme.onSurfaceVariant,
+        newest == null
+            ? 'Chưa có dữ liệu'
+            : 'Cập nhật lúc ${Fmt.dateTime(newest)}${auto && cfg != null ? ' · tự lấy lại mỗi ${cfg.intervalMinutes} phút' : ''}',
+      ),
     };
     return AnimatedSwitcher(
       duration: Motion.d(context, const Duration(milliseconds: 220)),

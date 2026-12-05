@@ -5,10 +5,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'file_store.dart';
 
-Future<FileStore> openFileStore({String? dir}) async {
+Future<FileStore> openFileStore({String? dir, String? name}) async {
   String base;
   try {
-    base = dir ?? '${(await getApplicationSupportDirectory()).path}/lht_money/files';
+    base = dir ?? '${(await getApplicationSupportDirectory()).path}/lht_money/${name ?? 'files'}';
   } catch (_) {
     base = Directory.systemTemp.createTempSync('lht_files').path; // test (không có plugin path_provider)
   }

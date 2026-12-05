@@ -235,10 +235,10 @@ public sealed class MarketPricesTests : IAsyncLifetime
         new("USD", MarketSides.Reference, 25_910m), new("TWD", MarketSides.Reference, twd), new("EUR", MarketSides.Reference, 27_700m),
     ], at.AddHours(-3), "1796428951", at);
 
-    private async Task<List<MarketRefreshService.SourceResult>> RefreshAsync(Rig r, bool force = false)
+    private async Task<List<MarketRefreshService.SourceResult>> RefreshAsync(Rig r, bool force = false, MarketRefreshService.Mode mode = MarketRefreshService.Mode.Scheduled)
     {
         await using var db = CreateDb(r.Clock);
-        return await new MarketRefreshService(db, r.All, r.Config, r.Clock, NullLogger<MarketRefreshService>.Instance).RunAsync(default, force);
+        return await new MarketRefreshService(db, r.All, r.Config, r.Clock, NullLogger<MarketRefreshService>.Instance).RunAsync(default, force, mode);
     }
 
     private MarketQueryService Query(AppDbContext db, Rig r) => new(db, r.Config, r.All, r.Clock, new MemoryCache(new MemoryCacheOptions()));
@@ -316,6 +316,44 @@ public sealed class MarketPricesTests : IAsyncLifetime
         Assert.Equal("ok", (await RefreshAsync(r)).Single(x => x.Source == "vcb").Status);
         await using (var db = CreateDb())
             Assert.Equal(0, (await db.Set<MarketSourceStatus>().SingleAsync(s => s.SourceKey == "vcb")).ConsecutiveFailures);
+    }
+
+    [Fact]
+    public async Task Schedule_30MinFromLastFetch_ManualButtonHasCooldown_AndResetsSchedule()
+    {
+        var o = Opts("USD");
+        o.IntervalMinutes = 30;
+        o.ManualCooldownMinutes = 5;
+        var r = NewRig(o);
+        r.Vcb.Next = () => VcbBatch(r.Clock.GetUtcNow(), 26_280m);
+        r.Er.Next = () => ErBatch(r.Clock.GetUtcNow());
+        Assert.All(await RefreshAsync(r), x => Assert.Equal("ok", x.Status));
+
+        // Job chạy mỗi phút: chưa đủ 30 phút → không gọi nguồn
+        r.Clock.Now = T0.AddMinutes(29);
+        var early = await RefreshAsync(r);
+        Assert.All(early, x => Assert.Equal("skipped", x.Status));
+        Assert.Equal(T0.AddMinutes(30), early.Single(x => x.Source == "vcb").NextAt);
+        Assert.Equal(1, r.Vcb.Calls);
+
+        // Bấm "Lấy giá ngay" lần 1 (đã qua 5 phút) → lấy ngay
+        var manual = await RefreshAsync(r, mode: MarketRefreshService.Mode.Manual);
+        Assert.Equal("ok", manual.Single(x => x.Source == "vcb").Status);
+        Assert.Equal(2, r.Vcb.Calls);
+
+        // Bấm lại sau 2 phút → chưa cho, báo giờ bấm lại được
+        r.Clock.Now = T0.AddMinutes(31);
+        var again = await RefreshAsync(r, mode: MarketRefreshService.Mode.Manual);
+        Assert.Equal("skipped", again.Single(x => x.Source == "vcb").Status);
+        Assert.Equal(T0.AddMinutes(34), again.Single(x => x.Source == "vcb").NextAt);
+        Assert.Equal(2, r.Vcb.Calls);
+
+        // Lịch tự động tính lại từ lần bấm tay (phút 29) → phút 50 chưa tới, phút 59 tới lượt
+        r.Clock.Now = T0.AddMinutes(50);
+        Assert.Equal("skipped", (await RefreshAsync(r)).Single(x => x.Source == "vcb").Status);
+        r.Clock.Now = T0.AddMinutes(59);
+        Assert.Equal("ok", (await RefreshAsync(r)).Single(x => x.Source == "vcb").Status);
+        Assert.Equal(3, r.Vcb.Calls);
     }
 
     [Fact]

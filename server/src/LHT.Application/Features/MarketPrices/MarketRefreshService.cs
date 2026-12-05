@@ -50,7 +50,8 @@ public sealed partial class MarketRefreshService(
     {
         var results = new List<SourceResult>();
         // Một lượt tại một thời điểm trong tiến trình (nhiều yêu cầu cùng lúc không nhân số lần gọi nguồn)
-        if (!await SingleFlight.WaitAsync(0, ct)) return results;
+        // Job nền: đang có lượt khác thì bỏ qua. Bấm tay: chờ lượt đang chạy xong (tối đa 30 giây) rồi xét khoảng chờ → báo đúng "vừa lấy lúc…".
+        if (!await SingleFlight.WaitAsync(mode == Mode.Manual ? TimeSpan.FromSeconds(30) : TimeSpan.Zero, ct)) return results;
         try
         {
             var o = config.Current;

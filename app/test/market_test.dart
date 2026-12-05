@@ -228,6 +228,10 @@ class _Fake implements HttpClientAdapter {
   Map<String, dynamic> cfg = config();
   Map<String, dynamic> lat = latest();
   Map<String, dynamic> Function(Uri)? history;
+  List<Map<String, dynamic>> refreshResult = [
+    {'source': 'vcb', 'status': 'ok', 'inserted': 3, 'errorCode': null, 'nextAt': null},
+    {'source': 'erapi', 'status': 'ok', 'inserted': 0, 'errorCode': null, 'nextAt': null},
+  ];
   int status = 200;
   bool offline = false;
 
@@ -249,7 +253,9 @@ class _Fake implements HttpClientAdapter {
       );
     }
     final path = o.uri.path;
-    final Object data = path.endsWith('/market/config')
+    final Object data = path.endsWith('/market/refresh')
+        ? refreshResult
+        : path.endsWith('/market/config')
         ? cfg
         : path.endsWith('/market/latest')
         ? lat
@@ -336,6 +342,30 @@ void main() {
   });
 
   group('Kho dữ liệu', () {
+    test('Lấy giá ngay: câu báo cho các trường hợp vừa lấy / lỗi / không có nguồn tự động', () {
+      final cfg = MarketConfig(config());
+      final next = DateTime(2026, 12, 5, 20, 34);
+      expect(
+        MarketRepository.fetchNowMessage([
+          {'source': 'vcb', 'status': 'skipped', 'nextAt': next.toUtc().toIso8601String()},
+        ], cfg),
+        'Vừa lấy giá xong · bấm lại được lúc 20:34',
+      );
+      expect(
+        MarketRepository.fetchNowMessage([
+          {'source': 'vcb', 'status': 'error', 'errorCode': 'HTTP_503'},
+        ], cfg),
+        'Vietcombank đang lỗi (HTTP_503), giữ giá lấy lần trước',
+      );
+      expect(
+        MarketRepository.fetchNowMessage([
+          {'source': 'vcb', 'status': 'ok', 'inserted': 0},
+        ], cfg),
+        contains('giá không đổi'),
+      );
+      expect(MarketRepository.fetchNowMessage([], cfg), startsWith('Không có nguồn tự động'));
+    });
+
     test('U05 tải → lưu bản đọc trên máy (không vào hàng đợi đồng bộ); offline vẫn hiện bản lưu', () async {
       final repo = MarketRepository(services.api, store);
       await repo.refresh();
@@ -436,6 +466,29 @@ void main() {
       await _settle(t);
       expect(find.text('Vàng chưa khả dụng'), findsOneWidget);
       await t.tap(find.text('Tỷ giá'));
+      await _settle(t);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('Lấy giá ngay: gọi máy chủ lấy nguồn rồi tải lại, báo kết quả; tab không có nguồn tự động thì không hiện nút', (t) async {
+      t.view.physicalSize = const Size(800 * 3, 1400 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(app(const MarketPage()));
+      await _settle(t);
+      expect(find.textContaining('tự lấy lại mỗi 30 phút'), findsOneWidget);
+      final configCalls = fake.requested.where((u) => u.contains('/market/config')).length;
+
+      await t.tap(find.text('Lấy giá ngay'));
+      await _settle(t);
+      expect(fake.requested.where((u) => u.contains('/market/refresh')).length, 1);
+      expect(fake.requested.where((u) => u.contains('/market/config')).length, configCalls + 1, reason: 'tải lại bản mới sau khi lấy');
+      expect(find.textContaining('3 giá thay đổi'), findsOneWidget);
+
+      await t.tap(find.text('Vàng'));
+      await _settle(t);
+      expect(find.text('Lấy giá ngay'), findsNothing);
+      await t.tap(find.text('Tỷ giá')); // tab được nhớ trong phiên → trả về cho test sau
       await _settle(t);
       expect(t.takeException(), isNull);
     });

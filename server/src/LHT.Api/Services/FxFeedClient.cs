@@ -29,7 +29,7 @@ public sealed class FxFeedClient(HttpClient http, TimeProvider clock)
     public const string VcbUrl = "https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx";
     public const string ErApiUrl = "https://open.er-api.com/v6/latest/USD";
     public const int MaxBytes = 2 * 1024 * 1024;
-    public static readonly TimeSpan VcbTtl = TimeSpan.FromMinutes(10), ErTtl = TimeSpan.FromHours(6);
+    public static readonly TimeSpan VcbTtl = TimeSpan.FromMinutes(5), ErTtl = TimeSpan.FromHours(6);
 
     private static readonly SemaphoreSlim VcbGate = new(1, 1), ErGate = new(1, 1);
     private static VcbSnapshot? _vcb;

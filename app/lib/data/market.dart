@@ -157,6 +157,12 @@ class MarketConfig {
   String get baseCode => j['baseCode'] as String? ?? 'VND';
   List<String> get capabilities => _strs(j['capabilities']);
 
+  /// Máy chủ tự lấy lại giá sau bấy nhiêu phút kể từ lần lấy gần nhất.
+  int get intervalMinutes => (j['intervalMinutes'] as num?)?.toInt() ?? 30;
+
+  /// Nút "Lấy giá ngay": mỗi nguồn cách lần lấy trước tối thiểu bấy nhiêu phút.
+  int get manualCooldownMinutes => (j['manualCooldownMinutes'] as num?)?.toInt() ?? 5;
+
   /// Máy chủ cho phép định giá tài sản vàng theo giá thị trường (người dùng tự xác nhận từng lần).
   bool get goldValuation => capabilities.contains('goldValuation');
 
@@ -348,6 +354,51 @@ class MarketRepository extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  bool fetchingNow = false;
+
+  /// "Lấy giá ngay": yêu cầu máy chủ lấy lại các nguồn tự động ngay (có khoảng chờ chống bấm dồn), rồi tải bản mới.
+  /// Trả câu báo kết quả cho người dùng.
+  Future<String> fetchNow() async {
+    if (fetchingNow) return 'Đang lấy giá…';
+    fetchingNow = true;
+    notifyListeners();
+    try {
+      final list = await api.post<List<dynamic>>('/market/refresh');
+      final rs = [for (final r in list) Map<String, dynamic>.from(r as Map)];
+      await refresh(force: true);
+      return fetchNowMessage(rs, config);
+    } on ApiException catch (e) {
+      if (e.status == 404) return 'Máy chủ chưa hỗ trợ lấy giá ngay';
+      return e.offline ? 'Không kết nối được máy chủ' : e.message;
+    } finally {
+      fetchingNow = false;
+      notifyListeners();
+    }
+  }
+
+  /// Câu báo kết quả "Lấy giá ngay" (tách riêng để test).
+  static String fetchNowMessage(List<Map<String, dynamic>> rs, MarketConfig? cfg) {
+    String name(String key) => cfg?.source(key)?.name ?? key;
+    if (rs.isEmpty) return 'Không có nguồn tự động nào để lấy (giá vàng / xăng do quản trị viên cập nhật)';
+    final ok = rs.where((r) => r['status'] == 'ok').toList();
+    final errors = rs.where((r) => r['status'] == 'error').toList();
+    final parts = <String>[];
+    if (ok.isNotEmpty) {
+      final added = ok.fold<int>(0, (s, r) => s + ((r['inserted'] as num?)?.toInt() ?? 0));
+      parts.add(
+        added > 0 ? 'Đã lấy giá mới lúc ${Fmt.time(DateTime.now())} · $added giá thay đổi' : 'Đã lấy giá lúc ${Fmt.time(DateTime.now())} · giá không đổi',
+      );
+    }
+    for (final e in errors) {
+      parts.add('${name(e['source'] as String? ?? '')} đang lỗi (${e['errorCode'] ?? 'lỗi'}), giữ giá lấy lần trước');
+    }
+    if (ok.isEmpty && errors.isEmpty) {
+      final next = [for (final r in rs) ?_dt(r['nextAt'])]..sort();
+      parts.add(next.isEmpty ? 'Vừa lấy giá xong, thử lại sau ít phút' : 'Vừa lấy giá xong · bấm lại được lúc ${Fmt.time(next.first)}');
+    }
+    return parts.join('\n');
   }
 
   /// Lịch sử điểm giá thật của một chuỗi (đệm trong phiên).

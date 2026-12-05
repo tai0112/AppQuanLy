@@ -9,6 +9,7 @@ namespace LHT.Api.Controllers;
 /// Thị trường (tỷ giá, vàng, xăng dầu) — CHỈ ĐỌC. Không có API ghi giá hay ghi cấu hình cho người dùng:
 /// cấu hình nằm ở máy chủ (MarketPrices trong appsettings), giá do job nền lấy từ nguồn đã duyệt.
 /// Kéo làm mới trong app chỉ đọc lại dữ liệu đã lưu trên máy chủ, không gọi nguồn.
+/// Nút "Lấy giá ngay" (POST refresh) gọi nguồn tự động ngay, mỗi nguồn cách lần trước tối thiểu ManualCooldownMinutes.
 /// </summary>
 [Route("api/v1/market")]
 public class MarketController(MarketQueryService market, MarketManualEntryService manual, LHT.Application.Abstractions.ICurrentUser user) : BaseApiController
@@ -38,6 +39,19 @@ public class MarketController(MarketQueryService market, MarketManualEntryServic
     /// <summary>Tình trạng từng nguồn: lần lấy thành công, dữ liệu cũ, lần thử kế tiếp.</summary>
     [HttpGet("status")]
     public async Task<ActionResult<ApiResponse<List<MarketSourceStatusDto>>>> Status(CancellationToken ct) => OkResponse(await market.GetStatusAsync(ct));
+
+    public sealed record RefreshSourceDto(string Source, string Status, int Inserted, string? ErrorCode, DateTimeOffset? NextAt);
+
+    /// <summary>
+    /// "Lấy giá ngay": lấy lại các nguồn tự động (tỷ giá) ngay, không chờ lịch. Nguồn vừa lấy trong ManualCooldownMinutes thì bỏ qua và trả
+    /// NextAt (thời điểm bấm lại được). Nguồn nhập tay (vàng / xăng) không có gì để lấy. Lịch tự động tính lại từ lần lấy này.
+    /// </summary>
+    [HttpPost("refresh")]
+    public async Task<ActionResult<ApiResponse<List<RefreshSourceDto>>>> Refresh([FromServices] MarketRefreshService refresh, CancellationToken ct)
+    {
+        var results = await refresh.RunAsync(ct, mode: MarketRefreshService.Mode.Manual);
+        return OkResponse(results.Select(r => new RefreshSourceDto(r.Source, r.Status, r.Inserted, r.ErrorCode, r.NextAt)).ToList());
+    }
 
     /// <summary>Quản trị: danh mục sản phẩm vàng / xăng dầu do máy chủ cấu hình kèm giá gần nhất, để nhập bảng giá mới.</summary>
     [HttpGet("admin/entry")]

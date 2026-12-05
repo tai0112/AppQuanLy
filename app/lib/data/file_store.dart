@@ -13,5 +13,6 @@ abstract class FileStore {
   Future<void> clear();
 
   /// [dir]: thư mục riêng (chỉ dùng trong test, nền tảng có file system).
-  static Future<FileStore> open({String? dir}) => impl.openFileStore(dir: dir);
+  /// [name]: kho riêng (vd ảnh nền trang chủ theo tài khoản) — thư mục `lht_money/<name>` hoặc hộp IndexedDB riêng trên web.
+  static Future<FileStore> open({String? dir, String? name}) => impl.openFileStore(dir: dir, name: name);
 }

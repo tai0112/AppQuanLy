@@ -9,7 +9,7 @@ Giá công khai được dùng chung cho mọi người dùng. Toàn bộ cấu 
 ## Luồng
 
 ```
-MarketPriceWorker (mỗi IntervalMinutes)
+MarketPriceWorker (xét mỗi phút; nguồn nào đã qua IntervalMinutes = 30 phút kể từ lần lấy gần nhất thì lấy lại)
   → MarketRefreshService: mỗi nguồn chạy riêng (khoá giữa các luồng, giãn cách khi lỗi, tôn trọng Retry-After)
       → IMarketQuoteProvider: VcbMarketProvider / ErApiMarketProvider → FxFeedClient (đệm chung với job tỷ giá hạch toán)
   → bảng ThiTruongMaGia / ThiTruongLichSuGia / ThiTruongNguon   (chỉ thêm dòng khi giá đổi)
@@ -66,7 +66,7 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
 
 ```json
 "MarketPrices": {
-  "Enabled": true, "IntervalMinutes": 60, "RetentionDays": 365,
+  "Enabled": true, "IntervalMinutes": 30, "ManualCooldownMinutes": 5, "RetentionDays": 365,
   "Fx": { "Enabled": true, "BaseCode": "VND", "Codes": ["USD","EUR","JPY", "..."], "PreferredSide": "sell", "Sources": ["vcb","erapi"], "StaleAfterMinutes": 240 },
   "Gold": { "Enabled": true, "Sources": ["sjc","doji","pnj"], "DisplayUnit": "luong", "StaleAfterMinutes": 1440, "MaxDeviationPct": 10, "ValuationEnabled": true,
             "Products": [ { "Source": "sjc", "Code": "SJC_1L", "Name": "Vàng miếng SJC 1L, 10L, 1KG", "Regions": ["HCM","HN"], "Unit": "luong" }, "..." ] },
@@ -92,6 +92,17 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
   - Tỷ giá chéo được tính bằng (VND/A) ÷ (VND/B), cùng nguồn, theo giá chuyển khoản hoặc tham chiếu.
   - App ghi rõ "Tham chiếu (tính chéo)".
   - Không tính chéo giá mua/bán.
+
+## Lịch lấy giá và nút "Lấy giá ngay"
+
+- **Lịch tự động:** job xét mỗi phút một lần. Nguồn tự động (Vietcombank, ExchangeRate-API) được lấy lại khi đã qua `IntervalMinutes` (mặc định 30 phút) tính từ **lần lấy gần nhất**.
+- **Nút "Lấy giá ngay":**
+  - Nằm trên trang Thị trường và chỉ hiện ở tab có nguồn tự động.
+  - Nút gọi `POST /api/v1/market/refresh`. Máy chủ lấy nguồn ngay, sau đó app tải lại dữ liệu và báo kết quả: số giá thay đổi, nguồn nào đang lỗi, hoặc "bấm lại được lúc HH:mm".
+  - Mỗi nguồn phải cách lần lấy trước tối thiểu `ManualCooldownMinutes` (mặc định 5 phút). Lý do: Vietcombank yêu cầu ≥ 5 phút giữa hai lần gọi, nên giới hạn này chặn bấm dồn làm nguồn chặn máy chủ. Bộ đệm Vietcombank vì thế cũng là 5 phút.
+  - Lượt bấm tay cũng tính là "lần lấy gần nhất", nên lịch 30 phút được tính lại từ lúc bấm.
+  - ExchangeRate-API chỉ cập nhật mỗi ngày nên vẫn dùng bộ đệm 6 giờ.
+  - Nguồn nhập tay (vàng, xăng) không có gì để lấy nên nút bỏ qua.
 
 ## Quy tắc dữ liệu
 

@@ -45,7 +45,9 @@ public sealed record MarketConfigDto(
     IReadOnlyList<MarketGroupDto> Groups,
     IReadOnlyList<MarketSourceDto> Sources,
     IReadOnlyList<MarketHomeBlockDto> Home,
-    IReadOnlyList<string>? Capabilities = null);
+    IReadOnlyList<string>? Capabilities = null,
+    int IntervalMinutes = 30,
+    int ManualCooldownMinutes = 5);
 
 public sealed record MarketQuoteDto(
     string InstrumentId,
@@ -199,7 +201,7 @@ public sealed class MarketQueryService(
         var version = $"{config.Version}-{(uint)catalogSig.GetHashCode():x8}";
         var caps = new List<string>();
         if (o.Enabled && o.Gold.Enabled && o.Gold.ValuationEnabled) caps.Add("goldValuation");
-        return new(version, o.Enabled, o.Fx.BaseCode, groups, srcs, home, caps);
+        return new(version, o.Enabled, o.Fx.BaseCode, groups, srcs, home, caps, o.IntervalMinutes, o.ManualCooldownMinutes);
     }
 
     public async Task<MarketLatestDto> GetLatestAsync(string? kind, IReadOnlyCollection<string>? ids, CancellationToken ct)
