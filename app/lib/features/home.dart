@@ -13,6 +13,7 @@ import '../data/models.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'budgets.dart';
+import 'net_worth.dart';
 import 'registry.dart';
 import 'schedule.dart';
 import 'shell.dart';
@@ -142,6 +143,12 @@ SectionTitle(
                     ),
 
                     
+    ],
+    'networth': <Widget>[
+      if (session.can(Perm.taiKhoan)) ...[
+        SectionTitle('Tài sản ròng', trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/net-worth'), child: const Text('Chi tiết'))),
+        NetWorthHomeCard(f: f, hide: homeLayout.hideMoney, withHistory: session.can(Perm.taiSanRong), onTap: previewLayout != null ? null : () => context.push('/net-worth')),
+      ],
     ],
     'rates': <Widget>[
       SectionTitle(

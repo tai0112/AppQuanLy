@@ -26,6 +26,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<JarTransaction> JarTransactions => Set<JarTransaction>();
     public DbSet<Debt> Debts => Set<Debt>();
     public DbSet<DebtPayment> DebtPayments => Set<DebtPayment>();
+    public DbSet<NetWorthItem> NetWorthItems => Set<NetWorthItem>();
+    public DbSet<NetWorthValuation> NetWorthValuations => Set<NetWorthValuation>();
+    public DbSet<NetWorthSnapshot> NetWorthSnapshots => Set<NetWorthSnapshot>();
 
     // File
     public DbSet<StoredFile> StoredFiles => Set<StoredFile>();

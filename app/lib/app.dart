@@ -25,6 +25,7 @@ import 'features/import_mm.dart';
 import 'features/notify_settings.dart';
 import 'features/jars.dart';
 import 'features/net_worth.dart';
+import 'features/net_worth_items.dart';
 import 'features/love.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
@@ -104,13 +105,19 @@ final router = GoRouter(
       path: '/tx/edit',
       pageBuilder: (c, s) => _page(s, TransactionEditPage(id: _extra(s)['id'] as String?, type: _extra(s)['type'] as int? ?? 1, preset: _extra(s))),
     ),
-    GoRoute(path: '/stats', pageBuilder: (c, s) {
-      final extra = _extra(s);
-      return _page(s, StatsPage(
-        initialMonth: extra['month'] is DateTime ? extra['month'] as DateTime : null,
-        initialType: extra['type'] is int ? extra['type'] as int : null,
-      ));
-    }),
+    GoRoute(
+      path: '/stats',
+      pageBuilder: (c, s) {
+        final extra = _extra(s);
+        return _page(
+          s,
+          StatsPage(
+            initialMonth: extra['month'] is DateTime ? extra['month'] as DateTime : null,
+            initialType: extra['type'] is int ? extra['type'] as int : null,
+          ),
+        );
+      },
+    ),
     GoRoute(path: '/accounts', pageBuilder: (c, s) => _page(s, const AccountsPage())),
     GoRoute(
       path: '/accounts/edit',
@@ -125,6 +132,10 @@ final router = GoRouter(
     GoRoute(path: '/jars', pageBuilder: (c, s) => _page(s, const JarsPage())),
     GoRoute(path: '/debts', pageBuilder: (c, s) => _page(s, const DebtsPage())),
     GoRoute(path: '/net-worth', pageBuilder: (c, s) => _page(s, const NetWorthPage())),
+    GoRoute(
+      path: '/net-worth/item/:id',
+      pageBuilder: (c, s) => _page(s, NetWorthItemPage(id: s.pathParameters['id']!)),
+    ),
     GoRoute(
       path: '/debts/edit',
       pageBuilder: (c, s) => _page(s, DebtEditPage(id: _extra(s)['id'] as String?)),

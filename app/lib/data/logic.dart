@@ -286,7 +286,7 @@ class Finance {
     return (receivable: rec, payable: pay, net: rec - pay, openCount: open, overdueCount: overdue, missingRateCurrencies: missing);
   }
 
-  /// Tài sản ròng tính từ dữ liệu thật (tài khoản, hũ, công nợ) — xem net_worth.dart. Tính 1 lần mỗi phiên bản dữ liệu.
+  /// Tài sản ròng tính từ dữ liệu thật (tài khoản, hũ, công nợ, tài sản / nghĩa vụ nhập tay) — xem net_worth.dart. Tính 1 lần mỗi phiên bản dữ liệu.
   late final NetWorthResult netWorth = _m('netWorth', [
     E.appSettings,
     E.exchangeRates,
@@ -296,6 +296,8 @@ class Finance {
     E.jarTransactions,
     E.debts,
     E.debtPayments,
+    E.netWorthItems,
+    E.netWorthValuations,
   ], () => NetWorthCalculator.compute(this));
 
   /// Bản tóm tắt cũ (giữ cho nơi đang gọi): nay lấy từ [netWorth] nên đã gồm cả tiền trong hũ.

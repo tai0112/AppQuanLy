@@ -18,6 +18,7 @@ class Perm {
   static const dinhMuc = 'TAI_CHINH.DINH_MUC';
   static const huTietKiem = 'TAI_CHINH.HU_TIET_KIEM';
   static const congNo = 'TAI_CHINH.CONG_NO';
+  static const taiSanRong = 'TAI_CHINH.TAI_SAN_RONG';
   static const tienDien = 'TIEN_ICH.TIEN_DIEN';
   static const ngayYeu = 'TIEN_ICH.NGAY_YEU';
   static const chuKy = 'TIEN_ICH.CHU_KY';
@@ -33,7 +34,7 @@ class Perm {
   static const qtNhatKy = 'QUAN_TRI.NHAT_KY';
 
   /// Chức năng cá nhân dùng được khi chưa đăng nhập (offline).
-  static const offline = {giaoDich, taiKhoan, thongKe, danhMuc, dinhMuc, huTietKiem, congNo, tienDien, ngayYeu, chuKy, nhacNho, lichTrinh};
+  static const offline = {giaoDich, taiKhoan, thongKe, danhMuc, dinhMuc, huTietKiem, congNo, taiSanRong, tienDien, ngayYeu, chuKy, nhacNho, lichTrinh};
 }
 
 /// Phiên đăng nhập + quyền động (menu do server trả về theo vai trò).

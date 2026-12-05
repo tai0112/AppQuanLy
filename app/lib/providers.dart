@@ -82,6 +82,8 @@ const financeTables = [
   E.savingsJars,
   E.debts,
   E.debtPayments,
+  E.netWorthItems,
+  E.netWorthValuations,
   E.budgets,
   E.recurringRules,
 ];

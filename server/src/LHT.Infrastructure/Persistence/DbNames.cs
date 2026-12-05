@@ -22,6 +22,9 @@ internal static class DbNames
         ["JarTransaction"] = "LichSuHu",
         ["Debt"] = "CongNo",
         ["DebtPayment"] = "ThanhToanCongNo",
+        ["NetWorthItem"] = "TaiSanKhac",
+        ["NetWorthValuation"] = "DinhGiaTaiSan",
+        ["NetWorthSnapshot"] = "MocTaiSanRong",
         ["StoredFile"] = "TepTin",
         ["Attachment"] = "AnhDinhKem",
         ["ElectricityPriceTable"] = "BangGiaDien",
@@ -305,6 +308,20 @@ internal static class DbNames
         ["Person"] = "NguoiLienQuan",
         ["DueDate"] = "HanTra",
         ["DebtId"] = "CongNoId",
+
+        // Tài sản ròng
+        ["Group"] = "Nhom",
+        ["InitialValue"] = "GiaTriBanDau",
+        ["ItemId"] = "TaiSanId",
+        ["Value"] = "GiaTri",
+        ["SnapshotDate"] = "NgayMoc",
+        ["BaseCurrency"] = "TienCoSo",
+        ["Assets"] = "TongTaiSan",
+        ["Liabilities"] = "TongNo",
+        ["NetWorth"] = "TaiSanRong",
+        ["IsComplete"] = "DayDuTyGia",
+        ["MissingCurrencies"] = "TienThieuTyGia",
+        ["FormulaVersion"] = "PhienBanCongThuc",
     };
 
     public static string Table(Type clr)

@@ -2350,6 +2350,263 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.NetWorthItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("Color")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("MauSac")
+                        .HasComment("Màu");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("MaTienTe")
+                        .HasComment("Mã tiền tệ");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<byte>("Group")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("Nhom")
+                        .HasComment("Nhóm: tài sản 1 vàng, 2 xe, 3 bất động sản, 4 đầu tư, 5 tiền chưa theo dõi, 9 khác; nghĩa vụ 11 trả góp, 12 vay ngoài app, 19 khác");
+
+                    b.Property<string>("Icon")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasColumnName("BieuTuong")
+                        .HasComment("Biểu tượng");
+
+                    b.Property<bool>("IncludeInTotal")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true)
+                        .HasColumnName("TinhVaoTong")
+                        .HasComment("Có tính vào tài sản ròng không");
+
+                    b.Property<decimal?>("InitialValue")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("GiaTriBanDau")
+                        .HasComment("Giá trị ban đầu (dùng khi chưa có lần định giá nào)");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("bit")
+                        .HasColumnName("DaLuuTru")
+                        .HasComment("Đã lưu trữ");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("PhanLoai")
+                        .HasComment("1 = Tài sản, 2 = Nghĩa vụ (nợ)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("Ten")
+                        .HasComment("Tên tài sản / nghĩa vụ");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("GhiChu")
+                        .HasComment("Ghi chú");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int")
+                        .HasColumnName("ThuTu")
+                        .HasComment("Thứ tự hiển thị");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("TaiSanKhac", null, t =>
+                        {
+                            t.HasComment("Tài sản / nghĩa vụ khác nhập tay cho tài sản ròng (vàng, xe, nhà, trả góp...)");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.NetWorthSnapshot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<decimal>("Assets")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("TongTaiSan")
+                        .HasComment("Tổng tài sản");
+
+                    b.Property<string>("BaseCurrency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("TienCoSo")
+                        .HasComment("Tiền cơ sở lúc ghi");
+
+                    b.Property<string>("BreakdownJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ChiTietJson")
+                        .HasComment("Tổng theo nhóm (JSON)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<int>("FormulaVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("PhienBanCongThuc")
+                        .HasComment("Phiên bản công thức tính");
+
+                    b.Property<bool>("IsComplete")
+                        .HasColumnType("bit")
+                        .HasColumnName("DayDuTyGia")
+                        .HasComment("Đủ tỷ giá cho mọi khoản");
+
+                    b.Property<decimal>("Liabilities")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("TongNo")
+                        .HasComment("Tổng nợ phải trả");
+
+                    b.Property<string>("MissingCurrencies")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("TienThieuTyGia")
+                        .HasComment("Các loại tiền thiếu tỷ giá");
+
+                    b.Property<decimal>("NetWorth")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("TaiSanRong")
+                        .HasComment("Tài sản ròng = tài sản − nợ");
+
+                    b.Property<DateOnly>("SnapshotDate")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayMoc")
+                        .HasComment("Ngày của mốc (ngày địa phương)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SnapshotDate")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("MocTaiSanRong", null, t =>
+                        {
+                            t.HasComment("Mốc tài sản ròng theo ngày (app ghi khi được mở) để vẽ lịch sử");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.NetWorthValuation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateOnly>("EffectiveDate")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayApDung")
+                        .HasComment("Ngày áp dụng giá trị");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TaiSanId")
+                        .HasComment("Tài sản / nghĩa vụ được định giá");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("GhiChu")
+                        .HasComment("Ghi chú");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("GiaTri")
+                        .HasComment("Giá trị tại ngày áp dụng");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId", "EffectiveDate");
+
+                    b.HasIndex("UserId", "ItemId");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("DinhGiaTaiSan", null, t =>
+                        {
+                            t.HasComment("Lịch sử định giá tài sản / nghĩa vụ khác (mỗi lần cập nhật là một bản ghi riêng)");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.Notification", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4036,6 +4293,33 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasOne("LHT.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.NetWorthItem", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.NetWorthSnapshot", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.NetWorthValuation", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

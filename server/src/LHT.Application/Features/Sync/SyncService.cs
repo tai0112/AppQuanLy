@@ -40,6 +40,9 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         ("jarTransactions", typeof(JarTransaction), false),
         ("debts", typeof(Debt), false),
         ("debtPayments", typeof(DebtPayment), false),
+        ("netWorthItems", typeof(NetWorthItem), false),
+        ("netWorthValuations", typeof(NetWorthValuation), false),
+        ("netWorthSnapshots", typeof(NetWorthSnapshot), false),
         ("budgets", typeof(Budget), false),
         ("attachments", typeof(Attachment), false),
         ("electricityPriceTables", typeof(ElectricityPriceTable), false),
@@ -52,6 +55,8 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         ("cycleLogs", typeof(CycleLog), false),
         ("reminders", typeof(Reminder), false),
     ];
+
+    private static readonly HashSet<string> NetWorthEntities = ["netWorthItems", "netWorthValuations", "netWorthSnapshots"];
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -96,6 +101,16 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 ordered.Remove(item);
             }
             hasDebtChanges = false;
+        }
+
+        // Tài sản ròng: cần quyền riêng (app cũ / người bị thu quyền không ghi được bảng mới)
+        if (perms is not null && ordered.Any(v => NetWorthEntities.Contains(v.Change.Entity)) && !await perms.HasAsync(me, Perm.TaiSanRong, ct))
+        {
+            foreach (var item in ordered.Where(v => NetWorthEntities.Contains(v.Change.Entity)).ToList())
+            {
+                rejected.Add(new(item.Change.Entity, item.Id, "forbidden"));
+                ordered.Remove(item);
+            }
         }
 
         async Task ExecuteBatchAsync()
@@ -209,9 +224,11 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         var from = since ?? DateTimeOffset.MinValue;
         var result = new Dictionary<string, List<JsonElement>>();
         var canPullDebt = perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
+        var canPullNetWorth = perms is null || await perms.HasAsync(me, Perm.TaiSanRong, ct);
         foreach (var (name, type, _) in Entities)
         {
             if (!canPullDebt && (type == typeof(Debt) || type == typeof(DebtPayment))) continue;
+            if (!canPullNetWorth && NetWorthEntities.Contains(name)) continue;
             var task = (Task<List<JsonElement>>)PullMethod.MakeGenericMethod(type).Invoke(this, [me, from, ct])!;
             var items = await task;
             if (items.Count > 0) result[name] = items;
@@ -282,6 +299,24 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 if (existing is DebtPayment exPay && exPay.UserId != me) return "forbidden";
                 var payErr = await ValidateDebtPaymentAsync(me, payment, existing as DebtPayment, ct);
                 if (payErr is not null) return payErr;
+                break;
+
+            case NetWorthItem nwItem:
+                if (existing is NetWorthItem exItem && exItem.UserId != me) return "forbidden";
+                var itemErr = await ValidateNetWorthItemAsync(nwItem, existing as NetWorthItem, ct);
+                if (itemErr is not null) return itemErr;
+                break;
+
+            case NetWorthValuation valuation:
+                if (existing is NetWorthValuation exVal && exVal.UserId != me) return "forbidden";
+                var valErr = await ValidateValuationAsync(me, valuation, existing as NetWorthValuation, ct);
+                if (valErr is not null) return valErr;
+                break;
+
+            case NetWorthSnapshot snapshot:
+                if (existing is NetWorthSnapshot exSnap && exSnap.UserId != me) return "forbidden";
+                var snapErr = await ValidateSnapshotAsync(me, snapshot, existing as NetWorthSnapshot, ct);
+                if (snapErr is not null) return snapErr;
                 break;
 
             case OwnedEntity:
@@ -691,6 +726,78 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         var otherPaid = await SumOtherActivePaymentsAsync(p.DebtId, p.Id, ct);
         if (otherPaid + p.Amount > debt.Amount) return "overpayment";
 
+        return null;
+    }
+
+    // ---------------------------------------------------------------- Tài sản ròng (Validation)
+
+    private static readonly byte[] AssetGroups = [1, 2, 3, 4, 5, 9];
+    private static readonly byte[] LiabilityGroups = [11, 12, 19];
+
+    /// <summary>Hôm nay theo giờ Việt Nam (+1 ngày bù múi giờ máy khác).</summary>
+    private DateOnly LatestAllowedDate() => DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)).DateTime).AddDays(1);
+
+    private async Task<NetWorthItem?> FindNetWorthItemAsync(Guid id, CancellationToken ct)
+        => db.Set<NetWorthItem>().Local.FirstOrDefault(i => i.Id == id)
+           ?? await db.Set<NetWorthItem>().IgnoreQueryFilters().FirstOrDefaultAsync(i => i.Id == id, ct);
+
+    private async Task<string?> ValidateNetWorthItemAsync(NetWorthItem it, NetWorthItem? existing, CancellationToken ct)
+    {
+        it.Name = it.Name?.Trim() ?? "";
+        it.CurrencyCode = it.CurrencyCode?.Trim().ToUpperInvariant() ?? "";
+        if (it.DeletedAt is not null)
+        {
+            // Xoá mềm tài sản → xoá mềm các lần định giá; mốc lịch sử cũ giữ nguyên.
+            if (existing is not null)
+            {
+                var now = clock.GetUtcNow();
+                foreach (var v in await db.Set<NetWorthValuation>().Where(v => v.ItemId == it.Id && v.DeletedAt == null).ToListAsync(ct))
+                {
+                    v.DeletedAt = now;
+                    v.UpdatedAt = now;
+                }
+            }
+            return null;
+        }
+        if (it.Kind is not (1 or 2)) return "invalid";
+        if (!(it.Kind == 1 ? AssetGroups : LiabilityGroups).Contains(it.Group)) return "invalid";
+        if (it.Name.Length is 0 or > 200) return "invalid";
+        if (it.CurrencyCode.Length is 0 or > 10) return "invalid";
+        if (it.InitialValue is < 0 or > MaxDebtAmount) return "invalid";
+        return null;
+    }
+
+    private async Task<string?> ValidateValuationAsync(Guid me, NetWorthValuation v, NetWorthValuation? existing, CancellationToken ct)
+    {
+        if (existing is not null && existing.ItemId != v.ItemId) return "forbidden";
+        var item = await FindNetWorthItemAsync(v.ItemId, ct);
+        if (item is null || item.UserId != me) return "forbidden";
+        if (v.DeletedAt is not null) return null;
+        if (item.DeletedAt is not null) return "item_deleted";
+        if (v.Value < 0 || v.Value > MaxDebtAmount) return "invalid";
+        if (v.EffectiveDate > LatestAllowedDate() || v.EffectiveDate.Year < 1900) return "invalid_date";
+        return null;
+    }
+
+    private async Task<string?> ValidateSnapshotAsync(Guid me, NetWorthSnapshot s, NetWorthSnapshot? existing, CancellationToken ct)
+    {
+        var latest = LatestAllowedDate();
+        // Mốc đã qua (trước hôm qua) là đã chốt: không sửa / xoá được nữa.
+        var lockedBefore = latest.AddDays(-2);
+        if (existing is not null && existing.SnapshotDate < lockedBefore) return "snapshot_locked";
+        if (s.DeletedAt is not null) return null;
+        if (existing is null && s.SnapshotDate < lockedBefore) return "snapshot_locked";
+        if (s.SnapshotDate > latest) return "invalid_date";
+        if (existing is not null && existing.SnapshotDate != s.SnapshotDate) return "invalid";
+        s.BaseCurrency = s.BaseCurrency?.Trim().ToUpperInvariant() ?? "";
+        if (s.BaseCurrency.Length is 0 or > 10) return "invalid";
+        if (s.Assets < 0 || s.Liabilities < 0 || s.Assets > MaxDebtAmount || s.Liabilities > MaxDebtAmount) return "invalid";
+        if (Math.Abs(s.NetWorth - (s.Assets - s.Liabilities)) > 0.0001m) return "invalid";
+        if (s.MissingCurrencies?.Length > 100) return "invalid";
+        // Đã có mốc khác cùng ngày (Id khác) → conflict
+        var dup = db.Set<NetWorthSnapshot>().Local.Any(x => x.UserId == me && x.SnapshotDate == s.SnapshotDate && x.Id != s.Id && x.DeletedAt == null)
+                  || await db.Set<NetWorthSnapshot>().AnyAsync(x => x.UserId == me && x.SnapshotDate == s.SnapshotDate && x.Id != s.Id, ct);
+        if (dup) return "conflict";
         return null;
     }
 }

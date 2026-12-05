@@ -8,6 +8,7 @@ import '../providers.dart';
 import 'local_store.dart';
 import 'logic.dart';
 import 'models.dart';
+import 'net_worth_snapshotter.dart';
 import 'notify_prefs.dart';
 import 'time_config.dart';
 
@@ -47,6 +48,8 @@ void startBackgroundTasks(Services s) {
   if (kIsWeb) _armWebReminder(s);
   s.notifier.requestPermission();
   refresh();
+  // Mốc tài sản ròng hôm nay (ghi ở nền, gộp thay đổi, tối đa 10 phút / lần)
+  NetWorthSnapshotter(s).start();
 }
 
 Timer? _webTimer;

@@ -1,17 +1,22 @@
 import 'dart:convert';
 
+import 'package:uuid/uuid.dart';
+
+import '../core/format.dart';
 import 'local_store.dart';
 import 'logic.dart';
 import 'models.dart';
 
-/// Nhóm thành phần tài sản ròng. Tài sản: [accounts], [jars], [receivables]; nghĩa vụ: [negativeAccounts], [payables].
-/// (Giai đoạn 2 thêm tài sản / nghĩa vụ nhập tay.)
+/// Nhóm thành phần tài sản ròng. Tài sản: [accounts], [jars], [receivables], [otherAssets];
+/// nghĩa vụ: [negativeAccounts], [payables], [otherLiabilities]. Tên enum được lưu trong mốc lịch sử — không đổi tên.
 enum NwGroup {
   accounts('Tài khoản', true),
   jars('Hũ tiết kiệm', true),
   receivables('Phải thu', true),
+  otherAssets('Tài sản khác', true),
   negativeAccounts('Thẻ tín dụng / số dư âm', false),
-  payables('Phải trả', false);
+  payables('Phải trả', false),
+  otherLiabilities('Nghĩa vụ khác', false);
 
   const NwGroup(this.label, this.isAsset);
   final String label;
@@ -34,7 +39,7 @@ class NwLine {
 }
 
 /// Khoản đang KHÔNG tính vào tài sản ròng (kèm lý do) — để người dùng thấy và bật lại.
-enum NwExcludedKind { account, jarExternal, debt }
+enum NwExcludedKind { account, jarExternal, debt, item }
 
 class NwExcluded {
   const NwExcluded({required this.kind, required this.sourceId, required this.name, required this.currency, required this.amount, required this.reason});
@@ -46,6 +51,130 @@ class NwExcluded {
   /// Có dấu: dương = tài sản bị bỏ ra, âm = nghĩa vụ bị bỏ ra.
   final double amount;
   final String reason;
+}
+
+/// Loại & nhóm tài sản / nghĩa vụ nhập tay (khớp kiểm tra phía máy chủ).
+class NwItemKind {
+  static const asset = 1;
+  static const liability = 2;
+}
+
+class NwItemGroup {
+  const NwItemGroup(this.code, this.label, this.kind);
+  final int code;
+  final String label;
+  final int kind;
+
+  static const all = [
+    NwItemGroup(1, 'Vàng, trang sức', NwItemKind.asset),
+    NwItemGroup(2, 'Xe cộ', NwItemKind.asset),
+    NwItemGroup(3, 'Bất động sản', NwItemKind.asset),
+    NwItemGroup(4, 'Đầu tư (cổ phiếu, quỹ, crypto…)', NwItemKind.asset),
+    NwItemGroup(5, 'Tiền / tài sản chưa theo dõi', NwItemKind.asset),
+    NwItemGroup(9, 'Tài sản khác', NwItemKind.asset),
+    NwItemGroup(11, 'Trả góp', NwItemKind.liability),
+    NwItemGroup(12, 'Vay ngoài app', NwItemKind.liability),
+    NwItemGroup(19, 'Nghĩa vụ khác', NwItemKind.liability),
+  ];
+
+  static NwItemGroup of(int code) => all.firstWhere((g) => g.code == code, orElse: () => all.first);
+  static List<NwItemGroup> forKind(int kind) => all.where((g) => g.kind == kind).toList();
+}
+
+double _num(Object? v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+
+extension type NwItem(Map<String, dynamic> m) {
+  String get id => m['id'];
+  int get kind => (m['kind'] as num?)?.toInt() ?? NwItemKind.asset;
+  bool get isAsset => kind != NwItemKind.liability;
+  int get group => (m['group'] as num?)?.toInt() ?? (isAsset ? 9 : 19);
+  String get name => (m['name'] as String?) ?? '';
+  String get currencyCode => (m['currencyCode'] as String?) ?? 'VND';
+  double? get initialValue => m['initialValue'] == null ? null : _num(m['initialValue']);
+  bool get includeInTotal => m['includeInTotal'] != false;
+  bool get isArchived => m['isArchived'] == true;
+  String? get note => m['note'] as String?;
+  int get sortOrder => (m['sortOrder'] as num?)?.toInt() ?? 0;
+  String? get syncError => m['_syncError'] as String?;
+}
+
+extension type NwValuation(Map<String, dynamic> m) {
+  String get id => m['id'];
+  String get itemId => m['itemId'];
+  double get value => _num(m['value']);
+
+  /// yyyy-MM-dd (so sánh chuỗi = so sánh ngày).
+  String get effectiveDate => ((m['effectiveDate'] as String?) ?? '').split('T').first;
+  DateTime get date => DateTime.tryParse(effectiveDate) ?? DateTime(2000);
+  String get createdAt => (m['createdAt'] as String?) ?? '';
+  String? get note => m['note'] as String?;
+
+  /// Thứ tự cố định để mọi máy chọn cùng "giá trị hiện tại": ngày áp dụng → lúc tạo → Id.
+  static int compare(NwValuation a, NwValuation b) {
+    final d = a.effectiveDate.compareTo(b.effectiveDate);
+    if (d != 0) return d;
+    final c = a.createdAt.compareTo(b.createdAt);
+    return c != 0 ? c : a.id.compareTo(b.id);
+  }
+}
+
+extension type NwSnapshot(Map<String, dynamic> m) {
+  String get id => m['id'];
+  String get snapshotDate => ((m['snapshotDate'] as String?) ?? '').split('T').first;
+  DateTime get date => DateTime.tryParse(snapshotDate) ?? DateTime(2000);
+  String get baseCurrency => (m['baseCurrency'] as String?) ?? 'VND';
+  double get assets => _num(m['assets']);
+  double get liabilities => _num(m['liabilities']);
+  double get netWorth => _num(m['netWorth']);
+  bool get isComplete => m['isComplete'] != false;
+  String? get missingCurrencies => m['missingCurrencies'] as String?;
+  int get formulaVersion => (m['formulaVersion'] as num?)?.toInt() ?? 1;
+  Map<NwGroup, double> get breakdown {
+    try {
+      final raw = jsonDecode((m['breakdownJson'] as String?) ?? '{}') as Map;
+      return {
+        for (final g in NwGroup.values)
+          if (raw[g.name] is num) g: (raw[g.name] as num).toDouble(),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+}
+
+/// Đọc tài sản / nghĩa vụ nhập tay và lịch sử định giá từ kho (bỏ bản bị máy chủ từ chối, bản đã xoá).
+class NetWorthItems {
+  NetWorthItems(this.store);
+  final LocalStore store;
+
+  List<NwItem> get items =>
+      store.all(E.netWorthItems).map(NwItem.new).where((i) => i.syncError == null).toList()
+        ..sort((a, b) => a.sortOrder != b.sortOrder ? a.sortOrder.compareTo(b.sortOrder) : a.name.compareTo(b.name));
+
+  NwItem? item(String id) {
+    final raw = store.get(E.netWorthItems, id);
+    return raw == null || raw['deletedAt'] != null ? null : NwItem(raw);
+  }
+
+  /// Lịch sử định giá của [itemId], cũ → mới.
+  List<NwValuation> valuationsOf(String itemId) => byItem[itemId] ?? const [];
+
+  late final Map<String, List<NwValuation>> byItem = () {
+    final map = <String, List<NwValuation>>{};
+    for (final v in store.all(E.netWorthValuations).map(NwValuation.new)) {
+      if (v.m['_syncError'] != null) continue;
+      (map[v.itemId] ??= []).add(v);
+    }
+    for (final l in map.values) {
+      l.sort(NwValuation.compare);
+    }
+    return map;
+  }();
+
+  NwValuation? latest(String itemId) => valuationsOf(itemId).lastOrNull;
+
+  /// Giá trị hiện tại: lần định giá mới nhất, chưa có thì giá trị ban đầu.
+  double currentValue(NwItem i) => latest(i.id)?.value ?? i.initialValue ?? 0;
 }
 
 /// Tuỳ chọn phạm vi tài sản ròng — lưu trong AppSettings.menuLayoutJson['netWorth'] (đồng bộ giữa các máy),
@@ -133,12 +262,20 @@ class NetWorthResult {
 
   /// Thiếu tỷ giá ở ít nhất 1 khoản → tổng chưa đầy đủ (không quy đổi 1:1).
   bool get isComplete => missingRateCurrencies.isEmpty;
+
+  /// Tổng theo nhóm (lưu vào mốc lịch sử).
+  Map<String, double> get breakdown => {
+    for (final g in NwGroup.values)
+      if ((_groups[g] ?? 0) != 0) g.name: groupTotal(g),
+  };
 }
 
 /// Tính tài sản ròng từ dữ liệu thật (thuần nghiệp vụ, không phụ thuộc giao diện).
 ///
 /// Tài sản = số dư dương của tài khoản trong phạm vi + tiền trong hũ + phải thu còn lại;
 /// Nợ = |số dư âm| (thẻ tín dụng, thấu chi) + phải trả còn lại; Ròng = Tài sản − Nợ (được phép âm).
+///
+/// Tài sản / nghĩa vụ nhập tay: giá trị = lần định giá mới nhất (hoặc giá trị ban đầu), không đổi số dư nào.
 ///
 /// Không tính trùng: cho vay / đi vay / nạp hũ CÓ liên kết tài khoản đã làm đổi số dư tài khoản đúng bằng số tiền
 /// ghi vào phải thu / phải trả / hũ → ròng không đổi. Phần "nạp ngoài" của hũ và công nợ không liên kết mặc định
@@ -249,6 +386,36 @@ class NetWorthCalculator {
       add(d.isLend ? NwGroup.receivables : NwGroup.payables, d.id, d.person, d.currencyCode, rem, note: d.accountId == null ? 'Chỉ theo dõi' : null);
     }
 
+    // 4. Tài sản / nghĩa vụ nhập tay (định giá thủ công, không tạo giao dịch)
+    final nw = NetWorthItems(f.store);
+    for (final i in nw.items) {
+      final value = nw.currentValue(i);
+      if (!i.includeInTotal) {
+        if (Finance.toDebtUnits(value) != 0) {
+          excluded.add(
+            NwExcluded(
+              kind: NwExcludedKind.item,
+              sourceId: i.id,
+              name: i.name,
+              currency: i.currencyCode,
+              amount: i.isAsset ? value : -value,
+              reason: i.isArchived ? 'Đã lưu trữ, không tính' : 'Bạn đã chọn không tính',
+            ),
+          );
+        }
+        continue;
+      }
+      final last = nw.latest(i.id);
+      add(
+        i.isAsset ? NwGroup.otherAssets : NwGroup.otherLiabilities,
+        i.id,
+        i.name,
+        i.currencyCode,
+        value,
+        note: [NwItemGroup.of(i.group).label, if (last != null) 'định giá ${Fmt.date(last.date)}', if (i.isArchived) 'đã lưu trữ'].join(' · '),
+      );
+    }
+
     for (final l in lines.values) {
       l.sort((a, b) => (b.base ?? -1).compareTo(a.base ?? -1));
     }
@@ -261,5 +428,282 @@ class NetWorthCalculator {
       liabilitiesUnits: liabilities,
       groupUnits: groupUnits,
     );
+  }
+}
+
+/// Thao tác tài sản / nghĩa vụ nhập tay (tách khỏi UI để kiểm thử). Hàm validate trả thông báo lỗi tiếng Việt, null = hợp lệ.
+class NetWorthActions {
+  NetWorthActions._();
+
+  static String? validateItem({required int kind, required int group, required String name, required String currencyCode, double? initialValue}) {
+    if (kind != NwItemKind.asset && kind != NwItemKind.liability) return 'Loại không hợp lệ';
+    if (!NwItemGroup.all.any((g) => g.code == group && g.kind == kind)) return 'Chọn nhóm phù hợp';
+    final n = name.trim();
+    if (n.isEmpty) return 'Nhập tên';
+    if (n.length > 200) return 'Tên tối đa 200 ký tự';
+    if (currencyCode.trim().isEmpty) return 'Chọn loại tiền tệ';
+    if (initialValue != null && (!initialValue.isFinite || initialValue < 0)) return 'Giá trị không được âm';
+    if (initialValue != null && initialValue > Finance.maxDebtAmount) return 'Giá trị vượt quá giới hạn cho phép';
+    return null;
+  }
+
+  static String? validateValuation({required double value, required DateTime date, DateTime? now}) {
+    if (!value.isFinite || value < 0) return 'Giá trị không được âm';
+    if (value > Finance.maxDebtAmount) return 'Giá trị vượt quá giới hạn cho phép';
+    final today = dateOnly(now ?? DateTime.now());
+    if (dateOnly(date).isAfter(today)) return 'Ngày định giá không được ở tương lai';
+    return null;
+  }
+
+  /// Tạo / sửa tài sản. Lần đầu có giá trị → ghi luôn một lần định giá hôm nay để có lịch sử.
+  static Map<String, dynamic> saveItem(
+    LocalStore store, {
+    String? id,
+    required int kind,
+    required int group,
+    required String name,
+    required String currencyCode,
+    double? initialValue,
+    bool includeInTotal = true,
+    String? note,
+    DateTime? now,
+  }) {
+    final err = validateItem(kind: kind, group: group, name: name, currencyCode: currencyCode, initialValue: initialValue);
+    if (err != null) throw ArgumentError(err);
+    final existing = id == null ? null : store.get(E.netWorthItems, id);
+    final isNew = existing == null;
+    final rec = store.put(E.netWorthItems, {
+      ...?existing,
+      if (id != null) 'id': id,
+      'kind': kind,
+      'group': group,
+      'name': name.trim(),
+      'currencyCode': currencyCode.trim().toUpperCase(),
+      'initialValue': initialValue,
+      'includeInTotal': includeInTotal,
+      'isArchived': existing?['isArchived'] ?? false,
+      'note': (note?.trim().isEmpty ?? true) ? null : note!.trim(),
+    });
+    if (isNew && initialValue != null) {
+      addValuation(store, itemId: rec['id'] as String, value: initialValue, date: now ?? DateTime.now(), note: 'Giá trị ban đầu', now: now);
+    }
+    return rec;
+  }
+
+  static Map<String, dynamic> addValuation(
+    LocalStore store, {
+    required String itemId,
+    required double value,
+    required DateTime date,
+    String? note,
+    DateTime? now,
+  }) {
+    final err = validateValuation(value: value, date: date, now: now);
+    if (err != null) throw ArgumentError(err);
+    return store.put(E.netWorthValuations, {
+      'itemId': itemId,
+      'value': value,
+      'effectiveDate': Fmt.isoDate(date),
+      'note': (note?.trim().isEmpty ?? true) ? null : note!.trim(),
+    });
+  }
+
+  static void deleteValuation(LocalStore store, String id) => store.remove(E.netWorthValuations, id);
+
+  /// Lưu trữ: ẩn khỏi danh sách đang dùng; [includeInTotal] cho biết có còn tính vào tổng không.
+  static void setArchived(LocalStore store, String id, {required bool archived, required bool includeInTotal}) {
+    final raw = store.get(E.netWorthItems, id);
+    if (raw == null) return;
+    store.put(E.netWorthItems, {...raw, 'isArchived': archived, 'includeInTotal': includeInTotal});
+  }
+
+  static void setIncluded(LocalStore store, String id, bool include) {
+    final raw = store.get(E.netWorthItems, id);
+    if (raw == null) return;
+    store.put(E.netWorthItems, {...raw, 'includeInTotal': include});
+  }
+
+  /// Xoá mềm tài sản và mọi lần định giá (mốc lịch sử cũ giữ nguyên).
+  static void deleteItem(LocalStore store, String id) {
+    for (final v in store.all(E.netWorthValuations).where((v) => v['itemId'] == id).toList()) {
+      store.remove(E.netWorthValuations, v['id'] as String, notify: false);
+    }
+    store.remove(E.netWorthItems, id);
+  }
+
+  /// Tên gần giống tài khoản / hũ / khoản nợ / tài sản đã có → cảnh báo có thể tính trùng.
+  static List<String> similarNames(Finance f, String name, {String? exceptId}) {
+    final q = Fmt.fold(name.trim());
+    if (q.length < 3) return const [];
+    bool near(String other) {
+      final o = Fmt.fold(other.trim());
+      return o.length >= 3 && (o == q || o.contains(q) || q.contains(o));
+    }
+
+    return [
+      for (final a in f.accounts)
+        if (near(a.name)) 'tài khoản "${a.name}"',
+      for (final j in f.store.all(E.savingsJars).map(Jar.new))
+        if (near(j.name)) 'hũ "${j.name}"',
+      for (final d in f.debts)
+        if (near(d.person)) 'khoản nợ "${d.person}"',
+      for (final i in NetWorthItems(f.store).items)
+        if (i.id != exceptId && near(i.name)) 'tài sản "${i.name}"',
+    ];
+  }
+}
+
+/// Mốc lịch sử theo ngày. Id = UUID v5(userKey + ngày) → mở app nhiều lần / nhiều máy cùng ngày đều ra một Id,
+/// đồng bộ thành cập nhật chứ không sinh bản trùng. Chỉ ghi mốc HÔM NAY; ngày đã qua đứng yên.
+class NetWorthSnapshots {
+  NetWorthSnapshots._();
+
+  static const _namespace = '6f1c2a4e-8b3d-5f70-9a21-4c5d6e7f8a90';
+
+  static String idFor(String userKey, DateTime day) => const Uuid().v5(_namespace, '$userKey|${Fmt.isoDate(day)}');
+
+  static List<NwSnapshot> all(LocalStore store) =>
+      store.all(E.netWorthSnapshots).map(NwSnapshot.new).where((s) => s.m['_syncError'] == null).toList()
+        ..sort((a, b) => a.snapshotDate.compareTo(b.snapshotDate));
+
+  /// Ghi / cập nhật mốc hôm nay từ [r]. Trả true nếu có ghi. Không ghi khi:
+  /// chưa có tài khoản nào; mốc đầy đủ đã có mà lần này thiếu tỷ giá; số liệu không đổi (tránh ghi & đồng bộ thừa).
+  static bool writeToday(Finance f, {required String userKey, DateTime? now}) {
+    final store = f.store;
+    if (f.accounts.isEmpty) return false;
+    final day = dateOnly(now ?? DateTime.now());
+    final id = idFor(userKey, day);
+    final r = f.netWorth;
+    final existingRaw = store.get(E.netWorthSnapshots, id);
+    final existing = existingRaw == null || existingRaw['deletedAt'] != null ? null : NwSnapshot(existingRaw);
+    if (existing != null && existing.isComplete && !r.isComplete) return false;
+    final data = <String, dynamic>{
+      'id': id,
+      'snapshotDate': Fmt.isoDate(day),
+      'baseCurrency': r.baseCurrency,
+      'assets': r.assets,
+      'liabilities': r.liabilities,
+      'netWorth': r.netWorth,
+      'breakdownJson': jsonEncode(r.breakdown),
+      'isComplete': r.isComplete,
+      'missingCurrencies': r.missingRateCurrencies.isEmpty ? null : r.missingRateCurrencies.join(','),
+      'formulaVersion': NetWorthResult.formulaVersion,
+    };
+    if (existing != null && data.entries.every((e) => '${existingRaw![e.key]}' == '${e.value}' || (e.value is num && _num(existingRaw[e.key]) == e.value))) {
+      return false;
+    }
+    store.put(E.netWorthSnapshots, {...?existingRaw, ...data});
+    return true;
+  }
+}
+
+/// Một điểm trên biểu đồ lịch sử (mốc thật hoặc "hôm nay" tính trực tiếp).
+class NwPoint {
+  const NwPoint({
+    required this.date,
+    required this.netWorth,
+    required this.assets,
+    required this.liabilities,
+    required this.baseCurrency,
+    required this.isComplete,
+    required this.formulaVersion,
+    this.breakdown = const {},
+    this.live = false,
+  });
+  final DateTime date;
+  final double netWorth, assets, liabilities;
+  final String baseCurrency;
+  final bool isComplete;
+  final int formulaVersion;
+  final Map<NwGroup, double> breakdown;
+  final bool live;
+
+  factory NwPoint.of(NwSnapshot s) => NwPoint(
+    date: s.date,
+    netWorth: s.netWorth,
+    assets: s.assets,
+    liabilities: s.liabilities,
+    baseCurrency: s.baseCurrency,
+    isComplete: s.isComplete,
+    formulaVersion: s.formulaVersion,
+    breakdown: s.breakdown,
+  );
+}
+
+/// Khoảng thời gian của biểu đồ.
+enum NwRange {
+  m1('1T', 1),
+  m3('3T', 3),
+  m6('6T', 6),
+  y1('1N', 12),
+  all('Tất cả', 0);
+
+  const NwRange(this.label, this.months);
+  final String label;
+  final int months;
+
+  /// Ngày bắt đầu (null = tất cả).
+  DateTime? start(DateTime today) => months == 0 ? null : DateTime(today.year, today.month - months, today.day);
+}
+
+/// Thay đổi so với mốc trước đầu khoảng. [percent] = null khi không so % được (khác tiền cơ sở / công thức, mốc trước ≤ 0).
+class NwGrowth {
+  const NwGrowth({required this.from, required this.delta, this.percent, this.reason});
+  final NwPoint from;
+  final double delta;
+  final double? percent;
+  final String? reason;
+}
+
+class NetWorthHistory {
+  NetWorthHistory._();
+
+  /// Các mốc + điểm hôm nay (thay mốc hôm nay nếu có), cũ → mới.
+  static List<NwPoint> points(List<NwSnapshot> snaps, NetWorthResult live, DateTime today) {
+    final t = dateOnly(today);
+    final list = [
+      for (final s in snaps)
+        if (dateOnly(s.date).isBefore(t)) NwPoint.of(s),
+    ];
+    list.add(
+      NwPoint(
+        date: t,
+        netWorth: live.netWorth,
+        assets: live.assets,
+        liabilities: live.liabilities,
+        baseCurrency: live.baseCurrency,
+        isComplete: live.isComplete,
+        formulaVersion: NetWorthResult.formulaVersion,
+        breakdown: {for (final g in NwGroup.values) g: live.groupTotal(g)},
+        live: true,
+      ),
+    );
+    return list;
+  }
+
+  static List<NwPoint> inRange(List<NwPoint> all, NwRange range, DateTime today) {
+    final start = range.start(dateOnly(today));
+    return start == null ? all : all.where((p) => !p.date.isBefore(start)).toList();
+  }
+
+  /// So với mốc gần nhất TRƯỚC đầu khoảng; chưa có thì mốc đầu tiên trong khoảng (không tính điểm hôm nay).
+  static NwGrowth? growth(List<NwPoint> all, NwRange range, DateTime today) {
+    if (all.length < 2) return null;
+    final now = all.last;
+    final start = range.start(dateOnly(today));
+    NwPoint? from;
+    if (start != null) from = all.lastWhere((p) => p.date.isBefore(start) && !p.live, orElse: () => all.first);
+    from ??= all.first;
+    if (identical(from, now) || from.live) return null;
+    final delta = now.netWorth - from.netWorth;
+    String? reason;
+    if (from.baseCurrency != now.baseCurrency) {
+      reason = 'Tiền cơ sở đã đổi (${from.baseCurrency} → ${now.baseCurrency})';
+    } else if (from.formulaVersion != now.formulaVersion) {
+      reason = 'Cách tính đã thay đổi';
+    } else if (from.netWorth <= 0) {
+      reason = 'Mốc trước không dương nên không tính %';
+    }
+    return NwGrowth(from: from, delta: delta, percent: reason == null ? delta / from.netWorth * 100 : null, reason: reason);
   }
 }

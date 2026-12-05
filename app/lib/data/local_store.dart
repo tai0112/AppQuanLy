@@ -26,6 +26,9 @@ class E {
   static const jarTransactions = 'jarTransactions';
   static const debts = 'debts';
   static const debtPayments = 'debtPayments';
+  static const netWorthItems = 'netWorthItems';
+  static const netWorthValuations = 'netWorthValuations';
+  static const netWorthSnapshots = 'netWorthSnapshots';
   static const budgets = 'budgets';
   static const attachments = 'attachments';
   static const priceTables = 'electricityPriceTables';
@@ -55,6 +58,9 @@ class E {
     jarTransactions,
     debts,
     debtPayments,
+    netWorthItems,
+    netWorthValuations,
+    netWorthSnapshots,
     budgets,
     attachments,
     priceTables,

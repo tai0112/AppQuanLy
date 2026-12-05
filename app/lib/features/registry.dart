@@ -113,11 +113,12 @@ class HomeLayout {
     'jars': 'Hũ tiết kiệm',
     'debts': 'Công nợ',
     'rates': 'Tỷ giá',
+    'networth': 'Tài sản ròng',
     'love': 'Ngày yêu',
     'today': 'Lịch trình hôm nay',
     'recent': 'Giao dịch gần đây',
   };
-  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'jars', 'debts', 'rates'});
+  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'jars', 'debts', 'rates', 'networth'});
   factory HomeLayout.of(LocalStore store) {
     return HomeLayout.fromJson(menuLayoutData(store)['home']);
   }
@@ -130,7 +131,7 @@ class HomeLayout {
     final newIds = labels.keys.where((id) => !order.contains(id)).toList();
     order.addAll(labels.keys);
     final hidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : <String>{};
-    hidden.addAll(newIds.where((id) => id == 'jars' || id == 'debts' || id == 'rates'));
+    hidden.addAll(newIds.where((id) => id == 'jars' || id == 'debts' || id == 'rates' || id == 'networth'));
     return HomeLayout(
       order: order.toList(),
       hidden: hidden,
@@ -140,18 +141,20 @@ class HomeLayout {
       recentCount: raw['recentCount'] is int && [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
     );
   }
-  Map<String, dynamic> toJson() => {'order': order.toList(), 'hidden': hidden.toList(), 'compact': compact, 'recentCount': recentCount, 'detailed': detailed, 'hideMoney': hideMoney};
+  Map<String, dynamic> toJson() => {
+    'order': order.toList(),
+    'hidden': hidden.toList(),
+    'compact': compact,
+    'recentCount': recentCount,
+    'detailed': detailed,
+    'hideMoney': hideMoney,
+  };
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};
     final menu = MenuLayout.of(store);
     store.put(E.appSettings, {
       ...s,
-      'menuLayoutJson': jsonEncode({
-        ...menuLayoutData(store),
-        'tabs': menu.tabs,
-        'shortcuts': menu.shortcuts,
-        'home': toJson(),
-      }),
+      'menuLayoutJson': jsonEncode({...menuLayoutData(store), 'tabs': menu.tabs, 'shortcuts': menu.shortcuts, 'home': toJson()}),
     });
   }
 }
