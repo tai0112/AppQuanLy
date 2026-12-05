@@ -1019,11 +1019,14 @@ class Recurrence {
   }
 }
 
+/// Id giao dịch tất định của một lần chạy định kỳ (quy tắc, ngày đến hạn) — dùng chung cho việc sinh giao dịch và
+/// cho dự báo (biết lần chạy nào đã thực hiện để không tính hai lần).
+String recurringOccurrenceId(String ruleId, DateTime due) => const Uuid().v5(Namespace.oid.value, 'recurring:$ruleId:${Fmt.isoDate(due)}');
+
 /// Tự động sinh các giao dịch định kỳ đã đến hạn; trả về số giao dịch vừa tạo.
 /// Dùng UUID v5 tất định theo `(rule.id, ngày đến hạn)` nên an toàn tuyệt đối khi chạy nhiều lần hoặc nhiều thiết bị.
 int runDueRecurringRules(LocalStore store, {DateTime? now}) {
   final current = now ?? DateTime.now();
-  const uuid = Uuid();
   var created = 0;
 
   final accs = {for (final a in store.all(E.accounts)) a['id'] as String: a};
@@ -1047,7 +1050,7 @@ int runDueRecurringRules(LocalStore store, {DateTime? now}) {
     var guard = 0;
 
     while (!due.isAfter(current) && guard++ < 60) {
-      final txId = uuid.v5(Namespace.oid.value, 'recurring:${rule.id}:${Fmt.isoDate(due)}');
+      final txId = recurringOccurrenceId(rule.id, due);
       if (store.get(E.transactions, txId) == null) {
         store.put(E.transactions, {
           'id': txId,
