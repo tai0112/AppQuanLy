@@ -21,6 +21,7 @@ import 'schedule.dart';
 import 'shell.dart';
 import 'social.dart';
 import 'transactions.dart';
+import '../core/motion.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key, this.previewLayout});
@@ -96,7 +97,7 @@ class HomePage extends ConsumerWidget {
                           ),
                         ],
                       ),
-                    ).animate().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
+                    ).fx().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
                     
 
                     
@@ -171,7 +172,7 @@ if (love != null) ...[
                         child: Row(
                           children: [
                             const Icon(Icons.favorite_rounded, color: AppColors.love, size: 32)
-                                .animate(onPlay: (c) => c.repeat(reverse: true))
+                                .animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true))
                                 .scale(begin: const Offset(0.9, 0.9), end: const Offset(1.1, 1.1), duration: 900.ms)
                                 .isolated(),
                             const SizedBox(width: 14),
@@ -380,7 +381,7 @@ SectionTitle(
                       child: Icon(featureCount(ref, 'notifications') > 0 ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
                     ),
                   ),
-                IconButton(onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
+                IconButton(tooltip: 'Cài đặt', onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
                 ],
               ],
             ),
@@ -522,7 +523,15 @@ class FeatureTile extends ConsumerWidget {
               context.push('/login');
             }
           : onTap,
-      child: Column(
+      // Ô thấp (màn hẹp / chữ lớn): thu nhỏ cả ô cho vừa thay vì tràn
+      child: LayoutBuilder(
+        builder: (context, box) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: box.maxWidth.isFinite ? box.maxWidth : 80,
+            child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Badge(
             isLabelVisible: (badge != null && badge! > 0) || (count > 0 && !locked),
@@ -602,6 +611,9 @@ class FeatureTile extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ],
+      ),
+          ),
+        ),
       ),
     );
   }

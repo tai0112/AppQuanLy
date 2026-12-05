@@ -12,6 +12,7 @@ import '../data/calendar_look.dart';
 import '../data/lunar.dart';
 import '../data/time_config.dart';
 import '../providers.dart';
+import '../core/motion.dart';
 
 /// Bộ chọn ngày (và giờ) dạng bottom sheet: lưới ngày bo tròn, chọn nhanh, chuyển tháng mượt,
 /// bấm tiêu đề tháng để nhảy nhanh theo tháng/năm, giờ dạng bánh xe.
@@ -23,7 +24,7 @@ Future<DateTime?> showModernDatePicker(
   DateTime? lastDate,
   String? title,
 }) {
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   return showModalBottomSheet<DateTime>(
     context: context,
     isScrollControlled: true,
@@ -37,7 +38,7 @@ Future<DateTime?> showModernDatePicker(
 
 /// Chỉ chọn giờ (bánh xe 24h).
 Future<TimeOfDay?> showModernTimePicker(BuildContext context, {required TimeOfDay initial, String title = 'Chọn giờ'}) {
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   var h = (initial.hour % 24 + 24) % 24, m = (initial.minute % 60 + 60) % 60;
   return showModalBottomSheet<TimeOfDay>(
     context: context,
@@ -86,7 +87,7 @@ class _DatePickerSheetState extends ConsumerState<_DatePickerSheet> {
   bool _allowed(DateTime d) => !d.isBefore(dateOnly(widget.first)) && !d.isAfter(dateOnly(widget.last));
 
   void _go(int delta) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     setState(() {
       dir = delta;
       month = DateTime(month.year, month.month + delta);
@@ -95,7 +96,7 @@ class _DatePickerSheetState extends ConsumerState<_DatePickerSheet> {
 
   void _pick(DateTime d) {
     if (!_allowed(d)) return;
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     setState(() {
       dir = d.isAfter(selected) ? 1 : -1;
       selected = d;
@@ -348,7 +349,7 @@ class _DatePickerSheetState extends ConsumerState<_DatePickerSheet> {
             final active = month.year == yearView && month.month == m;
             return Pressable(
               onTap: () {
-                HapticFeedback.selectionClick();
+                Haptic.selectionClick();
                 setState(() {
                   month = DateTime(yearView, m);
                   monthMode = false;
@@ -450,7 +451,7 @@ class _TimeWheelsState extends State<_TimeWheels> {
         looping: true,
         selectionOverlay: const SizedBox.shrink(),
         onSelectedItemChanged: (i) {
-          HapticFeedback.selectionClick();
+          Haptic.selectionClick();
           on((i % count + count) % count);
         },
         children: [
@@ -511,7 +512,7 @@ class _Actions extends StatelessWidget {
         child: FilledButton.icon(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
           onPressed: () {
-            HapticFeedback.mediumImpact();
+            Haptic.mediumImpact();
             onDone();
           },
           icon: const Icon(Icons.check_rounded),
@@ -525,7 +526,7 @@ class _Actions extends StatelessWidget {
 /// Bộ chọn ngày âm lịch Việt Nam (bánh xe ngày / tháng (kèm tháng nhuận nếu năm có) / năm), xem trước ngày dương.
 /// Ngày không tồn tại (30 ở tháng thiếu) → báo và không cho xác nhận.
 Future<LunarDate?> showLunarDatePicker(BuildContext context, {required LunarDate initial, String title = 'Chọn ngày âm lịch'}) {
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   return showModalBottomSheet<LunarDate>(
     context: context,
     showDragHandle: true,
@@ -593,7 +594,7 @@ class _LunarSheetState extends State<_LunarSheet> {
         itemExtent: 40,
         selectionOverlay: const SizedBox.shrink(),
         onSelectedItemChanged: (i) {
-          HapticFeedback.selectionClick();
+          Haptic.selectionClick();
           on(i);
         },
         children: [

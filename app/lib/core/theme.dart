@@ -2,6 +2,8 @@ import 'package:animations/animations.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 /// Bảng màu & theme. Màu chủ đạo cấu hình được trong Cài đặt.
 class AppColors {
   static const expense = Color(0xFFE5484D);
@@ -176,8 +178,10 @@ ThemeData buildTheme(Brightness brightness, Color seed) {
   );
 }
 
-/// Bảng trượt từ dưới lên: mở chậm, mềm; đóng nhanh gọn.
-const kSheetAnim = AnimationStyle(
+/// Bảng trượt từ dưới lên: mở chậm, mềm; đóng nhanh gọn. Giảm chuyển động → mở / đóng nhanh.
+AnimationStyle get kSheetAnim => Motion.reduced ? _kSheetAnimReduced : _kSheetAnim;
+const _kSheetAnimReduced = AnimationStyle(duration: Duration(milliseconds: 160), reverseDuration: Duration(milliseconds: 120));
+const _kSheetAnim = AnimationStyle(
   duration: Duration(milliseconds: 460),
   reverseDuration: Duration(milliseconds: 280),
   curve: Curves.easeOutCubic,

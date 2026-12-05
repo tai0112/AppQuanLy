@@ -17,11 +17,13 @@ import '../data/time_config.dart';
 import '../providers.dart';
 import 'camera_capture.dart';
 import 'pickers.dart';
+import '../core/motion.dart';
 
 export 'pickers.dart';
 
 /// Chọn / chụp ảnh → lưu vào máy, xếp hàng upload. Trả về danh sách fileId.
-Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multiple = true, List<String>? outPaths}) async {
+/// [keep] = false: chỉ lấy đường dẫn file tạm vào [outPaths] (để quét), KHÔNG lưu / upload ảnh.
+Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multiple = true, List<String>? outPaths, bool keep = true}) async {
   final source = await showModalBottomSheet<ImageSource>(
     sheetAnimationStyle: kSheetAnim,
     context: context,
@@ -64,7 +66,7 @@ Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multi
         return [];
       case CaptureDone(:final photo):
         outPaths?.add(photo.path);
-        return [store0.addFile(photo.bytes, 'image/jpeg', name: photo.name)];
+        return keep ? [store0.addFile(photo.bytes, 'image/jpeg', name: photo.name)] : [];
       case CaptureUseGallery():
         src = ImageSource.gallery;
       case CaptureUnavailable(:final denied):
@@ -74,6 +76,22 @@ Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multi
         }
     }
   }
+  if (!context.mounted) return [];
+  return _pickWith(context, ref, src, multiple: multiple, outPaths: outPaths, keep: keep);
+}
+
+/// Chọn ảnh từ thư viện (không hỏi nguồn). Huỷ → danh sách rỗng.
+Future<List<String>> pickGalleryPhotos(BuildContext context, WidgetRef ref, {bool multiple = true, List<String>? outPaths, bool keep = true}) =>
+    _pickWith(context, ref, ImageSource.gallery, multiple: multiple, outPaths: outPaths, keep: keep);
+
+Future<List<String>> _pickWith(
+  BuildContext context,
+  WidgetRef ref,
+  ImageSource src, {
+  required bool multiple,
+  List<String>? outPaths,
+  required bool keep,
+}) async {
   final picker = ImagePicker();
   final files = <XFile>[];
   try {
@@ -106,6 +124,7 @@ Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multi
   final ids = <String>[];
   for (final f in files) {
     outPaths?.add(f.path);
+    if (!keep) continue;
     final bytes = await f.readAsBytes();
     final mime = f.mimeType ?? (f.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
     ids.add(store.addFile(bytes, mime, name: f.name));
@@ -443,7 +462,8 @@ class AccountChips extends ConsumerWidget {
             child: Text(label!, style: const TextStyle(fontWeight: FontWeight.w600)),
           ),
         SizedBox(
-          height: 64,
+          // Chữ lớn → hàng cao theo (không tràn tên / số dư)
+          height: MediaQuery.textScalerOf(context).scale(64).clamp(64.0, 104.0),
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
@@ -574,7 +594,7 @@ class FirstDayPicker extends ConsumerWidget {
             child: Pressable(
               onTap: () {
                 if (wd == cfg.firstDayOfWeek) return;
-                HapticFeedback.selectionClick();
+                Haptic.selectionClick();
                 cfg.copyWith(firstDayOfWeek: wd).save(store);
               },
               child: AnimatedContainer(

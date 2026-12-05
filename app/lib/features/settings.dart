@@ -15,12 +15,14 @@ import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/calendar_look.dart';
 import '../data/time_config.dart';
+import '../data/tx_entry.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'avatar_editor.dart';
 import 'registry.dart';
 import 'shell.dart';
 import 'social.dart';
+import '../core/motion.dart';
 
 /// Một dòng cài đặt (dữ liệu) — để lọc theo ô tìm kiếm.
 class _S {
@@ -127,6 +129,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onSwitch: (v) => update({'rememberLastAccount': v}),
           ),
           _S(
+            icon: Icons.photo_camera_rounded,
+            color: const Color(0xFF3E63DD),
+            title: 'Khi thêm khoản chi',
+            subtitle: TxEntry.mode(store).hint,
+            value: TxEntry.mode(store).label,
+            keywords: 'may anh camera chup hoa don quet ocr nhap nhanh them chi tieu',
+            onTap: () async {
+              final v = await pickFromList<TxEntryMode>(
+                context,
+                title: 'Khi thêm khoản chi',
+                selected: TxEntry.mode(store),
+                items: [
+                  (TxEntryMode.form, TxEntryMode.form.label, Icons.edit_note_rounded),
+                  (TxEntryMode.camera, TxEntryMode.camera.label, Icons.photo_camera_rounded),
+                  (TxEntryMode.last, TxEntryMode.last.label, Icons.history_rounded),
+                ],
+              );
+              if (v != null) setState(() => TxEntry.setMode(store, v));
+            },
+          ),
+          _S(
+            icon: Icons.attach_file_rounded,
+            color: const Color(0xFF12A594),
+            title: 'Đính kèm ảnh đã quét',
+            subtitle: 'Tắt = ảnh hoá đơn chỉ dùng để đọc số tiền, không lưu vào giao dịch',
+            keywords: 'anh hoa don dinh kem quet ocr chung tu',
+            switchValue: TxEntry.attachScans(store),
+            onSwitch: (v) => setState(() => TxEntry.setAttachScans(store, v)),
+          ),
+          _S(
             icon: Icons.event_repeat_rounded,
             color: const Color(0xFFE5484D),
             title: 'Ngày bắt đầu tháng',
@@ -171,6 +203,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             subtitle: 'Âm từng loại, rung, giờ yên lặng',
             keywords: 'thong bao am thanh rung',
             onTap: () => context.push('/settings/notifications'),
+          ),
+        ],
+      ),
+      (
+        'Trải nghiệm',
+        [
+          _S(
+            icon: Icons.animation_rounded,
+            color: const Color(0xFF8E4EC6),
+            title: 'Giảm chuyển động',
+            subtitle: Motion.system
+                ? 'Máy đang bật Giảm chuyển động — app tự giảm theo'
+                : 'Bỏ hiệu ứng trượt, đếm số, xuất hiện lần lượt; chuyển màn nhanh gọn',
+            keywords: 'hieu ung animation chuyen dong nhanh tre giat',
+            switchValue: Motion.reducedIn(store),
+            onSwitch: (v) => setState(() => Motion.setReduced(store, v)),
+          ),
+          _S(
+            icon: Icons.vibration_rounded,
+            color: const Color(0xFF0090FF),
+            title: 'Rung phản hồi',
+            subtitle: 'Rung nhẹ khi bấm, lưu, chọn',
+            keywords: 'rung haptic phan hoi',
+            switchValue: Motion.hapticsIn(store),
+            onSwitch: (v) => setState(() => Motion.setHaptics(store, v)),
           ),
         ],
       ),
@@ -366,6 +423,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               suffixIcon: q.isEmpty
                   ? null
                   : IconButton(
+                      tooltip: 'Xoá tìm kiếm',
                       icon: const Icon(Icons.close_rounded, size: 18),
                       onPressed: () => setState(() {
                         search.clear();
@@ -499,7 +557,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const Expanded(
                     child: Text('Đổi mật khẩu', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                   ),
-                  IconButton(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
+                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
                 ],
               ),
               const SizedBox(height: 20),
@@ -510,6 +568,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   labelText: 'Mật khẩu hiện tại',
                   prefixIcon: const Icon(Icons.lock_outline_rounded),
                   suffixIcon: IconButton(
+                    tooltip: 'Hiện / ẩn mật khẩu',
                     icon: Icon(hideCurrent ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                     onPressed: () => set(() => hideCurrent = !hideCurrent),
                   ),
@@ -523,6 +582,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   labelText: 'Mật khẩu mới (tối thiểu 6 ký tự)',
                   prefixIcon: const Icon(Icons.key_rounded),
                   suffixIcon: IconButton(
+                    tooltip: 'Hiện / ẩn mật khẩu',
                     icon: Icon(hideNext ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                     onPressed: () => set(() => hideNext = !hideNext),
                   ),
@@ -537,6 +597,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   errorText: error,
                   prefixIcon: const Icon(Icons.check_circle_outline_rounded),
                   suffixIcon: IconButton(
+                    tooltip: 'Hiện / ẩn mật khẩu',
                     icon: Icon(hideAgain ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                     onPressed: () => set(() => hideAgain = !hideAgain),
                   ),
@@ -606,7 +667,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               const Expanded(
                 child: Text('Địa chỉ máy chủ', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               ),
-              IconButton(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
+              IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
             ],
           ),
           const SizedBox(height: 20),
@@ -670,7 +731,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const Expanded(
                     child: Text('Hồ sơ cá nhân', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                   ),
-                  IconButton(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
+                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
                 ],
               ),
               const SizedBox(height: 20),
@@ -1043,7 +1104,7 @@ class _ThemeOption extends StatelessWidget {
     return Pressable(
       scale: 0.95,
       onTap: () {
-        HapticFeedback.selectionClick();
+        Haptic.selectionClick();
         onTap();
       },
       child: Column(
@@ -1162,7 +1223,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
             shrinkWrap: true,
             padding: const EdgeInsets.all(24),
             children: [
-              Icon(Icons.account_balance_wallet_rounded, size: 64, color: scheme.primary).animate().scale(duration: 500.ms, curve: Curves.easeOutBack),
+              Icon(Icons.account_balance_wallet_rounded, size: 64, color: scheme.primary).fx().scale(duration: 500.ms, curve: Curves.easeOutBack),
               const SizedBox(height: 12),
               Text(
                 AppConfig.appName,
@@ -1213,6 +1274,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                   labelText: 'Mật khẩu',
                   prefixIcon: const Icon(Icons.lock_rounded),
                   suffixIcon: IconButton(
+                    tooltip: 'Hiện / ẩn mật khẩu',
                     onPressed: () => setState(() => hide = !hide),
                     icon: Icon(hide ? Icons.visibility_rounded : Icons.visibility_off_rounded),
                   ),
@@ -1338,7 +1400,7 @@ class _MenuConfigPageState extends ConsumerState<MenuConfigPage> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(onPressed: () => setState(() => tabs.remove(id)), icon: const Icon(Icons.remove_circle_outline_rounded)),
+                      IconButton(tooltip: 'Xoá', onPressed: () => setState(() => tabs.remove(id)), icon: const Icon(Icons.remove_circle_outline_rounded)),
                       DragHandle(index: i),
                     ],
                   ),
@@ -1391,7 +1453,7 @@ class _MenuConfigPageState extends ConsumerState<MenuConfigPage> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(onPressed: () => setState(() => shortcuts.remove(id)), icon: const Icon(Icons.remove_circle_outline_rounded)),
+                      IconButton(tooltip: 'Xoá', onPressed: () => setState(() => shortcuts.remove(id)), icon: const Icon(Icons.remove_circle_outline_rounded)),
                       DragHandle(index: i),
                     ],
                   ),

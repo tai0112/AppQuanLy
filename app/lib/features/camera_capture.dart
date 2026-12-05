@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/ui.dart';
+import '../core/motion.dart';
 
 /// Ảnh chụp từ màn máy ảnh trong app: bytes JPEG đã cắt đúng khung nhìn + file tạm (để quét hoá đơn).
 class CapturedPhoto {
@@ -17,6 +18,12 @@ class CapturedPhoto {
   final Uint8List bytes;
   final String path;
   final String name;
+}
+
+/// Xoá file tạm của ảnh chụp (khi ảnh chỉ dùng để quét, không đính kèm).
+void discardCapturedFile(String path) {
+  if (kIsWeb) return;
+  File(path).delete().catchError((_) => File(path));
 }
 
 /// Kết quả màn chụp: ảnh, hoặc người dùng muốn chuyển sang chọn từ thư viện.
@@ -35,12 +42,12 @@ class CaptureUnavailable extends CaptureResult {
   final bool denied;
 }
 
-/// Mở màn chụp toàn màn hình. null = người dùng đóng.
+/// Mở màn chụp toàn màn hình (có bước xem lại "Chụp lại / Dùng ảnh"). null = người dùng đóng.
 Future<CaptureResult?> captureFullScreen(BuildContext context) async {
   if (kIsWeb) return CaptureUnavailable();
   List<CameraDescription> cams;
   try {
-    cams = await availableCameras();
+    cams = await CameraView.loadCameras();
   } catch (_) {
     return CaptureUnavailable();
   }
@@ -50,8 +57,14 @@ Future<CaptureResult?> captureFullScreen(BuildContext context) async {
       opaque: true,
       transitionDuration: const Duration(milliseconds: 320),
       reverseTransitionDuration: const Duration(milliseconds: 260),
-      pageBuilder: (_, __, ___) => _CameraPage(cameras: cams),
-      transitionsBuilder: (_, a, __, child) => FadeTransition(
+      pageBuilder: (c, _, _) => CameraView(
+        cameras: cams,
+        onDone: (p) => Navigator.of(c).pop(CaptureDone(p)),
+        onGallery: () => Navigator.of(c).pop(CaptureUseGallery()),
+        onClose: () => Navigator.of(c).pop(),
+        onUnavailable: (denied) => Navigator.of(c).pop(CaptureUnavailable(denied: denied)),
+      ),
+      transitionsBuilder: (_, a, _, child) => FadeTransition(
         opacity: CurvedAnimation(parent: a, curve: Curves.easeOutCubic),
         child: ScaleTransition(
           scale: Tween(begin: 1.04, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
@@ -83,17 +96,39 @@ Uint8List cropToAspect(Uint8List bytes, double aspect, {int maxWidth = 1600, int
 
 Uint8List _cropJob((Uint8List, double, bool) a) => cropToAspect(a.$1, a.$2, mirror: a.$3);
 
-class _CameraPage extends StatefulWidget {
-  const _CameraPage({required this.cameras});
-  final List<CameraDescription> cameras;
+/// Khung máy ảnh toàn màn hình, nhúng được vào màn khác (Thêm khoản chi mở máy ảnh trước) hoặc mở như một màn riêng.
+/// [onManual] khác null → chế độ hoá đơn: khung căn nhẹ, gợi ý, nút "Nhập tay" (dùng được ngay cả khi máy ảnh đang khởi động).
+/// [review] = có bước xem lại "Chụp lại / Dùng ảnh"; tắt thì chụp xong trả ảnh luôn.
+class CameraView extends StatefulWidget {
+  const CameraView({
+    super.key,
+    this.cameras,
+    required this.onDone,
+    required this.onClose,
+    this.onGallery,
+    this.onManual,
+    this.onUnavailable,
+    this.review = true,
+  });
+  final List<CameraDescription>? cameras;
+  final ValueChanged<CapturedPhoto> onDone;
+  final VoidCallback onClose;
+  final VoidCallback? onGallery;
+  final VoidCallback? onManual;
+  final void Function(bool denied)? onUnavailable;
+  final bool review;
+
+  /// Danh sách camera của máy (thay được trong test).
+  static Future<List<CameraDescription>> Function() loadCameras = availableCameras;
 
   @override
-  State<_CameraPage> createState() => _CameraPageState();
+  State<CameraView> createState() => _CameraPageState();
 }
 
-class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, TickerProviderStateMixin {
+class _CameraPageState extends State<CameraView> with WidgetsBindingObserver, TickerProviderStateMixin {
   CameraController? _ctrl;
-  late int _camIndex = _backIndex();
+  List<CameraDescription> _cams = const [];
+  int _camIndex = 0;
   FlashMode _flash = FlashMode.off;
   double _zoom = 1, _minZoom = 1, _maxZoom = 1, _zoomStart = 1;
   Offset? _focusAt;
@@ -103,16 +138,34 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
   late final _focusAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
 
   int _backIndex() {
-    final i = widget.cameras.indexWhere((c) => c.lensDirection == CameraLensDirection.back);
+    final i = _cams.indexWhere((c) => c.lensDirection == CameraLensDirection.back);
     return i < 0 ? 0 : i;
   }
+
+  bool get _receipt => widget.onManual != null;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
-    _open();
+    _load();
+  }
+
+  Future<void> _load() async {
+    var cams = widget.cameras;
+    if (cams == null) {
+      try {
+        cams = kIsWeb ? const <CameraDescription>[] : await CameraView.loadCameras();
+      } catch (_) {
+        cams = const [];
+      }
+    }
+    if (!mounted) return;
+    if (cams.isEmpty) return widget.onUnavailable?.call(false);
+    _cams = cams;
+    _camIndex = _backIndex();
+    await _open();
   }
 
   Future<void> _open() async {
@@ -120,7 +173,8 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
     _ctrl = null;
     if (mounted) setState(() {});
     await old?.dispose();
-    final c = CameraController(widget.cameras[_camIndex], ResolutionPreset.veryHigh, enableAudio: false, imageFormatGroup: ImageFormatGroup.jpeg);
+    if (_cams.isEmpty) return;
+    final c = CameraController(_cams[_camIndex], ResolutionPreset.veryHigh, enableAudio: false, imageFormatGroup: ImageFormatGroup.jpeg);
     try {
       await c.initialize();
       await c.setFlashMode(_flash).catchError((_) {});
@@ -131,7 +185,7 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
       await c.dispose();
       if (!mounted) return;
       final denied = e.code.contains('ccess') || e.code.contains('ermission');
-      Navigator.of(context).pop(CaptureUnavailable(denied: denied));
+      widget.onUnavailable?.call(denied);
       return;
     }
     if (!mounted) {
@@ -166,21 +220,28 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
   Future<void> _capture() async {
     final c = _ctrl;
     if (c == null || !c.value.isInitialized || _busy || c.value.isTakingPicture) return;
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
     setState(() => _busy = true);
     _flashAnim.forward(from: 0).then((_) => _flashAnim.reverse());
     try {
       final file = await c.takePicture();
       final raw = await file.readAsBytes();
       final size = MediaQuery.sizeOf(context);
-      final mirror = widget.cameras[_camIndex].lensDirection == CameraLensDirection.front;
+      final mirror = _cams[_camIndex].lensDirection == CameraLensDirection.front;
       final bytes = await compute(_cropJob, (raw, size.width / size.height, mirror));
       final dir = await getTemporaryDirectory();
       final name = 'IMG_${DateTime.now().millisecondsSinceEpoch}.jpg';
       final path = '${dir.path}/$name';
       await File(path).writeAsBytes(bytes, flush: true);
       unawaited(File(file.path).delete().catchError((_) => File(file.path)));
-      if (mounted) setState(() => _shot = CapturedPhoto(bytes, path, name));
+      if (!mounted) return;
+      final shot = CapturedPhoto(bytes, path, name);
+      if (widget.review) {
+        setState(() => _shot = shot);
+      } else {
+        Haptic.lightImpact();
+        widget.onDone(shot);
+      }
     } catch (e) {
       if (mounted) showToast(context, 'Không chụp được ảnh: $e', error: true);
     } finally {
@@ -200,17 +261,17 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
       FlashMode.auto => FlashMode.always,
       _ => FlashMode.off,
     };
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     setState(() => _flash = next);
     await _ctrl?.setFlashMode(next).catchError((_) {});
   }
 
   Future<void> _switchCamera() async {
-    if (widget.cameras.length < 2) return;
-    HapticFeedback.selectionClick();
-    final dir = widget.cameras[_camIndex].lensDirection;
-    var i = widget.cameras.indexWhere((c) => c.lensDirection != dir);
-    if (i < 0) i = (_camIndex + 1) % widget.cameras.length;
+    if (_cams.length < 2) return;
+    Haptic.selectionClick();
+    final dir = _cams[_camIndex].lensDirection;
+    var i = _cams.indexWhere((c) => c.lensDirection != dir);
+    if (i < 0) i = (_camIndex + 1) % _cams.length;
     _camIndex = i;
     await _open();
   }
@@ -258,6 +319,39 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
                       child: Image.memory(_shot!.bytes, fit: BoxFit.cover, gaplessPlayback: true),
                     ),
             ),
+            // Chế độ hoá đơn: khung căn nhẹ + gợi ý (chỉ hướng dẫn, không cắt ảnh theo khung)
+            if (_receipt && _shot == null)
+              IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _ctrl?.value.isInitialized == true ? 1 : 0,
+                  duration: const Duration(milliseconds: 300),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(26, pad.top + 76, 26, pad.bottom + 150),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(14)),
+                          child: const Text(
+                            'Chụp rõ dòng tổng tiền',
+                            style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(22),
+                              border: Border.all(color: Colors.white38, width: 1.5),
+                            ),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             // Thanh trên
             Positioned(
               top: pad.top + 8,
@@ -265,8 +359,12 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
               right: 12,
               child: Row(
                 children: [
-                  _RoundBtn(icon: Icons.close_rounded, tooltip: 'Đóng', onTap: () => _shot != null ? _retake() : Navigator.of(context).pop()),
+                  _RoundBtn(icon: Icons.close_rounded, tooltip: 'Đóng', onTap: () => _shot != null ? _retake() : widget.onClose()),
                   const Spacer(),
+                  if (_receipt && _cams.length > 1) ...[
+                    _RoundBtn(icon: Icons.cameraswitch_rounded, tooltip: 'Đổi camera', onTap: _switchCamera),
+                    const SizedBox(width: 10),
+                  ],
                   AnimatedOpacity(
                     opacity: _shot == null ? 1 : 0,
                     duration: const Duration(milliseconds: 200),
@@ -388,21 +486,46 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
     );
   }
 
-  Widget _shootBar() => Padding(
-    key: const ValueKey('shoot'),
-    padding: const EdgeInsets.symmetric(horizontal: 32),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        _RoundBtn(icon: Icons.photo_library_rounded, tooltip: 'Chọn từ thư viện', size: 50, onTap: () => Navigator.of(context).pop(CaptureUseGallery())),
-        _Shutter(busy: _busy, onTap: _capture),
-        Opacity(
-          opacity: widget.cameras.length > 1 ? 1 : 0,
-          child: _RoundBtn(icon: Icons.cameraswitch_rounded, tooltip: 'Đổi camera', size: 50, onTap: _switchCamera),
+  Widget _shootBar() {
+    if (_receipt) {
+      return Padding(
+        key: const ValueKey('shoot'),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: widget.onGallery == null
+                  ? const SizedBox.shrink()
+                  : _LabeledBtn(icon: Icons.photo_library_rounded, label: 'Thư viện', onTap: widget.onGallery!),
+            ),
+            _Shutter(busy: _busy || _ctrl == null, onTap: _capture),
+            Expanded(
+              child: _LabeledBtn(icon: Icons.keyboard_rounded, label: 'Nhập tay', onTap: widget.onManual!),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
+    }
+    return Padding(
+      key: const ValueKey('shoot'),
+      padding: const EdgeInsets.symmetric(horizontal: 32),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Opacity(
+            opacity: widget.onGallery == null ? 0 : 1,
+            child: _RoundBtn(icon: Icons.photo_library_rounded, tooltip: 'Chọn từ thư viện', size: 50, onTap: () => widget.onGallery?.call()),
+          ),
+          _Shutter(busy: _busy, onTap: _capture),
+          Opacity(
+            opacity: _cams.length > 1 ? 1 : 0,
+            child: _RoundBtn(icon: Icons.cameraswitch_rounded, tooltip: 'Đổi camera', size: 50, onTap: _switchCamera),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _reviewBar() => Padding(
     key: const ValueKey('review'),
@@ -431,8 +554,8 @@ class _CameraPageState extends State<_CameraPage> with WidgetsBindingObserver, T
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             ),
             onPressed: () {
-              HapticFeedback.lightImpact();
-              Navigator.of(context).pop(CaptureDone(_shot!));
+              Haptic.lightImpact();
+              widget.onDone(_shot!);
             },
             icon: const Icon(Icons.check_rounded),
             label: const Text('Dùng ảnh', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -513,6 +636,45 @@ class _RoundBtn extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(shape: BoxShape.circle, color: active ? const Color(0xFFFFD54F) : Colors.black45),
         child: Icon(icon, color: active ? Colors.black87 : Colors.white, size: size * 0.48),
+      ),
+    ),
+  );
+}
+
+/// Nút tròn có nhãn bên dưới (Thư viện / Nhập tay) — vùng chạm rộng, đọc được bằng trình đọc màn hình.
+class _LabeledBtn extends StatelessWidget {
+  const _LabeledBtn({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    excludeSemantics: true,
+    child: Pressable(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.black45),
+              child: Icon(icon, color: Colors.white, size: 25),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
       ),
     ),
   );

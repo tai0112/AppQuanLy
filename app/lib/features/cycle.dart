@@ -16,6 +16,7 @@ import '../data/time_config.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'cycle_range_picker.dart';
+import '../core/motion.dart';
 
 /// Theo dõi kinh nguyệt (bản thân / người yêu). Công thức & nguồn: PLAN.md mục 3.11.
 class CyclePage extends ConsumerStatefulWidget {
@@ -69,7 +70,7 @@ class _CyclePageState extends ConsumerState<CyclePage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Chu kỳ'),
-        actions: [IconButton(onPressed: () => _settingsSheet(settings), icon: const Icon(Icons.tune_rounded))],
+        actions: [IconButton(tooltip: 'Tuỳ chỉnh', onPressed: () => _settingsSheet(settings), icon: const Icon(Icons.tune_rounded))],
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppColors.cycle,
@@ -326,15 +327,17 @@ class _CyclePageState extends ConsumerState<CyclePage> {
           Row(
             children: [
               Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: c,
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: c.withValues(alpha: 0.4), blurRadius: 12)],
-                ),
-                child: Icon(subject == 1 ? Icons.water_drop_rounded : Icons.favorite_rounded, color: Colors.white),
-              ).animate(onPlay: (a) => a.repeat(reverse: true)).scaleXY(begin: 1, end: 1.06, duration: 1200.ms, curve: Curves.easeInOut),
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: c,
+                      shape: BoxShape.circle,
+                      boxShadow: [BoxShadow(color: c.withValues(alpha: 0.4), blurRadius: 12)],
+                    ),
+                    child: Icon(subject == 1 ? Icons.water_drop_rounded : Icons.favorite_rounded, color: Colors.white),
+                  )
+                  .animate(onPlay: (a) => Motion.reduced ? null : a.repeat(reverse: true))
+                  .scaleXY(begin: 1, end: 1.06, duration: 1200.ms, curve: Curves.easeInOut),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(

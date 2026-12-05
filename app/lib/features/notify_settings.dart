@@ -9,6 +9,7 @@ import '../data/notify_prefs.dart';
 import '../data/local_store.dart';
 import '../providers.dart';
 import 'common.dart';
+import '../core/motion.dart';
 
 /// Cài đặt âm thanh thông báo: âm riêng cho từng nhóm, rung, âm lượng trong app, giờ yên lặng.
 class NotifySettingsPage extends ConsumerWidget {
@@ -268,7 +269,7 @@ class _KindCard extends ConsumerWidget {
                           child: IconButton.filledTonal(
                             isSelected: prefs.vibrate(kind.id),
                             onPressed: () {
-                              HapticFeedback.mediumImpact();
+                              Haptic.mediumImpact();
                               onChanged(prefs.withKind(kind.id, {'vibrate': !prefs.vibrate(kind.id)}));
                             },
                             icon: const Icon(Icons.mobile_off_rounded),

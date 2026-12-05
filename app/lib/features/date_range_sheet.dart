@@ -9,6 +9,7 @@ import '../data/time_config.dart';
 import '../providers.dart';
 import 'cycle_range_picker.dart';
 import 'pickers.dart';
+import '../core/motion.dart';
 
 /// Kết quả chọn kỳ xem: hoặc theo một [month] cụ thể, hoặc theo [range] (từ ngày → đến ngày).
 typedef PeriodSelection = ({DateTime? month, DateTimeRange? range});
@@ -20,7 +21,7 @@ Future<PeriodSelection?> showPeriodSheet(
   required DateTime initialMonth,
   DateTimeRange? initialRange,
 }) {
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   return showModalBottomSheet<PeriodSelection>(
     context: context,
     isScrollControlled: true,
@@ -41,7 +42,7 @@ Future<PeriodSelection?> showPeriodSheet(
 /// - hai ô "Từ ngày" / "Đến ngày" (bấm để chọn chính xác);
 /// - lịch: bấm ngày đầu rồi kéo tới ngày cuối, hoặc chạm ngày đầu rồi chạm ngày cuối (sang tháng khác vẫn được).
 Future<DateTimeRange?> showDateRangeSheet(BuildContext context, WidgetRef ref, {DateTimeRange? initial}) async {
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   final res = await showModalBottomSheet<PeriodSelection>(
     context: context,
     isScrollControlled: true,
@@ -157,7 +158,7 @@ class _DateRangeSheetState extends State<_DateRangeSheet> {
                           visualDensity: VisualDensity.compact,
                           selected: start == a && end == b,
                           onSelected: (_) {
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             _set(a, b, jump: true);
                           },
                         ),
@@ -206,7 +207,7 @@ class _DateRangeSheetState extends State<_DateRangeSheet> {
                 onPressed: end == null
                     ? null
                     : () {
-                        HapticFeedback.lightImpact();
+                        Haptic.lightImpact();
                         Navigator.pop(context, (month: null, range: DateTimeRange(start: start, end: end!)));
                       },
                 icon: const Icon(Icons.check_rounded),
@@ -255,7 +256,7 @@ class _DateRangeSheetState extends State<_DateRangeSheet> {
                   return InkWell(
                     borderRadius: BorderRadius.circular(12),
                     onTap: () {
-                      HapticFeedback.lightImpact();
+                      Haptic.lightImpact();
                       Navigator.pop(context, (month: DateTime(_year, m, 15), range: null));
                     },
                     child: Container(
@@ -286,7 +287,7 @@ class _DateRangeSheetState extends State<_DateRangeSheet> {
         if (_year != now.year || widget.initialMonth.month != now.month || widget.initial != null)
           TextButton.icon(
             onPressed: () {
-              HapticFeedback.lightImpact();
+              Haptic.lightImpact();
               Navigator.pop(context, (month: DateTime(now.year, now.month, 15), range: null));
             },
             icon: const Icon(Icons.today_rounded, size: 18),

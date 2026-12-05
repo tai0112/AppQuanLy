@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/format.dart';
+import '../core/motion.dart';
 
 /// Lịch tháng chọn khoảng ngày kỳ kinh ngay trong bảng ghi:
 /// - BẤM ngày bắt đầu rồi KÉO tới ngày kết thúc (dải tô liền theo ngón tay);
@@ -93,7 +94,7 @@ class _CycleRangePickerState extends State<CycleRangePicker> {
     if (d == null || down == null || d == _lastHover) return;
     _lastHover = d;
     _moved = true;
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     setState(() => _hover = d);
     _awaitEnd = false;
     _emit(down, d); // kéo: dải từ ngày đặt tay tới ngày đang chạm
@@ -104,7 +105,7 @@ class _CycleRangePickerState extends State<CycleRangePicker> {
     _down = null;
     if (_hover != null) setState(() => _hover = null);
     if (d == null || _moved) return;
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     // Chạm (không kéo)
     if (_awaitEnd && !d.isBefore(widget.start)) {
       _awaitEnd = false;
@@ -135,7 +136,7 @@ class _CycleRangePickerState extends State<CycleRangePicker> {
         // Tháng: ‹ Tháng 11, 2026 ›
         Row(
           children: [
-            IconButton(visualDensity: VisualDensity.compact, onPressed: () => _goMonth(-1), icon: const Icon(Icons.chevron_left_rounded)),
+            IconButton(tooltip: 'Trước', visualDensity: VisualDensity.compact, onPressed: () => _goMonth(-1), icon: const Icon(Icons.chevron_left_rounded)),
             Expanded(
               child: ClipRect(
                 child: AnimatedSwitcher(
@@ -159,7 +160,7 @@ class _CycleRangePickerState extends State<CycleRangePicker> {
                 ),
               ),
             ),
-            IconButton(visualDensity: VisualDensity.compact, onPressed: () => _goMonth(1), icon: const Icon(Icons.chevron_right_rounded)),
+            IconButton(tooltip: 'Sau', visualDensity: VisualDensity.compact, onPressed: () => _goMonth(1), icon: const Icon(Icons.chevron_right_rounded)),
           ],
         ),
         Row(

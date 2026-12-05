@@ -8,6 +8,7 @@ import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/mm_import.dart';
 import '../providers.dart';
+import '../core/motion.dart';
 
 enum _Step { idle, reading, preview, saving, done, error }
 
@@ -81,7 +82,7 @@ class _MoneyManagerImportPageState extends ConsumerState<MoneyManagerImportPage>
       );
       if (!localOnly) ref.read(syncProvider).sync();
       if (!mounted) return;
-      HapticFeedback.mediumImpact();
+      Haptic.mediumImpact();
       setState(() {
         result = r;
         savedLocalOnly = localOnly;

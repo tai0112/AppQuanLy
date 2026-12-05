@@ -13,6 +13,7 @@ import '../data/local_store.dart';
 import '../data/logic.dart';
 import '../data/models.dart';
 import '../providers.dart';
+import '../core/motion.dart';
 
 const _bolt = Color(0xFFF5A524);
 
@@ -1295,7 +1296,7 @@ class _MeterReadingPageState extends ConsumerState<MeterReadingPage> {
       lg.upsertTx(txId: evnBill.transactionId, type: TxType.expense, amount: 0, note: '', at: at);
       store.remove(E.bills, evnBill.id);
     }
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã chốt $saved công tơ tháng ${Fmt.month(p)}')));
     Navigator.pop(context);
   }

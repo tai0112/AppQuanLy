@@ -12,6 +12,7 @@ import 'data/logic.dart';
 import 'data/savings_goals.dart';
 import 'data/widget_launch.dart';
 import 'providers.dart';
+import 'core/motion.dart';
 
 Future<void> main() async {
   // Bắt mọi lỗi bất đồng bộ (vd SignalR rớt kết nối khi mất mạng) để app không bị crash.
@@ -21,6 +22,7 @@ Future<void> main() async {
     await initializeDateFormatting('vi');
     services = await Services.create();
     await services.session.boot();
+    Motion.load(services.store); // giảm chuyển động / rung phản hồi (cài đặt theo máy)
     GoalActions.recover(services.store); // hoàn tất nghiệp vụ hũ bị ngắt giữa chừng (journal)
     runDueRecurringRules(services.store);
     services.sync.start();

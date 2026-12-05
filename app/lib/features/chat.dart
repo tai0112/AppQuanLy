@@ -16,6 +16,7 @@ import '../providers.dart';
 import 'common.dart';
 import 'moderation.dart';
 import 'social.dart';
+import '../core/motion.dart';
 
 /// Danh sách cuộc trò chuyện (cập nhật realtime qua SignalR).
 class ChatListPage extends ConsumerStatefulWidget {
@@ -99,7 +100,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
                   const Expanded(
                     child: Text('Tạo nhóm chat', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                   ),
-                  IconButton(onPressed: () => Navigator.pop(c, false), icon: const Icon(Icons.close_rounded)),
+                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(c, false), icon: const Icon(Icons.close_rounded)),
                 ],
               ),
               const SizedBox(height: 14),
@@ -155,7 +156,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
   }
 
   Future<void> _openDirect(Map<String, dynamic> user) async {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     try {
       final c = await ref.read(apiProvider).post<Map<String, dynamic>>('/conversations/direct', {'userId': user['id']});
       if (!mounted) return;
@@ -603,7 +604,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   void _send() {
     final content = text.text.trim();
     if (content.isEmpty) return;
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
     final msg = {'id': newId(), 'type': 1, 'content': content, 'clientSentAt': DateTime.now().toUtc().toIso8601String()};
     ref.read(storeProvider).enqueue('message', {...msg, 'conversationId': id});
     ref.read(syncProvider).schedule(const Duration(milliseconds: 50));
@@ -744,7 +745,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                           const SizedBox(height: 4),
                           Text('Gửi lời chào để bắt đầu 👋', style: TextStyle(color: scheme.onSurfaceVariant)),
                         ],
-                      ).animate().fadeIn(duration: 300.ms).scale(begin: const Offset(0.9, 0.9)),
+                      ).fx().fadeIn(duration: 300.ms).scale(begin: const Offset(0.9, 0.9)),
                     )
                   : ListView.builder(
                       controller: scroll,
@@ -800,7 +801,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                             ? bubbleBox
                             : GestureDetector(
                                 onLongPress: () async {
-                                  HapticFeedback.mediumImpact();
+                                  Haptic.mediumImpact();
                                   final hide = await showContentActions(
                                     context,
                                     ref,
@@ -881,7 +882,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                                 ),
                               ],
                             )
-                            .animate(key: ValueKey(m['id']))
+                            .fx(key: ValueKey(m['id']))
                             .fadeIn(duration: 220.ms)
                             .slideY(begin: 0.25, end: 0, duration: 260.ms, curve: Curves.easeOutCubic)
                             .scaleXY(begin: 0.96, end: 1, alignment: mine ? Alignment.bottomRight : Alignment.bottomLeft, duration: 260.ms);
@@ -954,6 +955,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                             gradient: LinearGradient(colors: [scheme.primary, accentOf(scheme.primary)]),
                           ),
                           child: IconButton(
+                            tooltip: 'Gửi',
                             onPressed: hasText ? _send : null,
                             icon: Icon(Icons.send_rounded, color: scheme.onPrimary, size: 22),
                           ),
@@ -994,7 +996,7 @@ class _TypingBubble extends StatelessWidget {
                     margin: const EdgeInsets.symmetric(horizontal: 2),
                     decoration: BoxDecoration(color: scheme.onSurfaceVariant, shape: BoxShape.circle),
                   )
-                  .animate(onPlay: (c) => c.repeat())
+                  .animate(onPlay: (c) => Motion.reduced ? null : c.repeat())
                   .fadeIn(delay: (i * 150).ms, duration: 300.ms)
                   .moveY(begin: 0, end: -4, duration: 300.ms, curve: Curves.easeOut)
                   .then()
@@ -1002,6 +1004,6 @@ class _TypingBubble extends StatelessWidget {
           ],
         ),
       ),
-    ).animate().fadeIn(duration: 200.ms).scale(begin: const Offset(0.8, 0.8), alignment: Alignment.bottomLeft);
+    ).fx().fadeIn(duration: 200.ms).scale(begin: const Offset(0.8, 0.8), alignment: Alignment.bottomLeft);
   }
 }

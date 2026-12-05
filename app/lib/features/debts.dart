@@ -15,6 +15,7 @@ import '../data/sync.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'pickers.dart';
+import '../core/motion.dart';
 
 enum _DebtFilter { open, lend, borrow, overdue, settled, all }
 
@@ -225,7 +226,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _query.isEmpty
                     ? null
-                    : IconButton(
+                    : IconButton(tooltip: 'Xoá', 
                         icon: const Icon(Icons.close_rounded, size: 18),
                         onPressed: () {
                           _search.clear();
@@ -544,7 +545,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
         dueDate: _dueDate,
         note: _note.text,
       );
-      HapticFeedback.lightImpact();
+      Haptic.lightImpact();
       _saved = true;
       if (mounted) Navigator.of(context).pop();
     } finally {
@@ -1254,7 +1255,7 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
         occurredAt: _occurredAt,
         note: _note.text,
       );
-      HapticFeedback.lightImpact();
+      Haptic.lightImpact();
       if (mounted) Navigator.of(context).pop();
     } finally {
       if (mounted) setState(() => _saving = false);

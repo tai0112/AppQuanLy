@@ -27,6 +27,7 @@ import '../providers.dart';
 import 'categories.dart';
 import 'common.dart';
 import 'important_dates.dart';
+import '../core/motion.dart';
 
 const _kinds = {1: ('Đi chơi', Icons.beach_access_rounded), 2: ('Công việc', Icons.work_rounded), 99: ('Khác', Icons.event_rounded)};
 
@@ -78,7 +79,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   late int tab = (int.tryParse(ref.read(storeProvider).meta('scheduleTab') ?? '') ?? 0).clamp(0, 1);
 
   void _setTab(int v) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     setState(() => tab = v);
     ref.read(storeProvider).setMeta('scheduleTab', '$v');
   }
@@ -144,7 +145,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
 
   /// Lùi/tiến 1 tuần (dạng tuần) hoặc 1 tháng (dạng tháng).
   void _shift(int delta) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     setState(() {
       _dir = delta;
       day = monthView ? DateTime(day.year, day.month + delta, 1) : day.add(Duration(days: 7 * delta));
@@ -161,7 +162,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
     final wc = look.weekdayColor(d.weekday, scheme);
     return Pressable(
       onTap: () {
-        HapticFeedback.selectionClick();
+        Haptic.selectionClick();
         _select(d);
       },
       child: AnimatedContainer(
@@ -319,7 +320,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                         ),
                       ],
                     ),
-                  ).animate().fadeIn().slideY(begin: -0.2),
+                  ).fx().fadeIn().slideY(begin: -0.2),
                 ),
               // Khối lịch: tiêu đề tháng + Hôm nay + Tuần/Tháng, bên dưới là dải tuần hoặc lịch tháng (chỉ dựng phần đang hiện)
               AppCard(
@@ -499,7 +500,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                       else
                         for (final (i, (o, e)) in items.indexed)
                           _TimelineItem(occurrence: o, day: day, event: e, last: i == items.length - 1)
-                              .animate(delay: (70 * i + 60).ms)
+                              .fx(delay: (70 * i + 60).ms)
                               .fadeIn(duration: 320.ms)
                               .slideX(begin: 0.08 * _dir, end: 0, duration: 380.ms, curve: Curves.easeOutCubic),
                     ],
@@ -554,7 +555,7 @@ class _MonthGrid extends StatelessWidget {
                         return GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             onSelect(d);
                           },
                           child: _EventDayCell(
@@ -952,7 +953,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
     });
     final prefs = ImportantPrefs.of(store);
     if (prefs.pinned.contains(saved['id']) != (pinned && important)) prefs.togglePin(saved['id'] as String).save(store);
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
     if (widget.id == null) {
       context.pushReplacement('/schedule/detail', extra: {'id': saved['id'], 'occurrence': start});
     } else {
@@ -1044,7 +1045,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
       padding: const EdgeInsets.only(right: 8),
       child: Pressable(
         onTap: () {
-          HapticFeedback.selectionClick();
+          Haptic.selectionClick();
           onTap();
         },
         child: AnimatedContainer(
@@ -1415,7 +1416,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                       onLongPress: () => editCategory(context, ref, type: 3, existing: c),
                       child: Pressable(
                         onTap: () {
-                          HapticFeedback.selectionClick();
+                          Haptic.selectionClick();
                           setState(() {
                             categoryId = c.id;
                             color = hexColor(c.color, color);
@@ -1833,7 +1834,7 @@ Future<void> editEventItem(
                     'sortOrder': i,
                   });
                 }
-                HapticFeedback.lightImpact();
+                Haptic.lightImpact();
                 Navigator.pop(ctx);
               },
               child: Text(item == null ? 'Thêm' : 'Lưu'),
@@ -2042,10 +2043,13 @@ class DayStatusCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                child: Icon(icon, color: Colors.white, size: 22),
-              ).animate(onPlay: (c) => c.repeat(reverse: true)).scaleXY(begin: 1, end: progress != null ? 1.08 : 1, duration: 900.ms).isolated(),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    child: Icon(icon, color: Colors.white, size: 22),
+                  )
+                  .animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true))
+                  .scaleXY(begin: 1, end: progress != null ? 1.08 : 1, duration: 900.ms)
+                  .isolated(),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -2136,7 +2140,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
   void _updateDrag(double globalY, int snap) {
     final d = (((globalY - _dragStartY) / hourH * 60) / snap).round() * snap;
     if (d != _dragDelta) {
-      HapticFeedback.selectionClick();
+      Haptic.selectionClick();
       setState(() => _dragDelta = d);
     }
   }
@@ -2157,7 +2161,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
       final end = (start + dur).clamp(0, 24 * 60 - 1);
       store.put(E.eventItems, {...it.m, 'startTime': timeIso((start ~/ 60, start % 60)), if (it.end != null) 'endTime': timeIso((end ~/ 60, end % 60))});
     }
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
   }
 
   Widget _timePill(int from, int to, Color color) => Container(
@@ -2269,11 +2273,11 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                         behavior: HitTestBehavior.opaque,
                         onTapUp: (d) {
                           final m = minuteAt(d.localPosition.dy, floor: true);
-                          HapticFeedback.selectionClick();
+                          Haptic.selectionClick();
                           editEventItem(context, ref, event: e, day: widget.day, suggestStart: (m ~/ 60, m % 60));
                         },
                         onLongPressStart: (d) {
-                          HapticFeedback.mediumImpact();
+                          Haptic.mediumImpact();
                           final m = minuteAt(d.localPosition.dy, floor: true);
                           setState(() {
                             _selFrom = m;
@@ -2282,7 +2286,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                         },
                         onLongPressMoveUpdate: (d) {
                           final m = minuteAt(d.localPosition.dy);
-                          if (m != _selTo) HapticFeedback.selectionClick();
+                          if (m != _selTo) Haptic.selectionClick();
                           setState(() => _selTo = m);
                         },
                         onLongPressEnd: (_) {
@@ -2352,7 +2356,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                           height: ((e0 - s0) / 60 * hourH - 3).clamp(34, 5000),
                           child: GestureDetector(
                             onLongPressStart: (d) {
-                              HapticFeedback.mediumImpact();
+                              Haptic.mediumImpact();
                               setState(() {
                                 _dragId = it.id;
                                 _resizing = false;
@@ -2378,7 +2382,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                                               current: isToday && it.startMinutes <= nowMin && nowMin < _endMin(it),
                                               onTap: () => editEventItem(context, ref, event: e, day: widget.day, item: it),
                                               onToggle: () {
-                                                HapticFeedback.selectionClick();
+                                                Haptic.selectionClick();
                                                 store.put(E.eventItems, {...it.m, 'isDone': !it.isDone});
                                               },
                                               onExpense: it.cost == null
@@ -2388,7 +2392,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                                                       extra: {'type': 1, 'amount': it.cost!.round(), 'note': '${e.title} · ${it.title}', 'eventId': e.id},
                                                     ),
                                             )
-                                            .animate()
+                                            .fx()
                                             .fadeIn(delay: (50 * i).ms, duration: 350.ms)
                                             .slideX(begin: 0.08, end: 0, delay: (50 * i).ms, curve: Curves.easeOutCubic),
                                   ),
@@ -2401,7 +2405,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                                     child: GestureDetector(
                                       behavior: HitTestBehavior.opaque,
                                       onVerticalDragStart: (d) {
-                                        HapticFeedback.selectionClick();
+                                        Haptic.selectionClick();
                                         setState(() {
                                           _dragId = it.id;
                                           _resizing = true;
@@ -2452,10 +2456,13 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                                 ),
                               ),
                               Container(
-                                width: 10,
-                                height: 10,
-                                decoration: const BoxDecoration(color: AppColors.expense, shape: BoxShape.circle),
-                              ).animate(onPlay: (c) => c.repeat(reverse: true)).scaleXY(begin: 0.8, end: 1.4, duration: 700.ms).isolated(),
+                                    width: 10,
+                                    height: 10,
+                                    decoration: const BoxDecoration(color: AppColors.expense, shape: BoxShape.circle),
+                                  )
+                                  .animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true))
+                                  .scaleXY(begin: 0.8, end: 1.4, duration: 700.ms)
+                                  .isolated(),
                               Expanded(child: Container(height: 2, color: AppColors.expense)),
                             ],
                           ),
@@ -2695,7 +2702,7 @@ class _TimelineBlock extends StatelessWidget {
                               'Đang diễn ra',
                               style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
                             ),
-                          ).animate(onPlay: (c) => c.repeat(reverse: true)).fade(begin: 0.6, end: 1, duration: 800.ms).isolated()
+                          ).animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true)).fade(begin: 0.6, end: 1, duration: 800.ms).isolated()
                         : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -2720,7 +2727,7 @@ class _TimelineBlock extends StatelessWidget {
                       width: 8,
                       height: 8,
                       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                    ).animate(onPlay: (c) => c.repeat(reverse: true)).scaleXY(begin: 0.7, end: 1.3, duration: 700.ms).isolated(),
+                    ).animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true)).scaleXY(begin: 0.7, end: 1.3, duration: 700.ms).isolated(),
                   ),
               ],
             );
@@ -2751,33 +2758,29 @@ class _PhotoStrip extends StatelessWidget {
             for (var i = 0; i < shown; i++)
               Padding(
                 padding: EdgeInsets.only(right: i == shown - 1 ? 0 : gap),
-                child:
-                    Pressable(
-                          scale: 0.94,
-                          onTap: () => openGallery(context, ids, i),
-                          child: SizedBox(
-                            width: size,
-                            height: size,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Opacity(opacity: dim ? 0.7 : 1, child: FileImage2(ids[i], radius: 10)),
-                                if (i == shown - 1 && more > 0)
-                                  Container(
-                                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(10)),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      '+${more + 1}',
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
-                                    ),
-                                  ),
-                              ],
+                child: Pressable(
+                  scale: 0.94,
+                  onTap: () => openGallery(context, ids, i),
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Opacity(opacity: dim ? 0.7 : 1, child: FileImage2(ids[i], radius: 10)),
+                        if (i == shown - 1 && more > 0)
+                          Container(
+                            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(10)),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '+${more + 1}',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
                             ),
                           ),
-                        )
-                        .animate()
-                        .fadeIn(delay: (60 * i + 120).ms, duration: 300.ms)
-                        .scaleXY(begin: 0.85, end: 1, delay: (60 * i + 120).ms, curve: Curves.easeOutCubic),
+                      ],
+                    ),
+                  ),
+                ).fx().fadeIn(delay: (60 * i + 120).ms, duration: 300.ms).scaleXY(begin: 0.85, end: 1, delay: (60 * i + 120).ms, curve: Curves.easeOutCubic),
               ),
           ],
         );
@@ -3208,7 +3211,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTap: () {
-                                      if (tab != i) HapticFeedback.selectionClick();
+                                      if (tab != i) Haptic.selectionClick();
                                       setState(() => tab = i);
                                     },
                                     child: Column(
@@ -3850,7 +3853,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
         if (od != null) store.put(E.eventItems, {...it.m, 'occurrenceDate': Fmt.isoDate(od.add(Duration(days: dDays)))});
       }
     }
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
   }
 
   /// Kéo giãn: đổi giờ kết thúc thêm [dMin] phút.
@@ -3861,7 +3864,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
     final e = EventRec(rec);
     final end = (e.endAt ?? e.startAt.add(const Duration(hours: 1))).add(Duration(minutes: dMin));
     store.put(E.events, {...rec, 'endAt': toIso8601WithOffset(end)});
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
   }
 
   String _selKey(_Blk b) => '${b.e.id}|${b.col}';
@@ -3954,7 +3957,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                     width: colW,
                     child: Pressable(
                       onTap: () {
-                        HapticFeedback.selectionClick();
+                        Haptic.selectionClick();
                         widget.onOpenDay(d);
                       },
                       child: Column(
@@ -4061,7 +4064,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   border: Border.all(color: color, width: 2.5),
                   boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 4)],
                 ),
-              ).animate().scale(duration: 200.ms, curve: Curves.easeOutBack),
+              ).fx().scale(duration: 200.ms, curve: Curves.easeOutBack),
             ),
           ),
         );
@@ -4093,7 +4096,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   showToast(context, 'Lịch lặp lại: mở lịch để đổi giờ');
                   return;
                 }
-                HapticFeedback.mediumImpact();
+                Haptic.mediumImpact();
                 setState(() {
                   _ghost = null;
                   _sel = _selKey(b);
@@ -4108,7 +4111,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                 var dMin = ((m.offsetFromOrigin.dy / _hourH * 60) / step).round() * step;
                 dMin = dMin.clamp(minH * 60 - b.start, maxH * 60 - dur - b.start);
                 if ((dDays, dMin) != _dragSnap) {
-                  HapticFeedback.selectionClick();
+                  Haptic.selectionClick();
                   setState(() => _dragSnap = (dDays, dMin));
                 }
               },
@@ -4180,7 +4183,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   if (_sel != null) return setState(() => _sel = null);
                   final col = colAt(p.dx);
                   final s = (minuteAt(p.dy) ~/ 30 * 30).clamp(minH * 60, maxH * 60 - 30);
-                  HapticFeedback.selectionClick();
+                  Haptic.selectionClick();
                   setState(() => _ghost = (col, s, (s + 60).clamp(s + 30, 24 * 60)));
                 },
                 // Giữ ô trống rồi kéo lên/xuống: quét khoảng giờ cho lịch mới, thả tay là mở màn thêm.
@@ -4188,7 +4191,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   final p = d.localPosition;
                   if (p.dx < _gutter) return;
                   final s = minuteAt(p.dy);
-                  HapticFeedback.mediumImpact();
+                  Haptic.mediumImpact();
                   setState(() {
                     _sel = null;
                     _anchor = s;
@@ -4201,7 +4204,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   final m = minuteAt(d.localPosition.dy, up: true);
                   final next = m > a ? (cur.$1, a, m.clamp(a + step, 24 * 60)) : (cur.$1, (m - step).clamp(minH * 60, a), a + step);
                   if (next != cur) {
-                    HapticFeedback.selectionClick();
+                    Haptic.selectionClick();
                     setState(() => _ghost = next);
                   }
                 },
@@ -4313,7 +4316,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                           _resizeDy += dy;
                           final m = (g.$3 + ((_resizeDy / _hourH * 60) / step).round() * step).clamp(g.$2 + step, maxH * 60);
                           if (m != _ghost!.$3) {
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             setState(() => _ghost = (g.$1, g.$2, m));
                             _resizeDy = 0;
                           }
@@ -4336,7 +4339,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                           _resizeDy += dy;
                           final m = (selBlk.end + ((_resizeDy / _hourH * 60) / step).round() * step).clamp(selBlk.start + step, maxH * 60);
                           if (m != _resizeEnd) {
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             setState(() => _resizeEnd = m);
                           }
                         },

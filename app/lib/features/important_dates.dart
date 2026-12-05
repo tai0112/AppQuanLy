@@ -13,6 +13,7 @@ import '../data/important_dates.dart';
 import '../data/local_store.dart';
 import '../data/models.dart';
 import '../providers.dart';
+import '../core/motion.dart';
 
 /// Bảng cần theo dõi cho các màn ngày quan trọng (chỉ những bảng thật sự dùng).
 const importantTables = [E.appSettings, E.events, E.eventParticipants, E.loveCounters];
@@ -104,6 +105,7 @@ class _ImportantDatesViewState extends ConsumerState<ImportantDatesView> {
                   suffixIcon: query.isEmpty
                       ? null
                       : IconButton(
+                          tooltip: 'Xoá',
                           onPressed: () => setState(() {
                             search.clear();
                             query = '';
@@ -123,7 +125,7 @@ class _ImportantDatesViewState extends ConsumerState<ImportantDatesView> {
                     padding: EdgeInsets.zero,
                     child: Pressable(
                       onTap: () {
-                        HapticFeedback.selectionClick();
+                        Haptic.selectionClick();
                         setState(() => filter = i);
                       },
                       child: AnimatedContainer(
@@ -155,7 +157,7 @@ class _ImportantDatesViewState extends ConsumerState<ImportantDatesView> {
                     event: it.$1,
                     countdown: it.$2,
                     pinned: prefs.pinned.contains(it.$1.id),
-                  ).animate(delay: (40 * i.clamp(0, 8)).ms).fadeIn(duration: 260.ms).slideY(begin: 0.06, end: 0, duration: 300.ms, curve: Curves.easeOutCubic),
+                  ).fx(delay: (40 * i.clamp(0, 8)).ms).fadeIn(duration: 260.ms).slideY(begin: 0.06, end: 0, duration: 300.ms, curve: Curves.easeOutCubic),
                 if (items.isEmpty && !showLove)
                   all.isEmpty
                       ? EmptyState(
@@ -186,7 +188,7 @@ Future<void> showImportantActions(BuildContext context, WidgetRef ref, EventRec 
   final pinned = prefs.pinned.contains(e.id);
   final canEdit = canEditEvent(store, me, e);
   final isOwner = me == null || e.userId.isEmpty || e.userId == me;
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -346,7 +348,7 @@ class ImportantFeaturedCard extends ConsumerWidget {
           ],
         ),
       ),
-    ).animate().fadeIn(duration: 300.ms).scaleXY(begin: 0.97, end: 1, duration: 320.ms, curve: Curves.easeOutCubic);
+    ).fx().fadeIn(duration: 300.ms).scaleXY(begin: 0.97, end: 1, duration: 320.ms, curve: Curves.easeOutCubic);
   }
 }
 

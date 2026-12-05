@@ -13,6 +13,7 @@ import '../data/api.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'social.dart';
+import '../core/motion.dart';
 
 /// Đếm ngày yêu: số ngày, năm/tháng/ngày, mốc sắp tới, sinh nhật người ấy.
 class LovePage extends ConsumerWidget {
@@ -40,7 +41,7 @@ class LovePage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Ngày yêu'),
-        actions: [IconButton(onPressed: () => _edit(context, ref, l), icon: const Icon(Icons.edit_rounded))],
+        actions: [IconButton(tooltip: 'Sửa', onPressed: () => _edit(context, ref, l), icon: const Icon(Icons.edit_rounded))],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -58,7 +59,7 @@ class LovePage extends ConsumerWidget {
                           padding: EdgeInsets.symmetric(horizontal: 16),
                           child: Icon(Icons.favorite_rounded, color: Colors.white, size: 40),
                         )
-                        .animate(onPlay: (c) => c.repeat(reverse: true))
+                        .animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true))
                         .scale(begin: const Offset(0.85, 0.85), end: const Offset(1.15, 1.15), duration: 800.ms, curve: Curves.easeInOut)
                         .isolated(),
                     _Avatar(fileId: l.partnerPhoto, label: l.partnerName),
@@ -80,7 +81,7 @@ class LovePage extends ConsumerWidget {
                 Text('$y năm $m tháng $d ngày · từ ${Fmt.date(l.startDate)}', style: const TextStyle(color: Colors.white)),
               ],
             ),
-          ).animate().fadeIn(duration: 500.ms).slideY(begin: 0.05),
+          ).fx().fadeIn(duration: 500.ms).slideY(begin: 0.05),
           if (ref.watch(sessionProvider).isLoggedIn) ...[const SizedBox(height: 12), _LinkCard(love: l)],
           const SectionTitle('Mốc sắp tới'),
           for (final (i, ms) in Love.milestones(l.startDate, count: 5).indexed)

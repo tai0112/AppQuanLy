@@ -9,6 +9,7 @@ import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/models.dart';
 import '../providers.dart';
+import '../core/motion.dart';
 
 /// Quản lý danh mục thu/chi 2 cấp: thêm, sửa, xoá, kéo thả sắp xếp.
 class CategoriesPage extends ConsumerStatefulWidget {
@@ -379,7 +380,7 @@ Future<void> editCategory(BuildContext context, WidgetRef ref, {required int typ
               'parentId': hasChildren ? null : parentId,
               'sortOrder': existing?.sortOrder ?? store.all(E.categories).length * 100,
             });
-            HapticFeedback.lightImpact();
+            Haptic.lightImpact();
             Navigator.pop(ctx);
           }
 
@@ -393,7 +394,7 @@ Future<void> editCategory(BuildContext context, WidgetRef ref, {required int typ
                     Expanded(
                       child: Text(existing == null ? 'Thêm danh mục' : 'Sửa danh mục', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                     ),
-                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+                    IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
                   ],
                 ),
               ),

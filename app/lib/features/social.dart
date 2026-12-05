@@ -19,6 +19,7 @@ import '../providers.dart';
 import 'common.dart';
 import 'avatar_editor.dart';
 import 'moderation.dart';
+import '../core/motion.dart';
 
 /// Màu đại diện cố định theo tên (để mỗi người một màu, lần nào cũng giống nhau).
 Color avatarColor(String name) => AppColors.autoPalette[name.hashCode.abs() % AppColors.autoPalette.length];
@@ -87,7 +88,7 @@ class UserAvatar extends ConsumerWidget {
               padding: EdgeInsets.all(radius * 0.08),
               decoration: BoxDecoration(color: scheme.surface, shape: BoxShape.circle),
               child: Icon(Icons.favorite_rounded, size: (radius * 0.55).clamp(10, 20), color: AppColors.love),
-            ).animate(onPlay: (c) => c.repeat(reverse: true)).scaleXY(begin: 0.9, end: 1.1, duration: 900.ms, curve: Curves.easeInOut),
+            ).animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true)).scaleXY(begin: 0.9, end: 1.1, duration: 900.ms, curve: Curves.easeInOut),
           ),
         Positioned(
           right: ring ? 4 : 0,
@@ -181,7 +182,7 @@ String? myPartnerId(WidgetRef ref) => ref.watch(coupleProvider).partnerId;
 Future<void> _coupleCall(BuildContext context, Future<void> Function() f, String ok) async {
   try {
     await f();
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
     if (context.mounted) showToast(context, ok);
   } on ApiException catch (e) {
     if (context.mounted) showToast(context, e.message, error: true);
@@ -288,7 +289,7 @@ class CoupleInviteCard extends StatelessWidget {
         ),
       ],
     ),
-  ).animate().fadeIn(duration: 300.ms).scale(begin: const Offset(0.97, 0.97));
+  ).fx().fadeIn(duration: 300.ms).scale(begin: const Offset(0.97, 0.97));
 }
 
 /// Bảng chọn người yêu trong danh sách bạn bè.
@@ -409,7 +410,7 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
       appBar: AppBar(
         title: const Text('Bảng tin'),
         actions: [
-          IconButton(onPressed: () => context.push('/friends'), icon: const Icon(Icons.group_add_rounded)),
+          IconButton(tooltip: 'Thêm bạn', onPressed: () => context.push('/friends'), icon: const Icon(Icons.group_add_rounded)),
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 4),
             child: Pressable(onTap: () => openProfile(context, session.user ?? {}), child: UserAvatar(session.user ?? {}, radius: 17)),
@@ -554,7 +555,7 @@ mixin PagedPosts<W extends ConsumerStatefulWidget> on ConsumerState<W> {
 
 void openProfile(BuildContext context, Map<String, dynamic> user) {
   if (user['id'] == null) return;
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   context.push('/profile', extra: {'user': user});
 }
 
@@ -629,7 +630,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
                 border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
               ),
               child: isMe ? InkWell(onTap: () => editAvatar(context, ref), child: Stack(clipBehavior: Clip.none, children: [UserAvatar(u, radius: 44), const Positioned(right: -2, bottom: -2, child: CircleAvatar(radius: 13, child: Icon(Icons.camera_alt, size: 15)))])) : UserAvatar(u, radius: 44),
-            ).animate().scaleXY(begin: 0.8, end: 1, duration: 450.ms, curve: Curves.easeOutBack),
+            ).fx().scaleXY(begin: 0.8, end: 1, duration: 450.ms, curve: Curves.easeOutBack),
             const SizedBox(height: 10),
             Text(
               name,
@@ -761,7 +762,7 @@ class _PostSkeleton extends StatelessWidget {
           ),
         ],
       ),
-    ).animate(onPlay: (a) => a.repeat(reverse: true)).fade(begin: 0.55, end: 1, duration: 800.ms);
+    ).animate(onPlay: (a) => Motion.reduced ? null : a.repeat(reverse: true)).fade(begin: 0.55, end: 1, duration: 800.ms);
   }
 }
 
@@ -772,7 +773,7 @@ class PostCard extends ConsumerWidget {
   final VoidCallback onDeleted;
 
   Future<void> _react(BuildContext context, WidgetRef ref, int? kind) async {
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
     final api = ref.read(apiProvider);
     try {
       final r = kind == null
@@ -932,7 +933,7 @@ class PostCard extends ConsumerWidget {
                                   Pressable(
                                     onTap: () => Navigator.pop(c, e.key),
                                     child: Text(e.value, style: const TextStyle(fontSize: 34)),
-                                  ).animate().scale(delay: (40 * e.key).ms, duration: 250.ms, curve: Curves.easeOutBack),
+                                  ).fx().scale(delay: (40 * e.key).ms, duration: 250.ms, curve: Curves.easeOutBack),
                               ],
                             ),
                           ),
@@ -1121,7 +1122,7 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                     decoration: const InputDecoration(hintText: 'Viết bình luận...'),
                   ),
                 ),
-                IconButton.filled(
+                IconButton.filled(tooltip: 'Gửi', 
                   onPressed: () async {
                     if (text.text.trim().isEmpty) return;
                     final r = await ref.read(apiProvider).post<Map<String, dynamic>>('/posts/${widget.postId}/comments', {'content': text.text.trim()});
@@ -1250,7 +1251,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                             Pressable(
                               scale: 0.98,
                               onTap: () {
-                                HapticFeedback.selectionClick();
+                                Haptic.selectionClick();
                                 set(() => selected.contains(f['id']) ? selected.remove(f['id']) : selected.add(f['id'] as String));
                               },
                               child: AnimatedContainer(
@@ -1375,7 +1376,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       'feeling': feeling,
     });
     ref.read(syncProvider).schedule(const Duration(milliseconds: 100));
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
     showToast(context, 'Đang đăng bài...');
     Navigator.of(context).maybePop();
   }
@@ -1420,7 +1421,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.close_rounded)),
+        leading: IconButton(tooltip: 'Đóng', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.close_rounded)),
         title: const Text('Tạo bài viết'),
         actions: [
           Padding(
@@ -1611,7 +1612,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                                 final on = feeling == v;
                                 return Pressable(
                                   onTap: () {
-                                    HapticFeedback.selectionClick();
+                                    Haptic.selectionClick();
                                     setState(() => feeling = on ? null : v);
                                   },
                                   child: AnimatedContainer(
@@ -1652,7 +1653,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                             prefixIcon: const Icon(Icons.place_rounded, color: Color(0xFFF0605D)),
                             suffixIcon: place.isEmpty
                                 ? null
-                                : IconButton(onPressed: () => setState(() => location.clear()), icon: const Icon(Icons.close_rounded)),
+                                : IconButton(tooltip: 'Xoá', onPressed: () => setState(() => location.clear()), icon: const Icon(Icons.close_rounded)),
                           ),
                         ),
                       ),
@@ -1793,7 +1794,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
   Future<void> _act(Future<void> Function() f, String ok) async {
     try {
       await f();
-      HapticFeedback.lightImpact();
+      Haptic.lightImpact();
       if (mounted) showToast(context, ok);
       await _load();
     } on ApiException catch (e) {
@@ -1804,7 +1805,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
   String filter = '';
 
   Future<void> _openChat(Map<String, dynamic> user) async {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     try {
       final c = await ref.read(apiProvider).post<Map<String, dynamic>>('/conversations/direct', {'userId': user['id']});
       if (mounted) context.push('/chat/room', extra: c);
@@ -1909,7 +1910,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                             TextButton(onPressed: () => setPartner(context, ref, null), child: const Text('Huỷ')),
                           ],
                         ),
-                      ).animate().fadeIn(duration: 300.ms),
+                      ).fx().fadeIn(duration: 300.ms),
                     ],
                     if (online.isNotEmpty && filter.isEmpty) ...[
                       const SectionTitle('Đang hoạt động'),
@@ -2165,7 +2166,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                         Text('Nhập ít nhất 2 ký tự để tìm', style: TextStyle(color: scheme.onSurfaceVariant)),
                       ],
                     ),
-                  ).animate().fadeIn(duration: 300.ms),
+                  ).fx().fadeIn(duration: 300.ms),
                 for (final (i, r) in results.indexed)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -2279,7 +2280,7 @@ class _PartnerCard extends ConsumerWidget {
           ),
         ],
       ),
-    ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.08, curve: Curves.easeOutCubic);
+    ).fx().fadeIn(duration: 350.ms).slideY(begin: 0.08, curve: Curves.easeOutCubic);
   }
 }
 
@@ -2287,7 +2288,7 @@ class _PartnerCard extends ConsumerWidget {
 
 /// Bấm thông báo → mở đúng nơi liên quan (bài viết, lời mời, trang cá nhân, lịch trình, tin nhắn).
 Future<void> openNotification(BuildContext context, WidgetRef ref, Map<String, dynamic> n) async {
-  HapticFeedback.selectionClick();
+  Haptic.selectionClick();
   Map<String, dynamic> payload = const {};
   final raw = n['payloadJson'];
   if (raw is String && raw.isNotEmpty) {
@@ -2398,7 +2399,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 40),
                 children: [
-                  PostCard(key: _cardKey, post: post!, onChanged: _changed, onDeleted: _deleted).animate().fadeIn(duration: 300.ms).slideY(begin: 0.05, end: 0),
+                  PostCard(key: _cardKey, post: post!, onChanged: _changed, onDeleted: _deleted).fx().fadeIn(duration: 300.ms).slideY(begin: 0.05, end: 0),
                 ],
               ),
             ),

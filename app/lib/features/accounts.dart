@@ -861,7 +861,7 @@ class CurrenciesPage extends ConsumerWidget {
                   Expanded(
                     child: Text(c == null ? 'Thêm tiền tệ mới' : 'Sửa ${c.code}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                   ),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
                 ],
               ),
               const SizedBox(height: 16),
@@ -1010,7 +1010,7 @@ class CurrenciesPage extends ConsumerWidget {
                   const Expanded(
                     child: Text('Thêm tỷ giá hối đoái', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                   ),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
                 ],
               ),
               const SizedBox(height: 20),

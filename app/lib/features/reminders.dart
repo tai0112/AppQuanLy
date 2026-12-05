@@ -15,6 +15,7 @@ import '../data/models.dart';
 import '../data/time_config.dart';
 import '../providers.dart';
 import 'pickers.dart';
+import '../core/motion.dart';
 
 const _icons = [
   'alarm',
@@ -223,7 +224,7 @@ class _ReminderCard extends ConsumerWidget {
             Switch(
               value: r.isActive,
               onChanged: (v) {
-                HapticFeedback.selectionClick();
+                Haptic.selectionClick();
                 ref.read(storeProvider).put(E.reminders, {...r.m, 'isActive': v});
               },
             ),
@@ -397,7 +398,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
                   for (final ic in _icons)
                     Pressable(
                       onTap: () {
-                        HapticFeedback.selectionClick();
+                        Haptic.selectionClick();
                         setState(() => _icon = ic);
                       },
                       child: AnimatedContainer(
@@ -420,7 +421,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
                   for (final c in AppColors.palette)
                     Pressable(
                       onTap: () {
-                        HapticFeedback.selectionClick();
+                        Haptic.selectionClick();
                         setState(() => _color = c);
                       },
                       child: AnimatedContainer(
@@ -455,7 +456,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
                       label: Text(timeStr(t), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                       onPressed: () => _pickTime(i),
                       onDeleted: () => setState(() => _times.removeAt(i)),
-                    ).animate().fadeIn(duration: 200.ms).scaleXY(begin: 0.8, end: 1, duration: 260.ms, curve: Curves.easeOutBack),
+                    ).fx().fadeIn(duration: 200.ms).scaleXY(begin: 0.8, end: 1, duration: 260.ms, curve: Curves.easeOutBack),
                   ActionChip(avatar: const Icon(Icons.add_rounded, size: 18), label: const Text('Thêm giờ'), onPressed: _pickTime),
                 ],
               ),
@@ -479,7 +480,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
                         child: Pressable(
                           onTap: () {
                             if (_mode == m) return;
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             setState(() => _mode = m);
                           },
                           child: AnimatedContainer(
@@ -636,7 +637,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
                 selectedDayPredicate: (d) => _dates.contains(Fmt.isoDate(d)),
                 onPageChanged: (d) => _focused = d,
                 onDaySelected: (d, f) {
-                  HapticFeedback.selectionClick();
+                  Haptic.selectionClick();
                   final k = Fmt.isoDate(d);
                   setState(() {
                     _focused = f;

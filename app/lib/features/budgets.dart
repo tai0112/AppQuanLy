@@ -286,7 +286,7 @@ class BudgetsPage extends ConsumerWidget {
                                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                                 suffixIcon: scopeQuery.isEmpty
                                     ? null
-                                    : IconButton(
+                                    : IconButton(tooltip: 'Xoá', 
                                         icon: const Icon(Icons.close_rounded, size: 18),
                                         onPressed: () => set(() {
                                           scopeSearch.clear();
@@ -494,7 +494,7 @@ class BudgetsPage extends ConsumerWidget {
                                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                                 suffixIcon: scopeQuery.isEmpty
                                     ? null
-                                    : IconButton(
+                                    : IconButton(tooltip: 'Xoá', 
                                         icon: const Icon(Icons.close_rounded, size: 18),
                                         onPressed: () => set(() {
                                           scopeSearch.clear();

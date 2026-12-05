@@ -9,6 +9,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 
 import 'icons.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 /// Khung bấm có hiệu ứng thu nhỏ + rung nhẹ, dùng cho mọi nút/thẻ để bấm "mượt".
 class Pressable extends StatefulWidget {
@@ -68,18 +69,18 @@ class _PressableState extends State<Pressable> {
       onTap: widget.onTap == null
           ? null
           : () {
-              if (widget.haptic) HapticFeedback.selectionClick();
+              if (widget.haptic) Haptic.selectionClick();
               widget.onTap!();
             },
       onLongPress: widget.onLongPress == null
           ? null
           : () {
-              HapticFeedback.mediumImpact();
+              Haptic.mediumImpact();
               widget.onLongPress!();
             },
       child: AnimatedScale(
         scale: _down ? _downScale : (_hover ? _hoverScale : 1),
-        duration: Duration(milliseconds: _down ? 90 : 260),
+        duration: Motion.d(context, Duration(milliseconds: _down ? 90 : 260)),
         curve: _down ? Curves.easeOut : Curves.easeOutBack,
         child: widget.child, // chỉ lún nhẹ, không làm mờ/nháy
       ),
@@ -193,7 +194,7 @@ class PillToggle<T> extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
-                      if (v != value) HapticFeedback.selectionClick();
+                      if (v != value) Haptic.selectionClick();
                       onChanged(v);
                     },
                     child: SizedBox(
@@ -302,7 +303,7 @@ class SegmentTabs<T> extends StatelessWidget {
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: () {
-                          if (v != value) HapticFeedback.selectionClick();
+                          if (v != value) Haptic.selectionClick();
                           onChanged(v);
                         },
                         child: _segment(context, i, v == value, colors?[i] ?? scheme.primary),
@@ -401,7 +402,7 @@ class _CountTextState extends State<CountText> with SingleTickerProviderStateMix
     if (_decided) return;
     _decided = true;
     final scrolling = Scrollable.maybeOf(context)?.position.isScrollingNotifier.value ?? false;
-    if (widget.countUp && !scrolling) _c.forward(from: 0);
+    if (widget.countUp && !scrolling && !Motion.of(context)) _c.forward(from: 0);
   }
 
   @override
@@ -411,7 +412,11 @@ class _CountTextState extends State<CountText> with SingleTickerProviderStateMix
       final cur = _current();
       _from = List.generate(widget.values.length, (i) => i < cur.length ? cur[i] : 0);
       _to = widget.values;
-      _c.forward(from: 0);
+      if (Motion.of(context)) {
+        _c.value = 1; // giảm chuyển động: đổi số ngay
+      } else {
+        _c.forward(from: 0);
+      }
     }
   }
 
@@ -468,7 +473,7 @@ class EmptyState extends StatelessWidget {
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(color: scheme.primaryContainer.withValues(alpha: 0.5), shape: BoxShape.circle),
               child: Icon(icon, size: 40, color: scheme.primary),
-            ).animate().scale(duration: 400.ms, curve: Curves.easeOutBack),
+            ).fx().scale(duration: 400.ms, curve: Curves.easeOutBack),
             const SizedBox(height: 16),
             Text(title, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
             if (subtitle != null) ...[
@@ -552,13 +557,13 @@ class _StaggerState extends State<_Stagger> {
 
   @override
   Widget build(BuildContext context) {
-    if (_play != true) return widget.child;
+    if (_play != true || Motion.of(context)) return widget.child;
     final slow = widget.slow;
     final d = slow ? (120 + 90 * (widget.index % 12)).ms : (60 * (widget.index % 12)).ms;
     final fade = slow ? 600.ms : 450.ms;
     final move = slow ? 700.ms : 500.ms;
     return widget.child
-        .animate()
+        .fx()
         .fadeIn(duration: fade, delay: d)
         .slideY(begin: slow ? 0.18 : 0.25, end: 0, duration: move, delay: d, curve: Curves.easeOutCubic)
         .scaleXY(begin: 0.94, end: 1, duration: move, delay: d, curve: Curves.easeOutBack);
@@ -815,7 +820,7 @@ class OpenCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final bg = color ?? (theme.brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
     return OpenContainer(
-      transitionDuration: const Duration(milliseconds: 520),
+      transitionDuration: Motion.of(context) ? const Duration(milliseconds: 150) : const Duration(milliseconds: 520),
       transitionType: ContainerTransitionType.fadeThrough,
       closedElevation: 0,
       openElevation: 0,
@@ -832,7 +837,7 @@ class OpenCard extends StatelessWidget {
           child: Pressable(
             scale: 0.97,
             onTap: () {
-              HapticFeedback.lightImpact();
+              Haptic.lightImpact();
               open();
             },
             child: Padding(padding: padding, child: child),
@@ -883,7 +888,7 @@ class SkeletonList extends StatelessWidget {
                   ],
                 ),
               )
-              .animate(onPlay: (c) => c.repeat())
+              .animate(onPlay: (c) => Motion.reduced ? null : c.repeat())
               .shimmer(duration: 1300.ms, delay: (80 * i).ms, color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.6))
               .isolated(),
     );
@@ -1101,7 +1106,7 @@ class _EdgeSwipeState extends State<EdgeSwipe> with SingleTickerProviderStateMix
   void _update(DragUpdateDetails d) {
     _dx = (_dx + (_left ? d.delta.dx : -d.delta.dx)).clamp(0, 160);
     final armed = _dx >= _threshold;
-    if (armed && !_armed) HapticFeedback.selectionClick();
+    if (armed && !_armed) Haptic.selectionClick();
     _armed = armed;
     _anim.value = (_dx / _threshold).clamp(0, 1.4) / 1.4;
   }
@@ -1110,7 +1115,7 @@ class _EdgeSwipeState extends State<EdgeSwipe> with SingleTickerProviderStateMix
     final v = d.primaryVelocity ?? 0;
     final fling = _left ? v > 600 : v < -600;
     if (_armed || fling) {
-      HapticFeedback.lightImpact();
+      Haptic.lightImpact();
       _left ? widget.onPrev() : widget.onNext();
     }
     _anim.animateTo(0, curve: Curves.easeOutCubic);

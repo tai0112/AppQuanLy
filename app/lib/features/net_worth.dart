@@ -16,6 +16,7 @@ import 'debts.dart';
 import 'jars.dart';
 import 'net_worth_items.dart';
 import 'registry.dart';
+import '../core/motion.dart';
 
 /// Màn Tài sản ròng: tổng hợp tài khoản, hũ, công nợ và tài sản / nghĩa vụ nhập tay; biểu đồ lịch sử từ các mốc theo ngày.
 /// Không tạo giao dịch, không đổi số dư. Tính một lần mỗi phiên bản dữ liệu (Finance.netWorth).
@@ -124,7 +125,7 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
               child: Icon(hide ? Icons.visibility_off_rounded : Icons.visibility_rounded, key: ValueKey(hide)),
             ),
             onPressed: () {
-              HapticFeedback.selectionClick();
+              Haptic.selectionClick();
               HomeLayout(
                 order: layout.order,
                 hidden: layout.hidden,
@@ -165,7 +166,7 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
   }
 
   void _include(NwExcluded e) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     final store = ref.read(storeProvider);
     final o = NetWorthOptions.of(store);
     switch (e.kind) {
@@ -183,7 +184,7 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
 
   /// Bảng chi tiết một mốc trên biểu đồ.
   void _showPoint(NwPoint p, String Function(double) money) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -489,7 +490,7 @@ class _HistoryCard extends StatelessWidget {
                       showCheckmark: false,
                       visualDensity: VisualDensity.compact,
                       onSelected: (_) {
-                        HapticFeedback.selectionClick();
+                        Haptic.selectionClick();
                         onRange(r);
                       },
                     ),
@@ -583,7 +584,7 @@ class _DonutCard extends StatelessWidget {
                           if (e is! FlTapUpEvent) return;
                           final hit = res?.touchedSection?.touchedSectionIndex ?? -1;
                           if (hit < 0 || hit >= groups.length) return onTouch(-1);
-                          HapticFeedback.selectionClick();
+                          Haptic.selectionClick();
                           if (hit == touched) {
                             onOpen(groups[hit]);
                           } else {
@@ -858,7 +859,7 @@ class _GroupSheet extends ConsumerWidget {
       case 'jarExternal':
         o.copyWith(jarExternalExcluded: {...o.jarExternalExcluded, l.sourceId}).save(store);
     }
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     showToast(context, 'Đã bỏ "${l.name}" khỏi tài sản ròng — bật lại ở mục "Không tính"');
   }
 

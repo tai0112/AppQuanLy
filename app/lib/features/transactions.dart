@@ -23,10 +23,13 @@ import '../data/time_config.dart';
 import '../data/notify_prefs.dart';
 import '../data/session.dart';
 import '../data/savings_goals.dart';
+import '../data/tx_entry.dart';
 import '../providers.dart';
+import 'camera_capture.dart';
 import 'common.dart';
 import 'date_range_sheet.dart';
 import 'jars.dart' show JarLinkedTxnPage;
+import '../core/motion.dart';
 
 Color txColor(int type) => switch (type) {
   TxType.income => AppColors.income,
@@ -419,7 +422,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 height: 56,
                 child: InkWell(
                   onTap: () {
-                    HapticFeedback.mediumImpact();
+                    Haptic.mediumImpact();
                     open();
                   },
                   child: Icon(Icons.add_rounded, color: Theme.of(context).colorScheme.onPrimary, size: 28),
@@ -494,7 +497,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                           transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
                           child: query.isEmpty
                               ? const SizedBox.shrink(key: ValueKey('none'))
-                              : IconButton(
+                              : IconButton(tooltip: 'Đóng', 
                                   key: const ValueKey('clear'),
                                   icon: const Icon(Icons.close_rounded, size: 18),
                                   onPressed: () => setState(() {
@@ -1163,7 +1166,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       child: const Icon(Icons.delete_rounded, color: AppColors.expense),
     ),
     onDismissed: (_) {
-      HapticFeedback.mediumImpact();
+      Haptic.mediumImpact();
       final store = ref.read(storeProvider);
       final backup = Map<String, dynamic>.from(t.m);
       store.remove(E.transactions, t.id);
@@ -1188,7 +1191,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         (cs.isEmpty || _inCats(f, cs, t)) &&
         (ty == null || t.type == ty) &&
         _matchesQuery(f, t, q);
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1283,7 +1286,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     final recent = list; // đã theo thứ tự mới → cũ (inRange giữ thứ tự, các bộ lọc không đổi thứ tự)
 
     void openNew(int txType) {
-      HapticFeedback.selectionClick();
+      Haptic.selectionClick();
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -2186,6 +2189,14 @@ List<double> zeroSuggestions(double v) {
   return [for (final m in mul) v * m];
 }
 
+/// Kết quả quét có điền vào ô số tiền không: ô trống → điền; người dùng sửa trong lúc quét → không (chỉ gợi ý);
+/// còn lại điền khi người dùng chủ động quét, khi cộng nhiều ảnh, hoặc khi số hiện tại không do người dùng nhập.
+bool scanFillsAmount({required double current, required bool editedDuringScan, required bool explicit, required bool multiple, required bool userSet}) =>
+    current <= 0 || (!editedDuringScan && (explicit || multiple || !userSet));
+
+/// Ngày trên chứng từ chỉ thay ngày giao dịch khi ngày chưa được chọn chủ động (từ lịch / tự đổi) và không bị sửa trong lúc quét.
+bool scanSetsDate({required bool userChose, required bool editedDuringScan}) => !userChose && !editedDuringScan;
+
 class TransactionEditPage extends ConsumerStatefulWidget {
   const TransactionEditPage({super.key, this.id, this.type = 1, this.preset = const {}});
   final String? id;
@@ -2201,6 +2212,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   @override
   void dispose() {
     _amountFocus.removeListener(_syncKeyboardCalc);
+    amount.removeListener(_onAmountChanged);
     _amountFocus.dispose();
     if (keyboardCalcNotifier.value != null) keyboardCalcNotifier.value = null;
     amount.dispose();
@@ -2230,6 +2242,23 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   DateTime? ocrSuggestedDate;
   final Map<String, double> photoOcrAmounts = {};
   bool ocrBusy = false;
+
+  /// Thêm khoản chi mới theo cài đặt "Mở máy ảnh trước": màn bắt đầu bằng máy ảnh, chụp / chọn ảnh / nhập tay đều về form này.
+  late final bool _cameraFirst = TxEntry.opensCamera(ref.read(storeProvider), id: widget.id, type: widget.type, preset: widget.preset);
+  late bool _camera = _cameraFirst;
+  bool _fromCamera = false; // phiên nhập này bắt đầu bằng ảnh từ màn máy ảnh
+  bool _usedScan = false; // đã quét ảnh trong phiên (để "Nhớ cách nhập gần nhất")
+
+  /// Mã phiên quét: kết quả quét về muộn (sau khi lưu / lưu & thêm tiếp / quét lượt mới) bị bỏ qua.
+  int _ocrGen = 0;
+
+  /// Người dùng đã tự sửa số tiền / ngày → kết quả quét chỉ gợi ý, không ghi đè.
+  int _amountEdits = 0;
+  bool _amountUser = false;
+  bool _ocrWriting = false;
+  String _lastAmountText = '';
+  int _dateEdits = 0;
+  late bool _dateUser = widget.preset['date'] is DateTime; // ngày chọn từ lịch / ngày đang xem = dữ liệu chủ động
   bool _saving = false;
   bool _allowExit = false;
   bool _exitConfirming = false;
@@ -2285,9 +2314,83 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       if (widget.preset['categoryName'] != null) {
         category = f.categories.where((c) => c.name == widget.preset['categoryName']).firstOrNull;
       }
-      if (location.text.isEmpty && store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
+      if (widget.preset['amount'] != null) _amountUser = true;
+      // Mở máy ảnh trước: chưa lấy vị trí (hộp thoại xin quyền không chen lên máy ảnh) — lấy khi về form.
+      if (location.text.isEmpty && store.meta('txAutoLocation') != 'off' && !_camera) _startAutoLocation(store);
     }
     _initialDraft = _draft();
+    _lastAmountText = amount.text;
+    amount.addListener(_onAmountChanged);
+  }
+
+  void _onAmountChanged() {
+    if (amount.text == _lastAmountText) return; // chỉ đổi con trỏ
+    _lastAmountText = amount.text;
+    if (_ocrWriting) return;
+    _amountEdits++;
+    _amountUser = true;
+  }
+
+  /// Ghi số tiền từ kết quả quét (không tính là người dùng sửa).
+  void _writeAmountFromScan(double v) {
+    _ocrWriting = true;
+    amount.text = amountText(v);
+    _ocrWriting = false;
+    _amountUser = false;
+  }
+
+  void _userSetDate(DateTime d) {
+    at = d;
+    _dateEdits++;
+    _dateUser = true;
+  }
+
+  // ---- Mở máy ảnh trước ----
+
+  Widget _cameraView() => CameraView(
+    review: false,
+    onDone: _onCaptured,
+    onClose: () => Navigator.of(context).maybePop(),
+    onGallery: _onCameraGallery,
+    onManual: () => _leaveCamera(focus: true),
+    onUnavailable: (denied) {
+      _leaveCamera(focus: true);
+      showToast(context, denied ? 'Chưa có quyền máy ảnh — nhập tay, hoặc bật lại trong Cài đặt của máy' : 'Không mở được máy ảnh — nhập tay');
+    },
+  );
+
+  void _leaveCamera({bool focus = false}) {
+    if (!mounted) return;
+    setState(() => _camera = false);
+    final store = ref.read(storeProvider);
+    if (_autoLocation == null && location.text.isEmpty && store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
+    if (focus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _amountFocus.requestFocus();
+      });
+    }
+  }
+
+  void _onCaptured(CapturedPhoto p) {
+    final store = ref.read(storeProvider);
+    final keep = TxEntry.attachScans(store);
+    final ids = keep ? [store.addFile(p.bytes, 'image/jpeg', name: p.name)] : <String>[];
+    _fromCamera = true;
+    setState(() => photos = [...photos, ...ids]);
+    _leaveCamera();
+    final scan = _scanPhotos(ids, [p.path], explicit: true);
+    if (!keep) scan.whenComplete(() => discardCapturedFile(p.path));
+  }
+
+  Future<void> _onCameraGallery() async {
+    final keep = TxEntry.attachScans(ref.read(storeProvider));
+    final paths = <String>[];
+    final ids = await pickGalleryPhotos(context, ref, outPaths: paths, keep: keep);
+    if (!mounted || paths.isEmpty) return; // huỷ chọn → vẫn ở máy ảnh
+    _fromCamera = true;
+    setState(() => photos = [...photos, ...ids]);
+    _leaveCamera();
+    unawaited(_scanPhotos(ids, paths, explicit: true));
   }
 
   /// Giao dịch mới: tự lấy vị trí hiện tại ở nền (không hiện thông báo). Chỉ xin quyền vị trí một lần duy nhất.
@@ -2313,7 +2416,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   }
 
   Future<void> _save({bool again = false}) async {
-    if (_saving || ocrBusy || _exitConfirming) return;
+    if (_saving || _exitConfirming) return;
     if (_calcOp != null && _calcLeft != null) {
       _evalCalc();
       if (_calcOp != null) return;
@@ -2321,7 +2424,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final f = ref.read(financeProvider);
     final store = ref.read(storeProvider);
     final value = parseAmount(amount.text);
-    if (!value.isFinite || value <= 0) { showToast(context, 'Nhập số tiền', error: true); return; }
+    if (!value.isFinite || value <= 0) { showToast(context, ocrBusy ? 'Đang đọc ảnh — chờ chút hoặc nhập số tiền' : 'Nhập số tiền', error: true); return; }
     if (account == null) { showToast(context, 'Chọn tài khoản', error: true); return; }
     if (type != TxType.transfer && category == null) { showToast(context, 'Chọn danh mục', error: true); return; }
     if (type == TxType.transfer && (toAccount == null || toAccount!.id == account!.id)) {
@@ -2376,6 +2479,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     }
 
     store.setMeta('lastAccountId', account!.id); // nhớ nguồn tiền vừa dùng
+    // Đã lưu: kết quả quét còn đang chạy (nếu có) không được ghi vào giao dịch / form sau này.
+    _ocrGen++;
+    ocrBusy = false;
+    if (widget.id == null && type == TxType.expense && TxEntry.mode(store) == TxEntryMode.last) TxEntry.remember(store, usedCamera: _usedScan);
     // Vị trí chưa lấy xong lúc bấm Lưu → về sau thì gắn thêm vào giao dịch vừa lưu.
     if (widget.id == null && location.text.trim().isEmpty && _autoLocation != null) {
       final id = saved['id'] as String;
@@ -2408,7 +2515,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         'isActive': true,
       });
     }
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
     // Finance mới (đọc theo phiên bản bảng hiện tại) — provider chưa được báo nên bản cũ chưa có giao dịch vừa lưu.
     for (final w in Finance(store).budgetWarnings(Txn(saved))) {
       ref.read(notifierProvider).show('Cảnh báo định mức', w, inApp: false, kind: NotifyKind.finance);
@@ -2422,6 +2529,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       store.commit();
       ++_locationGeneration;
       _autoLocation = null;
+      final backToCamera = _cameraFirst && _fromCamera;
+      _ocrWriting = true;
       setState(() {
         amount.clear(); toAmount.clear(); note.clear(); location.clear();
         latitude = null; longitude = null; category = null; toAccount = null;
@@ -2429,7 +2538,15 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         ocrCandidates = []; ocrSuggestedDate = null; photoOcrAmounts.clear();
         _calcLeft = null; _calcOp = null; _expandedParentId = null; _typed = false;
         at = atDay(at); _initialDraft = _draft();
+        _amountUser = false; _amountEdits = 0; _usedScan = false; _fromCamera = false;
+        if (backToCamera) _camera = true;
       });
+      _ocrWriting = false;
+      if (backToCamera) {
+        _amountFocus.unfocus();
+        showToast(context, 'Đã lưu, chụp hoá đơn tiếp theo');
+        return;
+      }
       if (store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
       _amountFocus.requestFocus();
       _syncKeyboardCalc();
@@ -2474,7 +2591,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   }
 
   void _addAmount(double v) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     final cur = parseAmount(amount.text);
     _typed = false;
     _setAmount(cur + v);
@@ -2516,7 +2633,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   };
 
   void _pressOp(String op) {
-    HapticFeedback.selectionClick();
+    Haptic.selectionClick();
     final cur = parseAmount(amount.text);
     setState(() {
       if (_calcOp != null && _calcLeft != null && amount.text.trim().isNotEmpty) {
@@ -2536,7 +2653,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
 
   void _evalCalc() {
     if (_calcOp == null || _calcLeft == null) return;
-    HapticFeedback.lightImpact();
+    Haptic.lightImpact();
     final cur = parseAmount(amount.text);
     if (_calcOp == '÷' && cur == 0) {
       showToast(context, 'Không thể chia cho 0', error: true);
@@ -2552,22 +2669,30 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   }
 
   /// Điền ngày giờ / ghi chú / danh mục / loại thu-chi từ chứng từ vừa quét. Trả về mô tả ngắn các mục đã điền.
-  List<String> _applyReceipt(OcrResult r, Finance f, {required bool forceFill}) {
+  List<String> _applyReceipt(OcrResult r, Finance f, {required bool explicit, required int dateEditsAtStart}) {
     final done = <String>[];
-    // Biên lai nhận tiền → khoản thu (chỉ khi đang tạo mới và chưa chọn danh mục)
+    // Biên lai nhận tiền → khoản thu (chỉ khi đang tạo mới và chưa chọn danh mục).
+    // Vào từ "Thêm khoản chi" mở máy ảnh trước: giữ ý định chi, chỉ nhắc.
     if (r.isIncome && widget.id == null && type == TxType.expense && category == null) {
-      type = TxType.income;
-      done.add('khoản thu');
+      if (_fromCamera) {
+        done.add('có vẻ là tiền nhận về — đổi sang Thu nếu đúng');
+      } else {
+        type = TxType.income;
+        done.add('khoản thu');
+      }
     }
     // Ngày giờ trên chứng từ: tự động điền vào thời gian giao dịch khi đọc được từ ảnh
     // (ô thời gian đặt ngay dưới Ghi chú để người dùng thấy ngay và sửa lại nếu OCR đọc nhầm).
+    // Ngày đã được chọn chủ động (từ lịch / người dùng tự đổi) → chỉ hiện gợi ý "Ngày trên ảnh", không ghi đè.
     final d = r.date;
-    if (d != null && (forceFill || widget.id == null)) {
+    if (d != null && (explicit || widget.id == null)) {
       final hasTime = d.hour != 0 || d.minute != 0;
       final detected = hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
       ocrSuggestedDate = detected;
-      at = detected;
-      done.add(hasTime ? Fmt.dateTime(at) : Fmt.dateShort(at));
+      if (scanSetsDate(userChose: _dateUser, editedDuringScan: _dateEdits != dateEditsAtStart)) {
+        at = detected;
+        done.add(hasTime ? Fmt.dateTime(at) : Fmt.dateShort(at));
+      }
     }
     // Ghi chú: nội dung chuyển khoản, hoặc tên cửa hàng / người nhận
     if (note.text.trim().isEmpty) {
@@ -2592,12 +2717,18 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     return done;
   }
 
-  Future<void> _scanPhotos(List<String> ids, List<String> paths, {bool forceFill = false}) async {
+  /// Quét số tiền / thông tin từ ảnh. [explicit] = người dùng chủ động quét (nút Quét ảnh / chụp từ máy ảnh).
+  /// Chỉ điền vào chỗ người dùng chưa tự sửa trong lúc quét; kết quả của lượt cũ (sau khi lưu / quét lượt mới) bị bỏ.
+  Future<void> _scanPhotos(List<String> ids, List<String> paths, {bool explicit = false}) async {
     if (paths.isEmpty) return;
     if (!OcrService.isSupported) {
-      if (forceFill && mounted) showToast(context, 'Quét số từ ảnh hỗ trợ trên Android / iOS');
+      if (explicit && mounted) showToast(context, 'Quét số từ ảnh hỗ trợ trên Android / iOS');
       return;
     }
+    final gen = ++_ocrGen;
+    final editsAtStart = _amountEdits, dateAtStart = _dateEdits;
+    bool stale() => !mounted || gen != _ocrGen;
+    _usedScan = true;
     setState(() => ocrBusy = true);
     try {
       final store = ref.read(storeProvider);
@@ -2610,6 +2741,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         final bytes = await store.readFile(fid);
         if (bytes == null) continue;
         final prevRes = await OcrService.scanImageBytes(bytes);
+        if (stale()) return;
         if (prevRes != null && prevRes.bestAmount != null) {
           photoOcrAmounts[fid] = prevRes.bestAmount!;
           allCandidates.addAll(prevRes.candidates);
@@ -2621,9 +2753,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       OcrResult? lastRes, bestRes;
       for (var i = 0; i < paths.length; i++) {
         final res = await OcrService.scanImagePath(paths[i]);
+        if (stale()) return;
         lastRes = res;
         if (res != null && res.bestAmount != null) {
           if (i < ids.length) {
+            if (!photos.contains(ids[i])) continue; // ảnh đã bị gỡ trong lúc quét
             photoOcrAmounts[ids[i]] = res.bestAmount!;
           }
           lastNewBest = res.bestAmount!;
@@ -2633,7 +2767,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         }
       }
 
-      if (!mounted) return;
+      if (stale()) return;
       setState(() => ocrBusy = false);
 
       if (newScannedCount > 0) {
@@ -2642,29 +2776,37 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         final targetValue = hasMultiple ? sum : (lastNewBest ?? sum);
         final f = ref.read(financeProvider);
         final extras = <String>[];
+        // Người dùng sửa số tiền trong lúc đang quét → không ghi đè, chỉ hiện gợi ý để chạm chọn.
+        final fill = scanFillsAmount(
+          current: parseAmount(amount.text),
+          editedDuringScan: _amountEdits != editsAtStart,
+          explicit: explicit,
+          multiple: hasMultiple,
+          userSet: _amountUser,
+        );
         setState(() {
           ocrCandidates = {if (hasMultiple) sum, ...allCandidates}.toList();
-          if (hasMultiple || forceFill || parseAmount(amount.text) <= 0) {
-            amount.text = amountText(targetValue);
-          }
+          if (fill) _writeAmountFromScan(targetValue);
           // Một ảnh: điền thêm thông tin đọc được (chỉ điền chỗ còn trống, không ghi đè thứ người dùng đã chọn)
           final r = bestRes;
-          if (!hasMultiple && r != null) extras.addAll(_applyReceipt(r, f, forceFill: forceFill));
+          if (!hasMultiple && r != null) extras.addAll(_applyReceipt(r, f, explicit: explicit, dateEditsAtStart: dateAtStart));
         });
         showToast(
           context,
-          hasMultiple
+          !fill
+              ? 'Đọc được ${f.money(targetValue, account?.currencyCode)} — chạm gợi ý để dùng'
+              : hasMultiple
               ? 'Đã cộng ${photoOcrAmounts.length} ảnh: ${f.money(sum, account?.currencyCode)}'
               : ['Đã đọc ${f.money(targetValue, account?.currencyCode)}', ...extras].join(' · '),
         );
-      } else if (forceFill) {
+      } else if (explicit) {
         final msg = (lastRes == null || lastRes.rawText.trim().isEmpty) ? 'Không nhận diện được chữ/số trong ảnh' : 'Không tìm thấy số tiền phù hợp trong ảnh';
         showToast(context, msg, error: true);
       }
     } catch (e) {
-      if (mounted) {
+      if (!stale()) {
         setState(() => ocrBusy = false);
-        showToast(context, 'Lỗi đọc ảnh: $e', error: true);
+        showToast(context, 'Không đọc được ảnh — nhập tay hoặc thử ảnh khác', error: true);
       }
     }
   }
@@ -2683,7 +2825,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       final hadOcr = photoOcrAmounts.remove(id) != null;
       if (hadOcr && photoOcrAmounts.isNotEmpty) {
         final sum = photoOcrAmounts.values.fold<double>(0, (s, v) => s + v);
-        amount.text = amountText(sum);
+        _writeAmountFromScan(sum);
         ocrCandidates = {sum, ...photoOcrAmounts.values}.toList();
       } else if (photoOcrAmounts.isEmpty && hadOcr) {
         ocrCandidates = [];
@@ -2694,14 +2836,21 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
 
   Future<void> _pickAndScanReceipt() async {
     final paths = <String>[];
-    final ids = await pickPhotos(context, ref, multiple: true, outPaths: paths);
-    if (!mounted || ids.isEmpty) return;
+    final ids = await pickPhotos(context, ref, multiple: true, outPaths: paths, keep: TxEntry.attachScans(ref.read(storeProvider)));
+    if (!mounted || paths.isEmpty) return;
     setState(() => photos = [...photos, ...ids]);
-    await _scanPhotos(ids, paths, forceFill: true);
+    await _scanPhotos(ids, paths, explicit: true);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 280),
+    switchInCurve: Curves.easeOutCubic,
+    switchOutCurve: Curves.easeInCubic,
+    child: _camera ? KeyedSubtree(key: const ValueKey('camera'), child: _cameraView()) : KeyedSubtree(key: const ValueKey('form'), child: _form(context)),
+  );
+
+  Widget _form(BuildContext context) {
     // Chỉ theo dõi các bảng màn này hiển thị (danh mục, tài khoản, tiền tệ, cài đặt). KHÔNG theo dõi bảng giao dịch:
     // lúc bấm Lưu, màn đang đóng không phải dựng lại / quét lại hàng nghìn giao dịch.
     ref.watchTables(const [E.appSettings, E.currencies, E.accounts, E.categories]);
@@ -2781,9 +2930,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (widget.id == null)
-            TextButton(onPressed: _saving || ocrBusy ? null : () => _save(again: true), child: const Text('Lưu và thêm tiếp')),
+            TextButton(onPressed: _saving ? null : () => _save(again: true), child: const Text('Lưu và thêm tiếp')),
           Pressable(
-          onTap: _saving || ocrBusy ? null : () => _save(),
+          onTap: _saving ? null : () => _save(),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 300),
             height: 56,
@@ -2914,7 +3063,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                         child: TextField(
                           controller: amount,
                           focusNode: _amountFocus,
-                          autofocus: widget.id == null,
+                          autofocus: widget.id == null && !_cameraFirst,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           inputFormatters: const [ThousandsInputFormatter()],
                           onChanged: (_) => _typed = true, // không setState: chỉ các phần nghe [amount] dựng lại
@@ -2969,7 +3118,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                     padding: const EdgeInsets.only(right: 6),
                                     child: Pressable(
                                       onTap: () {
-                                        HapticFeedback.selectionClick();
+                                        Haptic.selectionClick();
                                         _typed = false;
                                         _setAmount(h);
                                       },
@@ -3063,9 +3212,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                         selected: at.year == ocrSuggestedDate!.year &&
                             at.month == ocrSuggestedDate!.month &&
                             at.day == ocrSuggestedDate!.day,
-                        onSelected: (sel) => setState(() {
-                          at = sel ? ocrSuggestedDate! : DateTime.now();
-                        }),
+                        onSelected: (sel) => setState(() => _userSetDate(sel ? ocrSuggestedDate! : DateTime.now())),
                       ),
                   ],
                 ),
@@ -3168,21 +3315,32 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
               padding: const EdgeInsets.only(top: 10),
               child: Row(
                 children: [
-                  for (final (label, d) in [('Hôm nay', today), ('Hôm qua', today.subtract(const Duration(days: 1)))])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(label),
-                        selected: dateOnly(at) == d,
-                        onSelected: (_) => setState(() => at = DateTime(d.year, d.month, d.day, at.hour, at.minute)),
+                  // Màn hẹp / chữ lớn: hai chip thu nhỏ vừa nửa hàng, ô ngày giờ luôn còn chỗ hiện đủ
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        children: [
+                          for (final (label, d) in [('Hôm nay', today), ('Hôm qua', today.subtract(const Duration(days: 1)))])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(label),
+                                selected: dateOnly(at) == d,
+                                onSelected: (_) => setState(() => _userSetDate(DateTime(d.year, d.month, d.day, at.hour, at.minute))),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
+                  ),
                   Expanded(
                     child: Pressable(
                       onTap: () async {
                         final d = await pickDateTime(context, at);
-                        if (d != null) setState(() => at = d);
+                        if (d != null) setState(() => _userSetDate(d));
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -3228,24 +3386,32 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                         const Text('Danh mục', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                         const SizedBox(width: 8),
                         if (category == null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
-                            child: const Text(
-                              'Chưa chọn',
-                              style: TextStyle(color: AppColors.warning, fontSize: 11, fontWeight: FontWeight.w700),
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
+                              child: const Text(
+                                'Chưa chọn',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: AppColors.warning, fontSize: 11, fontWeight: FontWeight.w700),
+                              ),
                             ),
                           )
                         else
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: hexColor(category!.color, color).withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              category!.name,
-                              style: TextStyle(color: hexColor(category!.color, color), fontSize: 11, fontWeight: FontWeight.w700),
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: hexColor(category!.color, color).withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                category!.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: hexColor(category!.color, color), fontSize: 11, fontWeight: FontWeight.w700),
+                              ),
                             ),
                           ),
                         const Spacer(),
@@ -3286,7 +3452,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                       final hasSub = hasChildren.contains(c.id);
                                       return Pressable(
                                         onTap: () {
-                                          HapticFeedback.selectionClick();
+                                          Haptic.selectionClick();
                                           setState(() {
                                             // Nếu đang mở danh mục con của chính cha này và đang chọn cha -> thu gọn; nếu đang chọn con -> quay về cha
                                             if (_expandedParentId == c.id && category?.id == c.id) {
@@ -3347,13 +3513,17 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                       borderRadius: BorderRadius.circular(18),
                                       border: Border.all(color: scheme.outlineVariant),
                                     ),
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(Icons.apps_rounded, color: scheme.onSurfaceVariant),
-                                        const SizedBox(height: 5),
-                                        Text('Xem thêm', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
-                                      ],
+                                    padding: const EdgeInsets.all(4),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.apps_rounded, color: scheme.onSurfaceVariant),
+                                          const SizedBox(height: 5),
+                                          Text('Xem thêm', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -3392,7 +3562,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                               if (category?.parentId == parentCat.id)
                                                 GestureDetector(
                                                   onTap: () {
-                                                    HapticFeedback.selectionClick();
+                                                    Haptic.selectionClick();
                                                     setState(() => category = parentCat);
                                                   },
                                                   child: Padding(
@@ -3420,7 +3590,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                                   final sc = hexColor(sub.color, hexColor(parentCat.color, color));
                                                   return Pressable(
                                                     onTap: () {
-                                                      HapticFeedback.selectionClick();
+                                                      Haptic.selectionClick();
                                                       setState(() => category = subOn ? parentCat : sub);
                                                     },
                                                     child: AnimatedContainer(
@@ -3635,7 +3805,7 @@ class _TypeSwitch extends StatelessWidget {
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             onChanged(t);
                           },
                           child: Row(
@@ -3643,14 +3813,19 @@ class _TypeSwitch extends StatelessWidget {
                             children: [
                               Icon(icon, size: 18, color: t == value ? Colors.white : scheme.onSurfaceVariant),
                               const SizedBox(width: 6),
-                              AnimatedDefaultTextStyle(
-                                duration: const Duration(milliseconds: 200),
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: t == value ? FontWeight.w800 : FontWeight.w600,
-                                  color: t == value ? Colors.white : scheme.onSurfaceVariant,
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: const Duration(milliseconds: 200),
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: t == value ? FontWeight.w800 : FontWeight.w600,
+                                      color: t == value ? Colors.white : scheme.onSurfaceVariant,
+                                    ),
+                                    child: Text(label, maxLines: 1),
+                                  ),
                                 ),
-                                child: Text(label),
                               ),
                             ],
                           ),

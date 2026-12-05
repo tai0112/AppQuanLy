@@ -11,6 +11,7 @@ import '../data/models.dart';
 import '../providers.dart';
 import 'date_range_sheet.dart';
 import 'transactions.dart';
+import '../core/motion.dart';
 
 /// Thống kê: theo tháng, theo danh mục (bấm để xem mục con), theo tài khoản, theo năm.
 class StatsPage extends ConsumerStatefulWidget {
@@ -205,7 +206,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
       children: [
         Row(
           children: [
-            IconButton(onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left_rounded)),
+            IconButton(tooltip: 'Trước', onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left_rounded)),
             Expanded(
               // Bấm tiêu đề → chọn khoảng ngày (từ ngày → đến ngày).
               child: InkWell(
@@ -237,7 +238,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                 ),
               ),
             ),
-            IconButton(onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right_rounded)),
+            IconButton(tooltip: 'Sau', onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right_rounded)),
             const SizedBox(width: 4),
             // Khoảng ngày: nút quay về xem theo tháng. Theo tháng: nút so sánh — bấm để chọn tháng đem ra so sánh.
             if (range != null)
@@ -306,7 +307,8 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
             children: [
               Row(
                 children: [
-                  if (drillParent != null) IconButton(onPressed: () => setState(() => drillParent = null), icon: const Icon(Icons.arrow_back_rounded)),
+                  if (drillParent != null)
+                    IconButton(tooltip: 'Quay lại', onPressed: () => setState(() => drillParent = null), icon: const Icon(Icons.arrow_back_rounded)),
                   Expanded(
                     child: Text(
                       drillParent == null ? 'Theo danh mục' : 'Chi tiết: ${f.category(drillParent)?.name}',
@@ -337,7 +339,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                               if (e is FlTapUpEvent) {
                                 final hit = r?.touchedSection?.touchedSectionIndex ?? -1;
                                 if (hit >= 0 && hit < groups.length) {
-                                  HapticFeedback.selectionClick();
+                                  Haptic.selectionClick();
                                   if (touched == hit) {
                                     // Bấm lần thứ hai vào lát đang chọn -> mở chi tiết
                                     _openGroup(groups[hit], list);
@@ -377,7 +379,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                         behavior: HitTestBehavior.opaque,
                         onTap: () {
                           if (touched >= 0 && touched < groups.length) {
-                            HapticFeedback.selectionClick();
+                            Haptic.selectionClick();
                             _openGroup(groups[touched], list);
                           }
                         },
@@ -828,7 +830,7 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
                               onTap: isCur
                                   ? null
                                   : () {
-                                      HapticFeedback.selectionClick();
+                                      Haptic.selectionClick();
                                       final prevOf = DateTime(month.year, month.month - 1, 15);
                                       setState(() {
                                         // Chọn đúng tháng liền trước → quay về chế độ tự đi theo.
@@ -977,13 +979,13 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
       children: [
         Row(
           children: [
-            IconButton(onPressed: () => setState(() => year--), icon: const Icon(Icons.chevron_left_rounded)),
+            IconButton(tooltip: 'Trước', onPressed: () => setState(() => year--), icon: const Icon(Icons.chevron_left_rounded)),
             Expanded(
               child: Center(
                 child: Text('Năm $year', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
               ),
             ),
-            IconButton(onPressed: () => setState(() => year++), icon: const Icon(Icons.chevron_right_rounded)),
+            IconButton(tooltip: 'Sau', onPressed: () => setState(() => year++), icon: const Icon(Icons.chevron_right_rounded)),
           ],
         ),
         Row(
@@ -1434,25 +1436,30 @@ class _MonthCalendar extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     // "1/12", "30/11" dài hơn ô hẹp → thu nhỏ trên một dòng thay vì xuống dòng làm tràn ô
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        // Khoảng ngày qua nhiều tháng: ngày đầu khoảng và ngày 1 mỗi tháng ghi kèm tháng để dễ đọc.
-                        (idx == 0 && d.day != 1 && daily.length > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
-                          color: isToday ? scheme.primary : (d.weekday == 7 ? AppColors.expense.withValues(alpha: 0.85) : scheme.onSurface),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          // Khoảng ngày qua nhiều tháng: ngày đầu khoảng và ngày 1 mỗi tháng ghi kèm tháng để dễ đọc.
+                          (idx == 0 && d.day != 1 && daily.length > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+                            color: isToday ? scheme.primary : (d.weekday == 7 ? AppColors.expense.withValues(alpha: 0.85) : scheme.onSurface),
+                          ),
                         ),
                       ),
                     ),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: CountText(
-                        values: [v],
-                        text: (cv) => v > 0 ? Fmt.compact(cv[0]) : '',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: intensity > 0.6 ? Colors.white : color),
+                    // Ô thấp (màn hẹp / chữ lớn): hai dòng cùng thu nhỏ cho vừa ô
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: CountText(
+                          values: [v],
+                          text: (cv) => v > 0 ? Fmt.compact(cv[0]) : '',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: intensity > 0.6 ? Colors.white : color),
+                        ),
                       ),
                     ),
                   ],

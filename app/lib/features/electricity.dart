@@ -416,6 +416,7 @@ class _ElectricityPageState extends ConsumerState<ElectricityPage> {
                       ),
                     ),
                     IconButton(
+                      tooltip: 'Xoá',
                       onPressed: rows.length == 1
                           ? null
                           : () => set(() {

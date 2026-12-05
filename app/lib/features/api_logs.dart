@@ -211,6 +211,7 @@ class _ApiLogsPageState extends ConsumerState<ApiLogsPage> {
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: search.text.isNotEmpty
                     ? IconButton(
+                        tooltip: 'Xoá',
                         icon: const Icon(Icons.clear_rounded),
                         onPressed: () {
                           search.clear();
@@ -371,6 +372,7 @@ class _ApiLogsPageState extends ConsumerState<ApiLogsPage> {
                   Text('Trang $page / $totalPages (Tổng $totalCount)', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                   const Spacer(),
                   IconButton(
+                    tooltip: 'Trước',
                     icon: const Icon(Icons.chevron_left_rounded),
                     onPressed: page > 1
                         ? () {
@@ -380,6 +382,7 @@ class _ApiLogsPageState extends ConsumerState<ApiLogsPage> {
                         : null,
                   ),
                   IconButton(
+                    tooltip: 'Sau',
                     icon: const Icon(Icons.chevron_right_rounded),
                     onPressed: page < totalPages
                         ? () {
@@ -422,7 +425,7 @@ class _ApiLogsPageState extends ConsumerState<ApiLogsPage> {
         builder: (_, scrollController) => Scaffold(
           appBar: AppBar(
             title: const Text('Chi tiết yêu cầu API'),
-            leading: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+            leading: IconButton(tooltip: 'Đóng', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
           ),
           body: ListView(
             controller: scrollController,
@@ -482,6 +485,7 @@ class _ApiLogsPageState extends ConsumerState<ApiLogsPage> {
         Expanded(child: SelectableText(value, style: const TextStyle(fontSize: 13))),
         if (copyable)
           IconButton(
+            tooltip: 'Sao chép',
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.copy_rounded, size: 16),
             onPressed: () {
@@ -511,6 +515,7 @@ class _ApiLogsPageState extends ConsumerState<ApiLogsPage> {
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: isError ? Colors.red : null),
             ),
             IconButton(
+              tooltip: 'Sao chép',
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.copy_rounded, size: 16),
               onPressed: () {

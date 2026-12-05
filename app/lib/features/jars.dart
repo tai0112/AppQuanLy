@@ -19,6 +19,7 @@ import '../data/savings_goals.dart';
 import '../providers.dart';
 import 'categories.dart';
 import 'common.dart';
+import '../core/motion.dart';
 
 /// Hũ có sóng nước dâng lên theo % tiến độ.
 class JarFill extends StatefulWidget {
@@ -234,7 +235,7 @@ class _JarsPageState extends ConsumerState<JarsPage> {
       padding: const EdgeInsets.only(right: 8),
       child: Pressable(
         onTap: () {
-          HapticFeedback.selectionClick();
+          Haptic.selectionClick();
           onTap();
         },
         child: AnimatedContainer(
@@ -333,6 +334,7 @@ class _JarsPageState extends ConsumerState<JarsPage> {
                       suffixIcon: query.isEmpty
                           ? null
                           : IconButton(
+                              tooltip: 'Xoá',
                               onPressed: () => setState(() {
                                 search.clear();
                                 query = '';
@@ -390,7 +392,8 @@ class _JarsPageState extends ConsumerState<JarsPage> {
                           physics: const NeverScrollableScrollPhysics(),
                           mainAxisSpacing: 12,
                           crossAxisSpacing: 12,
-                          childAspectRatio: 0.62,
+                          // Màn hẹp / chữ lớn: thẻ cao hơn chút cho đủ chỗ
+                          childAspectRatio: MediaQuery.sizeOf(context).width < 360 || MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.55 : 0.62,
                           children: [for (final (i, j) in jars.indexed) _JarCard(jar: j, plan: plans[j.id]!, category: f.category(j.categoryId)).stagger(i)],
                         ),
                 ),
@@ -909,7 +912,7 @@ class JarDetailPage extends ConsumerWidget {
                     IconButton(tooltip: 'Đã hiểu', onPressed: () => store.setMeta('jarSyncError', null), icon: const Icon(Icons.close_rounded, size: 18)),
                   ],
                 ),
-              ).animate().fadeIn().slideY(begin: -0.15),
+              ).fx().fadeIn().slideY(begin: -0.15),
             ),
           // Thẻ hũ: nút − / + hai bên, số tiền và tiến độ bên dưới
           Container(
@@ -1445,7 +1448,7 @@ class _FulfillSheetState extends ConsumerState<_FulfillSheet> {
     }
     if (err != null) return showToast(context, err, error: true);
     setState(() => saving = true);
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
     Navigator.pop(context);
     showToast(context, mode == 0 ? 'Đã ghi chi từ hũ "${j.name}" 🎉' : 'Đã hoàn thành "${j.name}" 🎉');
   }

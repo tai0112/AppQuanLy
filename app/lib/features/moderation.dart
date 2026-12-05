@@ -15,6 +15,7 @@ import '../core/ui.dart';
 import '../data/api.dart';
 import '../providers.dart';
 import 'social.dart' show UserAvatar;
+import '../core/motion.dart';
 
 /// Loại nội dung bị báo cáo (khớp enum ReportTarget phía máy chủ).
 abstract final class ReportTarget {
@@ -147,7 +148,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
         'block': block,
       });
       if (!mounted) return;
-      HapticFeedback.mediumImpact();
+      Haptic.mediumImpact();
       showToast(context, 'Đã gửi báo cáo. Chúng tôi sẽ xem xét trong vòng 24 giờ.');
       Navigator.pop(context, true);
     } on ApiException catch (e) {
@@ -192,7 +193,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
                 label: Text(label),
                 selected: reason == v,
                 onSelected: (_) {
-                  HapticFeedback.selectionClick();
+                  Haptic.selectionClick();
                   setState(() => reason = v);
                 },
               ),
@@ -344,7 +345,7 @@ class _DeleteAccountPageState extends ConsumerState<DeleteAccountPage> {
     try {
       await ref.read(sessionProvider).deleteAccount(password.text);
       if (!mounted) return;
-      HapticFeedback.heavyImpact();
+      Haptic.heavyImpact();
       showToast(context, 'Đã xoá tài khoản và toàn bộ dữ liệu');
       context.go('/');
     } on ApiException catch (e) {
@@ -412,7 +413,11 @@ class _DeleteAccountPageState extends ConsumerState<DeleteAccountPage> {
               labelText: 'Nhập mật khẩu để xác nhận',
               prefixIcon: const Icon(Icons.lock_rounded),
               errorText: error,
-              suffixIcon: IconButton(onPressed: () => setState(() => hide = !hide), icon: Icon(hide ? Icons.visibility_rounded : Icons.visibility_off_rounded)),
+              suffixIcon: IconButton(
+                tooltip: 'Hiện / ẩn mật khẩu',
+                onPressed: () => setState(() => hide = !hide),
+                icon: Icon(hide ? Icons.visibility_rounded : Icons.visibility_off_rounded),
+              ),
             ),
           ),
           const SizedBox(height: 8),

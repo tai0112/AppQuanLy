@@ -29,6 +29,7 @@ import 'settings.dart';
 import 'social.dart';
 import 'stats.dart';
 import 'transactions.dart';
+import '../core/motion.dart';
 
 Widget pageFor(String id) => switch (id) {
   'home' => const HomePage(),
@@ -109,7 +110,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   TransactionEditPage(type: 1, preset: {if (current.id == 'transactions' && txAddDate.value != null) 'date': txAddDate.value!}),
               closedBuilder: (c, open) => InkWell(
                 onTap: () {
-                  HapticFeedback.mediumImpact();
+                  Haptic.mediumImpact();
                   open();
                 },
                 child: SizedBox(width: 60, height: 60, child: Icon(Icons.add_rounded, size: 30, color: Theme.of(context).colorScheme.onPrimary)),
@@ -140,7 +141,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   selected: index,
                   onSelect: (i) {
                     if (i == index) return;
-                    HapticFeedback.selectionClick();
+                    Haptic.selectionClick();
                     setState(() => index = i);
                   },
                 ),
@@ -163,19 +164,60 @@ class _Glass extends StatelessWidget {
 }
 
 /// Trang "Menu": toàn bộ chức năng được phép (theo quyền động), tài khoản, đồng bộ.
-class MenuPage extends ConsumerWidget {
+class MenuPage extends ConsumerStatefulWidget {
   const MenuPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MenuPage> createState() => _MenuPageState();
+}
+
+class _MenuPageState extends ConsumerState<MenuPage> {
+  final _search = TextEditingController();
+  String _q = '';
+  bool _shown = false; // hiệu ứng xuất hiện chỉ chạy lần đầu mở Menu, không chạy lại khi xoá tìm kiếm
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _shown = true);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Widget _grid(List<Feature> list, {bool animate = true}) => GridView.count(
+    crossAxisCount: 4,
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    mainAxisSpacing: 6,
+    crossAxisSpacing: 4,
+    childAspectRatio: 1.04,
+    children: [
+      for (final (i, f) in list.indexed)
+        animate && !_shown
+            ? FeatureTile(feature: f, onTap: () => context.push(f.route)).stagger(i)
+            : FeatureTile(feature: f, onTap: () => context.push(f.route)),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
     final sync = ref.watch(syncProvider);
+    final store = ref.watchTables(const [E.appSettings]);
     final scheme = Theme.of(context).colorScheme;
+    // Chỉ những chức năng được phép thấy (quyền / đăng nhập) — tìm kiếm cũng chỉ tìm trong danh sách này.
     final allowed = features.where((f) => f.id != 'home' && f.visible(session)).toList();
+    final shortcuts = [for (final id in MenuLayout.of(store).shortcuts) ?allowed.where((f) => f.id == id).firstOrNull];
+    final results = _q.trim().isEmpty ? null : searchFeatures(allowed, _q);
     return Scaffold(
       appBar: AppBar(title: const Text('Menu')),
       body: ListView(
         padding: const EdgeInsets.all(16),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
           AppCard(
             onTap: () => context.push(session.isLoggedIn ? '/settings' : '/login'),
@@ -196,11 +238,15 @@ class MenuPage extends ConsumerWidget {
                     children: [
                       Text(
                         session.isLoggedIn ? (session.user?['displayName'] as String? ?? '') : 'Chưa đăng nhập',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         session.isLoggedIn ? '@${session.user?['username']} · ${session.roles.join(', ')}' : 'Đăng nhập để đồng bộ, kết bạn, nhắn tin',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: scheme.onSurfaceVariant),
                       ),
                     ],
@@ -212,22 +258,96 @@ class MenuPage extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           SyncBanner(sync: sync),
-          const SectionTitle('Chức năng'),
-          GridView.count(
-            crossAxisCount: 4,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 6,
-            crossAxisSpacing: 4,
-            childAspectRatio: 1.04,
-            children: [for (final (i, f) in allowed.indexed) FeatureTile(feature: f, onTap: () => context.push(f.route)).stagger(i)],
-          ),
           const SizedBox(height: 12),
-          ListTile(
-            leading: const Icon(Icons.dashboard_customize_rounded),
-            title: const Text('Tuỳ chỉnh menu'),
-            subtitle: const Text('Chọn tab dưới cùng và tiện ích trang chủ'),
-            onTap: () => context.push('/settings/menu'),
+          Container(
+            decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+            child: TextField(
+              controller: _search,
+              onChanged: (v) => setState(() => _q = v),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Tìm chức năng… (vd: công nợ, tiết kiệm)',
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _q.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Xoá tìm kiếm',
+                        onPressed: () => setState(() {
+                          _search.clear();
+                          _q = '';
+                        }),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+            ),
+          ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            child: results != null
+                ? Column(
+                    key: const ValueKey('search'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 8),
+                      if (results.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Column(
+                            children: [
+                              Icon(Icons.search_off_rounded, size: 40, color: scheme.onSurfaceVariant),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Không thấy chức năng "${_q.trim()}"',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Thử từ khác, ví dụ: chi tiêu, khoản vay, sinh nhật',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: scheme.onSurfaceVariant),
+                              ),
+                              TextButton(
+                                onPressed: () => setState(() {
+                                  _search.clear();
+                                  _q = '';
+                                }),
+                                child: const Text('Xoá tìm kiếm'),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        _grid(results, animate: false),
+                    ],
+                  )
+                : Column(
+                    key: const ValueKey('groups'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (shortcuts.isNotEmpty) ...[
+                        SectionTitle(
+                          'Lối tắt của bạn',
+                          trailing: TextButton(onPressed: () => context.push('/settings/menu'), child: const Text('Chỉnh sửa')),
+                        ),
+                        _grid(shortcuts),
+                      ],
+                      for (final g in FeatureGroup.values)
+                        if (allowed.any((f) => f.group == g)) ...[SectionTitle(g.label), _grid(allowed.where((f) => f.group == g).toList())],
+                      const SizedBox(height: 12),
+                      ListTile(
+                        leading: const Icon(Icons.dashboard_customize_rounded),
+                        title: const Text('Tuỳ chỉnh menu'),
+                        subtitle: const Text('Chọn tab dưới cùng và tiện ích trang chủ'),
+                        onTap: () => context.push('/settings/menu'),
+                      ),
+                    ],
+                  ),
           ),
         ],
       ),

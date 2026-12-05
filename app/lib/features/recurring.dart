@@ -15,6 +15,7 @@ import '../data/models.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'transactions.dart';
+import '../core/motion.dart';
 
 /// Màn hình quản lý Giao dịch tự động định kỳ (hằng ngày, hằng tuần, hằng tháng, hằng năm).
 class RecurringPage extends ConsumerWidget {
@@ -237,7 +238,7 @@ class _RuleCard extends ConsumerWidget {
                       });
                       final next = Recurrence.nextOccurrence(rule.rrule, rule.nextRunAt.toLocal());
                       store.put(E.recurringRules, {...rule.m, 'nextRunAt': toIso8601WithOffset(next)});
-                      HapticFeedback.lightImpact();
+                      Haptic.lightImpact();
                       showToast(context, 'Đã ghi "${rule.name}"');
                     },
                   ),
@@ -349,7 +350,7 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
                       'isActive': isActive,
                     });
                     runDueRecurringRules(store);
-                    HapticFeedback.lightImpact();
+                    Haptic.lightImpact();
                     Navigator.pop(ctx);
                   },
                   child: const Text('Lưu quy tắc', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),

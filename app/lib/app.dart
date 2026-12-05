@@ -38,6 +38,7 @@ import 'features/social.dart';
 import 'features/stats.dart';
 import 'features/transactions.dart';
 import 'providers.dart';
+import 'core/motion.dart';
 
 Map<String, dynamic> _extra(GoRouterState s) => (s.extra as Map<String, dynamic>?) ?? const {};
 
@@ -47,9 +48,11 @@ Page<void> _page(GoRouterState s, Widget child) {
   return CustomTransitionPage(
     key: s.pageKey,
     child: child,
-    transitionDuration: const Duration(milliseconds: 460),
-    reverseTransitionDuration: const Duration(milliseconds: 340),
+    transitionDuration: Motion.reduced ? const Duration(milliseconds: 160) : const Duration(milliseconds: 460),
+    reverseTransitionDuration: Motion.reduced ? const Duration(milliseconds: 140) : const Duration(milliseconds: 340),
     transitionsBuilder: (context, a, sa, child) {
+      // Giảm chuyển động: chỉ mờ dần ngắn, không trượt / phóng
+      if (Motion.reduced) return FadeTransition(opacity: a, child: child);
       final inC = CurvedAnimation(parent: a, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
       final outC = CurvedAnimation(parent: sa, curve: Curves.easeOutCubic);
       return SlideTransition(
@@ -245,7 +248,18 @@ class LhtApp extends ConsumerWidget {
       supportedLocales: const [Locale('vi'), Locale('en')],
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
       scrollBehavior: const SmoothScrollBehavior(),
-      builder: (context, child) => KeyboardDismissShell(child: child),
+      // Giảm chuyển động (cài đặt app hoặc hệ điều hành) → MediaQuery.disableAnimations cho mọi màn
+      builder: (context, child) => ValueListenableBuilder<bool>(
+        valueListenable: Motion.reducedSetting,
+        builder: (context, reduced, _) {
+          final mq = MediaQuery.of(context);
+          Motion.system = mq.disableAnimations;
+          return MediaQuery(
+            data: mq.copyWith(disableAnimations: reduced || mq.disableAnimations),
+            child: KeyboardDismissShell(child: child),
+          );
+        },
+      ),
       routerConfig: router,
     );
   }

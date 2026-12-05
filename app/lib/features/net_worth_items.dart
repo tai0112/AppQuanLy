@@ -11,6 +11,7 @@ import '../data/session.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'registry.dart';
+import '../core/motion.dart';
 
 /// Biểu tượng theo nhóm tài sản / nghĩa vụ nhập tay (hằng số để không phá tree-shake icon).
 const nwItemIcons = <int, IconData>{
@@ -92,7 +93,7 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
       includeInTotal: _include,
       note: _note.text,
     );
-    HapticFeedback.mediumImpact();
+    Haptic.mediumImpact();
     Navigator.pop(context, rec['id'] as String);
   }
 
@@ -121,7 +122,7 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
             ),
-            IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
+            IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
           ],
         ),
         const SizedBox(height: 12),
@@ -236,7 +237,7 @@ Future<void> showValuationForm(BuildContext context, WidgetRef ref, NwItem item)
             final err = NetWorthActions.validateValuation(value: v, date: date);
             if (err != null) return showToast(ctx, err, error: true);
             NetWorthActions.addValuation(ref.read(storeProvider), itemId: item.id, value: v, date: date, note: note.text);
-            HapticFeedback.mediumImpact();
+            Haptic.mediumImpact();
             Navigator.pop(ctx);
           },
           child: const Text('Lưu giá trị', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
@@ -247,7 +248,7 @@ Future<void> showValuationForm(BuildContext context, WidgetRef ref, NwItem item)
               Expanded(
                 child: Text('Cập nhật giá trị', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               ),
-              IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+              IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
             ],
           ),
           Text(item.name, style: TextStyle(color: Theme.of(ctx).colorScheme.onSurfaceVariant)),

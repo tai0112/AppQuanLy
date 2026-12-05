@@ -203,6 +203,7 @@ class _SystemLogsPageState extends ConsumerState<SystemLogsPage> {
                       suffixIcon: search.text.isEmpty
                           ? null
                           : IconButton(
+                              tooltip: 'Xoá',
                               icon: const Icon(Icons.close_rounded, size: 18),
                               onPressed: () {
                                 search.clear();
