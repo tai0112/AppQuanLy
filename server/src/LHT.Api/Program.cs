@@ -52,10 +52,11 @@ builder.Services.AddHostedService<ExchangeRateWorker>();
 builder.Services.Configure<LHT.Application.Features.MarketPrices.MarketPricesOptions>(config.GetSection("MarketPrices"));
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, VcbMarketProvider>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, ErApiMarketProvider>();
-// Vàng / xăng dầu tự động từ trang công khai (SJC, Saigon Petro) — xem Services/GoodsFeedClient.cs
+// Vàng / xăng dầu tự động từ trang công khai (SJC, Bảo Tín Minh Châu, Saigon Petro) — xem Services/GoodsFeedClient.cs
 builder.Services.AddHttpClient<GoodsFeedClient>(c => c.Timeout = TimeSpan.FromSeconds(20))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, SjcMarketProvider>();
+builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, BtmcMarketProvider>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, SaigonPetroMarketProvider>();
 // Nguồn còn lại: quản trị viên nhập theo bảng công bố (chưa có cách lấy tự động hợp lệ)
 foreach (var mp in LHT.Application.Features.MarketPrices.ManualMarketProvider.CreateAll().Where(p => ManualSourceIsManual(p.SourceKey)))

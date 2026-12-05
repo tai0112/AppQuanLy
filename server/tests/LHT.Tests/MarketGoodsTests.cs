@@ -27,7 +27,7 @@ public sealed class MarketGoodsConfigTests
                     new() { Source = "sjc", Code = "SJC_1L", Name = "Miếng", Unit = "luong", Regions = ["HCM"] },
                     new() { Source = "sjc", Code = "SJC_1L", Name = "Trùng", Unit = "luong" },          // trùng mã
                     new() { Source = "petrolimex", Code = "X", Name = "Sai nhóm", Unit = "luong" },     // nguồn xăng trong nhóm vàng
-                    new() { Source = "doji", Code = "D", Name = "Chưa bật nguồn", Unit = "luong" },     // nguồn chưa có trong Sources
+                    new() { Source = "doji", Code = "D", Name = "Chưa bật nguồn", Unit = "luong" },     // nguồn chưa có trong Sources → chỉ cảnh báo
                     new() { Source = "sjc", Code = "L", Name = "Lít", Unit = "lit" },                   // đơn vị sai nhóm
                     new() { Source = "sjc", Code = "R", Name = "Bán lẻ", Unit = "chi", Sides = ["retail"] },
                 ],
@@ -36,7 +36,8 @@ public sealed class MarketGoodsConfigTests
         var errors = MarketConfig.Validate(o, new HashSet<string>(Keys));
         Assert.Contains(errors, e => e.Contains("trùng sản phẩm"));
         Assert.Contains(errors, e => e.Contains("không thuộc nhóm Gold"));
-        Assert.Contains(errors, e => e.Contains("chưa có trong Gold.Sources"));
+        Assert.DoesNotContain(errors, e => e.Contains("'doji'")); // nguồn chưa bật: chỉ cảnh báo, sản phẩm tạm ẩn
+        Assert.Contains(MarketConfig.Warnings(o, new HashSet<string>(Keys)), w => w.Contains("'doji'"));
         Assert.Contains(errors, e => e.Contains("đơn vị 'lit'"));
         Assert.Contains(errors, e => e.Contains("loại giá 'retail'"));
 

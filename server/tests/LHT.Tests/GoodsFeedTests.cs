@@ -39,6 +39,35 @@ public class GoodsFeedTests
         </marquee></div>
         """;
 
+    private const string BtmcHtml = """
+        <div>Cập nhật lúc 05/12/2026 10:00 ĐVT 1 = 1.000 VNĐ</div>
+        <table class="bd_price_home"><tbody>
+        <tr><th>Thương phẩm</th><th>Loại vàng</th><th>Hàm lượng</th><th>Mua vào</th><th>Bán ra</th></tr>
+        <tr><td rowspan="3"><img src="/UserFiles/files/Logo.png" /></td>
+            <td> VÀNG MIẾNG VRTL BẢO TÍN <br/>MINH CHÂU </td><td><b> 999.9 </b><br /> (24k)</td><td><b> 13320 </b></td><td><b> 13770 </b></td></tr>
+        <tr><td> NHẪN TRÒN TRƠN BẢO TÍN<br/> MINH CHÂU </td><td><b>999.9</b><br />(24k)</td><td><b>13320</b></td><td><b>13770</b></td></tr>
+        <tr><td> VÀNG HỆ THỐNG </td><td><b>999.9</b><br />(24k)</td><td><b>11700</b></td><td>Liên hệ&nbsp;&nbsp;</td></tr>
+        <tr><td><img src="/sjc.png" /></td><td> VÀNG MIẾNG SJC </td><td><b>999.9</b><br />(24k)</td><td><b>13320</b></td><td><b>13800</b></td></tr>
+        <tr><td rowspan="2"><img src="/v.png" /></td><td> TRANG SỨC VÀNG RỒNG THĂNG LONG </br>999.9 </td><td><b>999.9</b><br />(24k)</td><td><b>13170</b></td><td><b>13670</b></td></tr>
+        <tr><td> TRANG SỨC VÀNG RỒNG THĂNG LONG </td><td><b>99.9</b></td><td><b>13150</b></td><td><b>13650</b></td></tr>
+        </tbody></table>
+        <table class="bd_price_home"><tr><td>BẠC MIẾNG</td><td>Ag 999</td><td>1579</td><td>1659</td></tr></table>
+        """;
+
+    [Fact]
+    public void Btmc_Parse_ThousandsPerChi_NamePlusPurity_ContactMeansUnlisted()
+    {
+        var (rows, published) = GoodsFeedClient.ParseBtmc(BtmcHtml);
+        Assert.Equal(new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.FromHours(7)), published);
+        Assert.Contains(rows, r => r.Name == "VÀNG MIẾNG VRTL BẢO TÍN MINH CHÂU 999.9" && r.Side == "sell" && r.Value == 13_770_000m);
+        Assert.Contains(rows, r => r.Name == "VÀNG MIẾNG SJC 999.9" && r.Side == "buy" && r.Value == 13_320_000m);
+        Assert.Contains(rows, r => r.Name == "TRANG SỨC VÀNG RỒNG THĂNG LONG 99.9");
+        Assert.Contains(rows, r => r.Name == "VÀNG HỆ THỐNG 999.9" && r.Side == "buy");
+        Assert.DoesNotContain(rows, r => r.Name == "VÀNG HỆ THỐNG 999.9" && r.Side == "sell"); // "Liên hệ"
+        Assert.DoesNotContain(rows, r => r.Name.Contains("BẠC"));                                // chỉ bảng vàng đầu tiên
+        Assert.Empty(GoodsFeedClient.ParseBtmc("<html>bảo trì</html>").Rows);
+    }
+
     private static GoodsOptions Gold() => new()
     {
         Enabled = true, Sources = ["sjc"],
@@ -115,6 +144,10 @@ public class GoodsFeedTests
         // Mỗi sản phẩm tự động ánh xạ được ít nhất từ bảng mẫu (tên nguồn ghi đúng)
         var (gold, _) = GoodsFeedClient.ParseSjc(SjcJson);
         Assert.Contains(GoodsCatalog.Map("sjc", gold, o.Gold), r => r.ProductCode == "SJC_1L" && r.Region == "HCM");
+        var btmc = GoodsCatalog.Map("btmc", GoodsFeedClient.ParseBtmc(BtmcHtml).Rows, o.Gold);
+        Assert.Contains(btmc, r => r.ProductCode == "BTMC_SJC" && r.Side == "sell" && r.Value == 13_800_000m && r.Unit == "chi");
+        Assert.Contains(btmc, r => r.ProductCode == "BTMC_NHAN" && r.Side == "buy");
+        Assert.Contains(btmc, r => r.ProductCode == "BTMC_TS_9999" && r.Value == 13_670_000m); // tên nguồn đã kèm "999.9" → không ghép lặp
         Assert.Contains(GoodsCatalog.Map("saigonpetro", GoodsFeedClient.ParseSaigonPetro(SaigonPetroHtml), o.Fuel), r => r.ProductCode == "E10_RON95_III");
     }
 

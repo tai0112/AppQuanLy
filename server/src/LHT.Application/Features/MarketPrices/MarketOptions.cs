@@ -118,8 +118,9 @@ public sealed class MarketProductOptions
 /// <summary>
 /// Danh mục nguồn vàng / xăng dầu được phép khai báo trong cấu hình.
 /// - Auto = true: máy chủ tự lấy từ trang công khai (robots.txt cho phép, không vượt chặn, không dùng khoá API của người khác):
-///   SJC (bảng giá sjc.com.vn/GoldPrice), Saigon Petro (bảng giá bán lẻ trên trang chủ).
-/// - Còn lại: QUẢN TRỊ VIÊN NHẬP theo bảng công bố chính thức (DOJI/PNJ/BTMC chỉ có API riêng cần khoá; Petrolimex đăng giá dạng ảnh,
+///   SJC (bảng giá sjc.com.vn/GoldPrice — Cloudflare có thể chặn tuỳ máy chủ), Bảo Tín Minh Châu (bảng giá trang chủ btmc.vn),
+///   Saigon Petro (bảng giá bán lẻ trên trang chủ).
+/// - Còn lại: QUẢN TRỊ VIÊN NHẬP theo bảng công bố chính thức (DOJI/PNJ chỉ có API riêng cần khoá; Petrolimex đăng giá dạng ảnh,
 ///   PVOIL chặn truy cập tự động).
 /// </summary>
 public static class ManualMarketSources
@@ -132,7 +133,7 @@ public static class ManualMarketSources
         new("saigonpetro", MarketKinds.Fuel, "Saigon Petro", "https://saigonpetro.com.vn", Auto: true),
         new("doji", MarketKinds.Gold, "DOJI", "https://giavang.doji.vn"),
         new("pnj", MarketKinds.Gold, "PNJ", "https://www.pnj.com.vn/site/gia-vang"),
-        new("btmc", MarketKinds.Gold, "Bảo Tín Minh Châu", "https://btmc.vn"),
+        new("btmc", MarketKinds.Gold, "Bảo Tín Minh Châu", "https://btmc.vn", Auto: true),
         new("petrolimex", MarketKinds.Fuel, "Petrolimex", "https://www.petrolimex.com.vn"),
         new("pvoil", MarketKinds.Fuel, "PVOIL", "https://www.pvoil.com.vn"),
     ];
@@ -278,7 +279,6 @@ public sealed partial class MarketConfig
             if (string.IsNullOrWhiteSpace(p.Name)) e.Add($"{label}: thiếu tên");
             var src = ManualMarketSources.Find(p.Source ?? "");
             if (src is null || src.Kind != kind) e.Add($"{label}: nguồn '{p.Source}' không thuộc nhóm {name}");
-            else if (!(g.Sources ?? []).Contains(src.Key, StringComparer.OrdinalIgnoreCase)) e.Add($"{label}: nguồn '{p.Source}' chưa có trong {name}.Sources");
             if (!ManualMarketSources.UnitsOf(kind).Contains(p.Unit?.Trim() ?? "")) e.Add($"{label}: đơn vị '{p.Unit}' không hỗ trợ ({string.Join(", ", ManualMarketSources.UnitsOf(kind))})");
             foreach (var sd in (p.Sides ?? []).Where(sd => !sides.Contains(sd))) e.Add($"{label}: loại giá '{sd}' không hỗ trợ");
             var regions = (p.Regions ?? []).Select(r => r?.Trim() ?? "").ToList();
@@ -297,6 +297,9 @@ public sealed partial class MarketConfig
         foreach (var (name, g) in new[] { ("Gold", o.Gold), ("Fuel", o.Fuel) })
             if (g.Enabled && !g.Sources.Any(providers.Contains))
                 w.Add($"{name} bật nhưng chưa có nguồn đã duyệt quyền sử dụng → hiện 'chưa khả dụng'");
+        foreach (var (name, g) in new[] { ("Gold", o.Gold), ("Fuel", o.Fuel) })
+            foreach (var src in g.Products.Select(p => p.Source).Distinct().Where(s => !g.Sources.Contains(s)))
+                w.Add($"{name}.Products có sản phẩm nguồn '{src}' nhưng nguồn chưa bật trong {name}.Sources → tạm ẩn");
         return w;
     }
 

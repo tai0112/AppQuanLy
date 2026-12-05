@@ -24,8 +24,9 @@ App: GET /api/v1/market/config | latest | history/{id}?side=&days= | status   (c
 |---|---|---|
 | Vietcombank XML `portal.vietcombank.com.vn/.../pXML.aspx` | Đang dùng (code đã có từ trước) | XML ghi "For reference only. Only one request every 5 minutes"; máy chủ gọi tối đa 1 lần mỗi 10 phút. Có 3 loại giá: mua tiền mặt, mua chuyển khoản, bán; ô "-" nghĩa là không niêm yết. Thẻ `DateTime` là giờ tạo trang (đổi theo mỗi lần gọi) nên chỉ lưu giờ máy chủ quan sát (`observed`). **Chưa có văn bản cho phép tái sử dụng.** |
 | ExchangeRate-API `open.er-api.com/v6/latest/USD` | Đang dùng, ghi là **tỷ giá tham chiếu** | Bắt buộc ghi công: "Rates By Exchange Rate API". Cập nhật mỗi ngày (giờ công bố lấy từ `time_last_update_unix`). Đổi gốc VND sang gốc USD vì gốc VND chỉ có khoảng 2 chữ số có nghĩa (AUD lệch khoảng 2,4%). |
-| SJC `sjc.com.vn/GoldPrice/Services/PriceService.ashx` (vàng) | **Tự động** (từ 05/12/2026) | JSON mà chính trang bảng giá SJC dùng. robots.txt ghi `Allow: /GoldPrice/` và `Content-Signal: use=reference`. Giá VND/lượng theo chi nhánh; `latestDate` là giờ SJC công bố (giờ VN). Cloudflare của SJC chỉ chặn request không có header `Accept`; máy chủ gửi header chuẩn, **không giải thử thách**. Nếu bị thử thách thì báo lỗi `BLOCKED` và giữ giá cũ. |
-| DOJI / PNJ / Bảo Tín Minh Châu (vàng) | Quản trị viên nhập (tắt mặc định) | Chỉ có API riêng cần khoá cấp cho đối tác. Không dùng khoá của người khác. |
+| SJC `sjc.com.vn/GoldPrice/Services/PriceService.ashx` (vàng) | **Tự động** (từ 05/12/2026) | JSON mà chính trang bảng giá SJC dùng. robots.txt ghi `Allow: /GoldPrice/` và `Content-Signal: use=reference`. Giá VND/lượng theo chi nhánh; `latestDate` là giờ SJC công bố (giờ VN). Cloudflare của SJC chỉ chặn request không có header `Accept`; máy chủ gửi header chuẩn, **không giải thử thách**. Nếu bị thử thách thì báo lỗi `BLOCKED` / `HTTP_403` và giữ giá cũ. **Máy chủ Windows thật bị chặn (403)**, nên mặc định tắt: sản phẩm SJC vẫn để trong `Products`, muốn bật thì thêm `sjc` vào `Gold.Sources`. |
+| Bảo Tín Minh Châu `btmc.vn` (vàng) | **Tự động, mặc định** (từ 05/12/2026) | Bảng `bd_price_home` trên trang chủ là HTML máy chủ trả sẵn (IIS, không có Cloudflare); robots.txt cho phép "/". "ĐVT 1 = 1.000 VNĐ", giá theo **chỉ**; giờ công bố lấy từ "Cập nhật lúc …". Có cả **vàng miếng SJC**, nên dùng được khi máy chủ bị Cloudflare của SJC chặn. Tên thô = "tên + hàm lượng" (vd `VÀNG MIẾNG SJC 999.9`). |
+| DOJI / PNJ (vàng) | Quản trị viên nhập (tắt mặc định) | Chỉ có API riêng cần khoá cấp cho đối tác. Không dùng khoá của người khác. |
 | Saigon Petro `saigonpetro.com.vn` (xăng dầu) | **Tự động** (từ 05/12/2026) | Dải "Giá bán lẻ xăng, dầu" trên trang chủ là HTML máy chủ trả sẵn; robots.txt không cấm. Có 4 mặt hàng, giá vùng 1, không có giờ công bố (lưu giờ máy chủ ghi nhận). Trang đổi giao diện thì báo `SCHEMA` và giữ giá cũ. |
 | Petrolimex / PVOIL (xăng dầu) | Quản trị viên nhập (tắt mặc định) | Petrolimex đăng bảng giá dạng ảnh, popup giá dùng API nội bộ có mã hoá phiên. PVOIL chặn truy cập tự động bằng Cloudflare. |
 
@@ -43,6 +44,7 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
   - `Match`: tên sản phẩm đúng như trên bảng nguồn, vd `"Vàng SJC 1L, 10L, 1KG"`. So sánh không phân biệt hoa thường, dấu hay khoảng trắng; rỗng thì dùng `Name`.
   - `RegionNames`: mã vùng → tên chi nhánh trên nguồn, vd `{ "HCM": "Hồ Chí Minh", "HN": "Miền Bắc" }`. Nguồn không chia vùng (Saigon Petro) thì giá gán cho vùng duy nhất khai báo.
 - Dòng nguồn không khớp sản phẩm nào bị bỏ, không tự sinh mã lạ. Không khớp được dòng nào thì báo lỗi `NO_MATCH`; khi nguồn đổi tên sản phẩm, sửa `Match` trong cấu hình rồi khởi động lại, không cần sửa code.
+- Sản phẩm của nguồn chưa có trong `Sources` không còn là lỗi cấu hình: chỉ cảnh báo trong log và tạm ẩn.
 - Mã chuỗi giữ nguyên (`gold:sjc:SJC_1L:HCM`), nên giá SJC đã nhập tay trước đây nối tiếp vào lịch sử tự động.
 - Nút "Lấy giá ngay" giờ áp dụng cho cả tab Vàng và Xăng dầu.
 - Muốn dùng lại nguồn nhập tay (vd Petrolimex vùng 1 + 2): thêm `petrolimex` vào `Fuel.Sources` và khai báo sản phẩm của nó. Màn quản trị "Nhập giá vàng, xăng dầu" chỉ hiện nguồn nhập tay.
@@ -134,7 +136,7 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
 - **Xoá lịch sử quá `RetentionDays`:** chạy mỗi ngày một lần; giá mới nhất của mỗi chuỗi luôn được giữ.
 - **Transaction:** máy chủ bật `EnableRetryOnFailure`, nên việc ghi lô giá chạy trong `CreateExecutionStrategy()`; mỗi lần thử lại bỏ phần ghi dở của lần trước. Test Thị trường cũng bật chế độ này để giống máy chủ thật.
 - **An toàn khi gọi nguồn:**
-  - Chỉ gọi 4 URL HTTPS cố định (VCB, ER-API, SJC, Saigon Petro), không theo chuyển hướng.
+  - Chỉ gọi 5 URL HTTPS cố định (VCB, ER-API, SJC, BTMC, Saigon Petro), không theo chuyển hướng.
   - Giới hạn phản hồi 2 MB; XML cấm DTD.
   - Log chỉ ghi mã lỗi ngắn, không ghi nội dung nguồn trả về.
 - **Xoá tài khoản:** không ảnh hưởng, vì bảng Thị trường không có cột người dùng.
@@ -150,7 +152,7 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
 
 ## Chưa làm / giới hạn
 
-- Xăng dầu tự động chỉ có giá vùng 1 và 4 mặt hàng của Saigon Petro (không có RON 95-V, dầu hoả, mazut). Vàng tự động chỉ có SJC; DOJI/PNJ/BTMC cần xin khoá đối tác.
+- Xăng dầu tự động chỉ có giá vùng 1 và 4 mặt hàng của Saigon Petro (không có RON 95-V, dầu hoả, mazut). Vàng tự động: BTMC (mặc định) và SJC (khi máy chủ không bị Cloudflare chặn); DOJI/PNJ cần xin khoá đối tác.
 - Chưa có giá vàng thế giới XAU/USD (G09), vì chưa có feed hợp lệ.
 - Cảnh báo ngưỡng giá (P1) chưa làm. Cần hạ tầng đẩy thông báo và cấu hình theo người dùng, nhưng plan cấm cấu hình Thị trường cá nhân khi chưa được chấp thuận.
 - Chưa có ETag. App so sánh `version` và đệm 60 giây trên máy chủ.

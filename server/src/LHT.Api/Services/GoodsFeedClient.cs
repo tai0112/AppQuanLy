@@ -10,6 +10,8 @@ namespace LHT.Api.Services;
 /// Lấy bảng giá vàng / xăng dầu từ trang CÔNG KHAI, địa chỉ CỐ ĐỊNH (không nhận URL từ client), đã kiểm tra robots.txt:
 /// - SJC: sjc.com.vn/GoldPrice/Services/PriceService.ashx — chính trang bảng giá của SJC dùng; robots.txt "Allow: /GoldPrice/",
 ///   Content-Signal cho phép dùng tham chiếu (use=reference). Không vượt chặn: nếu nguồn bật trang thử thách → báo lỗi, giữ giá cũ.
+/// - Bảo Tín Minh Châu: bảng giá vàng trên trang chủ btmc.vn (HTML máy chủ trả sẵn, không có Cloudflare); robots.txt cho phép "/".
+///   Có cả giá vàng miếng SJC → dùng khi máy chủ bị Cloudflare của SJC chặn.
 /// - Saigon Petro: dải "Giá bán lẻ xăng, dầu" trên trang chủ saigonpetro.com.vn (HTML do máy chủ trả sẵn); robots.txt không cấm.
 /// Gọi tối đa 1 lần / IntervalMinutes (mặc định 30 phút) mỗi nguồn, cùng cơ chế lùi khi lỗi / 429 như nguồn tỷ giá.
 /// </summary>
@@ -17,6 +19,7 @@ public sealed partial class GoodsFeedClient(HttpClient http, TimeProvider clock)
 {
     public const string SjcUrl = "https://sjc.com.vn/GoldPrice/Services/PriceService.ashx";
     public const string SaigonPetroUrl = "https://saigonpetro.com.vn/";
+    public const string BtmcUrl = "https://btmc.vn/";
     private static readonly TimeZoneInfo Vn = FindVn();
 
     public Task<string> GetAsync(string url, CancellationToken ct) => FxFeedClient.FetchTextAsync(http, clock, url, ct);
@@ -73,6 +76,73 @@ public sealed partial class GoodsFeedClient(HttpClient http, TimeProvider clock)
             rows.Add(new(name, null, MarketSides.Retail, v));
         }
         return rows;
+    }
+
+    [GeneratedRegex("""<table[^>]*class="bd_price_home"[^>]*>(?<t>.*?)</table>""", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex BtmcTable();
+
+    [GeneratedRegex("""<tr[^>]*>(?<r>.*?)</tr>""", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex HtmlRow();
+
+    [GeneratedRegex("""<td[^>]*>(?<c>.*?)</td>""", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex HtmlCell();
+
+    [GeneratedRegex("""Cập nhật lúc\s*(?<d>\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2})""", RegexOptions.IgnoreCase)]
+    private static partial Regex BtmcUpdated();
+
+    private static string CellText(string html)
+        => Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", " ")), @"\s+", " ").Trim();
+
+    /// <summary>
+    /// Trang chủ Bảo Tín Minh Châu, bảng "bd_price_home" (vàng): mỗi dòng [logo] | tên | hàm lượng | mua | bán; "ĐVT 1 = 1.000 VNĐ", giá theo CHỈ.
+    /// Tên thô = "tên hàm lượng" (vd "VÀNG MIẾNG SJC 999.9") vì cùng tên có thể có nhiều hàm lượng. Ô "Liên hệ" = không niêm yết.
+    /// </summary>
+    public static (List<GoodsRawRow> Rows, DateTimeOffset? PublishedAt) ParseBtmc(string html)
+    {
+        var rows = new List<GoodsRawRow>();
+        var table = BtmcTable().Match(html);
+        if (!table.Success) return (rows, null);
+        foreach (Match tr in HtmlRow().Matches(table.Groups["t"].Value))
+        {
+            var cells = HtmlCell().Matches(tr.Groups["r"].Value).Select(c => CellText(c.Groups["c"].Value)).Where(c => c.Length > 0).ToList();
+            if (cells.Count < 4) continue;
+            var purity = cells[^3].Split(' ')[0];
+            var name = cells[^4].EndsWith(" " + purity, StringComparison.Ordinal) ? cells[^4] : $"{cells[^4]} {purity}"; // tên đã kèm hàm lượng thì không ghép lặp
+            if (Price(cells[^2]) is { } b) rows.Add(new(name, null, MarketSides.Buy, b));
+            if (Price(cells[^1]) is { } s) rows.Add(new(name, null, MarketSides.Sell, s));
+        }
+        DateTimeOffset? published = null;
+        if (BtmcUpdated().Match(html) is { Success: true } m
+            && DateTime.TryParseExact(Regex.Replace(m.Groups["d"].Value, @"\s+", " "), ["dd/MM/yyyy HH:mm", "d/M/yyyy H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+            published = new DateTimeOffset(local, Vn.GetUtcOffset(local));
+        return (rows, published);
+
+        // "13320" (nghìn đồng) → 13.320.000 VND / chỉ; chữ ("Liên hệ") → không niêm yết
+        static decimal? Price(string s)
+            => s.Length is > 0 and <= 12 && s.All(c => char.IsDigit(c) || c is '.' or ',') && decimal.TryParse(s.Replace(",", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out var v) && v > 0
+                ? v * 1000m
+                : null;
+    }
+}
+
+/// <summary>Vàng — Bảo Tín Minh Châu (tự động, trang chủ btmc.vn). Giá theo chỉ; chỉ lưu sản phẩm có trong Gold.Products.</summary>
+public sealed class BtmcMarketProvider(GoodsFeedClient feed, MarketConfig config) : IMarketQuoteProvider
+{
+    public string SourceKey => "btmc";
+    public string Kind => MarketKinds.Gold;
+    public string DisplayName => "Bảo Tín Minh Châu";
+    public string? SourceUrl => "https://btmc.vn";
+    public string? Attribution => "Giá vàng do Bảo Tín Minh Châu công bố tại btmc.vn";
+    public bool IsReference => false;
+    public IReadOnlyList<string> Sides { get; } = ManualMarketSources.GoldSides;
+
+    public async Task<MarketBatch> FetchAsync(CancellationToken ct)
+    {
+        var (raws, published) = GoodsFeedClient.ParseBtmc(await feed.GetAsync(GoodsFeedClient.BtmcUrl, ct));
+        if (raws.Count == 0) throw new MarketSourceException("SCHEMA"); // trang đổi giao diện → báo lỗi, giữ giá cũ
+        var rows = GoodsCatalog.Map(SourceKey, raws, config.Current.Gold);
+        if (rows.Count == 0) throw new MarketSourceException("NO_MATCH");
+        return new MarketBatch(rows, published, null, feed.Now);
     }
 }
 
