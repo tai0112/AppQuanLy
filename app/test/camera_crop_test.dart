@@ -53,4 +53,11 @@ void main() {
     expect(out.width, 1600);
     expect(out.height, 1600);
   });
+
+  test('chế độ hoá đơn: giữ toàn khung (không cắt mất tổng ở cuối hoá đơn dài), vẫn xoay đúng chiều', () {
+    final out = img.decodeJpg(cropToAspect(shot(400, 1200), null))!;
+    expect((out.width, out.height), (400, 1200));
+    final rot = img.decodeJpg(cropToAspect(shot(1200, 400, orientation: 6), null))!;
+    expect((rot.width, rot.height), (400, 1200));
+  });
 }

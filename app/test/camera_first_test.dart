@@ -120,11 +120,10 @@ void main() {
 
   group('kết quả quét không ghi đè thứ người dùng đã chọn', () {
     test('số tiền', () {
-      expect(scanFillsAmount(current: 0, editedDuringScan: true, explicit: false, multiple: false, userSet: true), isTrue, reason: 'ô trống');
-      expect(scanFillsAmount(current: 50000, editedDuringScan: true, explicit: true, multiple: false, userSet: true), isFalse, reason: 'sửa trong lúc quét');
-      expect(scanFillsAmount(current: 50000, editedDuringScan: false, explicit: true, multiple: false, userSet: true), isTrue, reason: 'bấm Quét ảnh');
-      expect(scanFillsAmount(current: 50000, editedDuringScan: false, explicit: false, multiple: false, userSet: true), isFalse, reason: 'thêm ảnh thường');
-      expect(scanFillsAmount(current: 50000, editedDuringScan: false, explicit: false, multiple: true, userSet: true), isTrue, reason: 'cộng nhiều ảnh');
+      expect(scanFillsAmount(current: 0, editedDuringScan: true, explicit: false, userSet: true), isTrue, reason: 'ô trống');
+      expect(scanFillsAmount(current: 50000, editedDuringScan: true, explicit: true, userSet: true), isFalse, reason: 'sửa trong lúc quét');
+      expect(scanFillsAmount(current: 50000, editedDuringScan: false, explicit: true, userSet: true), isTrue, reason: 'bấm Quét ảnh');
+      expect(scanFillsAmount(current: 50000, editedDuringScan: false, explicit: false, userSet: true), isFalse, reason: 'thêm ảnh thường');
     });
     test('ngày', () {
       expect(scanSetsDate(userChose: false, editedDuringScan: false), isTrue);

@@ -23,7 +23,20 @@ export 'pickers.dart';
 
 /// Chọn / chụp ảnh → lưu vào máy, xếp hàng upload. Trả về danh sách fileId.
 /// [keep] = false: chỉ lấy đường dẫn file tạm vào [outPaths] (để quét), KHÔNG lưu / upload ảnh.
+/// Chỉ dùng trong test: thay bước chọn ảnh — trả (đường dẫn ảnh để quét, mã ảnh đã lưu sẵn trong kho hoặc null).
+@visibleForTesting
+Future<List<(String, String?)>> Function()? debugPickPhotos;
+
 Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multiple = true, List<String>? outPaths, bool keep = true}) async {
+  final fake = debugPickPhotos;
+  if (fake != null) {
+    final ids = <String>[];
+    for (final (path, id) in await fake()) {
+      outPaths?.add(path);
+      if (keep && id != null) ids.add(id);
+    }
+    return ids;
+  }
   final source = await showModalBottomSheet<ImageSource>(
     sheetAnimationStyle: kSheetAnim,
     context: context,

@@ -12,7 +12,9 @@ import 'package:path_provider/path_provider.dart';
 import '../core/ui.dart';
 import '../core/motion.dart';
 
-/// Ảnh chụp từ màn máy ảnh trong app: bytes JPEG đã cắt đúng khung nhìn + file tạm (để quét hoá đơn).
+/// Ảnh chụp từ màn máy ảnh trong app: bytes JPEG (để đính kèm) + file tạm (để quét hoá đơn).
+/// Chế độ hoá đơn: file tạm là ảnh GỐC độ phân giải đầy đủ (không cắt theo khung, không nén lại) để chữ nhỏ không mất nét;
+/// bytes đính kèm giữ toàn khung, nén riêng. Nơi nhận xoá file tạm sau khi quét ([discardCapturedFile]).
 class CapturedPhoto {
   const CapturedPhoto(this.bytes, this.path, this.name);
   final Uint8List bytes;
@@ -75,16 +77,18 @@ Future<CaptureResult?> captureFullScreen(BuildContext context) async {
   );
 }
 
-/// Xoay đúng chiều theo EXIF → cắt phần giữa theo tỉ lệ [aspect] (rộng / cao, đúng như khung xem phủ màn hình)
-/// → thu nhỏ cạnh rộng tối đa [maxWidth] → JPEG [quality]. Chạy trong isolate (qua [compute]).
-Uint8List cropToAspect(Uint8List bytes, double aspect, {int maxWidth = 1600, int quality = 80, bool mirror = false}) {
+/// Xoay đúng chiều theo EXIF → cắt phần giữa theo tỉ lệ [aspect] (rộng / cao, đúng như khung xem phủ màn hình;
+/// null = giữ toàn khung) → thu nhỏ cạnh rộng tối đa [maxWidth] → JPEG [quality]. Chạy trong isolate (qua [compute]).
+Uint8List cropToAspect(Uint8List bytes, double? aspect, {int maxWidth = 1600, int quality = 80, bool mirror = false}) {
   final decoded = img.decodeImage(bytes);
   if (decoded == null) return bytes;
   var image = img.bakeOrientation(decoded);
   if (mirror) image = img.flipHorizontal(image);
   final w = image.width, h = image.height;
   var cw = w, ch = h;
-  if (w / h > aspect) {
+  if (aspect == null) {
+    // giữ toàn khung
+  } else if (w / h > aspect) {
     cw = (h * aspect).round(); // ảnh rộng hơn khung → cắt hai bên
   } else {
     ch = (w / aspect).round(); // ảnh cao hơn khung → cắt trên dưới
@@ -94,7 +98,7 @@ Uint8List cropToAspect(Uint8List bytes, double aspect, {int maxWidth = 1600, int
   return Uint8List.fromList(img.encodeJpg(image, quality: quality));
 }
 
-Uint8List _cropJob((Uint8List, double, bool) a) => cropToAspect(a.$1, a.$2, mirror: a.$3);
+Uint8List _cropJob((Uint8List, double?, bool) a) => cropToAspect(a.$1, a.$2, mirror: a.$3);
 
 /// Khung máy ảnh toàn màn hình, nhúng được vào màn khác (Thêm khoản chi mở máy ảnh trước) hoặc mở như một màn riêng.
 /// [onManual] khác null → chế độ hoá đơn: khung căn nhẹ, gợi ý, nút "Nhập tay" (dùng được ngay cả khi máy ảnh đang khởi động).
@@ -227,13 +231,21 @@ class _CameraPageState extends State<CameraView> with WidgetsBindingObserver, Ti
       final file = await c.takePicture();
       final raw = await file.readAsBytes();
       final size = MediaQuery.sizeOf(context);
-      final mirror = _cams[_camIndex].lensDirection == CameraLensDirection.front;
-      final bytes = await compute(_cropJob, (raw, size.width / size.height, mirror));
-      final dir = await getTemporaryDirectory();
+      final front = _cams[_camIndex].lensDirection == CameraLensDirection.front;
       final name = 'IMG_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final path = '${dir.path}/$name';
-      await File(path).writeAsBytes(bytes, flush: true);
-      unawaited(File(file.path).delete().catchError((_) => File(file.path)));
+      final Uint8List bytes;
+      final String path;
+      if (_receipt) {
+        // Hoá đơn: không cắt, không lật gương (ảnh gốc của camera trước vốn không bị lật — chữ đọc xuôi)
+        bytes = await compute(_cropJob, (raw, null, false));
+        path = file.path;
+      } else {
+        bytes = await compute(_cropJob, (raw, size.width / size.height, front));
+        final dir = await getTemporaryDirectory();
+        path = '${dir.path}/$name';
+        await File(path).writeAsBytes(bytes, flush: true);
+        unawaited(File(file.path).delete().catchError((_) => File(file.path)));
+      }
       if (!mounted) return;
       final shot = CapturedPhoto(bytes, path, name);
       if (widget.review) {

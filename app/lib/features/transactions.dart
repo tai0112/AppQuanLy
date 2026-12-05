@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
@@ -1290,7 +1291,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => TransactionEditPage(type: txType, preset: {'date': atDay(selectedDay)}),
+          builder: (_) => TransactionEditPage(type: txType, preset: {'date': atDay(selectedDay), 'typeChosen': true}),
         ),
       );
     }
@@ -2191,8 +2192,8 @@ List<double> zeroSuggestions(double v) {
 
 /// Kết quả quét có điền vào ô số tiền không: ô trống → điền; người dùng sửa trong lúc quét → không (chỉ gợi ý);
 /// còn lại điền khi người dùng chủ động quét, khi cộng nhiều ảnh, hoặc khi số hiện tại không do người dùng nhập.
-bool scanFillsAmount({required double current, required bool editedDuringScan, required bool explicit, required bool multiple, required bool userSet}) =>
-    current <= 0 || (!editedDuringScan && (explicit || multiple || !userSet));
+bool scanFillsAmount({required double current, required bool editedDuringScan, required bool explicit, required bool userSet}) =>
+    current <= 0 || (!editedDuringScan && (explicit || !userSet));
 
 /// Ngày trên chứng từ chỉ thay ngày giao dịch khi ngày chưa được chọn chủ động (từ lịch / tự đổi) và không bị sửa trong lúc quét.
 bool scanSetsDate({required bool userChose, required bool editedDuringScan}) => !userChose && !editedDuringScan;
@@ -2240,8 +2241,32 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   List<String> removedAttachments = [];
   List<double> ocrCandidates = [];
   DateTime? ocrSuggestedDate;
-  final Map<String, double> photoOcrAmounts = {};
+  bool _ocrDateHasTime = false;
+
+  /// Kết quả quét theo từng ảnh (khoá = mã ảnh đính kèm, hoặc 'tmp:<đường dẫn>' khi ảnh chỉ dùng để quét).
+  /// Nhiều ảnh KHÔNG tự cộng tiền: hoá đơn + biên lai của cùng một khoản không thành gấp đôi.
+  final Map<String, OcrResult> photoOcr = {};
+
+  /// Chữ ký nội dung ảnh đã quét trong phiên (chống quét / đính kèm trùng cùng một ảnh).
+  final Map<String, String> _imageSigs = {};
+
+  /// Tổng các ảnh có số tiền khác nhau — chỉ gợi ý "Gộp", không tự điền.
+  double? _ocrSum;
+
+  /// Gợi ý chiều tiền từ ảnh (vd "Ảnh cho thấy tiền vào") + loại đề xuất đổi sang (null = chỉ thông tin).
+  ({String text, int? suggest})? _dirHint;
+
+  /// Lưu ý khi đọc ảnh (giao dịch thất bại, chưa thanh toán, nhiều số tiền, có thể trùng…).
+  String? _scanNotice;
   bool ocrBusy = false;
+
+  /// Loại thu / chi do người dùng chủ động chọn (nút loại trong form, hoặc mở từ nút "Khoản thu" / "Khoản chi")
+  /// → kết quả quét chỉ gợi ý đổi, không tự đổi. Mặc định của nút "+" chung không tính là chủ động.
+  late bool _typeUser = widget.id != null || widget.preset['typeChosen'] == true;
+  int _typeEdits = 0;
+
+  /// Danh mục do kết quả quét tự điền (khác danh mục người dùng tự chọn).
+  Category? _autoCategory;
 
   /// Thêm khoản chi mới theo cài đặt "Mở máy ảnh trước": màn bắt đầu bằng máy ảnh, chụp / chọn ảnh / nhập tay đều về form này.
   late final bool _cameraFirst = TxEntry.opensCamera(ref.read(storeProvider), id: widget.id, type: widget.type, preset: widget.preset);
@@ -2258,7 +2283,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   bool _ocrWriting = false;
   String _lastAmountText = '';
   int _dateEdits = 0;
-  late bool _dateUser = widget.preset['date'] is DateTime; // ngày chọn từ lịch / ngày đang xem = dữ liệu chủ động
+  late bool _dateUser = widget.preset['date'] is DateTime || widget.id != null; // ngày chọn từ lịch / ngày của giao dịch cũ = dữ liệu chủ động
   bool _saving = false;
   bool _allowExit = false;
   bool _exitConfirming = false;
@@ -2378,8 +2403,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     _fromCamera = true;
     setState(() => photos = [...photos, ...ids]);
     _leaveCamera();
-    final scan = _scanPhotos(ids, [p.path], explicit: true);
-    if (!keep) scan.whenComplete(() => discardCapturedFile(p.path));
+    // File tạm là ảnh gốc chỉ để quét (ảnh đính kèm đã nén riêng trong bytes) → luôn xoá sau khi quét xong
+    _scanPhotos(ids, [p.path], explicit: true).whenComplete(() => discardCapturedFile(p.path));
   }
 
   Future<void> _onCameraGallery() async {
@@ -2535,7 +2560,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         amount.clear(); toAmount.clear(); note.clear(); location.clear();
         latitude = null; longitude = null; category = null; toAccount = null;
         eventId = null; repeatFreq = 'NONE'; photos = []; removedAttachments = [];
-        ocrCandidates = []; ocrSuggestedDate = null; photoOcrAmounts.clear();
+        ocrCandidates = []; ocrSuggestedDate = null; photoOcr.clear(); _imageSigs.clear();
+        _ocrSum = null; _dirHint = null; _scanNotice = null; _autoCategory = null;
+        _typeUser = widget.preset['typeChosen'] == true; _typeEdits = 0;
         _calcLeft = null; _calcOp = null; _expandedParentId = null; _typed = false;
         at = atDay(at); _initialDraft = _draft();
         _amountUser = false; _amountEdits = 0; _usedScan = false; _fromCamera = false;
@@ -2668,32 +2695,73 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     _syncKeyboardCalc();
   }
 
+  /// Đổi loại giao dịch; danh mục không còn đúng loại thì bỏ.
+  void _setType(int v) {
+    type = v;
+    if (category != null && category!.type != type) {
+      category = null;
+      _expandedParentId = null;
+    }
+    if (_autoCategory != null && _autoCategory!.type != type) _autoCategory = null;
+  }
+
+  bool get _categoryIsUser => category != null && category != _autoCategory;
+
+  /// Dừng lượt đọc ảnh đang chạy (kết quả về sau bị bỏ) để nhập tay / lưu ngay.
+  void _stopScan() {
+    _ocrGen++;
+    setState(() => ocrBusy = false);
+  }
+
   /// Điền ngày giờ / ghi chú / danh mục / loại thu-chi từ chứng từ vừa quét. Trả về mô tả ngắn các mục đã điền.
-  List<String> _applyReceipt(OcrResult r, Finance f, {required bool explicit, required int dateEditsAtStart}) {
+  /// Giao dịch cũ: chỉ hiện gợi ý (ngày trên ảnh, chiều tiền), không tự sửa gì.
+  List<String> _applyReceipt(OcrResult r, Finance f, {required bool explicit, required int dateEditsAtStart, required int typeEditsAtStart}) {
     final done = <String>[];
-    // Biên lai nhận tiền → khoản thu (chỉ khi đang tạo mới và chưa chọn danh mục).
-    // Vào từ "Thêm khoản chi" mở máy ảnh trước: giữ ý định chi, chỉ nhắc.
-    if (r.isIncome && widget.id == null && type == TxType.expense && category == null) {
-      if (_fromCamera) {
-        done.add('có vẻ là tiền nhận về — đổi sang Thu nếu đúng');
-      } else {
-        type = TxType.income;
-        done.add('khoản thu');
+    final isNew = widget.id == null;
+    _dirHint = null;
+
+    // Chiều tiền → loại Thu / Chi (đối xứng). Chỉ tự đổi khi: giao dịch mới, loại đang là mặc định (người dùng chưa chọn,
+    // chưa đổi trong lúc quét), danh mục không do người dùng chọn, không phải hoàn tiền / nạp-rút ví. Còn lại: gợi ý một chạm.
+    if (type != TxType.transfer) {
+      final want = switch (r.direction) {
+        MoneyDirection.inflow => TxType.income,
+        MoneyDirection.outflow => TxType.expense,
+        MoneyDirection.unknown => null,
+      };
+      final special = r.warnings.contains(ReceiptWarning.refund) || r.warnings.contains(ReceiptWarning.walletMove);
+      final label = want == TxType.income ? 'Ảnh cho thấy tiền vào' : 'Ảnh cho thấy tiền ra';
+      if (want != null && want != type) {
+        final canSwitch = isNew && !_typeUser && _typeEdits == typeEditsAtStart && !special && !_categoryIsUser;
+        if (canSwitch) {
+          _setType(want);
+          done.add(want == TxType.income ? 'khoản thu' : 'khoản chi');
+          _dirHint = (text: label, suggest: null);
+        } else {
+          _dirHint = (text: special ? '$label (có vẻ là hoàn tiền / nạp-rút ví)' : label, suggest: want);
+        }
+      } else if (want == null && (r.kind == ReceiptKind.bankTransfer || r.kind == ReceiptKind.eWallet || special)) {
+        _dirHint = (
+          text: r.warnings.contains(ReceiptWarning.directionConflict)
+              ? 'Dấu số tiền và nhãn trên ảnh mâu thuẫn — kiểm tra Thu hay Chi'
+              : special
+              ? 'Có vẻ là hoàn tiền / nạp-rút ví — chọn loại phù hợp'
+              : 'Chưa xác định thu hay chi',
+          suggest: null,
+        );
       }
     }
-    // Ngày giờ trên chứng từ: tự động điền vào thời gian giao dịch khi đọc được từ ảnh
-    // (ô thời gian đặt ngay dưới Ghi chú để người dùng thấy ngay và sửa lại nếu OCR đọc nhầm).
-    // Ngày đã được chọn chủ động (từ lịch / người dùng tự đổi) → chỉ hiện gợi ý "Ngày trên ảnh", không ghi đè.
+    // Ngày giờ trên chứng từ. Ngày đã chọn chủ động (từ lịch / giao dịch cũ / người dùng tự đổi) → chỉ gợi ý "Ngày trên ảnh".
     final d = r.date;
-    if (d != null && (explicit || widget.id == null)) {
-      final hasTime = d.hour != 0 || d.minute != 0;
-      final detected = hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
+    if (d != null) {
+      final detected = r.hasTime ? d : DateTime(d.year, d.month, d.day, at.hour, at.minute);
       ocrSuggestedDate = detected;
-      if (scanSetsDate(userChose: _dateUser, editedDuringScan: _dateEdits != dateEditsAtStart)) {
+      _ocrDateHasTime = r.hasTime;
+      if (isNew && scanSetsDate(userChose: _dateUser, editedDuringScan: _dateEdits != dateEditsAtStart)) {
         at = detected;
-        done.add(hasTime ? Fmt.dateTime(at) : Fmt.dateShort(at));
+        done.add(r.hasTime ? Fmt.dateTime(at) : Fmt.dateShort(at));
       }
     }
+    if (!isNew) return done;
     // Ghi chú: nội dung chuyển khoản, hoặc tên cửa hàng / người nhận
     if (note.text.trim().isEmpty) {
       final transfer = r.kind == ReceiptKind.bankTransfer || r.kind == ReceiptKind.eWallet;
@@ -2703,22 +2771,167 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         done.add('ghi chú');
       }
     }
-    // Danh mục gợi ý (khớp tên không dấu với danh mục của người dùng, đúng loại thu/chi)
+    // Danh mục gợi ý (khớp tên không dấu với danh mục của người dùng, đúng loại thu/chi). Không tạo danh mục mới.
     final hint = r.categoryHint;
     if (category == null && hint != null && type != TxType.transfer) {
       final key = ReceiptReader.fold(hint);
-      final match = f.categories.where((c) => c.type == type && ReceiptReader.fold(c.name) == key).firstOrNull;
-      if (match != null) {
-        category = match;
-        _expandedParentId = match.parentId;
-        done.add(match.name);
+      final matches = f.categories.where((c) => c.type == type && ReceiptReader.fold(c.name) == key).toList();
+      if (matches.length == 1) {
+        category = matches.first;
+        _autoCategory = category;
+        _expandedParentId = category!.parentId;
+        done.add(category!.name);
       }
     }
     return done;
   }
 
+  /// Chữ ký nhanh của nội dung ảnh (độ dài + mẫu byte rải đều) — đủ nhận ra cùng một tệp ảnh, không đọc cả tệp lớn vào băm.
+  Future<String?> _imageSig(String path) async {
+    try {
+      final file = File(path);
+      final len = await file.length();
+      if (len == 0) return null;
+      if (len <= 16384) {
+        var h = 0x811c9dc5;
+        for (final b in await file.readAsBytes()) {
+          h = ((h ^ b) * 0x01000193) & 0xffffffff;
+        }
+        return '$len:$h';
+      }
+      final raf = await file.open();
+      try {
+        var h = 0x811c9dc5;
+        for (var k = 0; k < 8; k++) {
+          await raf.setPosition((len > 2048 ? len - 2048 : 0) * k ~/ 7);
+          final chunk = await raf.read(2048);
+          for (final b in chunk) {
+            h = ((h ^ b) * 0x01000193) & 0xffffffff;
+          }
+        }
+        return '$len:$h';
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Gợi ý số tiền từ mọi ảnh đang có; ≥ 2 ảnh có số tiền khác nhau → thêm gợi ý "Gộp" (chỉ khi người dùng chạm).
+  void _rebuildCandidates() {
+    final bests = [
+      for (final r in photoOcr.values)
+        if (r.bestAmount != null) r.bestAmount!,
+    ];
+    ocrCandidates = {...bests, for (final r in photoOcr.values) ...r.candidates}.take(8).toList();
+    _ocrSum = bests.toSet().length > 1 ? bests.fold<double>(0, (s, v) => s + v) : null;
+    if (photoOcr.isEmpty) {
+      ocrSuggestedDate = null;
+      _dirHint = null;
+      _scanNotice = null;
+    }
+  }
+
+  /// Ảnh có nhiều giao dịch đầy đủ → người dùng chọn một (không tự cộng, không tạo hàng loạt).
+  Future<OcrResult?> _pickDocument(List<OcrResult> docs) {
+    final f = ref.read(financeProvider);
+    return showModalBottomSheet<OcrResult>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      sheetAnimationStyle: kSheetAnim,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                  child: Text('Ảnh có ${docs.length} giao dịch', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text('Chọn giao dịch muốn nhập', style: TextStyle(color: scheme.onSurfaceVariant)),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    children: [
+                      for (final d in docs)
+                        Card(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          child: ListTile(
+                            leading: Icon(
+                              d.direction == MoneyDirection.inflow
+                                  ? Icons.south_west_rounded
+                                  : d.direction == MoneyDirection.outflow
+                                  ? Icons.north_east_rounded
+                                  : Icons.help_outline_rounded,
+                              color: d.direction == MoneyDirection.inflow
+                                  ? AppColors.income
+                                  : d.direction == MoneyDirection.outflow
+                                  ? AppColors.expense
+                                  : scheme.onSurfaceVariant,
+                              semanticLabel: d.direction == MoneyDirection.inflow
+                                  ? 'Tiền vào'
+                                  : d.direction == MoneyDirection.outflow
+                                  ? 'Tiền ra'
+                                  : 'Chưa rõ thu hay chi',
+                            ),
+                            title: Text(
+                              '${d.direction == MoneyDirection.inflow ? '+' : d.direction == MoneyDirection.outflow ? '−' : ''}${f.money(d.bestAmount!, d.currency ?? account?.currencyCode)}',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            subtitle: Text(
+                              [
+                                if (d.date != null) d.hasTime ? Fmt.dateTime(d.date!) : Fmt.dateShort(d.date!),
+                                if ((d.note ?? d.merchant) != null) (d.note ?? d.merchant)!,
+                              ].join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () => Navigator.pop(ctx, d),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Cảnh báo có thể trùng (không chặn lưu): cùng mã giao dịch trong ghi chú (mạnh), hoặc cùng loại + số tiền + ngày (yếu).
+  String? _duplicateHint(OcrResult r, Finance f) {
+    final amt = parseAmount(amount.text);
+    final ref = r.reference;
+    for (final t in f.transactions) {
+      if (t.id == widget.id) continue;
+      if (ref != null && ref.length >= 6 && (t.note ?? '').contains(ref)) return 'Đã có giao dịch mang mã $ref (${Fmt.dateShort(t.occurredAt)}) — kiểm tra trùng';
+    }
+    if (amt <= 0) return null;
+    for (final t in f.transactions) {
+      if (t.id == widget.id || t.type != type || t.amount != amt) continue;
+      final o = t.occurredAt;
+      if (o.year == at.year && o.month == at.month && o.day == at.day) {
+        return 'Có thể trùng: đã có ${f.money(t.amount, account?.currencyCode)} ngày ${Fmt.dateShort(o)}${(t.note ?? '').isEmpty ? '' : ' (${t.note})'}';
+      }
+    }
+    return null;
+  }
+
   /// Quét số tiền / thông tin từ ảnh. [explicit] = người dùng chủ động quét (nút Quét ảnh / chụp từ máy ảnh).
-  /// Chỉ điền vào chỗ người dùng chưa tự sửa trong lúc quét; kết quả của lượt cũ (sau khi lưu / quét lượt mới) bị bỏ.
+  /// Chỉ điền vào chỗ người dùng chưa tự sửa trong lúc quét; kết quả của lượt cũ (sau khi lưu / quét lượt mới / dừng) bị bỏ.
+  /// Không quét lại ảnh cũ, không cộng tiền giữa các ảnh; ảnh trùng nội dung không quét / đính kèm lần hai.
   Future<void> _scanPhotos(List<String> ids, List<String> paths, {bool explicit = false}) async {
     if (paths.isEmpty) return;
     if (!OcrService.isSupported) {
@@ -2726,83 +2939,109 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       return;
     }
     final gen = ++_ocrGen;
-    final editsAtStart = _amountEdits, dateAtStart = _dateEdits;
+    final editsAtStart = _amountEdits, dateAtStart = _dateEdits, typeAtStart = _typeEdits;
     bool stale() => !mounted || gen != _ocrGen;
     _usedScan = true;
     setState(() => ocrBusy = true);
     try {
-      final store = ref.read(storeProvider);
-      final allCandidates = <double>{};
-
-      // Nếu đang có ảnh cũ chưa quét (vd vừa mở "Sửa giao dịch" rồi thêm ảnh thứ 2) -> quét luôn để cộng dồn chính xác
-      for (var i = 0; i < photos.length; i++) {
-        final fid = photos[i];
-        if (ids.contains(fid) || photoOcrAmounts.containsKey(fid)) continue;
-        final bytes = await store.readFile(fid);
-        if (bytes == null) continue;
-        final prevRes = await OcrService.scanImageBytes(bytes);
-        if (stale()) return;
-        if (prevRes != null && prevRes.bestAmount != null) {
-          photoOcrAmounts[fid] = prevRes.bestAmount!;
-          allCandidates.addAll(prevRes.candidates);
-        }
-      }
-
-      var newScannedCount = 0;
-      double? lastNewBest;
-      OcrResult? lastRes, bestRes;
+      final results = <(String, OcrResult)>[];
+      OcrResult? lastRes;
+      var dupes = 0;
       for (var i = 0; i < paths.length; i++) {
+        final id = i < ids.length ? ids[i] : null;
+        final sig = await _imageSig(paths[i]);
+        if (stale()) return;
+        if (sig != null && _imageSigs.containsKey(sig)) {
+          dupes++;
+          if (id != null) {
+            final at = photos.lastIndexOf(id);
+            if (at >= 0) setState(() => photos = [...photos]..removeAt(at)); // không đính kèm trùng (chỉ gỡ bản vừa thêm)
+          }
+          continue;
+        }
         final res = await OcrService.scanImagePath(paths[i]);
         if (stale()) return;
         lastRes = res;
-        if (res != null && res.bestAmount != null) {
-          if (i < ids.length) {
-            if (!photos.contains(ids[i])) continue; // ảnh đã bị gỡ trong lúc quét
-            photoOcrAmounts[ids[i]] = res.bestAmount!;
-          }
-          lastNewBest = res.bestAmount!;
-          bestRes = res;
-          newScannedCount++;
-          allCandidates.addAll(res.candidates);
+        if (id != null && !photos.contains(id)) continue; // ảnh đã bị gỡ trong lúc quét
+        final key = id ?? 'tmp:${paths[i]}';
+        if (sig != null) _imageSigs[sig] = key;
+        if (res != null && (res.bestAmount != null || res.documents.isNotEmpty || res.candidates.isNotEmpty || res.date != null)) {
+          results.add((key, res));
         }
       }
-
       if (stale()) return;
       setState(() => ocrBusy = false);
 
-      if (newScannedCount > 0) {
-        final sum = photoOcrAmounts.values.fold<double>(0, (s, v) => s + v);
-        final hasMultiple = photoOcrAmounts.length > 1;
-        final targetValue = hasMultiple ? sum : (lastNewBest ?? sum);
-        final f = ref.read(financeProvider);
-        final extras = <String>[];
-        // Người dùng sửa số tiền trong lúc đang quét → không ghi đè, chỉ hiện gợi ý để chạm chọn.
-        final fill = scanFillsAmount(
-          current: parseAmount(amount.text),
-          editedDuringScan: _amountEdits != editsAtStart,
-          explicit: explicit,
-          multiple: hasMultiple,
-          userSet: _amountUser,
-        );
-        setState(() {
-          ocrCandidates = {if (hasMultiple) sum, ...allCandidates}.toList();
-          if (fill) _writeAmountFromScan(targetValue);
-          // Một ảnh: điền thêm thông tin đọc được (chỉ điền chỗ còn trống, không ghi đè thứ người dùng đã chọn)
-          final r = bestRes;
-          if (!hasMultiple && r != null) extras.addAll(_applyReceipt(r, f, explicit: explicit, dateEditsAtStart: dateAtStart));
-        });
-        showToast(
-          context,
-          !fill
-              ? 'Đọc được ${f.money(targetValue, account?.currencyCode)} — chạm gợi ý để dùng'
-              : hasMultiple
-              ? 'Đã cộng ${photoOcrAmounts.length} ảnh: ${f.money(sum, account?.currencyCode)}'
-              : ['Đã đọc ${f.money(targetValue, account?.currencyCode)}', ...extras].join(' · '),
-        );
-      } else if (explicit) {
-        final msg = (lastRes == null || lastRes.rawText.trim().isEmpty) ? 'Không nhận diện được chữ/số trong ảnh' : 'Không tìm thấy số tiền phù hợp trong ảnh';
-        showToast(context, msg, error: true);
+      if (results.isEmpty) {
+        if (dupes > 0) {
+          showToast(context, 'Ảnh này đã quét rồi');
+        } else if (explicit) {
+          final msg = (lastRes == null || lastRes.rawText.trim().isEmpty) ? 'Không nhận diện được chữ/số trong ảnh' : 'Chưa đọc được số tiền — nhập tay hoặc chụp lại';
+          showToast(context, msg, error: true);
+        }
+        return;
       }
+
+      // Một ảnh có nhiều giao dịch → chọn một
+      if (results.length == 1 && results.first.$2.documents.length > 1) {
+        final pick = await _pickDocument(results.first.$2.documents);
+        if (stale()) return;
+        if (pick == null) {
+          setState(() {
+            photoOcr[results.first.$1] = results.first.$2;
+            _rebuildCandidates();
+            ocrCandidates = {for (final d in results.first.$2.documents) d.bestAmount!, ...ocrCandidates}.toList();
+            _scanNotice = 'Chưa chọn giao dịch — chạm số tiền gợi ý hoặc nhập tay';
+          });
+          return;
+        }
+        results[0] = (results.first.$1, pick);
+      }
+      for (final (k, r) in results) {
+        photoOcr[k] = r;
+      }
+
+      // Nhiều ảnh trong một lượt: cùng số tiền (hoá đơn + biên lai của một khoản) → dùng số đó; khác nhau → không tự điền.
+      final withAmount = [for (final (_, r) in results) if (r.bestAmount != null) r];
+      final distinct = {for (final r in withAmount) r.bestAmount};
+      final OcrResult? r = results.length == 1 ? results.first.$2 : (distinct.length == 1 ? withAmount.first : null);
+      final f = ref.read(financeProvider);
+      final accCur = account?.currencyCode ?? 'VND';
+      final foreign = r?.currency != null && r!.currency != accCur;
+      final fill =
+          r != null &&
+          r.autoFill &&
+          !foreign &&
+          widget.id == null &&
+          scanFillsAmount(current: parseAmount(amount.text), editedDuringScan: _amountEdits != editsAtStart, explicit: explicit, userSet: _amountUser);
+      final extras = <String>[];
+      setState(() {
+        _rebuildCandidates();
+        if (fill) _writeAmountFromScan(r.bestAmount!);
+        if (r != null) extras.addAll(_applyReceipt(r, f, explicit: explicit, dateEditsAtStart: dateAtStart, typeEditsAtStart: typeAtStart));
+        final w = r?.warnings ?? const <ReceiptWarning>{};
+        _scanNotice = [
+          if (w.contains(ReceiptWarning.failed)) 'Ảnh cho thấy giao dịch không thành công — kiểm tra trước khi lưu',
+          if (w.contains(ReceiptWarning.pending)) 'Giao dịch trên ảnh đang xử lý — kiểm tra trước khi lưu',
+          if (w.contains(ReceiptWarning.unpaid)) 'Ảnh là yêu cầu thanh toán / chưa thanh toán — chưa điền số tiền',
+          if (w.contains(ReceiptWarning.wordsMismatch)) 'Số tiền bằng chữ không khớp số — chọn số đúng',
+          if (foreign) 'Ảnh ghi ${r.bestAmount} ${r.currency}, tài khoản dùng $accCur — nhập số đã quy đổi',
+          if (r != null && r.bestAmount == null && ocrCandidates.isNotEmpty) 'Có nhiều số tiền trên ảnh — chạm chọn số đúng',
+          if (r == null && distinct.length > 1) '${withAmount.length} ảnh có số tiền khác nhau — chọn một, hoặc chạm "Gộp" nếu là cùng một khoản',
+          if (r != null && r.incomplete > 0) 'Ảnh có thêm ${r.incomplete} giao dịch bị cắt — đã bỏ qua',
+          if (r != null) ?_duplicateHint(r, f),
+        ].join('\n');
+        if (_scanNotice!.isEmpty) _scanNotice = null;
+      });
+      final money = r?.bestAmount == null ? null : f.money(r!.bestAmount!, r.currency ?? account?.currencyCode);
+      showToast(
+        context,
+        fill
+            ? ['Đã đọc $money', ...extras].join(' · ')
+            : money != null
+            ? 'Đọc được $money — chạm gợi ý để dùng'
+            : _scanNotice?.split('\n').first ?? 'Đã đọc ảnh — chạm gợi ý để dùng',
+      );
     } catch (e) {
       if (!stale()) {
         setState(() => ocrBusy = false);
@@ -2819,18 +3058,13 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     if (paths.isNotEmpty) unawaited(_scanPhotos(ids, paths));
   }
 
+  /// Gỡ ảnh: bỏ gợi ý của ảnh đó; KHÔNG đổi số tiền đã có trong form.
   void _removePhoto(String id) {
     setState(() {
       photos = photos.where((p) => p != id).toList();
-      final hadOcr = photoOcrAmounts.remove(id) != null;
-      if (hadOcr && photoOcrAmounts.isNotEmpty) {
-        final sum = photoOcrAmounts.values.fold<double>(0, (s, v) => s + v);
-        _writeAmountFromScan(sum);
-        ocrCandidates = {sum, ...photoOcrAmounts.values}.toList();
-      } else if (photoOcrAmounts.isEmpty && hadOcr) {
-        ocrCandidates = [];
-      }
-      if (photos.isEmpty) ocrSuggestedDate = null;
+      photoOcr.remove(id);
+      _imageSigs.removeWhere((_, v) => v == id);
+      _rebuildCandidates();
     });
   }
 
@@ -2983,11 +3217,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
             _TypeSwitch(
               value: type,
               onChanged: (v) => setState(() {
-                type = v;
-                if (category != null && category!.type != type) {
-                  category = null;
-                  _expandedParentId = null;
-                }
+                _typeUser = true;
+                _typeEdits++;
+                _setType(v);
               }),
             ),
             const SizedBox(height: 10),
@@ -3016,7 +3248,14 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                       Expanded(
                         child: Row(
                           children: [
-                            Text('Số tiền $typeName', style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 13)),
+                            Flexible(
+                              child: Text(
+                                'Số tiền $typeName',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 13),
+                              ),
+                            ),
                             if (_calcOp != null && _calcLeft != null) ...[
                               const SizedBox(width: 8),
                               Container(
@@ -3033,7 +3272,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                       ),
                       if (OcrService.isSupported)
                         Pressable(
-                          onTap: ocrBusy ? null : _pickAndScanReceipt,
+                          onTap: ocrBusy ? _stopScan : _pickAndScanReceipt,
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(14)),
@@ -3046,7 +3285,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                   const Icon(Icons.document_scanner_rounded, size: 14, color: Colors.white),
                                 const SizedBox(width: 5),
                                 Text(
-                                  ocrBusy ? 'Đang đọc...' : 'Quét ảnh',
+                                  ocrBusy ? 'Đang đọc · Dừng' : 'Quét ảnh',
                                   style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
                                 ),
                               ],
@@ -3181,6 +3420,20 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
               ),
             ),
             const SizedBox(height: 12),
+            if (_dirHint != null || _scanNotice != null) ...[
+              _ScanHints(
+                dirText: _dirHint?.text,
+                suggestLabel: _dirHint?.suggest == null ? null : (_dirHint!.suggest == TxType.income ? 'Đổi sang Thu' : 'Đổi sang Chi'),
+                onSuggest: () => setState(() {
+                  _typeUser = true;
+                  _typeEdits++;
+                  _setType(_dirHint!.suggest!);
+                  _dirHint = (text: _dirHint!.text, suggest: null);
+                }),
+                notice: _scanNotice,
+              ),
+              const SizedBox(height: 8),
+            ],
             if (ocrCandidates.isNotEmpty || ocrSuggestedDate != null) ...[
               Text(
                 'Thông tin đọc được từ ảnh (chạm để chọn):',
@@ -3203,12 +3456,21 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                           _setAmount(v);
                         },
                       ),
+                    if (_ocrSum != null)
+                      ChoiceChip(
+                        avatar: const Icon(Icons.functions_rounded, size: 15),
+                        label: Text('Gộp ${photoOcr.values.where((r) => r.bestAmount != null).length} ảnh = ${f.money(_ocrSum!, account?.currencyCode)}'),
+                        tooltip: 'Cộng số tiền các ảnh thành một khoản',
+                        selected: parseAmount(cur.text) == _ocrSum,
+                        onSelected: (_) {
+                          _typed = false;
+                          _setAmount(_ocrSum!);
+                        },
+                      ),
                     if (ocrSuggestedDate != null)
                       ChoiceChip(
                         avatar: const Icon(Icons.event_rounded, size: 15),
-                        label: Text(
-                          'Ngày trên ảnh: ${(ocrSuggestedDate!.hour != 0 || ocrSuggestedDate!.minute != 0) ? Fmt.dateTime(ocrSuggestedDate!) : Fmt.dateShort(ocrSuggestedDate!)}',
-                        ),
+                        label: Text('Ngày trên ảnh: ${_ocrDateHasTime ? Fmt.dateTime(ocrSuggestedDate!) : Fmt.dateShort(ocrSuggestedDate!)}'),
                         selected: at.year == ocrSuggestedDate!.year &&
                             at.month == ocrSuggestedDate!.month &&
                             at.day == ocrSuggestedDate!.day,
@@ -3837,6 +4099,58 @@ class _TypeSwitch extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Gợi ý từ ảnh vừa quét: chiều tiền (kèm nút đổi loại một chạm) và các lưu ý. Không dùng màu làm tín hiệu duy nhất.
+class _ScanHints extends StatelessWidget {
+  const _ScanHints({this.dirText, this.suggestLabel, required this.onSuggest, this.notice});
+  final String? dirText;
+  final String? suggestLabel;
+  final VoidCallback onSuggest;
+  final String? notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedSize(
+      duration: Motion.d(context, const Duration(milliseconds: 220)),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        decoration: BoxDecoration(color: scheme.secondaryContainer.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(AppRadius.md)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (dirText != null)
+              Row(
+                children: [
+                  Icon(Icons.swap_vert_rounded, size: 18, color: scheme.onSecondaryContainer),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(dirText!, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSecondaryContainer)),
+                  ),
+                  if (suggestLabel != null) TextButton(onPressed: onSuggest, child: Text(suggestLabel!)),
+                ],
+              ),
+            if (notice != null)
+              for (final line in notice!.split('\n'))
+                Padding(
+                  padding: EdgeInsets.only(top: dirText != null ? 4 : 0, right: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSecondaryContainer),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(line, style: TextStyle(fontSize: 12.5, color: scheme.onSecondaryContainer))),
+                    ],
+                  ),
+                ),
+          ],
+        ),
       ),
     );
   }
