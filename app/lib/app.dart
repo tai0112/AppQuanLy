@@ -103,7 +103,13 @@ final router = GoRouter(
       path: '/tx/edit',
       pageBuilder: (c, s) => _page(s, TransactionEditPage(id: _extra(s)['id'] as String?, type: _extra(s)['type'] as int? ?? 1, preset: _extra(s))),
     ),
-    GoRoute(path: '/stats', pageBuilder: (c, s) => _page(s, const StatsPage())),
+    GoRoute(path: '/stats', pageBuilder: (c, s) {
+      final extra = _extra(s);
+      return _page(s, StatsPage(
+        initialMonth: extra['month'] is DateTime ? extra['month'] as DateTime : null,
+        initialType: extra['type'] is int ? extra['type'] as int : null,
+      ));
+    }),
     GoRoute(path: '/accounts', pageBuilder: (c, s) => _page(s, const AccountsPage())),
     GoRoute(
       path: '/accounts/edit',
