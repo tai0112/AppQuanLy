@@ -153,7 +153,8 @@ class TxTile extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 8),
-          CountText(
+          _TxAmountBox(
+            child: CountText(
             values: [txn.amount],
             text: (cv) =>
                 (txn.type == TxType.expense
@@ -164,10 +165,24 @@ class TxTile extends ConsumerWidget {
                 f.money(cv[0], txn.currencyCode),
             style: TextStyle(fontWeight: FontWeight.w700, color: txColor(txn.type)),
           ),
+          ),
         ],
       ),
     );
   }
+}
+
+/// Số tiền ở cuối dòng giao dịch: tối đa ~42% bề ngang màn hình, thiếu chỗ thì thu nhỏ chữ (màn hẹp + chữ lớn)
+/// → cột tên / ghi chú luôn còn chỗ, không tràn. Số tiền bình thường hiển thị y như cũ.
+class _TxAmountBox extends StatelessWidget {
+  const _TxAmountBox({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.42),
+    child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: child),
+  );
 }
 
 class _TxMetaColumn extends StatelessWidget {
@@ -2027,9 +2042,11 @@ class _DayRow extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              '$sign${f.money(txn.amount, txn.currencyCode)}',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: txColor(txn.type)),
+            _TxAmountBox(
+              child: Text(
+                '$sign${f.money(txn.amount, txn.currencyCode)}',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: txColor(txn.type)),
+              ),
             ),
           ],
         ),
