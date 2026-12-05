@@ -93,21 +93,24 @@ class AccountsPage extends ConsumerWidget {
     );
   }
 
-  void _showDetail(BuildContext context, WidgetRef ref, Account a) {
-    showModalBottomSheet(
-      sheetAnimationStyle: kSheetAnim,
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (c) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.85,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        builder: (c, scroll) => _AccountDetailSheet(scroll: scroll, account: a),
-      ),
-    );
-  }
+  void _showDetail(BuildContext context, WidgetRef ref, Account a) => showAccountDetailSheet(context, a);
+}
+
+/// Bảng chi tiết một tài khoản (dùng ở màn Tài khoản và màn Tài sản ròng).
+void showAccountDetailSheet(BuildContext context, Account a) {
+  showModalBottomSheet(
+    sheetAnimationStyle: kSheetAnim,
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (c) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.85,
+      minChildSize: 0.5,
+      maxChildSize: 0.95,
+      builder: (c, scroll) => _AccountDetailSheet(scroll: scroll, account: a),
+    ),
+  );
 }
 
 class _AccountDetailSheet extends ConsumerStatefulWidget {

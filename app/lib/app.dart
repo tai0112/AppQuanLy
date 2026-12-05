@@ -24,6 +24,7 @@ import 'features/electricity.dart';
 import 'features/import_mm.dart';
 import 'features/notify_settings.dart';
 import 'features/jars.dart';
+import 'features/net_worth.dart';
 import 'features/love.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
@@ -123,6 +124,7 @@ final router = GoRouter(
     GoRoute(path: '/budgets', pageBuilder: (c, s) => _page(s, const BudgetsPage())),
     GoRoute(path: '/jars', pageBuilder: (c, s) => _page(s, const JarsPage())),
     GoRoute(path: '/debts', pageBuilder: (c, s) => _page(s, const DebtsPage())),
+    GoRoute(path: '/net-worth', pageBuilder: (c, s) => _page(s, const NetWorthPage())),
     GoRoute(
       path: '/debts/edit',
       pageBuilder: (c, s) => _page(s, DebtEditPage(id: _extra(s)['id'] as String?)),

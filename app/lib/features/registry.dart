@@ -39,6 +39,7 @@ const features = <Feature>[
   Feature('budgets', 'Định mức', Icons.speed_rounded, '/budgets', perm: Perm.dinhMuc, color: Color(0xFFE5484D)),
   Feature('jars', 'Hũ tiết kiệm', Icons.savings_rounded, '/jars', perm: Perm.huTietKiem, color: Color(0xFFF5A524)),
   Feature('debts', 'Công nợ', Icons.handshake_rounded, '/debts', perm: Perm.congNo, color: Color(0xFF0EA5E9)),
+  Feature('networth', 'Tài sản ròng', Icons.account_balance_rounded, '/net-worth', perm: Perm.taiKhoan, color: Color(0xFF12A594)),
   Feature('recurring', 'Định kỳ', Icons.event_repeat_rounded, '/recurring', perm: Perm.giaoDich, color: Color(0xFF0090FF)),
   Feature('electricity', 'Tiền điện', Icons.bolt_rounded, '/electricity', perm: Perm.tienDien, color: Color(0xFFFFB224)),
   Feature('love', 'Ngày yêu', Icons.favorite_rounded, '/love', perm: Perm.ngayYeu, color: Color(0xFFE93D82)),

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../core/format.dart';
 import 'local_store.dart';
 import 'models.dart';
+import 'net_worth.dart';
 
 // ============================================================ Tài chính
 
@@ -285,16 +286,28 @@ class Finance {
     return (receivable: rec, payable: pay, net: rec - pay, openCount: open, overdueCount: overdue, missingRateCurrencies: missing);
   }
 
-  /// Ước tính tài sản ròng tái sử dụng được = tài sản thực có + phải thu - phải trả.
+  /// Tài sản ròng tính từ dữ liệu thật (tài khoản, hũ, công nợ) — xem net_worth.dart. Tính 1 lần mỗi phiên bản dữ liệu.
+  late final NetWorthResult netWorth = _m('netWorth', [
+    E.appSettings,
+    E.exchangeRates,
+    E.accounts,
+    E.transactions,
+    E.savingsJars,
+    E.jarTransactions,
+    E.debts,
+    E.debtPayments,
+  ], () => NetWorthCalculator.compute(this));
+
+  /// Bản tóm tắt cũ (giữ cho nơi đang gọi): nay lấy từ [netWorth] nên đã gồm cả tiền trong hũ.
   ({double netWorth, double assets, double receivable, double payable, List<String> missingRateCurrencies}) netWorthEstimate({DateTime? now}) {
-    final debtSum = debtSummaryInBase(now: now);
-    final assets = totalBalance;
+    final r = netWorth;
+    final receivable = r.groupTotal(NwGroup.receivables), payable = r.groupTotal(NwGroup.payables);
     return (
-      netWorth: assets + debtSum.receivable - debtSum.payable,
-      assets: assets,
-      receivable: debtSum.receivable,
-      payable: debtSum.payable,
-      missingRateCurrencies: debtSum.missingRateCurrencies,
+      netWorth: r.netWorth,
+      assets: r.assets - receivable,
+      receivable: receivable,
+      payable: payable,
+      missingRateCurrencies: r.missingRateCurrencies,
     );
   }
 
