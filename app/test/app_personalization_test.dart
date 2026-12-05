@@ -389,4 +389,33 @@ void main() {
     }
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('AP27 đổi phong cách (vd. đăng nhập tài khoản có nền toàn app): trang đang mở giữ nguyên State, không bị dựng lại', (t) async {
+    phone(t);
+    await t.pumpWidget(root(const _Probe()));
+    await frames(t);
+    final before = t.state<_ProbeState>(find.byType(_Probe));
+    before.value = 'đang đăng nhập';
+    final c = ProviderScope.containerOf(t.element(find.byType(_Probe)));
+    for (final s in [const HomeStyle(preset: HomeStyle.aurora), HomeStyle.defaults, const HomeStyle(preset: HomeStyle.midnight)]) {
+      await t.runAsync(() => c.read(homeStyleProvider.notifier).apply(s));
+      await frames(t);
+      expect(find.byType(StyleBackdrop), s.decoratesApp ? findsOneWidget : findsNothing);
+      expect(identical(t.state<_ProbeState>(find.byType(_Probe)), before), isTrue, reason: 'State cũ còn sống → thao tác đang chờ (đăng nhập) vẫn chạy tiếp');
+      expect(before.mounted, isTrue);
+      expect(before.value, 'đang đăng nhập');
+    }
+  });
+}
+
+class _Probe extends StatefulWidget {
+  const _Probe();
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  String value = '';
+  @override
+  Widget build(BuildContext context) => Scaffold(body: Text(value));
 }

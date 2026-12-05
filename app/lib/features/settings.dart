@@ -396,8 +396,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ok: 'Đăng xuất',
                   danger: true,
                 )) {
+                  final router = GoRouter.of(context);
                   await ref.read(sessionProvider).logout();
-                  if (context.mounted) showToast(context, 'Đã đăng xuất');
+                  // Về thẳng trang Tổng quan (đóng các màn đang mở chồng lên)
+                  router.go('/');
+                  final ctx = router.routerDelegate.navigatorKey.currentContext;
+                  if (ctx != null && ctx.mounted) showToast(ctx, 'Đã đăng xuất');
                 }
               },
             ),
@@ -1210,6 +1214,8 @@ class _AuthPageState extends ConsumerState<AuthPage> {
 
   Future<void> _submit() async {
     setState(() => busy = true);
+    // Lấy trước khi chờ: trong lúc đăng nhập, theme / khung trang có thể đổi theo tài khoản mới.
+    final router = GoRouter.of(context);
     try {
       final s = ref.read(sessionProvider);
       if (register) {
@@ -1217,10 +1223,10 @@ class _AuthPageState extends ConsumerState<AuthPage> {
       } else {
         await s.login(login.text.trim(), password.text);
       }
-      if (mounted) {
-        showToast(context, 'Xin chào ${s.user?['displayName']} 👋');
-        context.go('/');
-      }
+      // Đăng nhập thành công thì luôn về trang chủ, kể cả khi màn này đã được dựng lại
+      final ctx = mounted ? context : router.routerDelegate.navigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) showToast(ctx, 'Xin chào ${s.user?['displayName']} 👋');
+      router.go('/');
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message, error: true);
     } finally {

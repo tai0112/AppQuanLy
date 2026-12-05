@@ -119,15 +119,25 @@ class StyleBackdrop extends ConsumerWidget {
 /// Khung của MỖI route (router `_page`): phạm vi "toàn ứng dụng" → vẽ nền trang trí đục phía sau trang, Scaffold / AppBar
 /// trong suốt (AppBar có nền khi nổi trên nội dung). Phạm vi khác / Classic → trả lại trang y nguyên (nền đặc theo bảng màu).
 /// [decorate] = false cho màn cần nền đặc vì chức năng (văn bản pháp lý…).
-class AppRouteFrame extends StatelessWidget {
+class AppRouteFrame extends StatefulWidget {
   const AppRouteFrame({super.key, required this.child, this.decorate = true});
   final Widget child;
   final bool decorate;
 
   @override
+  State<AppRouteFrame> createState() => _AppRouteFrameState();
+}
+
+class _AppRouteFrameState extends State<AppRouteFrame> {
+  /// Bật / tắt lớp nền (đổi phong cách, đăng nhập / đăng xuất đổi tài khoản) làm đổi cấu trúc cây phía trên trang.
+  /// GlobalKey giữ nguyên State của trang (ô nhập, cuộn, thao tác đang chờ như đăng nhập) thay vì dựng lại từ đầu.
+  final _pageKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
+    final child = KeyedSubtree(key: _pageKey, child: widget.child);
     final style = AppStyleTokens.of(context)?.style;
-    if (!decorate || style == null || !style.decoratesApp) return child;
+    if (!widget.decorate || style == null || !style.decoratesApp) return child;
     final theme = Theme.of(context);
     final surface = theme.colorScheme.surface;
     final local = theme.copyWith(

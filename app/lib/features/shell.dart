@@ -63,6 +63,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   int index = 0;
+  bool? _wasLoggedIn;
   final _pages = <String, Widget>{};
 
   /// Huy hiệu trên thanh điều hướng: tab của chính chức năng, hoặc tab "Menu" gom số của các chức năng không nằm trên thanh.
@@ -82,7 +83,13 @@ class _AppShellState extends ConsumerState<AppShell> {
         if (featureById(id) case final f? when f.allowed(session)) f,
     ].take(4).toList();
     final all = [...tabs, const Feature('menu', 'Menu', Icons.apps_rounded, '/menu')];
-    if (index >= all.length) index = 0;
+    // Đăng nhập / đăng xuất: về tab Tổng quan, bỏ các tab đã dựng của phiên trước (dữ liệu / quyền đã đổi)
+    if (_wasLoggedIn != null && _wasLoggedIn != session.isLoggedIn) {
+      index = all.indexWhere((f) => f.id == 'home');
+      _pages.clear();
+    }
+    _wasLoggedIn = session.isLoggedIn;
+    if (index < 0 || index >= all.length) index = 0;
     final current = all[index];
     _pages.putIfAbsent(current.id, () => pageFor(current.id));
     final canAdd = session.can(Perm.giaoDich);
