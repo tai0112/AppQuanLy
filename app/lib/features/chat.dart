@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -50,7 +51,9 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
     if (!ref.read(sessionProvider).isLoggedIn) return;
     try {
       final r = await ref.read(apiProvider).get<List<dynamic>>('/conversations');
-      if (mounted) setState(() => items = r.cast<Map<String, dynamic>>());
+      final list = r.cast<Map<String, dynamic>>();
+      saveConversationCache(ref.read(storeProvider), ref.read(sessionProvider).userId, list);
+      if (mounted) setState(() => items = list);
     } catch (_) {
       if (mounted) setState(() => items ??= []);
     }
@@ -512,8 +515,14 @@ String _lastSeenLabel(String? iso) {
 
 /// Phòng chat: realtime, đang nhập..., đã xem, gửi khi offline (tự gửi lại khi có mạng).
 class ChatRoomPage extends ConsumerStatefulWidget {
-  const ChatRoomPage({super.key, required this.conversation});
+  const ChatRoomPage({super.key, required this.conversation, this.highlightMessageId, this.offline = false});
   final Map<String, dynamic> conversation;
+
+  /// Tin cần làm nổi bật (mở từ thông báo). Không tìm thấy trong vài trang gần nhất → hiện tin mới nhất và báo nhẹ.
+  final String? highlightMessageId;
+
+  /// Mở từ bản lưu trên máy khi mất mạng.
+  final bool offline;
 
   @override
   ConsumerState<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -533,6 +542,9 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   late final _unread = ref.read(unreadChatProvider);
   late final _notifier = ref.read(notifierProvider);
   bool _iAmTyping = false;
+  String? _highlight;
+  int _seekPages = 0;
+  final _highlightKey = GlobalKey();
 
   String get id => widget.conversation['id'] as String;
   String? get me => ref.read(sessionProvider).userId;
@@ -540,7 +552,13 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   @override
   void initState() {
     super.initState();
+    _highlight = widget.highlightMessageId;
     _load();
+    if (widget.offline) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showToast(context, 'Đang ngoại tuyến · hiện thông tin đã lưu');
+      });
+    }
     final rt = _rt; // khởi tạo tham chiếu ngay lúc mở phòng
     rt.joinConversation(id);
     _notifier.activeConversation = id;
@@ -593,9 +611,43 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
         messages = more ? [...messages, ...items] : items;
         cursor = r['nextCursor'] as String?;
       });
+      // Chỉ đánh dấu đã đọc SAU KHI tải và hiển thị được tin (không đánh dấu khi chỉ nhận / bấm thông báo)
       final lastOther = items.where((m) => m['senderId'] != me).firstOrNull;
       if (!more && lastOther != null) _markRead(lastOther['id'] as String);
-    } catch (_) {}
+      _seekHighlight();
+    } catch (_) {
+      if (_highlight != null && mounted) {
+        _highlight = null;
+        showToast(context, 'Chưa tải được tin nhắn · kiểm tra kết nối');
+      }
+    }
+  }
+
+  /// Tìm tin cần làm nổi bật: tối đa 3 trang gần nhất; thấy → cuộn tới; không thấy → giữ tin mới nhất và báo nhẹ.
+  void _seekHighlight() {
+    final h = _highlight;
+    if (h == null || !mounted) return;
+    final i = messages.indexWhere((m) => m['id'] == h);
+    if (i < 0) {
+      if (cursor != null && _seekPages < 2) {
+        _seekPages++;
+        _load(more: true);
+      } else {
+        setState(() => _highlight = null);
+        showToast(context, 'Không tìm thấy tin nhắn đó · đang hiện tin mới nhất');
+      }
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !scroll.hasClients) return;
+      // Danh sách đảo ngược, cao không đều: nhảy gần đúng rồi căn chính xác khi ô đã dựng
+      await scroll.animateTo((i * 64.0).clamp(0, scroll.position.maxScrollExtent), duration: Motion.d(context, const Duration(milliseconds: 350)), curve: Curves.easeOutCubic);
+      final c = _highlightKey.currentContext;
+      if (c != null && c.mounted) await Scrollable.ensureVisible(c, alignment: 0.5, duration: Motion.d(context, const Duration(milliseconds: 250)));
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _highlight = null);
+      });
+    });
   }
 
   void _markRead(String messageId) =>
@@ -628,6 +680,23 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     if (_iAmTyping == v) return;
     _iAmTyping = v;
     ref.read(realtimeProvider).typing(id, v);
+  }
+
+  /// Tin được mở từ thông báo: viền sáng dịu trong vài giây.
+  Widget highlighted(Map<String, dynamic> m, Widget child) {
+    if (m['id'] != _highlight) return child;
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      key: _highlightKey,
+      duration: Motion.d(context, const Duration(milliseconds: 300)),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: scheme.primary, width: 2),
+        boxShadow: [BoxShadow(color: scheme.primary.withValues(alpha: 0.3), blurRadius: 12)],
+      ),
+      child: Semantics(label: 'Tin nhắn từ thông báo', child: child),
+    );
   }
 
   static DateTime _at(Map<String, dynamic> m) => DateTime.tryParse((m['serverReceivedAt'] ?? m['clientSentAt'] ?? '') as String)?.toLocal() ?? DateTime.now();
@@ -798,7 +867,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                         );
                         // Tin của người khác: nhấn giữ để báo cáo / chặn
                         final bubble = mine || pending
-                            ? bubbleBox
+                            ? highlighted(m, bubbleBox)
                             : GestureDetector(
                                 onLongPress: () async {
                                   Haptic.mediumImpact();
@@ -812,7 +881,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                                   );
                                   if (hide && mounted) setState(() => messages.remove(m));
                                 },
-                                child: bubbleBox,
+                                child: highlighted(m, bubbleBox),
                               );
                         return Column(
                               children: [
@@ -1005,5 +1074,146 @@ class _TypingBubble extends StatelessWidget {
         ),
       ),
     ).fx().fadeIn(duration: 200.ms).scale(begin: const Offset(0.8, 0.8), alignment: Alignment.bottomLeft);
+  }
+}
+
+
+// ───────────────────────── Mở phòng theo mã (từ thông báo) ─────────────────────────
+
+String _convCacheKey(String uid) => 'chat.conversations.$uid';
+
+/// Lưu danh sách phòng (chỉ thông tin cần để mở phòng — không lưu nội dung tin) theo ĐÚNG tài khoản.
+void saveConversationCache(LocalStore store, String? uid, List<Map<String, dynamic>> list) {
+  if (uid == null) return;
+  final slim = [
+    for (final c in list.take(200))
+      {
+        'id': c['id'],
+        'type': c['type'],
+        'name': c['name'],
+        'members': [
+          for (final m in (c['members'] as List? ?? const []))
+            if (m is Map) {'id': m['id'], 'displayName': m['displayName'], 'avatarFileId': m['avatarFileId'], 'lastSeenAt': m['lastSeenAt']},
+        ],
+      },
+  ];
+  store.setMeta(_convCacheKey(uid), jsonEncode(slim));
+}
+
+Map<String, dynamic>? cachedConversation(LocalStore store, String? uid, String id) {
+  if (uid == null) return null;
+  try {
+    final raw = store.meta(_convCacheKey(uid));
+    if (raw == null) return null;
+    for (final c in jsonDecode(raw) as List) {
+      if (c is Map && c['id'] == id) return c.cast<String, dynamic>();
+    }
+  } catch (_) {
+    store.setMeta(_convCacheKey(uid), null); // bản lưu hỏng → bỏ
+  }
+  return null;
+}
+
+/// Mở phòng chat chỉ từ mã phòng: tải từ máy chủ (danh sách phòng chỉ gồm phòng mình là thành viên) → kiểm tra quyền;
+/// mất mạng → dùng bản lưu của đúng tài khoản; không có / không còn quyền → báo, không lộ nội dung.
+class ChatRoomResolver extends ConsumerStatefulWidget {
+  const ChatRoomResolver({super.key, required this.id, this.messageId});
+  final String id;
+  final String? messageId;
+
+  @override
+  ConsumerState<ChatRoomResolver> createState() => _ChatRoomResolverState();
+}
+
+enum _Resolve { loading, ok, gone, offline }
+
+class _ChatRoomResolverState extends ConsumerState<ChatRoomResolver> {
+  _Resolve state = _Resolve.loading;
+  Map<String, dynamic>? conv;
+  bool fromCache = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  Future<void> _resolve() async {
+    setState(() => state = _Resolve.loading);
+    final session = ref.read(sessionProvider);
+    final store = ref.read(storeProvider);
+    final uid = session.userId;
+    if (!session.isLoggedIn || widget.id.isEmpty) {
+      setState(() => state = _Resolve.gone);
+      return;
+    }
+    try {
+      final list = (await ref.read(apiProvider).get<List<dynamic>>('/conversations')).cast<Map<String, dynamic>>();
+      if (!mounted || ref.read(sessionProvider).userId != uid) return; // đã đổi tài khoản giữa chừng
+      saveConversationCache(store, uid, list);
+      final c = list.where((x) => x['id'] == widget.id).firstOrNull;
+      setState(() {
+        conv = c;
+        fromCache = false;
+        state = c == null ? _Resolve.gone : _Resolve.ok;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final cached = e.offline ? cachedConversation(store, uid, widget.id) : null;
+      setState(() {
+        conv = cached;
+        fromCache = cached != null;
+        state = cached != null ? _Resolve.ok : (e.offline ? _Resolve.offline : _Resolve.gone);
+      });
+    } catch (_) {
+      if (mounted) setState(() => state = _Resolve.gone);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (state == _Resolve.ok && conv != null) {
+      return ChatRoomPage(conversation: conv!, highlightMessageId: widget.messageId, offline: fromCache);
+    }
+    Widget body;
+    if (state == _Resolve.loading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else {
+      final gone = state == _Resolve.gone;
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(gone ? Icons.lock_outline_rounded : Icons.cloud_off_rounded, size: 48, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(
+                gone ? 'Bạn không còn truy cập cuộc trò chuyện này' : 'Chưa tải được cuộc trò chuyện',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                gone ? 'Cuộc trò chuyện có thể đã bị xoá hoặc bạn đã rời nhóm.' : 'Kiểm tra kết nối rồi thử lại.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (!gone) FilledButton.icon(onPressed: _resolve, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+                  OutlinedButton(onPressed: () => context.pushReplacement('/chat'), child: const Text('Danh sách trò chuyện')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Scaffold(appBar: AppBar(title: const Text('Trò chuyện')), body: body);
   }
 }

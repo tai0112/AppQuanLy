@@ -10,6 +10,7 @@ import 'important_dates.dart';
 import 'logic.dart';
 import 'models.dart';
 import 'net_worth_snapshotter.dart';
+import 'notify_intent.dart';
 import 'notify_prefs.dart';
 import 'savings_goals.dart';
 import 'time_config.dart';
@@ -25,11 +26,8 @@ void startBackgroundTasks(Services s) {
         s.notifier.show(e.data['title'] as String? ?? 'Thông báo', e.data['body'] as String? ?? '', kind: NotifyKind.social);
       case 'MessageReceived':
         // Tin nhắn của người khác, không phải phòng đang mở → báo + âm thanh "Tin nhắn"
-        final from = e.data['senderId'];
-        if (from != s.session.userId && e.data['conversationId'] != s.notifier.activeConversation) {
-          final text = e.data['type'] == 2 ? '📷 Hình ảnh' : (e.data['content'] as String? ?? '');
-          s.notifier.show('Tin nhắn mới', text, kind: NotifyKind.chat);
-        }
+        final n = chatNoticeFor(e.data, me: s.session.userId, activeConversation: s.notifier.activeConversation, shown: _shownMessages);
+        if (n != null) s.notifier.show('Tin nhắn mới', n.body, kind: NotifyKind.chat, id: n.id, payload: n.payload);
       case 'SyncHint':
         s.sync.schedule(const Duration(milliseconds: 300));
     }
@@ -217,6 +215,33 @@ String _widgetImportant(Services s, DateTime today, String Function(DateTime) da
   final next = ImportantDates.forward(e, today).take(3).map(day).join(',');
   final title = prefs.privateWidget ? 'Ngày quan trọng' : e.title.replaceAll(RegExp(r'[|\n]'), ' ');
   return '$title|${e.countdownMode}|${day(ImportantDates.origin(e))}|$next';
+}
+
+final _shownMessages = <String>{};
+
+/// Thông báo cho một tin nhắn realtime, hoặc null nếu không cần báo: tin của chính mình, phòng đang mở,
+/// hoặc tin đã báo rồi (realtime gửi lại khi kết nối lại). Payload chỉ chứa mã — không chứa nội dung tin.
+({String body, int? id, String? payload})? chatNoticeFor(Map data, {required String? me, required String? activeConversation, required Set<String> shown}) {
+  final cid = data['conversationId'] as String?;
+  final mid = data['id'] as String?;
+  if (data['senderId'] == me || cid == activeConversation) return null;
+  if (mid != null && !shown.add(mid)) return null;
+  if (shown.length > 300) shown.remove(shown.first);
+  return (
+    body: data['type'] == 2 ? '📷 Hình ảnh' : (data['content'] as String? ?? ''),
+    // Một thông báo / phòng (tin mới của cùng phòng thay tin cũ, không đè phòng khác)
+    id: cid == null ? null : chatNotificationId(cid),
+    payload: cid == null ? null : ChatIntent(cid, messageId: mid, recipientUserId: me).encode(),
+  );
+}
+
+/// Mã thông báo cố định theo phòng (dải 200000–299999, không trùng nhắc lịch / thông báo khác).
+int chatNotificationId(String conversationId) {
+  var h = 0;
+  for (final c in conversationId.codeUnits) {
+    h = (h * 31 + c) & 0x7fffffff;
+  }
+  return 200000 + h % 100000;
 }
 
 Future<void> _updateHomeWidget(Services s) async {

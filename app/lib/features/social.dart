@@ -2312,8 +2312,13 @@ Future<void> openNotification(BuildContext context, WidgetRef ref, Map<String, d
       }
     case 11: // đã thành đôi
       router.push('/love');
-    case 3: // tin nhắn
-      router.push('/chat');
+    case 3: // tin nhắn: có mã phòng → mở đúng phòng (kiểm tra quyền khi mở), không thì danh sách
+      final cid = payload['conversationId'];
+      if (cid is String && cid.isNotEmpty) {
+        router.push('/chat/room', extra: {'id': cid});
+      } else {
+        router.push('/chat');
+      }
     case 4: // mời tham gia lịch trình
     case 5: // thay đổi lịch trình
       final id = payload['eventId'] as String?;

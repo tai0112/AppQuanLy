@@ -213,7 +213,13 @@ final router = GoRouter(
     GoRoute(path: '/chat', pageBuilder: (c, s) => _page(s, const ChatListPage())),
     GoRoute(
       path: '/chat/room',
-      pageBuilder: (c, s) => _page(s, ChatRoomPage(conversation: _extra(s))),
+      // Có đủ thông tin phòng (mở từ danh sách) → vào thẳng; chỉ có mã (mở từ thông báo) → tải phòng theo mã, kiểm tra quyền.
+      pageBuilder: (c, s) => _page(
+        s,
+        _extra(s)['members'] is List
+            ? ChatRoomPage(conversation: _extra(s))
+            : ChatRoomResolver(id: _extra(s)['id'] as String? ?? '', messageId: _extra(s)['messageId'] as String?),
+      ),
     ),
     GoRoute(path: '/settings', pageBuilder: (c, s) => _page(s, const SettingsPage())),
     GoRoute(path: '/settings/home', pageBuilder: (c, s) => _page(s, const HomeSettingsPage())),

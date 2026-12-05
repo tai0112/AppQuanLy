@@ -100,7 +100,8 @@ class LocalNotifier {
   }
 
   /// Hiện thông báo ngay + banner trong app (kèm âm thanh theo cấu hình của nhóm [kind]).
-  Future<void> show(String title, String body, {bool inApp = true, int? id, String kind = NotifyKind.social}) async {
+  /// [payload]: ý định mở màn khi bấm (thông báo hệ thống và nút "Xem" của banner trong app dùng chung một bộ điều phối).
+  Future<void> show(String title, String body, {bool inApp = true, int? id, String kind = NotifyKind.social, String? payload}) async {
     final p = prefs();
     if (!p.enabled || !p.kindEnabled(kind)) return;
     final quiet = p.isQuiet(DateTime.now());
@@ -117,6 +118,7 @@ class LocalNotifier {
               Text(body),
             ],
           ),
+          action: payload == null || onTap == null ? null : SnackBarAction(label: 'Xem', onPressed: () => onTap?.call(payload)),
         ),
       );
       if (p.inAppSound && !quiet) playSound(p.sound(kind));
@@ -128,6 +130,7 @@ class LocalNotifier {
         title: title,
         body: body,
         notificationDetails: _details(kind, quiet: quiet),
+        payload: payload,
       );
     } catch (_) {}
   }
