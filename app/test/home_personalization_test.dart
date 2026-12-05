@@ -13,14 +13,16 @@ import 'package:hive_ce/hive.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:lht_money/core/app_style.dart';
 import 'package:lht_money/core/theme.dart';
-import 'package:lht_money/core/ui.dart';
 import 'package:lht_money/data/home_style.dart';
 import 'package:lht_money/data/local_store.dart';
+import 'package:lht_money/features/app_style_settings.dart';
 import 'package:lht_money/features/home.dart';
 import 'package:lht_money/features/home_settings.dart';
 import 'package:lht_money/features/home_style_view.dart';
 import 'package:lht_money/features/registry.dart';
+import 'package:lht_money/features/style_backdrop.dart';
 import 'package:lht_money/providers.dart';
 
 /// Thư viện ảnh giả: trả về [next] (null = người dùng huỷ).
@@ -156,8 +158,8 @@ void main() {
     expect(HomeStyle.defaults.greeting, isFalse);
     await t.pumpWidget(app(const HomePage()));
     await frames(t);
-    expect(find.byType(HomeSkin), findsNothing);
-    expect(find.byType(HomeStyleFrame), findsNothing);
+    expect(find.byWidgetPredicate((w) => w is BackdropSkin && w.skin != null), findsNothing);
+    expect(find.byType(StyleBackdrop), findsNothing);
     expect(find.text('Xin chào 👋'), findsOneWidget, reason: 'lời chào cũ giữ nguyên');
     final scaffold = t.widget<Scaffold>(find.byType(Scaffold).first);
     expect(scaffold.backgroundColor, isNull, reason: 'Classic không đổi nền');
@@ -178,18 +180,18 @@ void main() {
                 Expanded(
                   child: HomePage(previewLayout: HomeLayout.defaults(), previewStyle: style),
                 ),
-                HomeStylePreview(style: style, height: 200),
+                AppStylePreview(style: style, height: 200),
               ],
             ),
           ),
         );
         await frames(t, 10);
-        final frames2 = t.widgetList<HomeStyleFrame>(find.byType(HomeStyleFrame)).toList();
+        final frames2 = t.widgetList<StyleBackdrop>(find.byType(StyleBackdrop)).toList();
         expect(frames2.length, 2, reason: '$preset: Home + xem trước cùng renderer');
         expect(frames2.map((f) => f.style).toSet().length, 1);
-        final skins = t.widgetList<HomeSkin>(find.byType(HomeSkin)).toList();
+        final skins = t.widgetList<BackdropSkin>(find.byWidgetPredicate((w) => w is BackdropSkin && w.skin != null)).toList();
         expect(skins.length, 2);
-        expect(skins[0].cardColor, skins[1].cardColor, reason: '$preset/$card: cùng màu thẻ');
+        expect(skins[0].skin!.cardColor, skins[1].skin!.cardColor, reason: '$preset/$card: cùng màu thẻ');
         expect(find.byType(CustomPaint), findsWidgets);
         expect(t.takeException(), isNull, reason: preset);
       }
@@ -199,13 +201,13 @@ void main() {
   // ------------------------------------------------------------------ HP03
   testWidgets('HP03 huỷ xem trước: chọn preset rồi rời trang không lưu → phong cách & tệp không đổi', (t) async {
     phone(t, const Size(390, 2400));
-    await t.pumpWidget(app(const HomeSettingsPage()));
+    await t.pumpWidget(app(const AppStyleSettingsPage()));
     await frames(t, 20);
     await t.ensureVisible(find.text('Aurora'));
     await t.pump();
     await t.tap(find.text('Aurora'));
     await frames(t, 20);
-    expect(t.widget<HomeStylePreview>(find.byType(HomeStylePreview)).style.preset, HomeStyle.aurora, reason: 'xem trước đổi ngay');
+    expect(t.widget<AppStylePreview>(find.byType(AppStylePreview)).style.preset, HomeStyle.aurora, reason: 'xem trước đổi ngay');
     await t.pumpWidget(app(const SizedBox())); // rời trang không bấm Lưu
     await frames(t, 5);
     expect(repo.load('guest'), HomeStyle.defaults);
@@ -238,27 +240,28 @@ void main() {
       custom.save(store);
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
-    await t.pumpWidget(app(const HomeSettingsPage()));
+    await t.runAsync(() => repo.save('guest', const HomeStyle(preset: HomeStyle.midnight)));
+    await t.pumpWidget(app(const AppStyleSettingsPage()));
     await frames(t, 20);
     await t.ensureVisible(find.text('Sunset'));
     await t.pump();
     await t.tap(find.text('Sunset'));
     await frames(t, 10);
+    await t.ensureVisible(find.text('Khôi phục phong cách mặc định'));
     await t.tap(find.text('Khôi phục phong cách mặc định'));
     await frames(t, 10);
-    expect(t.widget<HomeStylePreview>(find.byType(HomeStylePreview)).style, HomeStyle.defaults);
-    final state = t.state(find.byType(HomeSettingsPage)) as dynamic;
-    expect((state.layout as HomeLayout).toJson(), custom.toJson(), reason: 'bố cục đang chỉnh giữ nguyên');
-    expect(HomeLayout.of(store).toJson(), custom.toJson());
-    // Ngược lại: khôi phục bố cục không đụng phong cách
-    await t.ensureVisible(find.text('Midnight'));
-    await t.pump();
-    await t.tap(find.text('Midnight'));
-    await frames(t, 10);
+    expect(t.widget<AppStylePreview>(find.byType(AppStylePreview)).style, HomeStyle.defaults);
+    expect(HomeLayout.of(store).toJson(), custom.toJson(), reason: 'khôi phục phong cách không đụng bố cục');
+    // Ngược lại: khôi phục bố cục (màn Cấu hình trang chủ) không đụng phong cách đã lưu
+    await t.pumpWidget(app(const SizedBox()));
+    await t.pumpWidget(app(const HomeSettingsPage()));
+    await frames(t, 20);
     await t.ensureVisible(find.text('Khôi phục bố cục mặc định'));
     await t.tap(find.text('Khôi phục bố cục mặc định'));
     await frames(t, 10);
-    expect(t.widget<HomeStylePreview>(find.byType(HomeStylePreview)).style.preset, HomeStyle.midnight);
+    final state = t.state(find.byType(HomeSettingsPage)) as dynamic;
+    expect((state.layout as HomeLayout).toJson(), HomeLayout.defaults().toJson());
+    expect(repo.load('guest').preset, HomeStyle.midnight);
     await t.pumpWidget(app(const SizedBox()));
   });
 
@@ -266,30 +269,34 @@ void main() {
   test('HP06 sáng / tối / hệ thống: mọi preset × nhiều màu chủ đạo → chữ thường ≥ 4.5:1 trên nền và trong thẻ; thanh trạng thái đúng', () {
     for (final seed in AppColors.seeds) {
       for (final b in Brightness.values) {
-        final base = buildTheme(b, seed);
         for (final preset in HomeStyle.presets.where((p) => p != HomeStyle.classic && p != HomeStyle.personal)) {
           for (final card in [HomeStyle.cardSolid, HomeStyle.cardSoft, HomeStyle.cardGlass]) {
-            final style = HomeStyle(preset: preset, cardStyle: card);
-            final theme = preset == HomeStyle.midnight ? buildTheme(Brightness.dark, seed) : base;
-            final s = theme.colorScheme;
-            final dark = theme.brightness == Brightness.dark;
-            final tone = toneFor(style, theme);
-            final cardBase = dark ? s.surfaceContainerHigh : s.surfaceContainerLowest;
-            for (final c in presetLook(preset, dark)!.samples) {
-              final bg = Color.lerp(c, s.surface, tone.scrim)!;
-              final onCard = Color.lerp(bg, cardBase, tone.cardAlpha)!;
-              checkContrast(s, cardBase, bg, onCard, '$preset/$card/$b/${colorHex(seed)}');
+            for (final accent in [true, false]) {
+              final style = HomeStyle(preset: preset, cardStyle: card, styleAccent: accent);
+              final theme = buildTheme(b, seed, style: style);
+              final s = theme.colorScheme;
+              final dark = theme.brightness == Brightness.dark;
+              expect(dark, b == Brightness.dark || preset == HomeStyle.midnight);
+              for (final strict in [true, false]) {
+                final tone = toneFor(style, theme, strict: strict);
+                final cardBase = dark ? s.surfaceContainerHigh : s.surfaceContainerLowest;
+                for (final c in presetLook(preset, dark)!.samples) {
+                  final bg = Color.lerp(c, s.surface, tone.scrim)!;
+                  final onCard = Color.lerp(bg, cardBase, tone.cardAlpha)!;
+                  checkContrast(s, cardBase, bg, onCard, '$preset/$card/$b/${colorHex(seed)}/$accent/$strict');
+                }
+              }
             }
           }
         }
       }
     }
-    // Midnight: chỉ phần Home tối, thanh trạng thái chữ sáng
-    expect(homeOverlayStyle(buildTheme(Brightness.dark, AppColors.seeds.first)).statusBarIconBrightness, Brightness.light);
-    expect(homeOverlayStyle(buildTheme(Brightness.light, AppColors.seeds.first)).statusBarIconBrightness, Brightness.dark);
+    // Nền tối → thanh trạng thái chữ sáng và ngược lại
+    expect(overlayStyleFor(Brightness.dark).statusBarIconBrightness, Brightness.light);
+    expect(overlayStyleFor(Brightness.light).statusBarIconBrightness, Brightness.dark);
   });
 
-  testWidgets('HP06 Midnight trong theme sáng: chỉ Home tối; Aurora theo theme hệ thống (tối)', (t) async {
+  testWidgets('HP06 Midnight trong theme sáng: xem trước tối; Aurora theo theme hệ thống (tối)', (t) async {
     phone(t);
     await t.pumpWidget(
       app(
@@ -303,6 +310,11 @@ void main() {
     final ctx = t.element(find.byType(SliverAppBar));
     expect(Theme.of(ctx).brightness, Brightness.dark);
     expect(t.widget<SliverAppBar>(find.byType(SliverAppBar)).systemOverlayStyle!.statusBarIconBrightness, Brightness.light);
+    // Xem trước theo chế độ Sáng/Tối người dùng chọn trong Cài đặt (như theme gốc)
+    await t.runAsync(() async {
+      store.put(E.appSettings, {...store.all(E.appSettings).first, 'theme': 'dark'});
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
     await t.pumpWidget(
       app(
         HomePage(
@@ -352,7 +364,7 @@ void main() {
   testWidgets('HP08 mở thư viện rồi huỷ: không đổi nền, không tạo tệp', (t) async {
     phone(t, const Size(390, 2400));
     picker.next = null;
-    await t.pumpWidget(app(const HomeSettingsPage()));
+    await t.pumpWidget(app(const AppStyleSettingsPage()));
     await frames(t, 20);
     await t.ensureVisible(find.text('Ảnh của bạn'));
     await t.pump();
@@ -362,7 +374,7 @@ void main() {
     });
     await frames(t, 10);
     expect(picker.calls, 1);
-    expect(t.widget<HomeStylePreview>(find.byType(HomeStylePreview)).style, HomeStyle.defaults);
+    expect(t.widget<AppStylePreview>(find.byType(AppStylePreview)).style, HomeStyle.defaults);
     final wp = Directory('${dir.path}/wallpapers/guest');
     expect(!wp.existsSync() || wp.listSync().isEmpty, isTrue);
     await t.pumpWidget(app(const SizedBox()));
@@ -376,7 +388,7 @@ void main() {
         Builder(
           builder: (c) => Scaffold(
             body: TextButton(
-              onPressed: () => Navigator.push(c, MaterialPageRoute<void>(builder: (_) => const HomeSettingsPage())),
+              onPressed: () => Navigator.push(c, MaterialPageRoute<void>(builder: (_) => const AppStyleSettingsPage())),
               child: const Text('mở'),
             ),
           ),
@@ -389,17 +401,17 @@ void main() {
     await t.pump();
     await t.runAsync(() async {
       await t.tap(find.text('Ảnh của bạn'));
-      for (var i = 0; i < 60 && t.widget<HomeStylePreview>(find.byType(HomeStylePreview)).style.wallpaperId == null; i++) {
+      for (var i = 0; i < 60 && t.widget<AppStylePreview>(find.byType(AppStylePreview)).style.wallpaperId == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await t.pump();
       }
     });
     await frames(t, 10);
-    final draft = t.widget<HomeStylePreview>(find.byType(HomeStylePreview)).style;
+    final draft = t.widget<AppStylePreview>(find.byType(AppStylePreview)).style;
     expect(draft.isPersonal, isTrue);
     expect(repo.load('guest'), HomeStyle.defaults, reason: 'chưa lưu thì chưa áp dụng');
     await t.runAsync(() async {
-      await t.tap(find.text('Lưu cấu hình'));
+      await t.tap(find.text('Áp dụng'));
       for (var i = 0; i < 40 && repo.load('guest').wallpaperId == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
@@ -408,7 +420,7 @@ void main() {
     await frames(t, 60);
     expect(repo.load('guest').wallpaperId, draft.wallpaperId);
     expect(File('${dir.path}/wallpapers/guest/${draft.wallpaperId}').existsSync(), isTrue);
-    expect(find.byType(HomeSettingsPage), findsNothing, reason: 'lưu xong đóng trang');
+    expect(find.byType(AppStyleSettingsPage), findsNothing, reason: 'áp dụng xong đóng trang');
     expect(t.takeException(), isNull);
   });
 
@@ -491,7 +503,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
     await frames(t, 20);
-    expect(find.byType(HomeStyleFrame), findsOneWidget);
+    expect(find.byType(StyleBackdrop), findsOneWidget);
     expect(find.text('Xin chào 👋'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
@@ -544,18 +556,26 @@ void main() {
   testWidgets('HP14 xem trước luôn ẩn số tiền (cả semantics); ô xem trước dùng dữ liệu giả', (t) async {
     phone(t, const Size(390, 2400));
     final sem = t.ensureSemantics();
-    await t.pumpWidget(app(const HomeSettingsPage()));
+    await t.pumpWidget(app(const AppStyleSettingsPage()));
     await frames(t, 20);
     await t.ensureVisible(find.text('Aurora'));
     await t.pump();
     await t.tap(find.text('Aurora'));
     await frames(t, 10);
-    expect(find.textContaining('123.000'), findsNothing, reason: 'ô xem trước không dùng số thật');
+    // Mọi màn trong ô xem trước nhiều màn: không số thật
+    for (final screen in PreviewScreen.values) {
+      await t.tap(find.descendant(of: find.byType(AppStylePreview), matching: find.text(screen.label)).last);
+      await frames(t, 10);
+      expect(t.widget<AppStylePreview>(find.byType(AppStylePreview)).screen, screen);
+      expect(find.textContaining('123.000'), findsNothing, reason: 'ô xem trước không dùng số thật');
+      expect(find.textContaining('5.000.000'), findsNothing);
+    }
+    await t.pumpWidget(app(const HomeSettingsPage()));
+    await frames(t, 20);
     await t.tap(find.widgetWithText(OutlinedButton, 'Xem trước'));
     await frames(t, 40);
     final home = t.widget<HomePage>(find.byType(HomePage));
     expect(home.previewLayout!.hideMoney, isTrue);
-    expect(home.previewStyle!.preset, HomeStyle.aurora);
     expect(find.textContaining('5.000.000'), findsNothing);
     expect(find.textContaining('123.000'), findsNothing);
     expect(find.bySemanticsLabel(RegExp(r'5\.000\.000|123\.000')), findsNothing);
@@ -618,7 +638,7 @@ void main() {
       ),
     );
     await frames(t, 30);
-    expect(find.byType(HomeStyleFrame), findsOneWidget, reason: 'phong cách đã lưu được áp dụng');
+    expect(find.byType(StyleBackdrop), findsOneWidget, reason: 'phong cách đã lưu được áp dụng');
     // Thanh tiêu đề: trong suốt ở đầu trang, có nền khi nổi trên nội dung
     final c = t.widget<SliverAppBar>(find.byType(SliverAppBar)).backgroundColor! as WidgetStateColor;
     expect(c.resolve({}).a, 0);
@@ -653,7 +673,7 @@ void main() {
         await frames(t, 10);
         expect(t.takeException(), isNull, reason: '$size × $scale / $preset');
       }
-      await t.pumpWidget(app(const HomeSettingsPage(), textScale: scale));
+      await t.pumpWidget(app(const AppStyleSettingsPage(), textScale: scale));
       await frames(t, 10);
       await t.ensureVisible(find.text('Nature'));
       await frames(t, 5);
@@ -671,10 +691,12 @@ void main() {
       final theme = buildTheme(Brightness.light, AppColors.seeds.first);
       await t.pumpWidget(
         app(
-          HomeStyleFrame(
-            style: HomeStyle(preset: preset),
-            theme: theme,
-            child: const Center(child: Text('nội dung')),
+          Theme(
+            data: theme,
+            child: StyleBackdrop(
+              style: HomeStyle(preset: preset),
+              child: const Center(child: Text('nội dung')),
+            ),
           ),
         ),
       );
@@ -685,9 +707,8 @@ void main() {
       Builder(
         builder: (c) => MediaQuery(
           data: MediaQuery.of(c).copyWith(disableAnimations: true),
-          child: HomeStyleFrame(
+          child: StyleBackdrop(
             style: HomeStyle(preset: preset),
-            theme: Theme.of(c),
             child: const SizedBox(),
           ),
         ),

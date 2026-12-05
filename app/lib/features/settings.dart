@@ -244,6 +244,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onSwitch: (v) => setState(() => store.setMeta('txAutoLocation', v ? 'on' : 'off')),
           ),
           _S(
+            icon: Icons.palette_outlined,
+            color: const Color(0xFF8E4EC6),
+            title: 'Giao diện & phong cách',
+            subtitle: 'Bảng màu, nền, kiểu thẻ cho toàn ứng dụng',
+            keywords: 'phong cach nen hinh nen anh aurora midnight sunset nature minimal giao dien style',
+            onTap: () => context.push('/settings/style'),
+          ),
+          _S(
             icon: Icons.home_outlined,
             color: const Color(0xFF168C78),
             title: 'Cấu hình trang chủ',

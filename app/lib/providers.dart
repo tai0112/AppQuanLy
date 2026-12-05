@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:flutter/painting.dart' show PaintingBinding;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -139,9 +140,14 @@ final homeStyleOwnerProvider = Provider<String>((ref) => HomeStyleRepo.ownerOf(r
 final homeStyleProvider = NotifierProvider<HomeStyleNotifier, HomeStyle>(HomeStyleNotifier.new);
 
 class HomeStyleNotifier extends Notifier<HomeStyle> {
+  String? _lastOwner;
+
   @override
   HomeStyle build() {
     final owner = ref.watch(homeStyleOwnerProvider);
+    // Đổi tài khoản: bỏ ảnh nền đã giải mã của người trước khỏi bộ nhớ đệm ảnh (không để lộ / tốn RAM)
+    if (_lastOwner != null && _lastOwner != owner) PaintingBinding.instance.imageCache.clear();
+    _lastOwner = owner;
     final repo = HomeStyleRepo.instance;
     if (repo == null) return HomeStyle.defaults;
     Future.microtask(() => repo.cleanup(owner)); // dọn ảnh nền mồ côi (xem trước bị huỷ khi app tắt…)

@@ -14,7 +14,8 @@ import '../data/session.dart';
 import '../providers.dart';
 import '../data/home_style.dart';
 import 'budgets.dart';
-import 'home_style_view.dart';
+import '../core/app_style.dart';
+import 'style_backdrop.dart';
 import 'important_dates.dart';
 import 'jars.dart';
 import 'market.dart';
@@ -40,9 +41,14 @@ class HomePage extends ConsumerWidget {
     final session = ref.watch(sessionProvider);
     // Phong cách trang chủ (chỉ thẩm mỹ, lưu trên máy). Classic → dựng y như cũ.
     final HomeStyle saved = ref.watch(homeStyleProvider);
+    final previewing = previewStyle != null;
     final style = previewStyle ?? saved;
-    final styled = !style.isClassic;
-    final theme = styled ? homeThemeFor(context, style, seedOf(ref.watchTables(const [E.appSettings]))) : Theme.of(context);
+    // Bảng màu: chế độ thật lấy từ root (toàn app); xem trước dùng theme của bản nháp (cục bộ, không đụng root).
+    final theme = previewing ? appThemeFor(context, ref.watchTables(const [E.appSettings]), style) : Theme.of(context);
+    // Nền trang trí: route đã vẽ (phạm vi toàn ứng dụng) → không vẽ lần hai; phạm vi trang chủ / vùng chào hỏi → trang chủ tự vẽ.
+    final inherited = !previewing && BackdropSkin.decorated(context);
+    final ownFrame = style.decorated && (previewing || !inherited);
+    final styled = ownFrame || inherited;
     final scheme = theme.colorScheme;
     final (from, to) = f.monthRange(DateTime.now());
     final month = f.totalsIn(from, to);
@@ -374,7 +380,7 @@ SectionTitle(
               backgroundColor: styled
                   ? WidgetStateColor.resolveWith((s) => s.contains(WidgetState.scrolledUnder) ? scheme.surface.withValues(alpha: 0.94) : Colors.transparent)
                   : null,
-              systemOverlayStyle: styled ? homeOverlayStyle(theme) : null,
+              systemOverlayStyle: styled ? overlayStyleFor(theme.brightness) : null,
               automaticallyImplyLeading: previewLayout == null,
               title: Row(children: [
                 if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
@@ -431,7 +437,12 @@ SectionTitle(
         ),
       ),
     );
-    return styled ? HomeStyleFrame(style: style, theme: theme, child: page) : page;
+    Widget out = ownFrame
+        ? StyleBackdrop(style: style, strict: style.scope == HomeStyle.scopeApp, hero: style.scope == HomeStyle.scopeHero, child: page)
+        // Xem trước không có nền trang trí: chặn kiểu thẻ của vùng cha (trang cài đặt đang được trang trí)
+        : (previewing ? BackdropSkin(skin: null, child: page) : page);
+    if (previewing) out = Theme(data: theme, child: out);
+    return out;
   }
 }
 

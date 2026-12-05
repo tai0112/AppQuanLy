@@ -1,10 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:go_router/go_router.dart';
 import '../core/ui.dart';
-import '../data/home_style.dart';
 import '../providers.dart';
 import 'registry.dart';
 import 'home.dart';
@@ -19,16 +16,9 @@ class HomeSettingsPage extends ConsumerStatefulWidget {
 class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
   late HomeLayout layout;
   late String original;
-
-  /// Phong cách trang chủ đang chỉnh (lưu trên máy, tách khỏi bố cục đồng bộ).
-  late HomeStyle style;
-  late HomeStyle originalStyle;
-  late String owner;
   bool saved = false;
-  bool saving = false;
-  bool picking = false;
   bool confirming = false;
-  bool get dirty => layout.toJson().toString() != original || style != originalStyle;
+  bool get dirty => layout.toJson().toString() != original;
 
   static const presets = <(String, IconData, List<String>)>[
     ('Tài chính', Icons.account_balance_wallet_outlined, ['balance', 'quick', 'chart', 'budgets', 'jars', 'recent', 'utilities']),
@@ -53,56 +43,6 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
     super.initState();
     layout = HomeLayout.of(ref.read(storeProvider));
     original = layout.toJson().toString();
-    style = originalStyle = ref.read(homeStyleProvider);
-    owner = ref.read(homeStyleOwnerProvider);
-  }
-
-  @override
-  void dispose() {
-    // Huỷ / đóng: xoá ảnh nền tạm đã chọn mà chưa áp dụng (chỉ kho ảnh nền, không đụng ảnh giao dịch)
-    if (!saved) HomeStyleRepo.instance?.cleanup(owner);
-    super.dispose();
-  }
-
-  void restyle(HomeStyle s) => setState(() => style = s);
-
-  /// Chọn ảnh từ thư viện (người dùng chủ động, quyền sẵn có). Huỷ chọn → không đổi gì.
-  Future<void> pickWallpaper() async {
-    final repo = HomeStyleRepo.instance;
-    if (repo == null || picking) return;
-    setState(() => picking = true);
-    try {
-      XFile? file;
-      try {
-        file = await ImagePicker().pickImage(source: ImageSource.gallery, requestFullMetadata: false);
-      } on PlatformException catch (e) {
-        if (mounted) {
-          showToast(
-            context,
-            e.code.contains('access_denied') ? 'Chưa có quyền truy cập ảnh. Bật trong Cài đặt của máy.' : 'Không mở được ảnh: ${e.message ?? e.code}',
-            error: true,
-          );
-        }
-        return;
-      }
-      if (file == null || !mounted) return;
-      final raw = await file.readAsBytes();
-      // Tạo bản nền riêng: xoay theo EXIF, ≤1920px, ≤2MB, bỏ metadata vị trí (ảnh gốc giữ nguyên)
-      final processed = await compute(processWallpaper, raw);
-      if (!mounted) return;
-      if (processed == null) {
-        showToast(context, 'Không đọc được ảnh này, hãy chọn ảnh khác', error: true);
-        return;
-      }
-      final id = await repo.addWallpaper(owner, processed.bytes);
-      if (!mounted) return;
-      restyle(style.withWallpaper(id, processed));
-      if (processed.busy) showToast(context, 'Ảnh nhiều chi tiết: đã chọn phạm vi "Vùng chào hỏi" cho dễ đọc');
-    } catch (e) {
-      if (mounted) showToast(context, 'Không dùng được ảnh: $e', error: true);
-    } finally {
-      if (mounted) setState(() => picking = false);
-    }
   }
 
   void change({List<String>? order, Set<String>? hidden, bool? compact, bool? detailed, bool? hideMoney, int? recentCount}) {
@@ -124,9 +64,8 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
   void preview() {
     // Xem trước luôn ẩn số tiền (cả với trình đọc màn hình); dùng đúng renderer của trang chủ.
     final snapshot = HomeLayout.fromJson({...layout.toJson(), 'hideMoney': true});
-    final s = style;
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => Scaffold(appBar: AppBar(title: const Text('Xem trước trang chủ')), body: HomePage(previewLayout: snapshot, previewStyle: s)),
+      builder: (_) => Scaffold(appBar: AppBar(title: const Text('Xem trước trang chủ')), body: HomePage(previewLayout: snapshot)),
     ));
   }
 
@@ -135,113 +74,6 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Navigator.of(context).pop();
     });
-  }
-
-  Widget styleSection(ColorScheme scheme) {
-    final seed = seedOf(ref.read(storeProvider));
-    final tone = style.isClassic ? null : toneFor(style, homeThemeFor(context, style, seed));
-    Widget label(String text) => Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 6),
-      child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant)),
-    );
-    Widget chips(List<(String, String)> items, String value, ValueChanged<String> onSelected) => Wrap(spacing: 8, runSpacing: 4, children: [
-      for (final (id, text) in items) ChoiceChip(label: Text(text), selected: value == id, onSelected: (_) => onSelected(id)),
-    ]);
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (final info in HomePresetInfo.all)
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: HomePresetTile(
-                  info: info,
-                  style: style,
-                  selected: style.preset == info.id,
-                  onTap: () {
-                    if (info.id == HomeStyle.personal && style.wallpaperId == null) {
-                      pickWallpaper();
-                    } else {
-                      restyle(style.copyWith(preset: info.id));
-                    }
-                  },
-                ),
-              ),
-          ]),
-        ),
-        const SizedBox(height: 8),
-        HomeStylePreview(
-          style: style,
-          onAlign: (x, y) => restyle(style.copyWith(alignX: x, alignY: y)),
-        ),
-        if (picking) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
-        if (style.isPersonal) ...[
-          const SizedBox(height: 8),
-          Text('Kéo trong ô xem trước để chọn vùng ảnh hiển thị.', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-          Wrap(spacing: 8, children: [
-            TextButton.icon(onPressed: picking ? null : pickWallpaper, icon: const Icon(Icons.photo_library_outlined), label: const Text('Đổi ảnh')),
-            TextButton.icon(
-              onPressed: style.alignX == 0 && style.alignY == 0 ? null : () => restyle(style.copyWith(alignX: 0, alignY: 0)),
-              icon: const Icon(Icons.center_focus_strong_outlined),
-              label: const Text('Căn giữa'),
-            ),
-            TextButton.icon(
-              onPressed: () => restyle(style.withoutWallpaper()),
-              icon: const Icon(Icons.delete_outline_rounded),
-              label: const Text('Xóa ảnh'),
-            ),
-          ]),
-          label('Vị trí ảnh'),
-          Row(children: [
-            const Icon(Icons.swap_horiz_rounded, size: 18),
-            Expanded(child: Slider(value: style.alignX, min: -1, max: 1, label: 'Ngang', onChanged: (v) => restyle(style.copyWith(alignX: v)))),
-            const Icon(Icons.swap_vert_rounded, size: 18),
-            Expanded(child: Slider(value: style.alignY, min: -1, max: 1, label: 'Dọc', onChanged: (v) => restyle(style.copyWith(alignY: v)))),
-          ]),
-          label('Độ phủ nền: ${(style.overlay * 100).round()}%'),
-          Slider(
-            value: style.overlay,
-            max: HomeStyle.maxOverlay,
-            divisions: 16,
-            label: '${(style.overlay * 100).round()}%',
-            onChanged: (v) => restyle(style.copyWith(overlay: v)),
-          ),
-          if (tone != null && tone.scrim > style.overlay + 0.005)
-            Text(
-              'Tự tăng lên ${(tone.scrim * 100).round()}% để chữ và số luôn đủ tương phản.',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-        ],
-        if (!style.isClassic) ...[
-          label('Phạm vi nền'),
-          chips(const [(HomeStyle.scopeFull, 'Toàn trang'), (HomeStyle.scopeHero, 'Vùng chào hỏi')], style.scope, (v) => restyle(style.copyWith(scope: v))),
-          label('Kiểu thẻ'),
-          chips(
-            const [(HomeStyle.cardSolid, 'Đặc'), (HomeStyle.cardSoft, 'Mềm'), (HomeStyle.cardGlass, 'Kính nhẹ')],
-            style.cardStyle,
-            (v) => restyle(style.copyWith(cardStyle: v)),
-          ),
-        ],
-        const SizedBox(height: 4),
-        SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-          title: const Text('Lời chào theo buổi'),
-          subtitle: const Text('Chào buổi sáng / trưa / chiều / tối'),
-          value: style.greeting,
-          onChanged: (v) => restyle(style.copyWith(greeting: v)),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: style == HomeStyle.defaults ? null : () => restyle(HomeStyle.defaults),
-            icon: const Icon(Icons.format_color_reset_outlined),
-            label: const Text('Khôi phục phong cách mặc định'),
-          ),
-        ),
-      ]),
-    );
   }
 
   @override
@@ -334,8 +166,8 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
                 IconButton(tooltip: 'Xem trước', onPressed: preview, icon: Icon(Icons.arrow_forward_rounded, color: scheme.onPrimaryContainer)),
               ]),
             ),
-            heading('Phong cách trang chủ', 'Nền, kiểu thẻ và lời chào. Chỉ lưu trên máy này, không đổi bố cục hay dữ liệu.'),
-            styleSection(scheme),
+            heading('Giao diện & phong cách', 'Bảng màu, nền, kiểu thẻ và lời chào cho toàn ứng dụng — chỉnh ở màn riêng, không ảnh hưởng bố cục.'),
+            HomeStyleLinkCard(onTap: () => context.push('/settings/style')),
             heading('Mẫu bố cục', 'Chọn mẫu hoặc tự sắp xếp theo ý bạn.'),
             Row(children: [presetCard(presets[0]), const SizedBox(width: 10), presetCard(presets[1])]),
             const SizedBox(height: 10),
@@ -412,16 +244,8 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
           child: Row(children: [
             OutlinedButton.icon(onPressed: preview, icon: const Icon(Icons.visibility_outlined), label: const Text('Xem trước')),
             const SizedBox(width: 10),
-            Expanded(child: FilledButton(onPressed: saved || saving || picking ? null : () async {
-              setState(() => saving = true);
+            Expanded(child: FilledButton(onPressed: saved ? null : () {
               layout.save(ref.read(storeProvider));
-              try {
-                await ref.read(homeStyleProvider.notifier).apply(style);
-              } catch (e) {
-                if (mounted) showToast(context, 'Không lưu được phong cách: $e', error: true);
-              }
-              if (!mounted) return;
-              setState(() => saving = false);
               close();
             }, child: const Text('Lưu cấu hình'))),
           ]),

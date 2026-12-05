@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:animations/animations.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
+import '../data/home_style.dart';
+import 'app_style.dart';
 import 'motion.dart';
 
 /// Bảng màu & theme. Màu chủ đạo cấu hình được trong Cài đặt.
@@ -73,7 +77,34 @@ class AppRadius {
   static const sm = 12.0, md = 16.0, lg = 22.0, xl = 28.0;
 }
 
-ThemeData buildTheme(Brightness brightness, Color seed) {
+final _themeCache = <String, ThemeData>{};
+
+/// Theme toàn app. [style] = phong cách đã áp dụng (Classic → y hệt trước đây). Midnight luôn dựng bản tối.
+/// Kết quả được nhớ (đổi phong cách / màu hiếm khi xảy ra) → không dựng lại ThemeData mỗi lần app rebuild.
+ThemeData buildTheme(Brightness brightness, Color seed, {HomeStyle style = HomeStyle.defaults}) {
+  final key = '${brightness.name}|${seed.toARGB32()}|${jsonEncode(style.toJson())}';
+  final hit = _themeCache[key];
+  if (hit != null) return hit;
+  if (_themeCache.length > 12) _themeCache.clear();
+  return _themeCache[key] = _buildTheme(brightness, seed, style);
+}
+
+ThemeData _buildTheme(Brightness brightness, Color seed, HomeStyle style) {
+  if (forcesDark(style)) brightness = Brightness.dark;
+  final dark = brightness == Brightness.dark;
+  final ColorScheme scheme;
+  final Color bg;
+  final presetBg = style.isClassic ? null : presetSurface(style.preset, dark);
+  if (presetBg == null) {
+    (scheme, bg) = _classicScheme(brightness, style.isClassic ? seed : (style.styleAccent ? presetAccent(style.preset, dark) ?? seed : seed));
+  } else {
+    (scheme, bg) = _presetScheme(brightness, style.styleAccent ? presetAccent(style.preset, dark) ?? seed : seed, presetBg);
+  }
+  return _themeFrom(scheme, bg, dark, tokensFor(style, scheme, dark, bg), styled: !style.isClassic);
+}
+
+/// Bảng màu Classic (giữ nguyên công thức cũ).
+(ColorScheme, Color) _classicScheme(Brightness brightness, Color seed) {
   final dark = brightness == Brightness.dark;
   // "fidelity": giữ đúng sắc độ màu chủ đạo người dùng chọn (tươi hơn tonalSpot mặc định)
   final base = ColorScheme.fromSeed(seedColor: seed, brightness: brightness, dynamicSchemeVariant: DynamicSchemeVariant.fidelity);
@@ -88,6 +119,42 @@ ThemeData buildTheme(Brightness brightness, Color seed) {
     surfaceContainerHighest: dark ? Color.lerp(const Color(0xFF262B33), seed, 0.07) : Color.lerp(const Color(0xFFE3E7EE), seed, 0.05),
     outlineVariant: dark ? const Color(0xFF2E333B) : const Color(0xFFDDE2EA),
   );
+  return (scheme, bg);
+}
+
+/// Bảng màu của preset: bề mặt pha theo nền preset, màu nhấn theo phong cách; chữ phụ / màu nhấn / chữ trên nút
+/// được chỉnh độ sáng để đạt ≥ 4.5:1 trên mọi bề mặt (không hạ chuẩn tương phản).
+(ColorScheme, Color) _presetScheme(Brightness brightness, Color accent, Color bg) {
+  final dark = brightness == Brightness.dark;
+  final base = ColorScheme.fromSeed(seedColor: accent, brightness: brightness, dynamicSchemeVariant: DynamicSchemeVariant.fidelity);
+  Color mix(Color to, double t) => Color.lerp(bg, to, t)!;
+  final lowest = dark ? mix(Colors.white, 0.045) : mix(Colors.white, 0.78);
+  final low = dark ? mix(Colors.white, 0.06) : mix(Colors.white, 0.45);
+  final cont = dark ? mix(Colors.white, 0.08) : mix(Colors.black, 0.025);
+  final high = dark ? mix(Colors.white, 0.11) : mix(Colors.black, 0.05);
+  final highest = dark ? mix(Colors.white, 0.15) : mix(Colors.black, 0.08);
+  final surfaces = [bg, lowest, low, cont, high, highest];
+  final primary = ensureContrast(base.primary, surfaces, 4.5);
+  final onPrimary = contrastRatio(Colors.white, primary) >= contrastRatio(Colors.black, primary) ? Colors.white : Colors.black;
+  final scheme = base.copyWith(
+    surface: bg,
+    surfaceContainerLowest: lowest,
+    surfaceContainerLow: low,
+    surfaceContainer: cont,
+    surfaceContainerHigh: high,
+    surfaceContainerHighest: highest,
+    onSurface: ensureContrast(base.onSurface, surfaces, 7),
+    onSurfaceVariant: ensureContrast(base.onSurfaceVariant, surfaces, 4.5),
+    primary: primary,
+    onPrimary: onPrimary,
+    outlineVariant: dark ? mix(Colors.white, 0.16) : mix(Colors.black, 0.12),
+    surfaceTint: Colors.transparent,
+  );
+  return (scheme, bg);
+}
+
+ThemeData _themeFrom(ColorScheme scheme, Color bg, bool dark, AppStyleTokens tokens, {required bool styled}) {
+  final brightness = dark ? Brightness.dark : Brightness.light;
   final transitions = PageTransitionsTheme(
     builders: {
       TargetPlatform.android: SharedAxisPageTransitionsBuilder(transitionType: SharedAxisTransitionType.horizontal, fillColor: bg),
@@ -100,6 +167,7 @@ ThemeData buildTheme(Brightness brightness, Color seed) {
   RoundedRectangleBorder r(double v) => RoundedRectangleBorder(borderRadius: BorderRadius.circular(v));
   return ThemeData(
     useMaterial3: true,
+    extensions: [tokens],
     fontFamily: 'BeVietnamPro',
     colorScheme: scheme,
     brightness: brightness,
@@ -116,6 +184,8 @@ ThemeData buildTheme(Brightness brightness, Color seed) {
       scrolledUnderElevation: 0,
       backgroundColor: bg,
       surfaceTintColor: Colors.transparent,
+      // Có phong cách: thanh trạng thái theo độ sáng nền thực tế (nền có thể trong suốt trên trang trí)
+      systemOverlayStyle: styled ? overlayStyleFor(brightness) : null,
       titleTextStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: scheme.onSurface),
     ),
     cardTheme: CardThemeData(elevation: 0, margin: EdgeInsets.zero, color: scheme.surfaceContainerLowest, shape: r(AppRadius.lg)),

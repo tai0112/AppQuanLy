@@ -35,17 +35,22 @@ import 'features/important_dates.dart';
 import 'features/schedule.dart';
 import 'features/settings.dart';
 import 'features/home_settings.dart';
+import 'features/app_style_settings.dart';
 import 'features/shell.dart';
 import 'features/social.dart';
 import 'features/stats.dart';
 import 'features/transactions.dart';
 import 'providers.dart';
+import 'core/app_style.dart';
 import 'core/motion.dart';
+import 'features/style_backdrop.dart';
 
 Map<String, dynamic> _extra(GoRouterState s) => (s.extra as Map<String, dynamic>?) ?? const {};
 
 /// Chuyển trang mượt: trượt nhẹ + mờ dần + phóng nhẹ; trang cũ lùi và mờ. Trên iOS giữ kiểu vuốt-để-quay-lại.
-Page<void> _page(GoRouterState s, Widget child) {
+Page<void> _page(GoRouterState s, Widget child, {bool decorate = true}) {
+  // Nền trang trí của phong cách (phạm vi "toàn ứng dụng") vẽ riêng cho từng trang, đục → chuyển trang không lộ trang dưới
+  child = AppRouteFrame(decorate: decorate, child: child);
   if (defaultTargetPlatform == TargetPlatform.iOS) return CupertinoPage(key: s.pageKey, child: child);
   return CustomTransitionPage(
     key: s.pageKey,
@@ -212,6 +217,7 @@ final router = GoRouter(
     ),
     GoRoute(path: '/settings', pageBuilder: (c, s) => _page(s, const SettingsPage())),
     GoRoute(path: '/settings/home', pageBuilder: (c, s) => _page(s, const HomeSettingsPage())),
+    GoRoute(path: '/settings/style', pageBuilder: (c, s) => _page(s, const AppStyleSettingsPage())),
     GoRoute(path: '/settings/menu', pageBuilder: (c, s) => _page(s, const MenuConfigPage())),
     GoRoute(path: '/settings/sync', pageBuilder: (c, s) => _page(s, const SyncStatusPage())),
     GoRoute(path: '/settings/import-mm', pageBuilder: (c, s) => _page(s, const MoneyManagerImportPage())),
@@ -224,7 +230,8 @@ final router = GoRouter(
     GoRoute(path: '/admin/system-logs', pageBuilder: (c, s) => _page(s, const SystemLogsPage())),
     GoRoute(
       path: '/legal/:doc',
-      pageBuilder: (c, s) => _page(s, LegalPage(doc: s.pathParameters['doc'] ?? 'privacy')),
+      // Văn bản pháp lý: nền đặc để đọc (vẫn cùng bảng màu)
+      pageBuilder: (c, s) => _page(s, LegalPage(doc: s.pathParameters['doc'] ?? 'privacy'), decorate: false),
     ),
     GoRoute(path: '/settings/blocked', pageBuilder: (c, s) => _page(s, const BlockedUsersPage())),
     GoRoute(path: '/settings/delete-account', pageBuilder: (c, s) => _page(s, const DeleteAccountPage())),
@@ -239,19 +246,24 @@ class LhtApp extends ConsumerWidget {
     final store = ref.watchTables(const [E.appSettings]);
     final settings = store.all(E.appSettings).firstOrNull ?? const {};
     final seed = hexColor(settings['primaryColor'] as String?, AppColors.seeds.first);
-    final mode = switch (settings['theme']) {
-      'light' => ThemeMode.light,
-      'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
-    };
+    // Phong cách giao diện (một nguồn: HomeStyleRepo theo tài khoản) → bảng màu + token toàn app.
+    // Midnight luôn tối nhưng KHÔNG sửa AppSettings.theme: rời Midnight là về đúng chế độ cũ.
+    final style = ref.watch(homeStyleProvider);
+    final mode = forcesDark(style)
+        ? ThemeMode.dark
+        : switch (settings['theme']) {
+            'light' => ThemeMode.light,
+            'dark' => ThemeMode.dark,
+            _ => ThemeMode.system,
+          };
     return MaterialApp.router(
       title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: ref.read(notifierProvider).messengerKey,
-      theme: buildTheme(Brightness.light, seed),
-      darkTheme: buildTheme(Brightness.dark, seed),
+      theme: buildTheme(Brightness.light, seed, style: style),
+      darkTheme: buildTheme(Brightness.dark, seed, style: style),
       themeMode: mode,
-      themeAnimationDuration: const Duration(milliseconds: 400),
+      themeAnimationDuration: Motion.reduced ? Duration.zero : const Duration(milliseconds: 400),
       locale: const Locale('vi'),
       supportedLocales: const [Locale('vi'), Locale('en')],
       localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],

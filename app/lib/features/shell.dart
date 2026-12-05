@@ -1,12 +1,11 @@
-import 'dart:ui' show ImageFilter;
 
 import 'package:animations/animations.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/app_style.dart';
 import '../core/ui.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
@@ -22,6 +21,7 @@ import 'electricity.dart';
 import 'home.dart';
 import 'jars.dart';
 import 'love.dart';
+import 'nav_bar.dart';
 import 'recurring.dart';
 import 'registry.dart';
 import 'schedule.dart';
@@ -93,7 +93,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: PageTransitionSwitcher(
         duration: const Duration(milliseconds: 220),
         transitionBuilder: (child, a, b) =>
-            FadeThroughTransition(animation: a, secondaryAnimation: b, fillColor: Theme.of(context).scaffoldBackgroundColor, child: child),
+            FadeThroughTransition(animation: a, secondaryAnimation: b, fillColor: AppStyleTokens.solidOf(context), child: child),
         child: KeyedSubtree(key: ValueKey(current.id), child: _pages[current.id]!),
       ),
       floatingActionButton: canAdd && (current.id == 'home' || current.id == 'transactions')
@@ -103,7 +103,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               closedColor: Theme.of(context).colorScheme.primary,
               middleColor: Theme.of(context).colorScheme.primary,
-              openColor: Theme.of(context).scaffoldBackgroundColor,
+              openColor: AppStyleTokens.solidOf(context),
               closedElevation: 4,
               openElevation: 0,
               openBuilder: (c, _) =>
@@ -119,49 +119,20 @@ class _AppShellState extends ConsumerState<AppShell> {
           : null,
       extendBody: false, // không cho nội dung tràn dưới thanh điều hướng → nút + của các trang không bị che
       // Thanh điều hướng nổi, bo tròn, nền mờ kính
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(30),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 24, offset: const Offset(0, 8))],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(30),
-            child: _Glass(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  // Web không làm mờ nền (rất tốn khung hình trên trình duyệt) → nền đặc hơn bù lại.
-                  color: Theme.of(context).colorScheme.surfaceContainer.withValues(alpha: kIsWeb ? 0.97 : 0.82),
-                  borderRadius: BorderRadius.circular(30),
-                  border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5)),
-                ),
-                child: _NavBar(
-                  items: [for (final f in all) (f.icon, f.title, _navCount(ref, f, all))],
-                  selected: index,
-                  onSelect: (i) {
-                    if (i == index) return;
-                    Haptic.selectionClick();
-                    setState(() => index = i);
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
+      // Thanh điều hướng nổi, bo tròn — màu / kính / chỉ báo theo phong cách (token chung)
+      bottomNavigationBar: StyledNavBar(
+        items: [for (final f in all) (f.icon, f.title, _navCount(ref, f, all))],
+        selected: index,
+        onSelect: (i) {
+          if (i == index) return;
+          Haptic.selectionClick();
+          setState(() => index = i);
+        },
       ),
     );
   }
 }
 
-/// Nền kính mờ cho thanh điều hướng — chỉ trên app gốc (iOS/Android); web bỏ qua vì làm mờ nền rất nặng.
-class _Glass extends StatelessWidget {
-  const _Glass({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => kIsWeb ? child : BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: child);
-}
 
 /// Trang "Menu": toàn bộ chức năng được phép (theo quyền động), tài khoản, đồng bộ.
 class MenuPage extends ConsumerStatefulWidget {
@@ -417,88 +388,3 @@ class SyncBanner extends StatelessWidget {
 }
 
 /// Thanh điều hướng: ô được chọn là một khối bo tròn phủ trọn cả icon lẫn chữ, trượt mượt giữa các tab.
-class _NavBar extends StatelessWidget {
-  const _NavBar({required this.items, required this.selected, required this.onSelect});
-  final List<(IconData, String, int)> items;
-  final int selected;
-  final ValueChanged<int> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 68,
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final w = box.maxWidth / items.length;
-            return Stack(
-              children: [
-                // Khối nền của tab đang chọn (trượt theo tab)
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 380),
-                  curve: Curves.easeOutBack,
-                  left: selected * w,
-                  top: 0,
-                  bottom: 0,
-                  width: w,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [scheme.primary.withValues(alpha: 0.30), scheme.primary.withValues(alpha: 0.16)],
-                        ),
-                        border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
-                      ),
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    for (final (i, (icon, label, count)) in items.indexed)
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onSelect(i),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              AnimatedScale(
-                                scale: i == selected ? 1.12 : 1,
-                                duration: const Duration(milliseconds: 260),
-                                curve: Curves.easeOutBack,
-                                child: Badge(
-                                  isLabelVisible: count > 0,
-                                  label: Text(count > 99 ? '99+' : '$count'),
-                                  child: Icon(icon, size: 24, color: i == selected ? scheme.primary : scheme.onSurfaceVariant),
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              AnimatedDefaultTextStyle(
-                                duration: const Duration(milliseconds: 200),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: i == selected ? FontWeight.w800 : FontWeight.w500,
-                                  color: i == selected ? scheme.primary : scheme.onSurfaceVariant,
-                                ),
-                                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-}

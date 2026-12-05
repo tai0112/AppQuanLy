@@ -1,15 +1,16 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/app_style.dart';
 import '../core/motion.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/home_style.dart';
 import '../data/local_store.dart';
 import '../providers.dart';
+import 'nav_bar.dart';
+import 'style_backdrop.dart';
 
 /// Thông tin hiển thị của từng mẫu phong cách.
 class HomePresetInfo {
@@ -28,341 +29,148 @@ class HomePresetInfo {
   ];
 }
 
-Color seedOf(LocalStore store) => hexColor(store.all(E.appSettings).firstOrNull?['primaryColor'] as String?, AppColors.seeds.first);
-
-final _darkThemes = <int, ThemeData>{};
-
-/// Theme của riêng trang chủ: Midnight luôn tối (chỉ phần Home), các mẫu khác theo theme của app / hệ thống.
-ThemeData homeThemeFor(BuildContext context, HomeStyle style, Color seed) {
-  final theme = Theme.of(context);
-  if (style.preset != HomeStyle.midnight || theme.brightness == Brightness.dark) return theme;
-  return _darkThemes.putIfAbsent(seed.toARGB32(), () => buildTheme(Brightness.dark, seed));
-}
-
-// ---------------------------------------------------------------- Mẫu nền vẽ tĩnh
-
-class PresetBlob {
-  const PresetBlob(this.at, this.radius, this.color, this.alpha);
-  final Alignment at;
-  final double radius; // theo cạnh dài
-  final Color color;
-  final double alpha;
-}
-
-/// Màu & hình khối tĩnh của một mẫu (một biến thể sáng / tối). Không ảnh tải mạng, không chuyển động.
-class PresetLook {
-  const PresetLook(this.stops, {this.blobs = const [], this.hills = const [], this.stars = false});
-  final List<Color> stops;
-  final List<PresetBlob> blobs;
-  final List<(Color, double)> hills;
-  final bool stars;
-
-  /// Mọi màu nền có thể nằm dưới chữ (để kiểm tra / tự tăng tương phản). Chấm sao 1–2px không tính.
-  List<Color> get samples => [
-    ...stops,
-    for (final b in blobs)
-      for (final s in stops) Color.lerp(s, b.color, b.alpha)!,
-    ...() {
-      final out = <Color>[];
-      var c = stops.last;
-      for (final (h, a) in hills) {
-        c = Color.lerp(c, h, a)!;
-        out.add(c);
-      }
-      return out;
-    }(),
-  ];
-}
-
-PresetLook? presetLook(String preset, bool dark) => switch (preset) {
-  HomeStyle.minimal => dark ? const PresetLook([Color(0xFF111316), Color(0xFF16191D)]) : const PresetLook([Color(0xFFF7F8FA), Color(0xFFEDEFF2)]),
-  HomeStyle.aurora =>
-    dark
-        ? const PresetLook(
-            [Color(0xFF0F1224), Color(0xFF181331)],
-            blobs: [
-              PresetBlob(Alignment(-1.1, -0.95), 0.62, Color(0xFF3B4DB8), 0.40),
-              PresetBlob(Alignment(1.15, -0.4), 0.55, Color(0xFF6B3FA0), 0.34),
-              PresetBlob(Alignment(-0.6, 0.75), 0.6, Color(0xFF1F6F6A), 0.24),
-            ],
-          )
-        : const PresetLook(
-            [Color(0xFFEEF1FF), Color(0xFFF6EFFF)],
-            blobs: [
-              PresetBlob(Alignment(-1.1, -0.95), 0.62, Color(0xFFA9BCFF), 0.55),
-              PresetBlob(Alignment(1.15, -0.4), 0.55, Color(0xFFD9C2FF), 0.55),
-              PresetBlob(Alignment(-0.6, 0.75), 0.6, Color(0xFFB8EEE8), 0.45),
-            ],
-          ),
-  HomeStyle.nature =>
-    dark
-        ? const PresetLook([Color(0xFF0F1712), Color(0xFF131D17)], hills: [(Color(0xFF1E3326), 0.9), (Color(0xFF24402E), 0.85), (Color(0xFF2B4C36), 0.8)])
-        : const PresetLook([Color(0xFFF1F6EF), Color(0xFFE6EFE2)], hills: [(Color(0xFFCADCC3), 0.75), (Color(0xFFB9D1B0), 0.7), (Color(0xFFA9C69F), 0.65)]),
-  HomeStyle.midnight => const PresetLook(
-    [Color(0xFF0B1530), Color(0xFF0D1736), Color(0xFF090F24)],
-    blobs: [PresetBlob(Alignment(1.1, -1.0), 0.6, Color(0xFF3A5BD9), 0.22)],
-    stars: true,
-  ),
-  HomeStyle.sunset =>
-    dark
-        ? const PresetLook(
-            [Color(0xFF1E1415), Color(0xFF261816)],
-            blobs: [PresetBlob(Alignment(0.95, -0.9), 0.5, Color(0xFF8A4B32), 0.38), PresetBlob(Alignment(-1.0, 0.6), 0.55, Color(0xFF6B2F45), 0.28)],
-          )
-        : const PresetLook(
-            [Color(0xFFFFF3EC), Color(0xFFFFEADF)],
-            blobs: [PresetBlob(Alignment(0.95, -0.9), 0.5, Color(0xFFFFC7A6), 0.6), PresetBlob(Alignment(-1.0, 0.6), 0.55, Color(0xFFFFD3DD), 0.5)],
-          ),
-  _ => null,
-};
-
-class PresetPainter extends CustomPainter {
-  const PresetPainter(this.look);
-  final PresetLook look;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawRect(rect, Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: look.stops).createShader(rect));
-    final long = math.max(size.width, size.height);
-    for (final b in look.blobs) {
-      final c = b.at.withinRect(rect);
-      final r = b.radius * long;
-      final circle = Rect.fromCircle(center: c, radius: r);
-      canvas.drawCircle(
-        c,
-        r,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              b.color.withValues(alpha: b.alpha),
-              b.color.withValues(alpha: 0),
-            ],
-          ).createShader(circle),
-      );
-    }
-    for (final (i, (color, alpha)) in look.hills.indexed) {
-      final w = size.width, h = size.height;
-      final base = h * (0.80 + i * 0.065);
-      final p = Path()
-        ..moveTo(0, base)
-        ..cubicTo(w * (0.25 + i * 0.1), base - h * 0.07, w * (0.55 - i * 0.08), base + h * 0.05, w, base - h * (0.035 + i * 0.01))
-        ..lineTo(w, h)
-        ..lineTo(0, h)
-        ..close();
-      canvas.drawPath(p, Paint()..color = color.withValues(alpha: alpha));
-    }
-    if (look.stars) {
-      final rnd = math.Random(7);
-      final paint = Paint();
-      for (var i = 0; i < 46; i++) {
-        paint.color = Colors.white.withValues(alpha: 0.22 + rnd.nextDouble() * 0.38);
-        canvas.drawCircle(Offset(rnd.nextDouble() * size.width, rnd.nextDouble() * size.height * 0.75), 0.6 + rnd.nextDouble() * 0.8, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(PresetPainter old) => !identical(old.look, look);
-}
-
-// ---------------------------------------------------------------- Khung dùng chung (Home + xem trước)
-
-double _cardAlphaFor(String cardStyle) => switch (cardStyle) {
-  HomeStyle.cardSoft => 0.86,
-  HomeStyle.cardGlass => 0.64,
-  _ => 1.0,
-};
-
-(Object, HomeTone)? _toneMemo;
-
-/// Scrim & độ đặc thẻ thực tế cho phong cách [style] trên theme [theme] (nhớ kết quả lần gần nhất — không tính lại khi số dư đổi).
-HomeTone toneFor(HomeStyle style, ThemeData theme) {
-  final scheme = theme.colorScheme;
-  final dark = theme.brightness == Brightness.dark;
-  final samples = style.isPersonal ? [grayOf(style.toneLo ?? 0), grayOf(style.toneHi ?? 1)] : (presetLook(style.preset, dark)?.samples ?? [scheme.surface]);
-  final cardBase = dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest;
-  final key = Object.hashAll([
-    ...samples,
-    scheme.surface,
-    scheme.onSurface,
-    scheme.onSurfaceVariant,
-    cardBase,
-    style.isPersonal ? style.overlay : 0.0,
-    style.cardStyle,
-  ]);
-  final memo = _toneMemo;
-  if (memo != null && memo.$1 == key) return memo.$2;
-  final tone = computeTone(
-    samples: samples,
-    scrimColor: scheme.surface,
-    // Thẳng trên nền: chữ chính (tiêu đề mục, lời chào, ngày, nhãn tiện ích) và icon thanh tiêu đề.
-    // Nút chữ màu chủ đạo nằm trên viên thuốc màu thẻ (SectionTitle + HomeSkin) → tính cùng nhóm "trong thẻ".
-    onBackground: [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 3.0)],
-    cardColor: cardBase,
-    onCard: [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 4.5), (scheme.primary, 4.5)],
-    userScrim: style.isPersonal ? style.overlay : 0,
-    cardAlpha: _cardAlphaFor(style.cardStyle),
-  );
-  _toneMemo = (key, tone);
-  return tone;
-}
-
-/// Kiểu thanh trạng thái (giờ, pin) đọc rõ trên nền trang chủ.
-SystemUiOverlayStyle homeOverlayStyle(ThemeData theme) =>
-    (theme.brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent);
-
-/// Vẽ nền đứng yên phía sau nội dung trang chủ + cung cấp [HomeSkin] cho thẻ. Classic → trả lại [child] y nguyên.
-/// Dùng chung cho trang chủ thật, trang xem trước và ô xem trước trong cài đặt.
-class HomeStyleFrame extends ConsumerWidget {
-  const HomeStyleFrame({super.key, required this.style, required this.theme, required this.child, this.heroHeight});
-  final HomeStyle style;
-  final ThemeData theme;
-  final Widget child;
-
-  /// Chiều cao vùng chào hỏi khi phạm vi = hero (mặc định: thanh trạng thái + tiêu đề + ~150px).
-  final double? heroHeight;
+/// Thẻ dẫn sang màn "Giao diện & phong cách" (từ Cấu hình trang chủ).
+class HomeStyleLinkCard extends ConsumerWidget {
+  const HomeStyleLinkCard({super.key, required this.onTap});
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (style.isClassic) return child;
-    final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    Uint8List? bytes;
-    if (style.isPersonal && style.wallpaperId != null) {
-      bytes = ref.watch(wallpaperBytesProvider((ref.watch(homeStyleOwnerProvider), style.wallpaperId!))).value;
-    }
-    final tone = toneFor(style, theme);
-    final cardBase = dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest;
-    final glass = style.cardStyle == HomeStyle.cardGlass;
-    final soft = style.cardStyle == HomeStyle.cardSoft;
-
-    Widget layer;
-    final look = presetLook(style.preset, dark);
-    if (style.isPersonal) {
-      // Đang đọc / ảnh mất / giải mã lỗi → nền trơn an toàn (không crash, không nháy)
-      layer = bytes == null ? ColoredBox(color: scheme.surface) : _Wallpaper(bytes: bytes, style: style, fallback: scheme.surface);
-    } else {
-      layer = look == null ? ColoredBox(color: scheme.surface) : CustomPaint(painter: PresetPainter(look), child: const SizedBox.expand());
-    }
-    final visual = Stack(
-      fit: StackFit.expand,
-      children: [
-        layer,
-        if (tone.scrim > 0) ColoredBox(color: scheme.surface.withValues(alpha: tone.scrim)),
-      ],
-    );
-    final hero = style.scope == HomeStyle.scopeHero;
-    final heroH = heroHeight ?? MediaQuery.paddingOf(context).top + kToolbarHeight + 150;
-    final backdrop = hero
-        ? Stack(
-            children: [
-              Positioned.fill(child: ColoredBox(color: scheme.surface)),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: heroH,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    visual,
-                    // Hòa dần vào nền ở mép dưới vùng chào hỏi
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const [0.55, 1],
-                          colors: [scheme.surface.withValues(alpha: 0), scheme.surface],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          )
-        : visual;
-    final reduced = Motion.of(context);
-    return Theme(
-      data: theme,
-      child: HomeSkin(
-        chipColor: cardBase.withValues(alpha: tone.cardAlpha),
-        cardColor: tone.cardAlpha >= 1 && !soft && !glass ? null : cardBase.withValues(alpha: tone.cardAlpha),
-        cardBorder: glass
-            ? Border.all(color: Colors.white.withValues(alpha: dark ? 0.10 : 0.55))
-            : soft
-            ? Border.all(color: scheme.outlineVariant.withValues(alpha: 0.45))
-            : null,
-        flat: soft || glass,
-        child: ColoredBox(
-          color: scheme.surface,
-          child: Stack(
-            children: [
-              // Một lớp nền duy nhất, có ranh giới vẽ lại riêng: cuộn / số dư đổi không vẽ lại nền.
-              Positioned.fill(
-                child: RepaintBoundary(
-                  child: AnimatedSwitcher(
-                    duration: Duration(milliseconds: reduced ? 0 : 420),
-                    switchInCurve: Curves.easeOutCubic,
-                    child: KeyedSubtree(key: ValueKey('${style.preset}|${style.scope}|${style.wallpaperId}|${bytes != null}|$dark'), child: backdrop),
-                  ),
-                ),
-              ),
-              child,
-            ],
+    final scheme = Theme.of(context).colorScheme;
+    final style = ref.watch(homeStyleProvider);
+    final info = HomePresetInfo.all.firstWhere((i) => i.id == style.preset, orElse: () => HomePresetInfo.all.first);
+    final scope = switch (style.scope) {
+      HomeStyle.scopeHome => 'chỉ trang chủ',
+      HomeStyle.scopeHero => 'vùng chào hỏi',
+      _ => 'toàn ứng dụng',
+    };
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Icon(Icons.palette_outlined, color: scheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Phong cách: ${info.label}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(style.isClassic ? 'Giao diện gốc' : '${info.mood} · $scope', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              ],
+            ),
           ),
-        ),
+          Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+        ],
       ),
     );
   }
 }
 
-class _Wallpaper extends StatelessWidget {
-  const _Wallpaper({required this.bytes, required this.style, required this.fallback});
-  final Uint8List bytes;
-  final HomeStyle style;
-  final Color fallback;
+/// Các màn trong ô xem trước nhiều màn.
+enum PreviewScreen {
+  home('Trang chủ', Icons.home_rounded),
+  transactions('Giao dịch', Icons.receipt_long_rounded),
+  stats('Thống kê', Icons.pie_chart_rounded),
+  calendar('Lịch', Icons.calendar_month_rounded),
+  menu('Menu', Icons.grid_view_rounded);
 
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      // Giải mã đúng kích thước hiển thị (BoxFit.cover), không lớn hơn ảnh gốc → ít RAM.
-      final iw = (style.wallpaperW ?? 1440).toDouble(), ih = (style.wallpaperH ?? 1920).toDouble();
-      final w = box.maxWidth.isFinite ? box.maxWidth : 400.0, h = box.maxHeight.isFinite ? box.maxHeight : 800.0;
-      final scale = math.max(w / iw, h / ih);
-      final dpr = MediaQuery.devicePixelRatioOf(context);
-      final decodeW = (iw * scale * dpr).round().clamp(64, iw.round());
-      return Image(
-        image: ResizeImage(MemoryImage(bytes), width: decodeW),
-        fit: BoxFit.cover,
-        alignment: Alignment(style.alignX, style.alignY),
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-        excludeFromSemantics: true,
-        errorBuilder: (_, _, _) => ColoredBox(color: fallback),
-      );
-    },
-  );
+  const PreviewScreen(this.label, this.icon);
+  final String label;
+  final IconData icon;
 }
 
-// ---------------------------------------------------------------- Cài đặt: nhóm "Phong cách trang chủ"
-
-/// Ô xem trước nhỏ: cùng khung [HomeStyleFrame] + AppCard với trang chủ, dữ liệu giả đã ẩn số tiền.
+/// Ô xem trước phong cách NHÁP trên nhiều màn: dùng đúng resolver theme ([appThemeFor]), [StyleBackdrop], AppCard,
+/// [StyledNavBar] như app thật; dữ liệu giả, số tiền đã ẩn. Không đụng theme gốc / thanh trạng thái thật.
 /// Ảnh cá nhân: kéo trong ô để chọn vùng hiển thị.
-class HomeStylePreview extends ConsumerWidget {
-  const HomeStylePreview({super.key, required this.style, this.onAlign, this.height = 300});
+class AppStylePreview extends ConsumerWidget {
+  const AppStylePreview({super.key, required this.style, this.screen = PreviewScreen.home, this.onScreen, this.onAlign, this.height = 340});
   final HomeStyle style;
+  final PreviewScreen screen;
+  final ValueChanged<PreviewScreen>? onScreen;
   final void Function(double x, double y)? onAlign;
   final double height;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watchTables(const [E.appSettings]);
-    final theme = homeThemeFor(context, style, seedOf(store));
+    final theme = appThemeFor(context, store, style);
     final name = ref.watch(sessionProvider.select((s) => s.user?['displayName'] as String?));
-    final scheme = theme.colorScheme;
+    final content = Builder(
+      builder: (context) => _PreviewContent(style: style, screen: screen, name: name),
+    );
+    final onHome = screen == PreviewScreen.home;
+    final decorate = style.decorated && (style.scope == HomeStyle.scopeApp || onHome);
+    final page = decorate
+        ? StyleBackdrop(style: style, strict: style.scope == HomeStyle.scopeApp, hero: style.scope == HomeStyle.scopeHero, heroHeight: 150, child: content)
+        : BackdropSkin(
+            skin: null,
+            child: ColoredBox(color: theme.colorScheme.surface, child: content),
+          );
+    final frame = Theme(
+      data: theme,
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        removeBottom: true,
+        child: Stack(
+          children: [
+            Positioned.fill(child: page),
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 8,
+              child: Builder(
+                builder: (context) => StyledNavBar(
+                  safeArea: false,
+                  items: [for (final s in PreviewScreen.values) (s.icon, s.label, 0)],
+                  selected: screen.index,
+                  onSelect: (i) => onScreen?.call(PreviewScreen.values[i]),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final draggable = onAlign != null && style.isPersonal && style.wallpaperId != null && decorate;
+    return Semantics(
+      label: 'Xem trước phong cách, màn ${screen.label}, số tiền đã ẩn',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        child: Container(
+          height: height,
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+          ),
+          child: !draggable
+              ? frame
+              : LayoutBuilder(
+                  builder: (context, box) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanUpdate: (d) => onAlign!(
+                      (style.alignX - d.delta.dx / (box.maxWidth / 2)).clamp(-1.0, 1.0),
+                      (style.alignY - d.delta.dy / (box.maxHeight / 2)).clamp(-1.0, 1.0),
+                    ),
+                    child: frame,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewContent extends StatelessWidget {
+  const _PreviewContent({required this.style, required this.screen, required this.name});
+  final HomeStyle style;
+  final PreviewScreen screen;
+  final String? name;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     Widget masked(String label, {Color? color, double size = 15}) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -373,112 +181,196 @@ class HomeStylePreview extends ConsumerWidget {
         ),
       ],
     );
-    final content = Padding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    Widget title(String text) => Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: scheme.onSurface),
+    );
+    Widget row(IconData icon, Color color, String label) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
         children: [
-          Text(
-            style.greeting ? greetingText(DateTime.now(), name) : (name == null ? 'Xin chào 👋' : 'Chào $name 👋'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: scheme.onSurface),
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: color.withValues(alpha: 0.15),
+            child: Icon(icon, size: 15, color: color),
           ),
-          Text('Xem trước · số tiền đã ẩn', style: TextStyle(fontSize: 11, color: style.isClassic ? scheme.onSurfaceVariant : scheme.onSurface)),
-          const SizedBox(height: 10),
-          AppCard(
-            padding: const EdgeInsets.all(14),
-            gradient: LinearGradient(colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)]),
-            child: masked('Tổng số dư', color: Colors.white, size: 20),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: AppCard(padding: const EdgeInsets.all(12), child: masked('Thu tháng này', color: null)),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: AppCard(padding: const EdgeInsets.all(12), child: masked('Chi tháng này')),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+          const SizedBox(width: 10),
+          Expanded(
             child: Text(
-              'Gần đây',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onSurface),
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w600),
             ),
           ),
-          AppCard(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 14,
-                  backgroundColor: AppColors.expense.withValues(alpha: 0.15),
-                  child: const Icon(Icons.restaurant, size: 15, color: AppColors.expense),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Ăn uống',
-                    style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                Text(
-                  '••••••',
-                  style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
+          Text(
+            '••••••',
+            style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w700),
           ),
         ],
       ),
     );
-    final frame = MediaQuery.removePadding(
-      context: context,
-      removeTop: true,
-      removeBottom: true,
-      child: HomeStyleFrame(
-        style: style,
-        theme: theme,
-        heroHeight: 150,
-        // Như màn hình điện thoại: phần dưới bị cắt thay vì tràn (ô thấp / chữ lớn)
-        child: style.isClassic
-            ? Theme(
-                data: theme,
-                child: ColoredBox(
-                  color: scheme.surface,
-                  child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: content),
-                ),
-              )
-            : SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: content),
-      ),
+    final hero = AppCard(
+      padding: const EdgeInsets.all(14),
+      gradient: LinearGradient(colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)]),
+      child: masked('Tổng số dư', color: Colors.white, size: 20),
     );
-    return Semantics(
-      label: 'Xem trước phong cách trang chủ, số tiền đã ẩn',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        child: Container(
-          height: height,
-          foregroundDecoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.lg),
-            border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+    final List<Widget> children = switch (screen) {
+      PreviewScreen.home => [
+        title(style.greeting ? greetingText(DateTime.now(), name) : (name == null ? 'Xin chào 👋' : 'Chào $name 👋')),
+        Text('Xem trước · số tiền đã ẩn', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+        const SizedBox(height: 10),
+        hero,
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: AppCard(padding: const EdgeInsets.all(12), child: masked('Thu tháng này')),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: AppCard(padding: const EdgeInsets.all(12), child: masked('Chi tháng này')),
+            ),
+          ],
+        ),
+        const SectionTitle('Gần đây'),
+        AppCard(padding: const EdgeInsets.symmetric(vertical: 2), child: row(Icons.restaurant, AppColors.expense, 'Ăn uống')),
+      ],
+      PreviewScreen.transactions => [
+        title('Giao dịch'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            children: [
+              row(Icons.restaurant, AppColors.expense, 'Ăn uống'),
+              row(Icons.payments_rounded, AppColors.income, 'Lương'),
+              row(Icons.local_gas_station_rounded, AppColors.expense, 'Xăng xe'),
+              row(Icons.shopping_bag_rounded, AppColors.expense, 'Mua sắm'),
+            ],
           ),
-          child: onAlign == null || !style.isPersonal
-              ? IgnorePointer(child: frame)
-              : LayoutBuilder(
-                  builder: (context, box) => GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanUpdate: (d) => onAlign!(
-                      (style.alignX - d.delta.dx / (box.maxWidth / 2)).clamp(-1.0, 1.0),
-                      (style.alignY - d.delta.dy / (box.maxHeight / 2)).clamp(-1.0, 1.0),
+        ),
+      ],
+      PreviewScreen.stats => [
+        title('Thống kê'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(14),
+          child: SizedBox(
+            height: 92,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final (i, h) in const [0.4, 0.7, 0.55, 0.9, 0.35, 0.65].indexed) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: FractionallySizedBox(
+                      heightFactor: h,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: (i.isEven ? AppColors.expense : AppColors.income).withValues(alpha: 0.85),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
                     ),
-                    child: IgnorePointer(child: frame),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: AppCard(padding: const EdgeInsets.all(12), child: masked('Thu')),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: AppCard(padding: const EdgeInsets.all(12), child: masked('Chi')),
+            ),
+          ],
+        ),
+      ],
+      PreviewScreen.calendar => [
+        title('Lịch'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            children: [
+              for (var w = 0; w < 4; w++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      for (var d = 1; d <= 7; d++)
+                        Expanded(
+                          child: Center(
+                            child: Container(
+                              width: 26,
+                              height: 26,
+                              alignment: Alignment.center,
+                              decoration: w * 7 + d == 12 ? BoxDecoration(color: scheme.primary, shape: BoxShape.circle) : null,
+                              child: Text(
+                                '${w * 7 + d}',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: w * 7 + d == 12 ? scheme.onPrimary : scheme.onSurface),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+            ],
+          ),
         ),
+      ],
+      PreviewScreen.menu => [
+        title('Menu'),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final (icon, label) in const [
+                (Icons.account_balance_wallet_outlined, 'Tài khoản'),
+                (Icons.donut_large_rounded, 'Ngân sách'),
+                (Icons.savings_outlined, 'Hũ'),
+                (Icons.favorite_border_rounded, 'Tình yêu'),
+                (Icons.settings_outlined, 'Cài đặt'),
+                (Icons.trending_up_rounded, 'Thị trường'),
+              ])
+                SizedBox(
+                  width: 64,
+                  child: Column(
+                    children: [
+                      Icon(icon, color: scheme.primary),
+                      const SizedBox(height: 4),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: scheme.onSurface),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    };
+    // Như màn hình điện thoại: phần dưới bị cắt thay vì tràn (ô thấp / chữ lớn)
+    return IgnorePointer(
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       ),
     );
   }

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
 import 'icons.dart';
+import 'app_style.dart';
 import 'theme.dart';
 import 'motion.dart';
 
@@ -89,22 +90,6 @@ class _PressableState extends State<Pressable> {
 }
 
 /// Thẻ bo góc có thể bấm.
-/// Kiểu thẻ trên trang chủ đã cá nhân hóa (AppCard / OpenCard đọc để đổi nền thẻ). Không có → thẻ đặc như cũ.
-class HomeSkin extends InheritedWidget {
-  const HomeSkin({super.key, required this.cardColor, required this.cardBorder, required this.flat, required this.chipColor, required super.child});
-  final Color? cardColor;
-
-  /// Nền viên thuốc cho nút chữ nằm trên nền trang chủ (vd "Xem tất cả") — cùng độ đặc với thẻ, để chữ luôn đọc rõ.
-  final Color chipColor;
-  final BoxBorder? cardBorder;
-  final bool flat;
-
-  static HomeSkin? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<HomeSkin>();
-
-  @override
-  bool updateShouldNotify(HomeSkin old) => old.cardColor != cardColor || old.cardBorder != cardBorder || old.flat != flat || old.chipColor != chipColor;
-}
-
 class AppCard extends StatelessWidget {
   const AppCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.color, this.gradient});
   final Widget child;
@@ -117,7 +102,7 @@ class AppCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     // Trang chủ đã cá nhân hóa: thẻ mềm / kính nhẹ (chỉ thẻ nền mặc định; thẻ có màu / gradient riêng giữ nguyên)
-    final skin = gradient == null && color == null ? HomeSkin.maybeOf(context) : null;
+    final skin = gradient == null && color == null ? BackdropSkin.of(context) : null;
     final card = Container(
       padding: padding,
       decoration: BoxDecoration(
@@ -524,9 +509,9 @@ class SectionTitle extends StatelessWidget {
           child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         ),
         if (trailing != null)
-          if (HomeSkin.maybeOf(context) case final skin?)
+          if (BackdropSkin.decorated(context) && BackdropSkin.of(context) != null)
             DecoratedBox(
-              decoration: ShapeDecoration(color: skin.chipColor, shape: const StadiumBorder()),
+              decoration: ShapeDecoration(color: BackdropSkin.of(context)!.chipColor, shape: const StadiumBorder()),
               child: trailing!,
             )
           else
@@ -843,7 +828,7 @@ class OpenCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bg = color ?? HomeSkin.maybeOf(context)?.cardColor ?? (theme.brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
+    final bg = color ?? BackdropSkin.of(context)?.cardColor ?? (theme.brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
     return OpenContainer(
       transitionDuration: Motion.of(context) ? const Duration(milliseconds: 150) : const Duration(milliseconds: 520),
       transitionType: ContainerTransitionType.fadeThrough,
@@ -851,7 +836,7 @@ class OpenCard extends StatelessWidget {
       openElevation: 0,
       closedColor: bg,
       middleColor: bg,
-      openColor: theme.scaffoldBackgroundColor,
+      openColor: AppStyleTokens.solidOf(context),
       closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
       onClosed: (_) => onClosed?.call(),
       openBuilder: (context, _) => page,

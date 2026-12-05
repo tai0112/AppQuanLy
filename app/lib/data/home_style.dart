@@ -9,13 +9,14 @@ import 'package:uuid/uuid.dart';
 
 import 'file_store.dart';
 
-/// Phong cách trang chủ (chỉ thẩm mỹ: nền, kiểu thẻ, lời chào) — KHÁC cấu hình bố cục [HomeLayout] (đồng bộ qua CaiDat).
+/// Phong cách giao diện (chỉ thẩm mỹ: bảng màu toàn app, nền, kiểu thẻ, lời chào) — KHÁC cấu hình bố cục [HomeLayout]
+/// (đồng bộ qua CaiDat). Tên giữ "HomeStyle" để tương thích dữ liệu đã lưu; từ v2 áp dụng cho toàn ứng dụng.
 /// Lưu trên máy theo từng tài khoản / khách, không đồng bộ, không đưa đường dẫn ảnh vào AppSettings.
 @immutable
 class HomeStyle {
   const HomeStyle({
     this.preset = classic,
-    this.scope = scopeFull,
+    this.scope = scopeApp,
     this.cardStyle = cardSolid,
     this.overlay = 0.35,
     this.wallpaperId,
@@ -26,13 +27,18 @@ class HomeStyle {
     this.alignX = 0,
     this.alignY = 0,
     this.greeting = false,
+    this.styleAccent = true,
     this.extra = const {},
   });
 
-  static const version = 1;
+  /// v1: chỉ trang chủ (scope full/hero). v2: phạm vi app/home/hero + màu nhấn theo phong cách.
+  static const version = 2;
   static const classic = 'classic', minimal = 'minimal', aurora = 'aurora', nature = 'nature', midnight = 'midnight', sunset = 'sunset', personal = 'personal';
   static const presets = [classic, minimal, aurora, nature, midnight, sunset, personal];
-  static const scopeFull = 'full', scopeHero = 'hero';
+  /// Phạm vi NỀN TRANG TRÍ (hình preset / ảnh). Bảng màu, thẻ, thanh điều hướng luôn áp dụng toàn app.
+  ///  - app: mọi trang; home: cả trang chủ; hero: vùng chào hỏi trên trang chủ.
+  static const scopeApp = 'app', scopeHome = 'home', scopeHero = 'hero';
+  static const scopes = [scopeApp, scopeHome, scopeHero];
   static const cardSolid = 'solid', cardSoft = 'soft', cardGlass = 'glass';
   static const maxOverlay = 0.8;
 
@@ -56,8 +62,12 @@ class HomeStyle {
   /// Vùng ảnh hiển thị (-1…1), không cắt ảnh gốc.
   final double alignX, alignY;
 
-  /// Lời chào theo buổi (sáng/trưa/chiều/tối).
+  /// Lời chào theo buổi (sáng/trưa/chiều/tối) — chỉ trang chủ.
   final bool greeting;
+
+  /// Dùng màu nhấn riêng của phong cách (Aurora tím xanh, Nature xanh lá, Midnight vàng champagne, Sunset hồng cam).
+  /// Tắt → dùng màu chủ đạo người dùng chọn trong Cài đặt. Không bao giờ sửa primaryColor đã đồng bộ.
+  final bool styleAccent;
 
   /// Khoá lạ (bản mới hơn ghi) — giữ nguyên khi lưu lại.
   final Map<String, dynamic> extra;
@@ -82,6 +92,7 @@ class HomeStyle {
     'alignX',
     'alignY',
     'greeting',
+    'styleAccent',
   };
 
   /// Đọc an toàn: JSON hỏng, preset lạ, ảnh cá nhân thiếu id → Classic. Không bao giờ ném lỗi.
@@ -95,9 +106,21 @@ class HomeStyle {
       var preset = raw['preset'] is String && presets.contains(raw['preset']) ? raw['preset'] as String : classic;
       final wid = raw['wallpaperLocalId'] is String && (raw['wallpaperLocalId'] as String).isNotEmpty ? raw['wallpaperLocalId'] as String : null;
       if (preset == personal && wid == null) preset = classic;
+      // Migration v1 → v2 (idempotent): "hero" giữ nguyên; "full" của preset = toàn app (đúng ý nghĩa mới),
+      // "full" của ẢNH cá nhân = chỉ trang chủ (tôn trọng phạm vi cũ, người dùng tự chọn mở rộng).
+      final v = raw['version'] is num ? (raw['version'] as num).toInt() : 1;
+      final rawScope = raw['scope'];
+      final String scope;
+      if (rawScope == scopeHero) {
+        scope = scopeHero;
+      } else if (v >= 2 && scopes.contains(rawScope)) {
+        scope = rawScope as String;
+      } else {
+        scope = preset == personal ? scopeHome : scopeApp;
+      }
       return HomeStyle(
         preset: preset,
-        scope: raw['scope'] == scopeHero ? scopeHero : scopeFull,
+        scope: scope,
         cardStyle: const [cardSoft, cardGlass].contains(raw['cardStyle']) ? raw['cardStyle'] as String : cardSolid,
         overlay: num01(raw['overlay'], 0.35, maxOverlay),
         wallpaperId: wid,
@@ -108,6 +131,7 @@ class HomeStyle {
         alignX: align(raw['alignX']),
         alignY: align(raw['alignY']),
         greeting: raw['greeting'] == true,
+        styleAccent: raw['styleAccent'] != false,
         extra: {
           for (final e in raw.entries)
             if (e.key is String && !_known.contains(e.key)) e.key as String: e.value,
@@ -133,9 +157,19 @@ class HomeStyle {
     'alignX': double.parse(alignX.toStringAsFixed(3)),
     'alignY': double.parse(alignY.toStringAsFixed(3)),
     'greeting': greeting,
+    'styleAccent': styleAccent,
   };
 
-  HomeStyle copyWith({String? preset, String? scope, String? cardStyle, double? overlay, double? alignX, double? alignY, bool? greeting}) => HomeStyle(
+  HomeStyle copyWith({
+    String? preset,
+    String? scope,
+    String? cardStyle,
+    double? overlay,
+    double? alignX,
+    double? alignY,
+    bool? greeting,
+    bool? styleAccent,
+  }) => HomeStyle(
     preset: preset ?? this.preset,
     scope: scope ?? this.scope,
     cardStyle: cardStyle ?? this.cardStyle,
@@ -148,13 +182,15 @@ class HomeStyle {
     alignX: alignX ?? this.alignX,
     alignY: alignY ?? this.alignY,
     greeting: greeting ?? this.greeting,
+    styleAccent: styleAccent ?? this.styleAccent,
     extra: extra,
   );
 
   /// Gắn ảnh mới (đã xử lý) và chuyển sang preset Cá nhân.
   HomeStyle withWallpaper(String id, ProcessedWallpaper p) => HomeStyle(
     preset: personal,
-    scope: p.busy ? scopeHero : scope,
+    // Ảnh mới không tự phủ toàn app: mặc định chỉ trang chủ (ảnh rối → vùng chào hỏi)
+    scope: p.busy ? scopeHero : (isPersonal && scope == scopeApp ? scopeApp : scopeHome),
     cardStyle: cardStyle,
     overlay: overlay,
     wallpaperId: id,
@@ -163,12 +199,26 @@ class HomeStyle {
     toneLo: p.lo,
     toneHi: p.hi,
     greeting: greeting,
+    styleAccent: styleAccent,
     extra: extra,
   );
 
   /// Bỏ ảnh: về Classic (giữ lời chào / kiểu thẻ).
-  HomeStyle withoutWallpaper() =>
-      HomeStyle(preset: isPersonal ? classic : preset, scope: scope, cardStyle: cardStyle, overlay: overlay, greeting: greeting, extra: extra);
+  HomeStyle withoutWallpaper() => HomeStyle(
+    preset: isPersonal ? classic : preset,
+    scope: isPersonal ? scopeApp : scope,
+    cardStyle: cardStyle,
+    overlay: overlay,
+    greeting: greeting,
+    styleAccent: styleAccent,
+    extra: extra,
+  );
+
+  /// Có lớp nền trang trí không (preset có hình / ảnh đã chọn).
+  bool get decorated => !isClassic && (!isPersonal || wallpaperId != null);
+
+  /// Nền trang trí phủ mọi trang (không chỉ trang chủ).
+  bool get decoratesApp => decorated && scope == scopeApp;
 
   @override
   bool operator ==(Object other) => other is HomeStyle && jsonEncode(other.toJson()) == jsonEncode(toJson());
