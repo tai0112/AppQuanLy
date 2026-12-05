@@ -127,14 +127,20 @@ class _AppShellState extends ConsumerState<AppShell> {
       extendBody: false, // không cho nội dung tràn dưới thanh điều hướng → nút + của các trang không bị che
       // Thanh điều hướng nổi, bo tròn, nền mờ kính
       // Thanh điều hướng nổi, bo tròn — màu / kính / chỉ báo theo phong cách (token chung)
-      bottomNavigationBar: StyledNavBar(
-        items: [for (final f in all) (f.icon, f.title, _navCount(ref, f, all))],
-        selected: index,
-        onSelect: (i) {
-          if (i == index) return;
-          Haptic.selectionClick();
-          setState(() => index = i);
-        },
+      // Bàn phím mở: thanh điều hướng (vốn bị bàn phím che) thu về 0 → trang con co theo bàn phím vừa khít, không chừa dư
+      // một khoảng bằng chiều cao thanh (khối trống che kết quả tìm kiếm). Chỉ Builder này dựng lại theo bàn phím.
+      bottomNavigationBar: Builder(
+        builder: (c) => MediaQuery.viewInsetsOf(c).bottom > 0
+            ? const SizedBox.shrink()
+            : StyledNavBar(
+                items: [for (final f in all) (f.icon, f.title, _navCount(ref, f, all))],
+                selected: index,
+                onSelect: (i) {
+                  if (i == index) return;
+                  Haptic.selectionClick();
+                  setState(() => index = i);
+                },
+              ),
       ),
     );
   }
@@ -201,14 +207,15 @@ class _MenuPageState extends ConsumerState<MenuPage> {
             onTap: () => context.push(session.isLoggedIn ? '/settings' : '/login'),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor: scheme.primaryContainer,
-                  child: Text(
-                    (session.user?['displayName'] as String? ?? '?').characters.first.toUpperCase(),
-                    style: TextStyle(fontSize: 22, color: scheme.onPrimaryContainer, fontWeight: FontWeight.w700),
+                // Ảnh đại diện thật (đổi ảnh ở Cài đặt → cập nhật ngay); chưa đăng nhập → biểu tượng người
+                if (session.isLoggedIn && session.user != null)
+                  UserAvatar(session.user!, radius: 26)
+                else
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: scheme.primaryContainer,
+                    child: Icon(Icons.person_rounded, size: 28, color: scheme.onPrimaryContainer),
                   ),
-                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
