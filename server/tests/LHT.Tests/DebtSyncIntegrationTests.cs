@@ -234,15 +234,11 @@ public sealed class DebtSyncIntegrationTests : IAsyncLifetime
             // 1. Migrate tới phiên bản trước QuanLyCongNo
             await migrator.MigrateAsync("20261125093500_ViTriGiaoDich");
             var (uid, accId, _) = await SeedUserAsync(db, "upgrade_u");
-            db.SavingsJars.Add(new SavingsJar
-            {
-                Id = Guid.CreateVersion7(),
-                UserId = uid,
-                Name = "Hũ cũ",
-                TargetAmount = 1_000_000m,
-                CurrencyCode = "VND",
-            });
-            await db.SaveChangesAsync();
+            // Chèn bằng SQL theo lược đồ CŨ (model hiện tại có thêm cột mà DB cũ chưa có)
+            var now = DateTimeOffset.UtcNow;
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                INSERT INTO HuTietKiem (Id, NguoiDungId, Ten, SoTienMucTieu, MaTienTe, DaDong, NgayTao, NgayCapNhat)
+                VALUES ({Guid.CreateVersion7()}, {uid}, N'Hũ cũ', 1000000, 'VND', 0, {now}, {now})");
 
             // 2. Nâng cấp lên schema mới nhất (QuanLyCongNo)
             await migrator.MigrateAsync();

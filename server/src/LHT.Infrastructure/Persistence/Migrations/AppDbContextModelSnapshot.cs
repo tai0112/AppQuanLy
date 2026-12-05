@@ -2142,6 +2142,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThoiDiem")
                         .HasComment("Thời điểm nạp/rút");
 
+                    b.Property<Guid?>("OperationId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NghiepVuId")
+                        .HasComment("Nghiệp vụ liên kết (chi thực hiện mục tiêu): rút hũ + giao dịch chi cùng Id");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -2153,6 +2158,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OperationId");
 
                     b.HasIndex("JarId", "OccurredAt");
 
@@ -3577,11 +3584,32 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("Id")
                         .HasComment("Khoá chính (UUID v7 do app sinh)");
 
+                    b.Property<decimal?>("ActualCost")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("ChiPhiThucTe")
+                        .HasComment("Chi phí thực tế khi hoàn thành");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("DanhMucId")
+                        .HasComment("Danh mục hũ (loại 5), null = chưa phân loại");
+
                     b.Property<string>("Color")
                         .HasMaxLength(9)
                         .HasColumnType("nvarchar(9)")
                         .HasColumnName("MauSac")
                         .HasComment("Màu (hex)");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("HoanThanhLuc")
+                        .HasComment("Thời điểm xác nhận hoàn thành mục tiêu");
+
+                    b.Property<Guid?>("CompletionOperationId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NghiepVuHoanThanhId")
+                        .HasComment("Nghiệp vụ chi thực hiện mục tiêu (liên kết lần rút hũ + giao dịch chi)");
 
                     b.Property<Guid?>("CoverFileId")
                         .HasColumnType("uniqueidentifier")
@@ -3610,6 +3638,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NgayXoa")
                         .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
 
+                    b.Property<bool>("HasSpendingGoal")
+                        .HasColumnType("bit")
+                        .HasColumnName("CoKeHoachSuDung")
+                        .HasComment("Có kế hoạch sử dụng tiền (mục tiêu mua sắm / chi)");
+
                     b.Property<string>("Icon")
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)")
@@ -3628,6 +3661,35 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("Ten")
                         .HasComment("Tên hũ");
 
+                    b.Property<string>("Note")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("GhiChu")
+                        .HasComment("Ghi chú");
+
+                    b.Property<decimal?>("PlannedMonthlyAmount")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("TichLuyDuKienThang")
+                        .HasComment("Mức tích luỹ dự kiến mỗi tháng (chỉ là kế hoạch)");
+
+                    b.Property<byte>("Priority")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint")
+                        .HasDefaultValue((byte)2)
+                        .HasColumnName("MucUuTien")
+                        .HasComment("Ưu tiên: 1 thấp, 2 bình thường, 3 cao");
+
+                    b.Property<string>("ProductUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("DuongDanSanPham")
+                        .HasComment("Link sản phẩm (http/https)");
+
+                    b.Property<bool>("RemindEnabled")
+                        .HasColumnType("bit")
+                        .HasColumnName("BatNhac")
+                        .HasComment("Bật nhắc tiến độ / hạn");
+
                     b.Property<decimal>("TargetAmount")
                         .HasPrecision(19, 4)
                         .HasColumnType("decimal(19,4)")
@@ -3645,6 +3707,10 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("CompletionOperationId");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3808,6 +3874,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThoiDiem")
                         .HasComment("Thời điểm phát sinh");
 
+                    b.Property<Guid?>("OperationId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NghiepVuId")
+                        .HasComment("Nghiệp vụ liên kết (chi từ hũ): cùng Id với lần rút hũ tương ứng");
+
                     b.Property<Guid?>("RecurringRuleId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("GiaoDichDinhKyId")
@@ -3846,6 +3917,10 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("CategoryId");
 
                     b.HasIndex("EventId");
+
+                    b.HasIndex("JarId");
+
+                    b.HasIndex("OperationId");
 
                     b.HasIndex("ToAccountId");
 
@@ -4489,6 +4564,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("LHT.Domain.Entities.SavingsJar", b =>
                 {
+                    b.HasOne("LHT.Domain.Entities.Category", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("LHT.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")

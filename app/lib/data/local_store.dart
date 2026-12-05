@@ -343,6 +343,9 @@ class LocalStore extends ChangeNotifier {
 
   /// Bản ghi bị server từ chối: với lỗi nghiệp vụ công nợ thì gắn cờ `_syncError` để UI hiển thị & loại khỏi số dư;
   /// các lỗi conflict/forbidden thì bỏ bản local chờ pull; lỗi khác thử lại tối đa 5 lần.
+  /// Lý do server từ chối thao tác tiền của hũ (xem SyncService phía server).
+  static const ledgerRejections = {'jar_insufficient', 'linked_operation', 'operation_rejected', 'currency_locked', 'currency_mismatch'};
+
   void markRejected(String entity, String id, String reason) {
     final key = '$entity|$id';
     const debtErrors = {'overpayment', 'locked_has_payments', 'amount_below_paid', 'currency_mismatch', 'debt_deleted', 'invalid_date', 'invalid_due_date'};
@@ -353,6 +356,20 @@ class LocalStore extends ChangeNotifier {
         _write(entity, {...existing, '_syncError': reason});
         notifyListeners();
       }
+      return;
+    }
+    if (ledgerRejections.contains(reason) && (entity == E.jarTransactions || entity == E.transactions || entity == E.savingsJars)) {
+      // Thao tác tiền của hũ bị server từ chối (số dư không đủ do thiết bị khác đã rút/chi, nghiệp vụ không trọn vẹn…):
+      // bỏ bản local, ghi lỗi để màn hũ báo người dùng, và kéo lại toàn bộ để số dư khớp server (không giữ số dư sai).
+      final rec = _cache[entity]?[id];
+      final jarId = entity == E.savingsJars ? id : rec?['jarId'] as String?;
+      _dirty.delete(key);
+      _cache[entity]?.remove(id);
+      _bump(entity);
+      _records.delete(key);
+      if (jarId != null) setMeta('jarSyncError', jsonEncode({'jarId': jarId, 'reason': reason, 'at': DateTime.now().toIso8601String()}));
+      setMeta('needFullPull', '1');
+      notifyListeners();
       return;
     }
     if (reason == 'conflict' || reason == 'forbidden') {

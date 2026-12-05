@@ -75,6 +75,8 @@ internal static class DbNames
         ["Budget.RefId"] = "DoiTuongApDungId",
         ["Operation.ParentId"] = "ChucNangChaId",
         ["UserRole.MemberUserId"] = "NguoiDungId",
+        ["Transaction.OperationId"] = "NghiepVuId",
+        ["JarTransaction.OperationId"] = "NghiepVuId",
     };
 
     /// <summary>Tên cột dùng chung theo tên thuộc tính.</summary>
@@ -164,6 +166,14 @@ internal static class DbNames
         ["TargetAmount"] = "SoTienMucTieu",
         ["Deadline"] = "HanHoanThanh",
         ["IsClosed"] = "DaDong",
+        ["HasSpendingGoal"] = "CoKeHoachSuDung",
+        ["ProductUrl"] = "DuongDanSanPham",
+        ["Priority"] = "MucUuTien",
+        ["PlannedMonthlyAmount"] = "TichLuyDuKienThang",
+        ["RemindEnabled"] = "BatNhac",
+        ["CompletedAt"] = "HoanThanhLuc",
+        ["ActualCost"] = "ChiPhiThucTe",
+        ["CompletionOperationId"] = "NghiepVuHoanThanhId",
 
         // File
         ["Path"] = "DuongDan",

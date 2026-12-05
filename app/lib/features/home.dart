@@ -14,6 +14,7 @@ import '../data/session.dart';
 import '../providers.dart';
 import 'budgets.dart';
 import 'important_dates.dart';
+import 'jars.dart';
 import 'net_worth.dart';
 import 'registry.dart';
 import 'schedule.dart';
@@ -255,17 +256,7 @@ if (budgets.isNotEmpty) ...[
           : _HomeCashFlow(finance: f, compact: homeLayout.compact)),
     ],
     'jars': <Widget>[
-      SectionTitle('Hũ tiết kiệm', trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/jars'), child: const Text('Xem tất cả'))),
-      for (final j in store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).take(homeLayout.detailed ? 6 : 3))
-        AppCard(onTap: previewLayout != null ? null : () => context.push('/jars'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(j.name),
-          if (!homeLayout.hideMoney) ...[
-            const SizedBox(height: 8),
-            Text('${f.money(f.jarSaved(j.id), j.currencyCode)} / ${f.money(j.target, j.currencyCode)}'),
-            const SizedBox(height: 8),
-            LinearProgressIndicator(value: j.target <= 0 ? 0 : (f.jarSaved(j.id) / j.target).clamp(0.0, 1.0).toDouble()),
-          ],
-        ])),
+      JarsHomeBlock(hide: homeLayout.hideMoney, limit: homeLayout.detailed ? 6 : 3, interactive: previewLayout == null),
     ],
     'debts': <Widget>[
       if (session.can(Perm.congNo)) ...[

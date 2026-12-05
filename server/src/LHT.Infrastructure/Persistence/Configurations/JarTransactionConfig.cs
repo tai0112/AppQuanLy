@@ -10,5 +10,6 @@ public class JarTransactionConfig : IEntityTypeConfiguration<JarTransaction>
     {
         b.HasOne(x => x.Jar).WithMany().HasForeignKey(x => x.JarId);
         b.HasIndex(x => new { x.JarId, x.OccurredAt });
+        b.HasIndex(x => x.OperationId);
     }
 }

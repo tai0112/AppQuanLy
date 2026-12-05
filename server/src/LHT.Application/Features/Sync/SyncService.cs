@@ -113,6 +113,20 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
             }
         }
 
+        // Nghiệp vụ tiền liên kết (chi từ hũ / hoàn tác): mọi bản ghi cùng operationId xử lý chung, tất cả hoặc không gì cả.
+        var operations = ordered.Where(v => OperationKey(v.Change) is not null)
+            .GroupBy(v => OperationKey(v.Change)!.Value)
+            .Select(g => (Id: g.Key, Items: g.ToList()))
+            .ToList();
+        foreach (var op in operations)
+            foreach (var item in op.Items) ordered.Remove(item);
+        // Hũ (của mình) đang bị xoá trong lần đẩy này: lịch sử của nó được xoá theo dù nằm ở lô thường hay nhóm nghiệp vụ.
+        var deletingIds = valid.Where(v => v.Change.Entity == "savingsJars" && v.Change.Data.TryGetProperty("deletedAt", out var dj) && dj.ValueKind != JsonValueKind.Null)
+            .Select(v => v.Id).ToList();
+        _deletingJars = deletingIds.Count == 0 ? [] : (await db.Set<SavingsJar>().IgnoreQueryFilters().Where(j => deletingIds.Contains(j.Id) && j.UserId == me).Select(j => j.Id).ToListAsync(ct)).ToHashSet();
+        // Sổ hũ: khoá tuần tự theo người dùng để hai thiết bị không cùng rút / chi quá số dư hũ.
+        var needsJarLock = operations.Count > 0 || ordered.Any(v => v.Change.Entity == "jarTransactions");
+
         async Task ExecuteBatchAsync()
         {
             // Lượt 1: lưu cả lô. Nếu lỗi → lượt 2 lưu từng bản ghi để tách bản ghi lỗi.
@@ -178,9 +192,9 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
             }
         }
 
-        if (hasDebtChanges && db.IsRelationalDatabase)
+        if ((hasDebtChanges || needsJarLock) && db.IsRelationalDatabase)
         {
-            // Khoá tuần tự theo người dùng trong transaction SQL Server để chống 2 thiết bị đồng thời trả vượt dư nợ.
+            // Khoá tuần tự theo người dùng trong transaction SQL Server để chống 2 thiết bị đồng thời trả vượt dư nợ / rút quá hũ.
             var strategy = db.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(async () =>
             {
@@ -188,7 +202,8 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 batchRejected.Clear();
                 db.ChangeTracker.Clear();
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
-                await db.AcquireAppLockAsync($"debt:{me:N}", ct);
+                if (hasDebtChanges) await db.AcquireAppLockAsync($"debt:{me:N}", ct);
+                if (needsJarLock) await db.AcquireAppLockAsync($"jar:{me:N}", ct);
                 await ExecuteBatchAsync();
                 await tx.CommitAsync(ct);
             });
@@ -198,6 +213,13 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
             await ExecuteBatchAsync();
         }
         rejected.AddRange(batchRejected);
+
+        foreach (var op in operations)
+        {
+            var (opAccepted, opRejected) = await ExecuteOperationAsync(me, op.Id, op.Items, index, sharedEvents, ct);
+            accepted.AddRange(opAccepted);
+            rejected.AddRange(opRejected);
+        }
 
         // Dọn dẹp các tệp ảnh mồ côi (không còn bản ghi nào tham chiếu)
         if (candidateFileIds.Count > 0)
@@ -319,6 +341,24 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 if (existing is NetWorthSnapshot exSnap && exSnap.UserId != me) return "forbidden";
                 var snapErr = await ValidateSnapshotAsync(me, snapshot, existing as NetWorthSnapshot, ct);
                 if (snapErr is not null) return snapErr;
+                break;
+
+            case SavingsJar jar:
+                if (existing is SavingsJar exJar && exJar.UserId != me) return "forbidden";
+                var jarErr = await PrepareJarAsync(me, jar, existing as SavingsJar, data, ct);
+                if (jarErr is not null) return jarErr;
+                break;
+
+            case JarTransaction jt:
+                if (existing is JarTransaction exJt && exJt.UserId != me) return "forbidden";
+                var jtErr = await PrepareJarTransactionAsync(me, jt, existing as JarTransaction, data, ct);
+                if (jtErr is not null) return jtErr;
+                break;
+
+            case Transaction txn:
+                if (existing is Transaction exTxn && exTxn.UserId != me) return "forbidden";
+                var txnErr = await PrepareTransactionLinkAsync(me, txn, existing as Transaction, data, ct);
+                if (txnErr is not null) return txnErr;
                 break;
 
             case OwnedEntity:
@@ -812,6 +852,232 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
     /// (khác với gửi null/false chủ ý). App cũ sửa NGÀY của lịch âm → từ chối để không làm lệch ngày âm gốc.
     /// Sau đó kiểm tra hợp lệ (enum, JSON có phiên bản, giới hạn độ dài).
     /// </summary>
+    // ---------------------------------------------------------------- Hũ tiết kiệm & nghiệp vụ chi từ hũ
+
+    private const decimal MaxMoney = 999_999_999_999_999m;
+    private const decimal Epsilon = 0.00005m;
+
+    /// <summary>Nghiệp vụ đang xử lý (chỉ trong <see cref="ExecuteOperationAsync"/>) — bản ghi liên kết chỉ được sửa tiền khi đi cùng nghiệp vụ.</summary>
+    private Guid? _activeOperation;
+
+    private HashSet<Guid> _deletingJars = [];
+
+    /// <summary>Khoá nhóm nghiệp vụ: trường "operationId" (app mới gửi cho giao dịch / lần nạp-rút / hũ trong cùng một thao tác).</summary>
+    private static Guid? OperationKey(SyncChange c)
+        => c.Entity is "transactions" or "jarTransactions" or "savingsJars"
+           && c.Data.TryGetProperty("operationId", out var el) && el.ValueKind == JsonValueKind.String && el.TryGetGuid(out var g) && g != Guid.Empty
+            ? g : null;
+
+    /// <summary>Giữ giá trị cũ cho các trường app cũ không gửi (upsert cả dòng không được xoá trường mới).</summary>
+    private static void PreserveAbsent<T>(T incoming, T? existing, JsonElement data, params string[] props) where T : class
+    {
+        if (existing is null) return;
+        foreach (var name in props)
+        {
+            var key = char.ToLowerInvariant(name[0]) + name[1..];
+            if (data.TryGetProperty(key, out _)) continue;
+            var pi = typeof(T).GetProperty(name)!;
+            pi.SetValue(incoming, pi.GetValue(existing));
+        }
+    }
+
+    private static bool BadMoney(decimal v) => v < 0 || v > MaxMoney;
+
+    private async Task<bool> OwnsAsync<T>(Guid me, Guid id, CancellationToken ct) where T : OwnedEntity
+        => db.Set<T>().Local.Any(x => x.Id == id && x.UserId == me && x.DeletedAt == null)
+           || await db.Set<T>().AnyAsync(x => x.Id == id && x.UserId == me, ct);
+
+    private async Task<string?> PrepareJarAsync(Guid me, SavingsJar j, SavingsJar? existing, JsonElement data, CancellationToken ct)
+    {
+        PreserveAbsent(j, existing, data, nameof(SavingsJar.CategoryId), nameof(SavingsJar.Note), nameof(SavingsJar.HasSpendingGoal), nameof(SavingsJar.ProductUrl),
+            nameof(SavingsJar.Priority), nameof(SavingsJar.PlannedMonthlyAmount), nameof(SavingsJar.RemindEnabled), nameof(SavingsJar.CompletedAt),
+            nameof(SavingsJar.ActualCost), nameof(SavingsJar.CompletionOperationId), nameof(SavingsJar.CoverFileId));
+        if (existing is null && !data.TryGetProperty("priority", out _)) j.Priority = 2;
+        if (j.DeletedAt is not null) return null;
+
+        j.Name = j.Name?.Trim() ?? "";
+        if (j.Name.Length is 0 or > 100) return "invalid";
+        if (string.IsNullOrWhiteSpace(j.CurrencyCode) || j.CurrencyCode.Length > 10) return "invalid";
+        if (BadMoney(j.TargetAmount)) return "invalid";
+        if (j.PlannedMonthlyAmount is { } pm && (pm <= 0 || pm > MaxMoney)) return "invalid";
+        if (j.ActualCost is { } ac && BadMoney(ac)) return "invalid";
+        if (j.Priority is < 1 or > 3) return "invalid";
+        if (j.Note?.Length > 1000) return "invalid";
+        if (string.IsNullOrWhiteSpace(j.ProductUrl)) j.ProductUrl = null;
+        else if (j.ProductUrl.Length > 1000 || !Uri.TryCreate(j.ProductUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return "invalid";
+        else j.ProductUrl = j.ProductUrl.Trim();
+
+        // Danh mục mới gán: phải là danh mục hũ của chính mình (kể cả danh mục tạo cùng lô offline)
+        if (j.CategoryId is { } cid && cid != existing?.CategoryId)
+        {
+            var ok = db.Set<Category>().Local.Any(c => c.Id == cid && c.UserId == me && c.Type == CategoryType.SavingsJar && c.DeletedAt == null)
+                     || await db.Set<Category>().AnyAsync(c => c.Id == cid && c.UserId == me && c.Type == CategoryType.SavingsJar, ct);
+            if (!ok) return "invalid";
+        }
+        // Đã có lịch sử nạp/rút thì không đổi tiền tệ (số dư cũ sẽ sai nghĩa)
+        if (existing is not null && !string.Equals(existing.CurrencyCode, j.CurrencyCode, StringComparison.OrdinalIgnoreCase)
+            && await db.Set<JarTransaction>().AnyAsync(t => t.JarId == j.Id, ct)) return "currency_locked";
+        return null;
+    }
+
+    /// <summary>Hũ đã xoá (trong DB hoặc đang xoá trong cùng lô) → cho phép xoá kèm lịch sử, kể cả lần chi liên kết.</summary>
+    private async Task<bool> JarDeletedAsync(Guid jarId, CancellationToken ct)
+        => _deletingJars.Contains(jarId)
+           || db.Set<SavingsJar>().Local.Any(x => x.Id == jarId && x.DeletedAt != null)
+           || await db.Set<SavingsJar>().IgnoreQueryFilters().AnyAsync(x => x.Id == jarId && x.DeletedAt != null, ct);
+
+    private async Task<string?> PrepareJarTransactionAsync(Guid me, JarTransaction t, JarTransaction? existing, JsonElement data, CancellationToken ct)
+    {
+        PreserveAbsent(t, existing, data, nameof(JarTransaction.OperationId));
+        if (existing is not null && existing.JarId != t.JarId) return "invalid";
+        if (!await OwnsAsync<SavingsJar>(me, t.JarId, ct) && !(t.DeletedAt is not null && await JarDeletedAsync(t.JarId, ct))) return "forbidden";
+        if (t.DeletedAt is null)
+        {
+            if (t.Amount == 0 || Math.Abs(t.Amount) > MaxMoney) return "invalid";
+            if (t.AccountId is { } aid && aid != existing?.AccountId && !await OwnsAsync<Account>(me, aid, ct)) return "forbidden";
+        }
+
+        // Bản ghi thuộc nghiệp vụ chi: chỉ sửa tiền / xoá khi đi cùng cả nghiệp vụ (hoặc hũ bị xoá)
+        var linkedOp = existing?.OperationId ?? t.OperationId;
+        if (linkedOp is not null && _activeOperation != linkedOp)
+        {
+            var moneyChanged = existing is null || existing.Amount != t.Amount || existing.AccountId != t.AccountId || (existing.DeletedAt is null) != (t.DeletedAt is null)
+                               || existing.OperationId != t.OperationId;
+            if (moneyChanged && !(t.DeletedAt is not null && await JarDeletedAsync(t.JarId, ct))) return "linked_operation";
+        }
+
+        // Không để hũ âm do lần rút / xoá nạp mới (số dư cũ âm từ trước thì chỉ chặn làm âm thêm)
+        decimal Eff(JarTransaction? x) => x is null || x.DeletedAt is not null ? 0 : x.Amount;
+        var delta = Eff(t) - Eff(existing);
+        if (delta < 0 && !await JarDeletedAsync(t.JarId, ct))
+        {
+            var balance = await JarBalanceAsync(t.JarId, t.Id, ct) + Eff(t);
+            if (balance < -Epsilon) return "jar_insufficient";
+        }
+        return null;
+    }
+
+    /// <summary>Số dư hũ theo sổ (lịch sử nạp/rút còn hiệu lực), gồm cả bản ghi đang chờ lưu trong lô; bỏ qua bản ghi [exceptId].</summary>
+    private async Task<decimal> JarBalanceAsync(Guid jarId, Guid exceptId, CancellationToken ct)
+    {
+        var local = db.Set<JarTransaction>().Local.Where(x => x.JarId == jarId && x.Id != exceptId).ToList();
+        var localIds = local.Select(x => x.Id).Append(exceptId).ToList();
+        var fromDb = await db.Set<JarTransaction>().Where(x => x.JarId == jarId && !localIds.Contains(x.Id)).SumAsync(x => (decimal?)x.Amount, ct) ?? 0;
+        return fromDb + local.Where(x => x.DeletedAt == null).Sum(x => x.Amount);
+    }
+
+    private async Task<string?> PrepareTransactionLinkAsync(Guid me, Transaction t, Transaction? existing, JsonElement data, CancellationToken ct)
+    {
+        PreserveAbsent(t, existing, data, nameof(Transaction.JarId), nameof(Transaction.OperationId));
+        if (t.DeletedAt is null && t.JarId is { } jid && jid != existing?.JarId && !await OwnsAsync<SavingsJar>(me, jid, ct)) return "forbidden";
+        var linkedOp = existing?.OperationId ?? t.OperationId;
+        if (linkedOp is not null && _activeOperation != linkedOp)
+        {
+            var moneyChanged = existing is null || existing.Amount != t.Amount || existing.AccountId != t.AccountId || existing.Type != t.Type
+                               || !string.Equals(existing.CurrencyCode, t.CurrencyCode, StringComparison.OrdinalIgnoreCase)
+                               || (existing.DeletedAt is null) != (t.DeletedAt is null) || existing.OperationId != t.OperationId || existing.JarId != t.JarId;
+            if (moneyChanged) return "linked_operation";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Một nghiệp vụ tiền (chi thực hiện mục tiêu, rút phần dư, hoàn tác): chạy trong transaction riêng + khoá sổ hũ của người dùng.
+    /// Bất kỳ bản ghi nào bị từ chối, hoặc kết quả cuối không phải một nghiệp vụ hợp lệ → huỷ toàn bộ (không lưu nửa vời).
+    /// Gửi lại cùng nghiệp vụ (retry / bấm 2 lần) chỉ upsert lại đúng các Id cũ → không sinh giao dịch thứ hai.
+    /// </summary>
+    private async Task<(List<Guid> Accepted, List<SyncRejected> Rejected)> ExecuteOperationAsync(
+        Guid me, Guid opId, List<(SyncChange Change, Guid Id)> items, Dictionary<string, int> index, HashSet<Guid> sharedEvents, CancellationToken ct)
+    {
+        var accepted = new List<Guid>();
+        var rejected = new List<SyncRejected>();
+        var sorted = items.OrderBy(v => index[v.Change.Entity]).ToList();
+
+        async Task<bool> Run()
+        {
+            accepted.Clear();
+            rejected.Clear();
+            db.ChangeTracker.Clear();
+            string? failReason = null;
+            (string Entity, Guid Id)? failed = null;
+            _activeOperation = opId;
+            try
+            {
+                foreach (var (change, id) in sorted)
+                {
+                    var reason = await RunUpsert(me, change, sharedEvents, ct);
+                    if (reason is not null) { failReason = reason; failed = (change.Entity, id); break; }
+                }
+                failReason ??= await ValidateOperationAsync(me, opId, ct);
+            }
+            finally { _activeOperation = null; }
+
+            if (failReason is null)
+            {
+                try { await db.SaveChangesAsync(ct); }
+                catch (DbUpdateException) { failReason = "invalid"; }
+            }
+            if (failReason is not null)
+            {
+                db.ChangeTracker.Clear();
+                foreach (var (change, id) in sorted)
+                    rejected.Add(new(change.Entity, id, failed is { } f && f.Id == id && f.Entity == change.Entity ? failReason : (failed is null ? failReason : "operation_rejected")));
+                return false;
+            }
+            accepted.AddRange(sorted.Select(x => x.Id));
+            return true;
+        }
+
+        if (db.IsRelationalDatabase)
+        {
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await db.AcquireAppLockAsync($"jar:{me:N}", ct);
+                if (await Run()) await tx.CommitAsync(ct);
+                else await tx.RollbackAsync(ct);
+            });
+        }
+        else
+        {
+            await Run();
+        }
+        return (accepted, rejected);
+    }
+
+    /// <summary>
+    /// Trạng thái cuối của nghiệp vụ phải là: (a) không còn bản ghi tiền nào (đã hoàn tác / chỉ sửa hũ), hoặc
+    /// (b) đúng MỘT giao dịch chi + lần rút hũ khớp tài khoản và số tiền (cùng tiền tệ với hũ), có thể kèm lần rút phần dư.
+    /// </summary>
+    private async Task<string?> ValidateOperationAsync(Guid me, Guid opId, CancellationToken ct)
+    {
+        var localTx = db.Set<Transaction>().Local.Where(x => x.OperationId == opId || db.Entry(x).Property(nameof(Transaction.OperationId)).OriginalValue as Guid? == opId).ToList();
+        var localJt = db.Set<JarTransaction>().Local.Where(x => x.OperationId == opId || db.Entry(x).Property(nameof(JarTransaction.OperationId)).OriginalValue as Guid? == opId).ToList();
+        var localTxIds = localTx.Select(x => x.Id).ToList();
+        var localJtIds = localJt.Select(x => x.Id).ToList();
+        var txs = localTx.Where(x => x.DeletedAt == null && x.OperationId == opId)
+            .Concat(await db.Set<Transaction>().AsNoTracking().Where(x => x.OperationId == opId && !localTxIds.Contains(x.Id)).ToListAsync(ct)).ToList();
+        var jts = localJt.Where(x => x.DeletedAt == null && x.OperationId == opId)
+            .Concat(await db.Set<JarTransaction>().AsNoTracking().Where(x => x.OperationId == opId && !localJtIds.Contains(x.Id)).ToListAsync(ct)).ToList();
+
+        if (txs.Count == 0 && jts.Count == 0) return null;
+        // Xoá cả hũ: lịch sử hũ đi theo hũ (phần còn lại về tài khoản nguồn), khoản chi đã ghi vẫn là chi tiêu thật → hợp lệ.
+        var jarOfOp = txs.Select(x => x.JarId).Concat(localJt.Select(x => (Guid?)x.JarId)).FirstOrDefault(x => x is not null);
+        if (jarOfOp is { } dj && await JarDeletedAsync(dj, ct)) return null;
+        if (txs.Count != 1 || jts.Count == 0) return "linked_operation";
+        var spend = txs[0];
+        if (spend.UserId != me && spend.UserId != Guid.Empty) return "forbidden";
+        if (spend.Type != TransactionType.Expense || spend.Amount <= 0 || spend.JarId is null) return "invalid";
+        if (jts.Any(j => j.JarId != spend.JarId || j.Amount >= 0)) return "invalid";
+        if (!jts.Any(j => j.AccountId == spend.AccountId && -j.Amount == spend.Amount)) return "invalid";
+        var jar = db.Set<SavingsJar>().Local.FirstOrDefault(x => x.Id == spend.JarId)
+                  ?? await db.Set<SavingsJar>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == spend.JarId, ct);
+        if (jar is null || jar.UserId != me) return "forbidden";
+        if (!string.Equals(jar.CurrencyCode, spend.CurrencyCode, StringComparison.OrdinalIgnoreCase)) return "currency_mismatch";
+        return null;
+    }
+
     private static string? PrepareImportantFields(Event e, Event? existing, JsonElement data)
     {
         bool Has(string name) => data.TryGetProperty(name, out _);

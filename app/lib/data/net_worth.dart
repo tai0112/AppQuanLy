@@ -362,7 +362,9 @@ class NetWorthCalculator {
         j.name,
         j.currencyCode,
         Finance.fromDebtUnits(counted),
-        note: !dropExternal && external > 0 ? 'Gồm ${f.money(Finance.fromDebtUnits(external), j.currencyCode)} nạp ngoài' : (j.isClosed ? 'Đã đóng' : null),
+        note: !dropExternal && external > 0
+            ? 'Gồm ${f.money(Finance.fromDebtUnits(external), j.currencyCode)} nạp ngoài'
+            : (j.completedAt != null ? 'Đã hoàn thành — tiền còn trong hũ' : (j.isClosed ? 'Đã đóng' : null)),
       );
     }
 

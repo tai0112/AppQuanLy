@@ -1,16 +1,23 @@
+import 'dart:convert';
 import 'dart:math';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/format.dart';
+import '../core/icons.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/models.dart';
 import '../data/notify_prefs.dart';
+import '../data/savings_goals.dart';
 import '../providers.dart';
+import 'categories.dart';
 import 'common.dart';
 
 /// Hũ có sóng nước dâng lên theo % tiến độ.
@@ -90,26 +97,182 @@ class _JarPainter extends CustomPainter {
   bool shouldRepaint(_JarPainter old) => old.level != level || old.phase != phase;
 }
 
-class JarsPage extends ConsumerWidget {
-  const JarsPage({super.key});
+const _jarTables = [E.savingsJars, E.jarTransactions, E.categories, E.transactions, E.accounts, E.exchangeRates, E.currencies];
+
+Color _jarColor(Jar j) => hexColor(j.color, AppColors.warning);
+
+const _priorityNames = {1: 'Thấp', 2: 'Bình thường', 3: 'Cao'};
+
+/// Màu theo trạng thái (nhãn suy ra từ số dư thực + mục tiêu + mốc hoàn thành).
+Color statusColor(JarStatus s) => switch (s) {
+  JarStatus.wish => const Color(0xFF8E4EC6),
+  JarStatus.saving => AppColors.transfer,
+  JarStatus.reached => AppColors.income,
+  JarStatus.completed => const Color(0xFF12A594),
+  JarStatus.closed => const Color(0xFF8D8D86),
+};
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip(this.plan, {this.small = false});
+  final JarPlan plan;
+  final bool small;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final c = plan.overdue ? AppColors.expense : statusColor(plan.status);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      padding: EdgeInsets.symmetric(horizontal: small ? 7 : 10, vertical: small ? 2 : 4),
+      decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+      child: Text(
+        plan.overdue ? 'Quá hạn' : plan.status.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: c, fontSize: small ? 10.5 : 12, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// Bộ lọc trạng thái của danh sách hũ.
+enum _JarFilter {
+  all('Tất cả'),
+  saving('Đang tích luỹ'),
+  reached('Đã đạt'),
+  done('Hoàn thành / lưu trữ');
+
+  const _JarFilter(this.label);
+  final String label;
+
+  bool test(JarStatus s) => switch (this) {
+    _JarFilter.all => true,
+    _JarFilter.saving => s == JarStatus.saving || s == JarStatus.wish,
+    _JarFilter.reached => s == JarStatus.reached,
+    _JarFilter.done => s == JarStatus.completed || s == JarStatus.closed,
+  };
+}
+
+enum _JarSort {
+  priority('Ưu tiên'),
+  deadline('Hạn gần nhất'),
+  progress('Tiến độ'),
+  name('Tên');
+
+  const _JarSort(this.label);
+  final String label;
+}
+
+/// Giá trị lọc danh mục "Chưa phân loại" (không trùng Id thật).
+const _uncategorized = '__none__';
+
+class JarsPage extends ConsumerStatefulWidget {
+  const JarsPage({super.key, this.categoryId});
+
+  /// Mở sẵn lọc theo danh mục (từ biểu đồ). [_uncategorized] = chưa phân loại.
+  final String? categoryId;
+
+  @override
+  ConsumerState<JarsPage> createState() => _JarsPageState();
+}
+
+class _JarsPageState extends ConsumerState<JarsPage> {
+  final search = TextEditingController();
+  String query = '';
+  _JarFilter filter = _JarFilter.all;
+  _JarSort sort = _JarSort.priority;
+  late String? cat = widget.categoryId;
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final f = ref.watch(financeProvider);
-    final jars = ref.watchTables(const [E.savingsJars]).all(E.savingsJars).map(Jar.new).toList();
-    final total = jars.fold(0.0, (s, j) => s + f.convert(f.jarSaved(j.id), j.currencyCode, f.baseCurrency));
+    final store = ref.watchTables(_jarTables);
+    final scheme = Theme.of(context).colorScheme;
+    final allJars = store.all(E.savingsJars).map(Jar.new).toList();
+    final cats = f.categories.where((c) => c.type == CatType.jar).toList();
+    final catIds = cats.map((c) => c.id).toSet();
+    String catKey(Jar j) => j.categoryId != null && catIds.contains(j.categoryId) ? j.categoryId! : _uncategorized;
+    final plans = {for (final j in allJars) j.id: SavingsGoals.plan(j, f.jarSaved(j.id), decimals: f.currency(j.currencyCode)?.decimals ?? 0)};
+
+    // Tổng tiền THỰC trong hũ (quy đổi theo tỷ giá app; thiếu tỷ giá → báo, không giả định 1:1). Không cộng giá trị mục tiêu.
+    var total = 0.0;
+    final missing = <String>{};
+    for (final j in allJars) {
+      final v = f.tryConvert(f.jarSaved(j.id), j.currencyCode, f.baseCurrency);
+      if (v == null) {
+        missing.add(j.currencyCode);
+      } else {
+        total += v;
+      }
+    }
+    final active = allJars.where((j) => plans[j.id]!.status == JarStatus.saving || plans[j.id]!.status == JarStatus.wish).length;
+    final reached = allJars.where((j) => plans[j.id]!.status == JarStatus.reached).length;
+    final completed = allJars.where((j) => plans[j.id]!.status == JarStatus.completed).length;
+
+    final q = Fmt.fold(query.trim());
+    final jars = allJars.where((j) {
+      if (!filter.test(plans[j.id]!.status)) return false;
+      if (cat != null && catKey(j) != cat) return false;
+      return q.isEmpty || Fmt.fold(j.name).contains(q) || Fmt.fold(j.note ?? '').contains(q);
+    }).toList();
+    int byName(Jar a, Jar b) => Fmt.fold(a.name).compareTo(Fmt.fold(b.name));
+    jars.sort(
+      (a, b) => switch (sort) {
+        _JarSort.priority => b.priority != a.priority ? b.priority - a.priority : byName(a, b),
+        _JarSort.deadline => (a.deadline ?? DateTime(9999)).compareTo(b.deadline ?? DateTime(9999)),
+        _JarSort.progress => (plans[b.id]!.progress ?? -1).compareTo(plans[a.id]!.progress ?? -1),
+        _JarSort.name => byName(a, b),
+      },
+    );
+
+    Widget chip(String label, bool on, VoidCallback onTap, {Color? color}) => Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Pressable(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(color: on ? (color ?? scheme.primary) : scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(18)),
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: on ? Colors.white : null),
+          ),
+        ),
+      ),
+    );
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Hũ tiết kiệm')),
+      appBar: AppBar(
+        title: const Text('Hũ tiết kiệm'),
+        actions: [
+          PopupMenuButton<_JarSort>(
+            tooltip: 'Sắp xếp',
+            icon: const Icon(Icons.sort_rounded),
+            initialValue: sort,
+            onSelected: (v) => setState(() => sort = v),
+            itemBuilder: (_) => [for (final s in _JarSort.values) PopupMenuItem(value: s, child: Text(s.label))],
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         tooltip: 'Tạo hũ',
-        onPressed: () => editJar(context, ref, null),
+        onPressed: () => editJar(context, ref, null, categoryId: cat == _uncategorized ? null : cat),
         child: const Icon(Icons.add_rounded, size: 30),
       ),
-      body: jars.isEmpty
+      body: allJars.isEmpty
           ? EmptyState(
               icon: Icons.savings_rounded,
               title: 'Chưa có hũ nào',
-              subtitle: 'Tạo hũ cho từng mục tiêu: du lịch, mua xe, quỹ khẩn cấp...',
+              subtitle:
+                  'Tạo hũ cho từng mục tiêu: du lịch, mua laptop, quỹ dự phòng… Tạo mục tiêu không chuyển tiền — chỉ khi nạp / rút / chi mới có biến động.',
               action: FilledButton(onPressed: () => editJar(context, ref, null), child: const Text('Tạo hũ đầu tiên')),
             )
           : ListView(
@@ -121,55 +284,115 @@ class JarsPage extends ConsumerWidget {
                     children: [
                       const Icon(Icons.savings_rounded, color: Colors.white, size: 40),
                       const SizedBox(width: 14),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Đã tiết kiệm', style: TextStyle(color: Colors.white70)),
-                          AnimatedAmount(
-                            value: total,
-                            format: (v) => f.money(v),
-                            style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
-                          ),
-                        ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Đang có trong hũ', style: TextStyle(color: Colors.white70)),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: AnimatedAmount(
+                                value: total,
+                                format: (v) => f.money(v),
+                                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            Text(
+                              '$active đang tích luỹ · $reached đã đạt · $completed hoàn thành',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                            if (missing.isNotEmpty)
+                              Text(
+                                'Chưa quy đổi: ${missing.join(', ')} (thiếu tỷ giá)',
+                                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                              ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 12),
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.78,
-                  children: [
-                    for (final (i, j) in jars.indexed)
-                      OpenCard(
-                        page: JarDetailPage(id: j.id),
-                        child: Column(
-                          children: [
-                            Hero(
-                              tag: 'jar-${j.id}',
-                              child: JarFill(progress: j.target <= 0 ? 0 : f.jarSaved(j.id) / j.target, color: hexColor(j.color, AppColors.warning)),
+                JarCategoryBreakdown(jars: allJars, selected: cat, onSelect: (id) => setState(() => cat = cat == id ? null : id)),
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+                  child: TextField(
+                    controller: search,
+                    onChanged: (v) => setState(() => query = v),
+                    decoration: InputDecoration(
+                      hintText: 'Tìm hũ…',
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: query.isEmpty
+                          ? null
+                          : IconButton(
+                              onPressed: () => setState(() {
+                                search.clear();
+                                query = '';
+                              }),
+                              icon: const Icon(Icons.close_rounded),
                             ),
-                            const SizedBox(height: 10),
-                            Text(
-                              j.name,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            CountText(
-                              values: [f.jarSaved(j.id)],
-                              text: (cv) => f.money(cv[0], j.currencyCode),
-                              style: TextStyle(color: hexColor(j.color, AppColors.warning), fontWeight: FontWeight.w700),
-                            ),
-                            CountText(values: [j.target], text: (cv) => '/ ${f.money(cv[0], j.currencyCode)}', style: const TextStyle(fontSize: 12)),
-                          ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [for (final v in _JarFilter.values) chip(v.label, filter == v, () => setState(() => filter = v))],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      chip('Mọi danh mục', cat == null, () => setState(() => cat = null)),
+                      for (final c in cats) chip(c.name, cat == c.id, () => setState(() => cat = c.id), color: hexColor(c.color, AppColors.warning)),
+                      chip('Chưa phân loại', cat == _uncategorized, () => setState(() => cat = _uncategorized), color: const Color(0xFF8D8D86)),
+                      if (cats.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            avatar: const Icon(Icons.auto_awesome_rounded, size: 16),
+                            label: const Text('Tạo danh mục gợi ý'),
+                            onPressed: () {
+                              final n = SavingsGoals.createSuggested(ref.read(storeProvider));
+                              showToast(context, n == 0 ? 'Đã có đủ danh mục gợi ý' : 'Đã tạo $n danh mục hũ — sửa tại Danh mục › Hũ');
+                            },
+                          ),
                         ),
-                      ).stagger(i),
-                  ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  child: jars.isEmpty
+                      ? const Padding(
+                          key: ValueKey('empty'),
+                          padding: EdgeInsets.only(top: 24),
+                          child: EmptyState(icon: Icons.search_off_rounded, title: 'Không có hũ phù hợp'),
+                        )
+                      : GridView.count(
+                          key: ValueKey('$filter|$cat|$q|$sort|${jars.length}'),
+                          crossAxisCount: 2,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 0.62,
+                          children: [for (final (i, j) in jars.indexed) _JarCard(jar: j, plan: plans[j.id]!, category: f.category(j.categoryId)).stagger(i)],
+                        ),
                 ),
               ],
             ),
@@ -177,58 +400,429 @@ class JarsPage extends ConsumerWidget {
   }
 }
 
-Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j) async {
+class _JarCard extends ConsumerWidget {
+  const _JarCard({required this.jar, required this.plan, this.category});
+  final Jar jar;
+  final JarPlan plan;
+  final Category? category;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(financeProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final j = jar;
+    final color = _jarColor(j);
+    return OpenCard(
+      page: JarDetailPage(id: j.id),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Flexible(child: _StatusChip(plan, small: true)),
+              const Spacer(),
+              if (j.priority == 3) const Icon(Icons.priority_high_rounded, size: 16, color: AppColors.expense),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Hero(
+            tag: 'jar-${j.id}',
+            child: JarFill(progress: plan.progress ?? (plan.saved > 0 ? 1 : 0), color: color),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            j.name,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            category?.name ?? 'Chưa phân loại',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: CountText(
+              values: [plan.saved],
+              text: (cv) => f.money(cv[0], j.currencyCode),
+              style: TextStyle(color: color, fontWeight: FontWeight.w800),
+            ),
+          ),
+          if (plan.hasTarget)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                plan.remaining > 0 ? 'Thiếu ${f.money(plan.remaining, j.currencyCode)}' : '/ ${f.money(plan.target, j.currencyCode)}',
+                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          if (j.deadline != null && plan.status != JarStatus.completed)
+            Text('Hạn ${Fmt.dateShort(j.deadline!)}', style: TextStyle(fontSize: 11, color: plan.overdue ? AppColors.expense : scheme.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Phân bổ số dư hũ THỰC theo danh mục (gồm Chưa phân loại). Bấm một phần → lọc danh sách theo đúng Id danh mục.
+/// Số dư âm (dữ liệu cũ) không đưa vào biểu đồ, báo riêng. Thiếu tỷ giá → báo chưa quy đổi.
+class JarCategoryBreakdown extends ConsumerWidget {
+  const JarCategoryBreakdown({super.key, required this.jars, this.selected, required this.onSelect, this.hide = false});
+  final List<Jar> jars;
+  final String? selected;
+  final ValueChanged<String> onSelect;
+  final bool hide;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(financeProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final cats = {for (final c in f.categories.where((c) => c.type == CatType.jar)) c.id: c};
+    final sums = <String, double>{};
+    var negative = 0;
+    final missing = <String>{};
+    for (final j in jars) {
+      final v = f.tryConvert(f.jarSaved(j.id), j.currencyCode, f.baseCurrency);
+      if (v == null) {
+        missing.add(j.currencyCode);
+        continue;
+      }
+      if (v < 0) {
+        negative++;
+        continue;
+      }
+      final key = j.categoryId != null && cats.containsKey(j.categoryId) ? j.categoryId! : _uncategorized;
+      sums[key] = (sums[key] ?? 0) + v;
+    }
+    final total = sums.values.fold(0.0, (a, b) => a + b);
+    if (total <= 0) return const SizedBox.shrink();
+    final entries = sums.entries.where((e) => e.value > 0).toList()..sort((a, b) => b.value.compareTo(a.value));
+    Color colorOf(String k) => k == _uncategorized ? const Color(0xFF8D8D86) : hexColor(cats[k]?.color, AppColors.warning);
+    String nameOf(String k) => k == _uncategorized ? 'Chưa phân loại' : cats[k]?.name ?? 'Chưa phân loại';
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Theo danh mục',
+            style: TextStyle(fontWeight: FontWeight.w800, color: scheme.onSurface),
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: 14,
+              child: Row(
+                children: [
+                  for (final e in entries)
+                    Expanded(
+                      flex: math.max(1, (e.value / total * 1000).round()),
+                      child: GestureDetector(
+                        onTap: () => onSelect(e.key),
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 200),
+                          opacity: selected == null || selected == e.key ? 1 : 0.3,
+                          child: Container(color: colorOf(e.key)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final e in entries)
+            InkWell(
+              onTap: () => onSelect(e.key),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(color: colorOf(e.key), shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        nameOf(e.key),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: selected == e.key ? FontWeight.w800 : FontWeight.w500),
+                      ),
+                    ),
+                    if (!hide) ...[
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(f.money(e.value), style: const TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    SizedBox(
+                      width: 44,
+                      child: Text(
+                        '${(e.value / total * 100).toStringAsFixed(0)}%',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (negative > 0 || missing.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                [
+                  if (negative > 0) '$negative hũ số dư âm (dữ liệu cũ) không tính vào biểu đồ',
+                  if (missing.isNotEmpty) 'Chưa quy đổi ${missing.join(', ')} (thiếu tỷ giá)',
+                ].join(' · '),
+                style: const TextStyle(fontSize: 11.5, color: AppColors.expense),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categoryId}) async {
   final f = ref.read(financeProvider);
+  final store = ref.read(storeProvider);
+  final hasHistory = j != null && store.all(E.jarTransactions).any((t) => t['jarId'] == j.id);
   final name = TextEditingController(text: j?.name);
-  final target = TextEditingController(text: j == null ? '' : amountText(j.target));
-  var color = hexColor(j?.color, AppColors.palette[2]);
-  var icon = j?.icon ?? 'savings';
+  final target = TextEditingController(text: j == null || j.target <= 0 ? '' : amountText(j.target));
+  final monthly = TextEditingController(text: j?.plannedMonthly == null ? '' : amountText(j!.plannedMonthly!));
+  final url = TextEditingController(text: j?.productUrl);
+  final note = TextEditingController(text: j?.note);
+  var cat = j?.categoryId ?? categoryId;
+  final initialCat = f.category(cat);
+  var color = hexColor(j?.color ?? initialCat?.color, AppColors.palette[2]);
+  var icon = j?.icon ?? initialCat?.icon ?? 'savings';
+  var colorTouched = j != null; // hũ đã có màu riêng → không tự đổi theo danh mục
+  var currency = j?.currencyCode ?? f.baseCurrency;
   DateTime? deadline = j?.deadline;
+  var hasGoal = j?.hasSpendingGoal ?? false;
+  var priority = j?.priority ?? 2;
+  var remind = j?.remindEnabled ?? false;
+  var showPlan = j != null && (j.hasSpendingGoal || j.plannedMonthly != null || j.productUrl != null || j.remindEnabled || j.priority != 2);
   await showModalBottomSheet(
     sheetAnimationStyle: kSheetAnim,
     context: context,
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => FormSheetBody(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        action: FilledButton(
-          onPressed: () {
-            if (name.text.trim().isEmpty) return;
-            ref.read(storeProvider).put(E.savingsJars, {
-              if (j != null) ...j.m,
-              'name': name.text.trim(),
-              'targetAmount': parseAmount(target.text),
-              'currencyCode': j?.currencyCode ?? f.baseCurrency,
-              'deadline': deadline == null ? null : Fmt.isoDate(deadline!),
-              'color': colorHex(color),
-              'icon': icon,
-            });
-            Navigator.pop(ctx);
-          },
-          child: const Text('Lưu'),
-        ),
-        children: [
-          Text(j == null ? 'Tạo hũ tiết kiệm' : 'Sửa hũ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: name,
-            decoration: const InputDecoration(labelText: 'Tên hũ (VD: Du lịch Nhật)'),
-          ),
-          const SizedBox(height: 12),
-          AmountField(controller: target, label: 'Mục tiêu', suffix: f.currency(f.baseCurrency)?.symbol),
-          InfoTile(
-            icon: Icons.flag_rounded,
-            label: 'Hạn hoàn thành',
-            value: deadline == null ? 'Không đặt' : Fmt.date(deadline!),
-            onTap: () async {
-              final d = await pickDateTime(ctx, deadline ?? DateTime.now().add(const Duration(days: 180)), withTime: false);
-              set(() => deadline = d);
+      builder: (ctx, set) {
+        final cats = ref.read(financeProvider).categories.where((c) => c.type == CatType.jar).toList();
+        final scheme = Theme.of(ctx).colorScheme;
+        final currencies = f.currencies;
+        return FormSheetBody(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          action: FilledButton(
+            onPressed: () {
+              if (name.text.trim().isEmpty) return showToast(ctx, 'Nhập tên hũ', error: true);
+              final t = parseAmount(target.text);
+              final m = monthly.text.trim().isEmpty ? null : parseAmount(monthly.text);
+              final u = url.text.trim();
+              if (t < 0) return showToast(ctx, 'Mục tiêu không hợp lệ', error: true);
+              if (m != null && m <= 0) return showToast(ctx, 'Mức tích luỹ mỗi tháng phải lớn hơn 0', error: true);
+              if (u.isNotEmpty) {
+                final p = Uri.tryParse(u);
+                if (p == null || !p.isAbsolute || (p.scheme != 'http' && p.scheme != 'https')) {
+                  return showToast(ctx, 'Link phải bắt đầu bằng http:// hoặc https://', error: true);
+                }
+              }
+              // Chỉ sửa thông tin kế hoạch / mô tả: không phát sinh nạp / rút / chi, lịch sử tiền giữ nguyên.
+              store.put(E.savingsJars, {
+                if (j != null) ...j.m,
+                'name': name.text.trim(),
+                'targetAmount': t,
+                'currencyCode': currency,
+                'deadline': deadline == null ? null : Fmt.isoDate(deadline!),
+                'color': colorHex(color),
+                'icon': icon,
+                'categoryId': cat,
+                'note': note.text.trim().isEmpty ? null : note.text.trim(),
+                'hasSpendingGoal': hasGoal,
+                'productUrl': u.isEmpty ? null : u,
+                'priority': priority,
+                'plannedMonthlyAmount': m,
+                'remindEnabled': remind,
+              });
+              Navigator.pop(ctx);
             },
+            child: const Text('Lưu'),
           ),
-          const SizedBox(height: 8),
-          ColorPickerRow(value: color, onChanged: (c) => set(() => color = c)),
-        ],
-      ),
+          children: [
+            Text(j == null ? 'Tạo hũ tiết kiệm' : 'Sửa hũ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(
+              'Tạo / sửa hũ không chuyển tiền. Chỉ nạp, rút hoặc thực hiện mục tiêu mới làm thay đổi số dư.',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: name,
+              maxLength: 100,
+              decoration: const InputDecoration(labelText: 'Tên hũ (VD: Laptop mới, Du lịch Nhật)', counterText: ''),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Danh mục',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(label: const Text('Chưa phân loại'), selected: cat == null, onSelected: (_) => set(() => cat = null)),
+                for (final c in cats)
+                  ChoiceChip(
+                    avatar: Icon(iconOf(c.icon), size: 16, color: hexColor(c.color)),
+                    label: Text(c.name),
+                    selected: cat == c.id,
+                    onSelected: (_) => set(() {
+                      cat = c.id;
+                      // Mặc định kế thừa màu / icon của danh mục (nếu người dùng chưa tự chọn màu riêng)
+                      if (!colorTouched) {
+                        color = hexColor(c.color, color);
+                        icon = c.icon ?? icon;
+                      }
+                    }),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('Danh mục mới'),
+                  onPressed: () async {
+                    final before = cats.map((c) => c.id).toSet();
+                    await editCategory(ctx, ref, type: CatType.jar);
+                    final added = ref.read(financeProvider).categories.where((c) => c.type == CatType.jar && !before.contains(c.id)).firstOrNull;
+                    set(() {
+                      if (added != null) cat = added.id;
+                    });
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: AmountField(controller: target, label: 'Mục tiêu (để trống nếu không đặt)', suffix: f.currency(currency)?.symbol),
+                ),
+                if (currencies.length > 1) ...[
+                  const SizedBox(width: 8),
+                  DropdownButton<String>(
+                    value: currency,
+                    // Đã có lịch sử nạp/rút thì giữ tiền tệ (đổi sẽ làm sai nghĩa số dư cũ)
+                    onChanged: hasHistory ? null : (v) => set(() => currency = v ?? currency),
+                    items: [for (final c in currencies) DropdownMenuItem(value: c.code, child: Text(c.code))],
+                  ),
+                ],
+              ],
+            ),
+            InfoTile(
+              icon: Icons.flag_rounded,
+              label: 'Hạn hoàn thành',
+              value: deadline == null ? 'Không đặt' : Fmt.date(deadline!),
+              onTap: () async {
+                final d = await pickDateTime(ctx, deadline ?? DateTime.now().add(const Duration(days: 180)), withTime: false);
+                set(() => deadline = d);
+              },
+            ),
+            const SizedBox(height: 8),
+            ColorPickerRow(
+              value: color,
+              onChanged: (c) => set(() {
+                color = c;
+                colorTouched = true;
+              }),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: note,
+              maxLength: 1000,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Ghi chú', counterText: ''),
+            ),
+            const SizedBox(height: 8),
+            // Phần kế hoạch: thu gọn mặc định, mọi trường đều không bắt buộc
+            Pressable(
+              onTap: () => set(() => showPlan = !showPlan),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.track_changes_rounded, size: 18, color: color),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Kế hoạch & mục tiêu (tuỳ chọn)', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                    AnimatedRotation(turns: showPlan ? 0.5 : 0, duration: const Duration(milliseconds: 250), child: const Icon(Icons.expand_more_rounded)),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: !showPlan
+                  ? const SizedBox(width: double.infinity)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: hasGoal,
+                          onChanged: (v) => set(() => hasGoal = v),
+                          title: const Text('Có kế hoạch sử dụng tiền'),
+                          subtitle: const Text('Mua sắm / chi cho mục tiêu — hiện nút "Thực hiện mục tiêu"'),
+                        ),
+                        AmountField(controller: monthly, label: 'Dự kiến tích luỹ mỗi tháng', suffix: f.currency(currency)?.symbol),
+                        const SizedBox(height: 4),
+                        Text('Chỉ để dự báo — app không tự nạp tiền.', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: url,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(labelText: 'Link sản phẩm (https://…)'),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Ưu tiên',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final e in _priorityNames.entries)
+                              ChoiceChip(label: Text(e.value), selected: priority == e.key, onSelected: (_) => set(() => priority = e.key)),
+                          ],
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: remind,
+                          onChanged: (v) => set(() => remind = v),
+                          title: const Text('Nhắc tiến độ / hạn'),
+                          subtitle: const Text('Trước hạn 7 ngày, đúng hạn và kỳ nạp theo kế hoạch tháng'),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
     ),
   );
 }
@@ -240,17 +834,27 @@ class JarDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(financeProvider);
-    final store = ref.watchTables(const [E.savingsJars]);
+    final store = ref.watchTables(_jarTables);
     final rec = store.get(E.savingsJars, id);
-    if (rec == null) return const Scaffold(body: Center(child: Text('Hũ đã bị xoá')));
+    if (rec == null)
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Hũ đã bị xoá')),
+      );
     final j = Jar(rec);
     final saved = f.jarSaved(id);
-    final color = hexColor(j.color, AppColors.warning);
+    final color = _jarColor(j);
+    final decimals = f.currency(j.currencyCode)?.decimals ?? 0;
+    final plan = SavingsGoals.plan(j, saved, decimals: decimals);
     final history = store.all(E.jarTransactions).map(JarTxn.new).where((x) => x.jarId == id).toList()..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
-    final pct = j.target <= 0 ? 0.0 : saved / j.target;
-    final daysLeft = j.deadline?.difference(DateTime.now()).inDays;
+    final linkedTx = store.all(E.transactions).map(Txn.new).where((t) => t.jarId == id).toList();
     final session = ref.watch(sessionProvider);
     final scheme = Theme.of(context).colorScheme;
+    final cat = f.category(j.categoryId);
+    final syncErr = _syncError(store, id);
+    final daysLeft = j.deadline == null ? null : DateTime(j.deadline!.year, j.deadline!.month, j.deadline!.day).difference(dateOnly(DateTime.now())).inDays;
+    final money = (double v) => f.money(v, j.currencyCode);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(j.name),
@@ -261,30 +865,55 @@ class JarDetailPage extends ConsumerWidget {
               onPressed: () => context.push('/feed/compose', extra: {'jarId': id}),
               icon: const Icon(Icons.share_rounded),
             ),
-          IconButton(onPressed: () => editJar(context, ref, j), icon: const Icon(Icons.edit_rounded)),
-          IconButton(
-            onPressed: () async {
-              if (await confirm(
-                context,
-                'Xoá hũ "${j.name}"?',
-                message: 'Lịch sử nạp / rút của hũ cũng bị xoá; số tiền đã nạp được trả lại vào tài khoản nguồn.',
-                danger: true,
-                ok: 'Xoá',
-              )) {
-                store.remove(E.savingsJars, id);
-                if (context.mounted) context.pop();
+          IconButton(tooltip: 'Sửa', onPressed: () => editJar(context, ref, j), icon: const Icon(Icons.edit_rounded)),
+          PopupMenuButton<String>(
+            onSelected: (v) async {
+              if (v == 'archive') {
+                store.put(E.savingsJars, {...j.m, 'isClosed': !j.isClosed});
+              } else if (v == 'delete') {
+                if (await confirm(
+                  context,
+                  'Xoá hũ "${j.name}"?',
+                  message: 'Lịch sử nạp / rút của hũ cũng bị xoá; số tiền còn trong hũ trở lại tài khoản nguồn. Khoản chi đã thực hiện từ hũ vẫn giữ trong giao dịch.',
+                  danger: true,
+                  ok: 'Xoá',
+                )) {
+                  store.remove(E.savingsJars, id);
+                  if (context.mounted) context.pop();
+                }
               }
             },
-            icon: const Icon(Icons.delete_outline_rounded),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'archive', child: Text(j.isClosed ? 'Bỏ lưu trữ' : 'Lưu trữ hũ')),
+              const PopupMenuItem(
+                value: 'delete',
+                child: Text('Xoá hũ', style: TextStyle(color: AppColors.expense)),
+              ),
+            ],
           ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
+          if (syncErr != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: AppCard(
+                color: AppColors.expense.withValues(alpha: 0.12),
+                child: Row(
+                  children: [
+                    const Icon(Icons.sync_problem_rounded, color: AppColors.expense),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(syncErr, style: const TextStyle(fontSize: 13))),
+                    IconButton(tooltip: 'Đã hiểu', onPressed: () => store.setMeta('jarSyncError', null), icon: const Icon(Icons.close_rounded, size: 18)),
+                  ],
+                ),
+              ).animate().fadeIn().slideY(begin: -0.15),
+            ),
           // Thẻ hũ: nút − / + hai bên, số tiền và tiến độ bên dưới
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 18),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppRadius.xl),
               gradient: LinearGradient(
@@ -298,12 +927,27 @@ class JarDetailPage extends ConsumerWidget {
               children: [
                 Row(
                   children: [
+                    _StatusChip(plan),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        cat?.name ?? 'Chưa phân loại',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
                     Expanded(
                       child: _RoundAction(icon: Icons.remove_rounded, label: 'Rút', color: AppColors.expense, onTap: () => _move(context, ref, j, false)),
                     ),
                     Hero(
                       tag: 'jar-$id',
-                      child: JarFill(progress: pct, color: color, size: 170),
+                      child: JarFill(progress: plan.progress ?? (saved > 0 ? 1 : 0), color: color, size: 170),
                     ),
                     Expanded(
                       child: _RoundAction(icon: Icons.add_rounded, label: 'Nạp', color: color, filled: true, onTap: () => _move(context, ref, j, true)),
@@ -311,67 +955,125 @@ class JarDetailPage extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
-                AnimatedAmount(
-                  value: saved,
-                  format: (v) => f.money(v, j.currencyCode),
-                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: color),
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: pct.clamp(0.0, 1.0)),
-                    duration: const Duration(milliseconds: 1000),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, v, _) => LinearProgressIndicator(value: v, minHeight: 10, color: color, backgroundColor: color.withValues(alpha: 0.15)),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: AnimatedAmount(
+                    value: saved,
+                    format: money,
+                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: color),
                   ),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    CountText(
-                      values: [pct * 100],
-                      text: (cv) => '${cv[0].toStringAsFixed(1)}%',
-                      style: TextStyle(fontWeight: FontWeight.w800, color: color),
+                if (plan.hasTarget) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: plan.progress!),
+                      duration: const Duration(milliseconds: 1000),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, v, _) => LinearProgressIndicator(value: v, minHeight: 10, color: color, backgroundColor: color.withValues(alpha: 0.15)),
                     ),
-                    const Spacer(),
-                    CountText(
-                      values: [j.target],
-                      text: (cv) => 'Mục tiêu ${f.money(cv[0], j.currencyCode)}',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        '${math.min(plan.percent!, 100).toStringAsFixed(1)}%',
+                        style: TextStyle(fontWeight: FontWeight.w800, color: color),
+                      ),
+                      if (plan.surplus > 0) ...[
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'vượt ${money(plan.surplus)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: AppColors.income, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                      const Spacer(),
+                      Flexible(
+                        flex: 3,
+                        child: Text(
+                          'Mục tiêu ${money(plan.target)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('Không đặt mục tiêu — tích luỹ tự do', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  ),
               ],
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              _Stat(
-                icon: Icons.flag_rounded,
-                label: saved >= j.target && j.target > 0 ? 'Đã đạt' : 'Còn thiếu',
-                value: saved >= j.target && j.target > 0 ? '🎉' : f.money(max(0, j.target - saved), j.currencyCode),
-                color: color,
-              ),
-              const SizedBox(width: 8),
-              _Stat(
-                icon: Icons.event_rounded,
-                label: 'Hạn',
-                value: daysLeft == null ? 'Không đặt' : (daysLeft > 0 ? 'Còn $daysLeft ngày' : 'Quá hạn'),
-                color: daysLeft != null && daysLeft <= 0 ? AppColors.expense : color,
-              ),
-              if (daysLeft != null && daysLeft > 0 && saved < j.target) ...[
-                const SizedBox(width: 8),
-                _Stat(
-                  icon: Icons.trending_up_rounded,
-                  label: 'Cần mỗi tháng',
-                  value: f.money((j.target - saved) / max(1, daysLeft / 30), j.currencyCode),
-                  color: color,
-                ),
+          if (plan.hasTarget || j.deadline != null)
+            Row(
+              children: [
+                if (plan.hasTarget)
+                  _Stat(
+                    icon: Icons.flag_rounded,
+                    label: plan.remaining <= 0 ? 'Đã đủ tiền' : 'Còn thiếu',
+                    value: plan.remaining <= 0 ? '🎉' : money(plan.remaining),
+                    color: color,
+                  ),
+                if (plan.hasTarget && j.deadline != null) const SizedBox(width: 8),
+                if (j.deadline != null)
+                  _Stat(
+                    icon: Icons.event_rounded,
+                    label: 'Hạn ${Fmt.dateShort(j.deadline!)}',
+                    value: plan.status == JarStatus.completed
+                        ? 'Đã xong'
+                        : daysLeft! > 0
+                        ? 'Còn $daysLeft ngày'
+                        : (daysLeft == 0 ? 'Hôm nay' : (plan.overdue ? 'Quá hạn' : 'Đã qua')),
+                    color: plan.overdue ? AppColors.expense : color,
+                  ),
               ],
-            ],
-          ),
+            ),
+          if (plan.hasTarget && plan.remaining > 0 && plan.status != JarStatus.completed) ...[
+            const SizedBox(height: 8),
+            _PlanCard(plan: plan, money: money, color: color),
+          ],
+          const SizedBox(height: 12),
+          _GoalActionsBar(jar: j, plan: plan, linked: linkedTx),
+          if (j.note != null || j.productUrl != null || j.priority != 2 || j.completedAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: AppCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                child: Column(
+                  children: [
+                    if (j.completedAt != null)
+                      InfoTile(
+                        icon: Icons.verified_rounded,
+                        label: 'Hoàn thành',
+                        value: [Fmt.date(j.completedAt!), if (j.actualCost != null) 'chi ${money(j.actualCost!)}'].join(' · '),
+                        color: color,
+                      ),
+                    if (j.priority != 2) InfoTile(icon: Icons.low_priority_rounded, label: 'Ưu tiên', value: _priorityNames[j.priority]!, color: color),
+                    if (j.productUrl != null)
+                      InfoTile(
+                        icon: Icons.link_rounded,
+                        label: 'Link sản phẩm (chạm để sao chép)',
+                        value: j.productUrl!,
+                        color: color,
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: j.productUrl!));
+                          showToast(context, 'Đã sao chép link');
+                        },
+                      ),
+                    if (j.note != null) InfoTile(icon: Icons.notes_rounded, label: 'Ghi chú', value: j.note!, color: color),
+                  ],
+                ),
+              ),
+            ),
           SectionTitle(
             'Lịch sử',
             trailing: history.isEmpty ? null : Text('${history.length} lần', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
@@ -383,77 +1085,33 @@ class JarDetailPage extends ConsumerWidget {
                 child: Text('Chưa có lần nạp/rút nào', style: TextStyle(color: scheme.onSurfaceVariant)),
               ),
             ),
-          for (final (i, h) in history.indexed)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Dismissible(
-                key: ValueKey(h.id),
-                direction: DismissDirection.endToStart,
-                confirmDismiss: (_) => confirm(context, 'Xoá lần ${h.amount >= 0 ? 'nạp' : 'rút'} này?', danger: true, ok: 'Xoá'),
-                onDismissed: (_) => store.remove(E.jarTransactions, h.id),
-                background: Container(
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  decoration: BoxDecoration(color: AppColors.expense.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(AppRadius.lg)),
-                  child: const Icon(Icons.delete_outline_rounded, color: AppColors.expense),
-                ),
-                child: AppCard(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: (h.amount >= 0 ? AppColors.income : AppColors.expense).withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(13),
-                        ),
-                        child: Icon(
-                          h.amount >= 0 ? Icons.south_west_rounded : Icons.north_east_rounded,
-                          color: h.amount >= 0 ? AppColors.income : AppColors.expense,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              h.note?.isNotEmpty == true ? h.note! : (h.amount >= 0 ? 'Nạp vào hũ' : 'Rút khỏi hũ'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            Text(
-                              [Fmt.dateTime(h.occurredAt), f.account(h.accountId)?.name].whereType<String>().join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ),
-                      CountText(
-                        values: [h.amount],
-                        text: (cv) => f.money(cv[0], j.currencyCode, true),
-                        style: TextStyle(fontWeight: FontWeight.w800, color: h.amount >= 0 ? AppColors.income : AppColors.expense),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ).stagger(i),
+          for (final (i, h) in history.indexed) _HistoryRow(h: h, jar: j, linkedTx: linkedTx).stagger(i),
         ],
       ),
     );
+  }
+
+  static String? _syncError(LocalStore store, String jarId) {
+    final raw = store.meta('jarSyncError');
+    if (raw == null) return null;
+    try {
+      final m = jsonDecode(raw) as Map;
+      if (m['jarId'] != jarId) return null;
+      return switch (m['reason']) {
+        'jar_insufficient' => 'Máy chủ từ chối một thao tác vì số dư hũ không đủ (có thể thiết bị khác đã rút / chi trước). Số dư đã được tải lại từ máy chủ.',
+        'currency_locked' => 'Không đổi được tiền tệ vì hũ đã có lịch sử nạp / rút. Đã khôi phục theo máy chủ.',
+        _ => 'Máy chủ từ chối một thao tác tiền của hũ (nghiệp vụ không trọn vẹn). Dữ liệu đã được tải lại để số dư khớp.',
+      };
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _move(BuildContext context, WidgetRef ref, Jar j, bool deposit) async {
     final f = ref.read(financeProvider);
     final amount = TextEditingController();
     final note = TextEditingController();
-    Account? acc = f.accounts.where((a) => !a.isArchived).firstOrNull;
+    Account? acc = f.accounts.where((a) => !a.isArchived && a.currencyCode == j.currencyCode).firstOrNull ?? f.accounts.where((a) => !a.isArchived).firstOrNull;
     await showModalBottomSheet(
       sheetAnimationStyle: kSheetAnim,
       context: context,
@@ -465,6 +1123,10 @@ class JarDetailPage extends ConsumerWidget {
             onPressed: () {
               final v = parseAmount(amount.text);
               if (v <= 0) return;
+              if (!deposit) {
+                final err = GoalActions.checkWithdraw(f, j, v);
+                if (err != null) return showToast(ctx, err, error: true);
+              }
               ref.read(storeProvider).put(E.jarTransactions, {
                 'jarId': j.id,
                 'accountId': acc?.id,
@@ -473,7 +1135,7 @@ class JarDetailPage extends ConsumerWidget {
                 'occurredAt': toIso8601WithOffset(DateTime.now()),
               });
               Navigator.pop(ctx);
-              if (deposit && f.jarSaved(j.id) + v >= j.target && j.target > 0) {
+              if (deposit && f.jarSaved(j.id) < j.target && f.jarSaved(j.id) + v >= j.target && j.target > 0) {
                 ref.read(notifierProvider).show('Chúc mừng! 🎉', 'Hũ "${j.name}" đã đạt mục tiêu', kind: NotifyKind.finance);
               }
             },
@@ -481,6 +1143,11 @@ class JarDetailPage extends ConsumerWidget {
           ),
           children: [
             Text(deposit ? 'Nạp vào hũ' : 'Rút từ hũ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            if (!deposit)
+              Text(
+                'Hũ đang có ${f.money(f.jarSaved(j.id), j.currencyCode)}',
+                style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+              ),
             const SizedBox(height: 12),
             AmountField(controller: amount, autofocus: true, suffix: f.currency(j.currencyCode)?.symbol),
             InfoTile(
@@ -499,6 +1166,608 @@ class JarDetailPage extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Dự báo theo kế hoạch tháng + số cần mỗi kỳ để kịp hạn (chỉ là kế hoạch, không cam kết).
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({required this.plan, required this.money, required this.color});
+  final JarPlan plan;
+  final String Function(double) money;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final lines = <(IconData, String)>[
+      if (plan.periodsByPlan != null)
+        (Icons.trending_up_rounded, 'Với ${money(plan.monthly!)}/tháng: cần khoảng ${SavingsGoals.periodsText(plan.periodsByPlan!)} nữa')
+      else
+        (Icons.edit_calendar_rounded, 'Chưa có kế hoạch tích luỹ tháng — đặt trong Sửa › Kế hoạch để xem dự báo'),
+      if (plan.periodsToDeadline != null)
+        plan.periodsToDeadline == 0
+            ? (Icons.warning_amber_rounded, 'Đã hết hạn — cần bổ sung ngay ${money(plan.perPeriodForDeadline!)}')
+            : (Icons.event_repeat_rounded, 'Để kịp hạn: ${money(plan.perPeriodForDeadline!)} mỗi tháng × ${plan.periodsToDeadline} kỳ'),
+    ];
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (icon, text) in lines)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 16, color: color),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+                ],
+              ),
+            ),
+          Text('Dự báo dựa trên kế hoạch, kỳ nạp mỗi tháng tính từ hôm nay.', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Nút nghiệp vụ theo trạng thái: thực hiện mục tiêu / đánh dấu hoàn thành / hoàn tác.
+class _GoalActionsBar extends ConsumerWidget {
+  const _GoalActionsBar({required this.jar, required this.plan, required this.linked});
+  final Jar jar;
+  final JarPlan plan;
+  final List<Txn> linked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final color = _jarColor(jar);
+    if (plan.status == JarStatus.completed) {
+      return OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        onPressed: () async {
+          final spent = jar.completionOperationId != null;
+          if (await confirm(
+            context,
+            'Hoàn tác thực hiện mục tiêu?',
+            message: spent
+                ? 'Xoá khoản chi và lần rút hũ của lần thực hiện này: tiền trở lại hũ, chi tiêu giảm tương ứng.'
+                : 'Bỏ trạng thái hoàn thành. Tiền trong hũ và giao dịch không đổi.',
+            ok: 'Hoàn tác',
+          )) {
+            GoalActions.undo(ref.read(storeProvider), jar);
+          }
+        },
+        icon: const Icon(Icons.undo_rounded),
+        label: const Text('Hoàn tác hoàn thành'),
+      );
+    }
+    final suggest = plan.status == JarStatus.reached;
+    if (!jar.hasSpendingGoal && !suggest) {
+      return TextButton.icon(
+        onPressed: () => showFulfillSheet(context, ref, jar),
+        icon: const Icon(Icons.task_alt_rounded),
+        label: const Text('Đánh dấu hoàn thành / thực hiện'),
+      );
+    }
+    return Pressable(
+      onTap: () => showFulfillSheet(context, ref, jar),
+      child: Container(
+        height: 54,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(colors: [heroOf(color), accentOf(heroOf(color), hue: 20)]),
+          boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 14, offset: const Offset(0, 5))],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.shopping_bag_rounded, color: Colors.white),
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  suggest ? 'Đã đủ tiền — Thực hiện mục tiêu' : 'Thực hiện mục tiêu',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ).animate(target: suggest ? 1 : 0).shimmer(duration: 1400.ms, color: Colors.white24);
+  }
+}
+
+class _HistoryRow extends ConsumerWidget {
+  const _HistoryRow({required this.h, required this.jar, required this.linkedTx});
+  final JarTxn h;
+  final Jar jar;
+  final List<Txn> linkedTx;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(financeProvider);
+    final store = ref.read(storeProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final spend = h.operationId != null;
+    final c = spend ? const Color(0xFF8E4EC6) : (h.amount >= 0 ? AppColors.income : AppColors.expense);
+    final title = spend
+        ? (linkedTx.any((t) => t.operationId == h.operationId && -h.amount == t.amount) ? 'Chi thực hiện mục tiêu' : 'Rút phần dư (thực hiện mục tiêu)')
+        : (h.note?.isNotEmpty == true ? h.note! : (h.amount >= 0 ? 'Nạp vào hũ' : 'Rút khỏi hũ'));
+    final card = AppCard(
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: c.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(13)),
+            child: Icon(spend ? Icons.shopping_bag_rounded : (h.amount >= 0 ? Icons.south_west_rounded : Icons.north_east_rounded), color: c, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  [Fmt.dateTime(h.occurredAt), f.account(h.accountId)?.name, if (spend) 'chỉ hoàn tác tại đây'].whereType<String>().join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          FittedBox(
+            child: Text(
+              f.money(h.amount, jar.currencyCode, true),
+              style: TextStyle(fontWeight: FontWeight.w800, color: c),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: spend
+          ? card
+          : Dismissible(
+              key: ValueKey(h.id),
+              direction: DismissDirection.endToStart,
+              confirmDismiss: (_) async {
+                // Xoá một lần nạp không được làm hũ âm
+                if (h.amount > 0 && f.jarSaved(jar.id) - h.amount < -1e-9) {
+                  showToast(context, 'Không xoá được: hũ sẽ âm (tiền này đã được rút / chi)', error: true);
+                  return false;
+                }
+                return confirm(context, 'Xoá lần ${h.amount >= 0 ? 'nạp' : 'rút'} này?', danger: true, ok: 'Xoá');
+              },
+              onDismissed: (_) => store.remove(E.jarTransactions, h.id),
+              background: Container(
+                alignment: Alignment.centerRight,
+                padding: const EdgeInsets.only(right: 20),
+                decoration: BoxDecoration(color: AppColors.expense.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(AppRadius.lg)),
+                child: const Icon(Icons.delete_outline_rounded, color: AppColors.expense),
+              ),
+              child: card,
+            ),
+    );
+  }
+}
+
+/// Màn "Thực hiện mục tiêu": chi từ hũ / chỉ đánh dấu hoàn thành / liên kết chi tiêu đã ghi.
+Future<void> showFulfillSheet(BuildContext context, WidgetRef ref, Jar j) => showModalBottomSheet<void>(
+  sheetAnimationStyle: kSheetAnim,
+  context: context,
+  isScrollControlled: true,
+  builder: (_) => _FulfillSheet(jar: j),
+);
+
+class _FulfillSheet extends ConsumerStatefulWidget {
+  const _FulfillSheet({required this.jar});
+  final Jar jar;
+
+  @override
+  ConsumerState<_FulfillSheet> createState() => _FulfillSheetState();
+}
+
+class _FulfillSheetState extends ConsumerState<_FulfillSheet> {
+  // Một Id nghiệp vụ cho cả lần mở màn → bấm Lưu nhiều lần / gửi lại vẫn là một nghiệp vụ
+  final operationId = GoalActions.newOperationId();
+  int mode = 0; // 0 chi từ hũ, 1 chỉ đánh dấu, 2 liên kết giao dịch có sẵn
+  late final amount = TextEditingController(text: amountText(_defaultAmount()));
+  final note = TextEditingController();
+  Account? account;
+  Category? category;
+  DateTime at = DateTime.now();
+  bool withdrawRest = false;
+  String? linkId;
+  bool saving = false;
+
+  double _defaultAmount() {
+    final f = ref.read(financeProvider);
+    final saved = f.jarSaved(widget.jar.id);
+    return widget.jar.target > 0 ? math.min(widget.jar.target, saved) : saved;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final f = ref.read(financeProvider);
+    account = f.accounts.where((a) => !a.isArchived && a.currencyCode == widget.jar.currencyCode).firstOrNull;
+  }
+
+  @override
+  void dispose() {
+    amount.dispose();
+    note.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (saving) return;
+    final store = ref.read(storeProvider);
+    final f = ref.read(financeProvider);
+    final j = Jar(store.get(E.savingsJars, widget.jar.id) ?? widget.jar.m);
+    String? err;
+    if (mode == 0) {
+      final v = parseAmount(amount.text);
+      final rest = withdrawRest ? math.max(0.0, f.jarSaved(j.id) - v) : 0.0;
+      err = GoalActions.spend(
+        store,
+        f,
+        j,
+        operationId: operationId,
+        amount: v,
+        accountId: account?.id ?? '',
+        expenseCategoryId: category?.id,
+        at: at,
+        note: note.text,
+        withdrawRemainder: rest,
+      );
+    } else if (mode == 1) {
+      final v = amount.text.trim().isEmpty ? null : parseAmount(amount.text);
+      GoalActions.markCompleted(store, j, actualCost: v, at: at);
+    } else {
+      err = linkId == null ? 'Chọn giao dịch cần liên kết' : GoalActions.linkExisting(store, f, j, linkId!);
+    }
+    if (err != null) return showToast(context, err, error: true);
+    setState(() => saving = true);
+    HapticFeedback.mediumImpact();
+    Navigator.pop(context);
+    showToast(context, mode == 0 ? 'Đã ghi chi từ hũ "${j.name}" 🎉' : 'Đã hoàn thành "${j.name}" 🎉');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = ref.watch(financeProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final j = widget.jar;
+    final saved = f.jarSaved(j.id);
+    final v = parseAmount(amount.text);
+    final rest = math.max(0.0, saved - v);
+    final short = v - saved;
+    final money = (double x) => f.money(x, j.currencyCode);
+    final accounts = f.accounts.where((a) => !a.isArchived && a.currencyCode == j.currencyCode).toList();
+    final linkable = GoalActions.linkable(f, j)..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+
+    Widget row(String label, String before, String after, {Color? c}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label, style: TextStyle(color: scheme.onSurfaceVariant)),
+          ),
+          Flexible(
+            flex: 2,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                '$before → $after',
+                style: TextStyle(fontWeight: FontWeight.w700, color: c),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return FormSheetBody(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      action: FilledButton.icon(
+        onPressed: saving || (mode == 0 && (short > 1e-9 || account == null)) ? null : _save,
+        icon: const Icon(Icons.check_rounded),
+        label: Text(mode == 0 ? 'Xác nhận chi' : (mode == 1 ? 'Đánh dấu hoàn thành' : 'Liên kết & hoàn thành')),
+      ),
+      children: [
+        const Text('Thực hiện mục tiêu', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        Text('Hũ "${j.name}" đang có ${money(saved)}', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+        const SizedBox(height: 12),
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(value: 0, label: Text('Chi từ hũ'), icon: Icon(Icons.shopping_bag_rounded)),
+            ButtonSegment(value: 1, label: Text('Chỉ đánh dấu')),
+            ButtonSegment(value: 2, label: Text('Liên kết GD')),
+          ],
+          selected: {mode},
+          showSelectedIcon: false,
+          onSelectionChanged: (s) => setState(() => mode = s.first),
+        ),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 250),
+          child: switch (mode) {
+            0 => Column(
+              key: const ValueKey(0),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AmountField(controller: amount, label: 'Số tiền chi thực tế', suffix: f.currency(j.currencyCode)?.symbol),
+                if (j.target > 0) Text('Giá dự kiến: ${money(j.target)}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                InfoTile(
+                  icon: Icons.account_balance_wallet_rounded,
+                  label: 'Thanh toán bằng tài khoản',
+                  value: account?.name ?? (accounts.isEmpty ? 'Không có tài khoản ${j.currencyCode}' : 'Chọn tài khoản'),
+                  onTap: () async {
+                    final a = await pickAccount(context, ref);
+                    if (a == null) return;
+                    if (a.currencyCode != j.currencyCode) {
+                      if (context.mounted) showToast(context, 'Chọn tài khoản ${j.currencyCode} (cùng tiền tệ với hũ)', error: true);
+                      return;
+                    }
+                    setState(() => account = a);
+                  },
+                ),
+                InfoTile(
+                  icon: Icons.category_rounded,
+                  label: 'Danh mục chi tiêu',
+                  value: category?.name ?? 'Chưa chọn',
+                  onTap: () async {
+                    final c = await pickCategory(context, ref, CatType.expense);
+                    if (c != null) setState(() => category = c);
+                  },
+                ),
+                InfoTile(
+                  icon: Icons.event_rounded,
+                  label: 'Ngày',
+                  value: Fmt.dateTime(at),
+                  onTap: () async {
+                    final d = await pickDateTime(context, at);
+                    if (d != null) setState(() => at = d);
+                  },
+                ),
+                TextField(
+                  controller: note,
+                  decoration: const InputDecoration(labelText: 'Ghi chú'),
+                ),
+                if (rest > 0 && short <= 0)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: withdrawRest,
+                    onChanged: (x) => setState(() => withdrawRest = x),
+                    title: Text('Rút phần dư ${money(rest)} về tài khoản'),
+                    subtitle: const Text('Tắt = giữ phần dư trong hũ (vẫn là tài sản của bạn)'),
+                  ),
+                const SizedBox(height: 8),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: (short > 1e-9 ? AppColors.expense : scheme.primary).withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: short > 1e-9
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Hũ thiếu ${money(short)}',
+                              style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.expense),
+                            ),
+                            const Text('Nạp thêm vào hũ trước khi chi (không cho hũ âm).', style: TextStyle(fontSize: 12.5)),
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Xem trước tác động', style: TextStyle(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 4),
+                            row('Hũ', money(saved), money(withdrawRest ? 0 : rest)),
+                            if (account != null)
+                              row(
+                                account!.name,
+                                f.money(f.balance(account!), account!.currencyCode),
+                                f.money(f.balance(account!) + (withdrawRest ? rest : 0), account!.currencyCode),
+                              ),
+                            row('Chi tiêu', '+0', '+${money(v)}', c: AppColors.expense),
+                            Text(
+                              'Tiền đi ra từ hũ qua tài khoản thanh toán: tài khoản không bị trừ hai lần, thu nhập không đổi.',
+                              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+            1 => Column(
+              key: const ValueKey(1),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AmountField(controller: amount, label: 'Chi phí thực tế (tuỳ chọn, chỉ ghi nhớ)', suffix: f.currency(j.currencyCode)?.symbol),
+                const SizedBox(height: 8),
+                Text(
+                  'Không trừ tiền, không tạo khoản chi. ${money(saved)} còn trong hũ vẫn là tài sản của bạn — rút về tài khoản bằng nút Rút nếu cần.',
+                  style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+            _ => Column(
+              key: const ValueKey(2),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Chọn khoản chi bạn đã ghi trước đó. Không tạo chi mới, không trừ hũ.', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 6),
+                if (linkable.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Không có khoản chi phù hợp (cùng tiền tệ, chưa liên kết)')),
+                for (final t in linkable.take(30))
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: t.id,
+                    groupValue: linkId,
+                    onChanged: (x) => setState(() => linkId = x),
+                    title: Text(
+                      t.note?.isNotEmpty == true ? t.note! : (f.category(t.categoryId)?.name ?? 'Khoản chi'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text('${Fmt.date(t.occurredAt)} · ${f.money(t.amount, t.currencyCode)}'),
+                  ),
+              ],
+            ),
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Giao dịch chi từ hũ mở từ màn giao dịch: chỉ xem, sửa / hoàn tác tại màn hũ (giữ nghiệp vụ nguyên vẹn).
+class JarLinkedTxnPage extends ConsumerWidget {
+  const JarLinkedTxnPage({super.key, required this.txn});
+  final Txn txn;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(financeProvider);
+    final jar = ref.read(storeProvider).get(E.savingsJars, txn.jarId);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Chi từ hũ tiết kiệm')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  f.money(txn.amount, txn.currencyCode),
+                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: AppColors.expense),
+                ),
+                const SizedBox(height: 6),
+                Text([Fmt.dateTime(txn.occurredAt), f.account(txn.accountId)?.name, f.category(txn.categoryId)?.name].whereType<String>().join(' · ')),
+                if (txn.note != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(txn.note!)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Khoản chi này thuộc lần thực hiện mục tiêu của hũ "${jar == null ? '' : Jar(jar).name}". '
+            'Để sửa hoặc huỷ, mở hũ và chọn "Hoàn tác hoàn thành" — tiền sẽ trở lại hũ, không để lệch số dư.',
+          ),
+          const SizedBox(height: 16),
+          if (jar != null)
+            FilledButton.icon(
+              onPressed: () => context.pushReplacement('/jars/detail', extra: {'id': txn.jarId}),
+              icon: const Icon(Icons.savings_rounded),
+              label: const Text('Mở hũ'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Khối trang chủ (dùng lại khối "Hũ tiết kiệm" có sẵn): tổng tiền thực + vài mục tiêu ưu tiên / gần đạt.
+/// [hide] = ẩn số tiền: không lộ số qua chữ, % hay thanh tiến độ.
+class JarsHomeBlock extends ConsumerWidget {
+  const JarsHomeBlock({super.key, this.hide = false, this.limit = 3, this.interactive = true});
+  final bool hide;
+  final int limit;
+  final bool interactive;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(financeProvider);
+    final store = ref.watchTables(_jarTables);
+    final scheme = Theme.of(context).colorScheme;
+    final jars = store.all(E.savingsJars).map(Jar.new).toList();
+    final plans = {for (final j in jars) j.id: SavingsGoals.plan(j, f.jarSaved(j.id))};
+    final active = jars.where((j) => plans[j.id]!.status != JarStatus.completed && plans[j.id]!.status != JarStatus.closed).toList()
+      ..sort((a, b) {
+        if (a.priority != b.priority) return b.priority - a.priority;
+        return (plans[b.id]!.progress ?? -1).compareTo(plans[a.id]!.progress ?? -1);
+      });
+    var total = 0.0;
+    for (final j in jars) {
+      total += f.tryConvert(f.jarSaved(j.id), j.currencyCode, f.baseCurrency) ?? 0;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          'Hũ tiết kiệm',
+          trailing: TextButton(onPressed: interactive ? () => context.push('/jars') : null, child: const Text('Xem tất cả')),
+        ),
+        if (jars.isEmpty)
+          AppCard(
+            onTap: interactive ? () => context.push('/jars') : null,
+            child: Text('Chưa có hũ — tạo mục tiêu tiết kiệm đầu tiên', style: TextStyle(color: scheme.onSurfaceVariant)),
+          )
+        else
+          AppCard(
+            onTap: interactive ? () => context.push('/jars') : null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.savings_rounded, color: AppColors.warning),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(hide ? '•••••• trong hũ' : '${f.money(total)} trong hũ', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+                for (final j in active.take(limit)) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: Text(j.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      if (!hide)
+                        Text(
+                          plans[j.id]!.hasTarget ? '${plans[j.id]!.percent!.clamp(0, 100).toStringAsFixed(0)}%' : f.money(plans[j.id]!.saved, j.currencyCode),
+                          style: TextStyle(fontSize: 12, color: _jarColor(j), fontWeight: FontWeight.w700),
+                        ),
+                    ],
+                  ),
+                  if (!hide && plans[j.id]!.hasTarget) ...[
+                    const SizedBox(height: 4),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: plans[j.id]!.progress,
+                        minHeight: 6,
+                        color: _jarColor(j),
+                        backgroundColor: _jarColor(j).withValues(alpha: 0.15),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

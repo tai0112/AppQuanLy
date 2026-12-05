@@ -41,12 +41,12 @@ class _CategoriesPageState extends ConsumerState<CategoriesPage> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
             child: SegmentTabs<int>(
               value: type,
-              values: const [1, 2, 3, 4],
-              labels: const ['Khoản chi', 'Khoản thu', 'Lịch trình', 'Hoạt động'],
-              icons: const [Icons.north_east_rounded, Icons.south_west_rounded, Icons.event_rounded, Icons.schedule_rounded],
+              values: const [1, 2, 3, 4, 5],
+              labels: const ['Khoản chi', 'Khoản thu', 'Lịch trình', 'Hoạt động', 'Hũ'],
+              icons: const [Icons.north_east_rounded, Icons.south_west_rounded, Icons.event_rounded, Icons.schedule_rounded, Icons.savings_rounded],
               colors: _typeColors,
               counts: [
-                for (final v in const [1, 2, 3, 4]) f.categories.where((c) => c.type == v && c.parentId == null).length,
+                for (final v in const [1, 2, 3, 4, 5]) f.categories.where((c) => c.type == v && c.parentId == null).length,
               ],
               vertical: true,
               height: 64,
@@ -106,7 +106,8 @@ class _CategoriesPageState extends ConsumerState<CategoriesPage> {
                       children: children,
                       index: i,
                       onEdit: (c) => editCategory(context, ref, type: type, existing: c, parent: c.id == root.id ? null : root),
-                      onAddChild: () => editCategory(context, ref, type: type, parent: root),
+                      // Danh mục hũ chỉ một cấp (lọc / thống kê theo đúng danh mục, không cần cây)
+                      onAddChild: type == CatType.jar ? null : () => editCategory(context, ref, type: type, parent: root),
                     ),
                   ).stagger(i).withKey(ValueKey('wrap-${root.id}'));
                 },
@@ -172,8 +173,8 @@ const _iconWords = <String, String>{
   'event': 'su kien lich',
 };
 
-const _typeNames = {1: 'Khoản chi', 2: 'Khoản thu', 3: 'Lịch trình', 4: 'Mẫu hoạt động'};
-const _typeColors = [AppColors.expense, AppColors.income, AppColors.transfer, Color(0xFF8E4EC6)];
+const _typeNames = {1: 'Khoản chi', 2: 'Khoản thu', 3: 'Lịch trình', 4: 'Mẫu hoạt động', 5: 'Hũ tiết kiệm'};
+const _typeColors = [AppColors.expense, AppColors.income, AppColors.transfer, Color(0xFF8E4EC6), AppColors.warning];
 
 /// Thẻ danh mục chính: bấm để mở / thu gọn; mục con hiện dạng thẻ nhỏ (bấm để sửa), cuối cùng là ô "Thêm mục con".
 class _RootCard extends StatefulWidget {
@@ -182,7 +183,7 @@ class _RootCard extends StatefulWidget {
   final List<Category> children;
   final int index;
   final ValueChanged<Category> onEdit;
-  final VoidCallback onAddChild;
+  final VoidCallback? onAddChild;
 
   @override
   State<_RootCard> createState() => _RootCardState();
@@ -259,7 +260,7 @@ class _RootCardState extends State<_RootCard> {
                       runSpacing: 8,
                       children: [
                         for (final ch in kids) _ChildChip(cat: ch, onTap: () => widget.onEdit(ch)),
-                        _AddChildChip(color: color, onTap: widget.onAddChild),
+                        if (widget.onAddChild != null) _AddChildChip(color: color, onTap: widget.onAddChild!),
                       ],
                     ),
                   ),
@@ -344,9 +345,9 @@ Future<void> editCategory(BuildContext context, WidgetRef ref, {required int typ
   final search = TextEditingController();
   var icon = existing?.icon ?? parent?.icon ?? 'more_horiz';
   var color = hexColor(existing?.color ?? parent?.color, AppColors.palette[5]);
-  var parentId = existing?.parentId ?? parent?.id;
+  var parentId = type == CatType.jar ? null : existing?.parentId ?? parent?.id;
   final f = ref.read(financeProvider);
-  final roots = f.categories.where((c) => c.type == type && c.parentId == null && c.id != existing?.id).toList();
+  final roots = type == CatType.jar ? <Category>[] : f.categories.where((c) => c.type == type && c.parentId == null && c.id != existing?.id).toList();
   final hasChildren = existing != null && f.categories.any((c) => c.parentId == existing.id);
 
   await showModalBottomSheet(
@@ -565,12 +566,19 @@ Future<void> editCategory(BuildContext context, WidgetRef ref, {required int typ
                               if (await confirm(
                                 ctx,
                                 'Xoá "${existing.name}"?',
-                                message: 'Các mục con cũng bị xoá. Giao dịch cũ vẫn giữ nguyên.',
+                                message: type == CatType.jar
+                                    ? 'Các hũ đang dùng danh mục này chuyển về "Chưa phân loại". Tiền và lịch sử hũ giữ nguyên.'
+                                    : 'Các mục con cũng bị xoá. Giao dịch cũ vẫn giữ nguyên.',
                                 danger: true,
                                 ok: 'Xoá',
                               )) {
                                 final store = ref.read(storeProvider);
                                 store.remove(E.categories, existing.id);
+                                if (type == CatType.jar) {
+                                  for (final j in store.all(E.savingsJars).where((j) => j['categoryId'] == existing.id)) {
+                                    store.put(E.savingsJars, {...j, 'categoryId': null});
+                                  }
+                                }
                                 for (final ch in store.all(E.categories).where((c) => c['parentId'] == existing.id)) {
                                   store.remove(E.categories, ch['id'] as String);
                                 }

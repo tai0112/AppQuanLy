@@ -49,6 +49,9 @@ public class Transaction : OwnedEntity
     [Description("Gắn với hũ tiết kiệm")]
     public Guid? JarId { get; set; }
 
+    [Description("Nghiệp vụ liên kết (chi từ hũ): cùng Id với lần rút hũ tương ứng")]
+    public Guid? OperationId { get; set; }
+
     [Description("Sinh ra từ giao dịch định kỳ")]
     public Guid? RecurringRuleId { get; set; }
 

@@ -4201,3 +4201,220 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [LichSuHu] ADD [NghiepVuId] uniqueidentifier NULL;
+    DECLARE @defaultSchema77 AS sysname;
+    SET @defaultSchema77 = SCHEMA_NAME();
+    DECLARE @description77 AS sql_variant;
+    SET @description77 = N'Nghiệp vụ liên kết (chi thực hiện mục tiêu): rút hũ + giao dịch chi cùng Id';
+    EXEC sp_addextendedproperty 'MS_Description', @description77, 'SCHEMA', @defaultSchema77, 'TABLE', N'LichSuHu', 'COLUMN', N'NghiepVuId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [BatNhac] bit NOT NULL DEFAULT CAST(0 AS bit);
+    DECLARE @defaultSchema78 AS sysname;
+    SET @defaultSchema78 = SCHEMA_NAME();
+    DECLARE @description78 AS sql_variant;
+    SET @description78 = N'Bật nhắc tiến độ / hạn';
+    EXEC sp_addextendedproperty 'MS_Description', @description78, 'SCHEMA', @defaultSchema78, 'TABLE', N'HuTietKiem', 'COLUMN', N'BatNhac';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [ChiPhiThucTe] decimal(19,4) NULL;
+    DECLARE @defaultSchema79 AS sysname;
+    SET @defaultSchema79 = SCHEMA_NAME();
+    DECLARE @description79 AS sql_variant;
+    SET @description79 = N'Chi phí thực tế khi hoàn thành';
+    EXEC sp_addextendedproperty 'MS_Description', @description79, 'SCHEMA', @defaultSchema79, 'TABLE', N'HuTietKiem', 'COLUMN', N'ChiPhiThucTe';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [CoKeHoachSuDung] bit NOT NULL DEFAULT CAST(0 AS bit);
+    DECLARE @defaultSchema80 AS sysname;
+    SET @defaultSchema80 = SCHEMA_NAME();
+    DECLARE @description80 AS sql_variant;
+    SET @description80 = N'Có kế hoạch sử dụng tiền (mục tiêu mua sắm / chi)';
+    EXEC sp_addextendedproperty 'MS_Description', @description80, 'SCHEMA', @defaultSchema80, 'TABLE', N'HuTietKiem', 'COLUMN', N'CoKeHoachSuDung';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [DanhMucId] uniqueidentifier NULL;
+    DECLARE @defaultSchema81 AS sysname;
+    SET @defaultSchema81 = SCHEMA_NAME();
+    DECLARE @description81 AS sql_variant;
+    SET @description81 = N'Danh mục hũ (loại 5), null = chưa phân loại';
+    EXEC sp_addextendedproperty 'MS_Description', @description81, 'SCHEMA', @defaultSchema81, 'TABLE', N'HuTietKiem', 'COLUMN', N'DanhMucId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [DuongDanSanPham] nvarchar(1000) NULL;
+    DECLARE @defaultSchema82 AS sysname;
+    SET @defaultSchema82 = SCHEMA_NAME();
+    DECLARE @description82 AS sql_variant;
+    SET @description82 = N'Link sản phẩm (http/https)';
+    EXEC sp_addextendedproperty 'MS_Description', @description82, 'SCHEMA', @defaultSchema82, 'TABLE', N'HuTietKiem', 'COLUMN', N'DuongDanSanPham';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [GhiChu] nvarchar(max) NULL;
+    DECLARE @defaultSchema83 AS sysname;
+    SET @defaultSchema83 = SCHEMA_NAME();
+    DECLARE @description83 AS sql_variant;
+    SET @description83 = N'Ghi chú';
+    EXEC sp_addextendedproperty 'MS_Description', @description83, 'SCHEMA', @defaultSchema83, 'TABLE', N'HuTietKiem', 'COLUMN', N'GhiChu';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [HoanThanhLuc] datetimeoffset NULL;
+    DECLARE @defaultSchema84 AS sysname;
+    SET @defaultSchema84 = SCHEMA_NAME();
+    DECLARE @description84 AS sql_variant;
+    SET @description84 = N'Thời điểm xác nhận hoàn thành mục tiêu';
+    EXEC sp_addextendedproperty 'MS_Description', @description84, 'SCHEMA', @defaultSchema84, 'TABLE', N'HuTietKiem', 'COLUMN', N'HoanThanhLuc';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [MucUuTien] tinyint NOT NULL DEFAULT CAST(2 AS tinyint);
+    DECLARE @defaultSchema85 AS sysname;
+    SET @defaultSchema85 = SCHEMA_NAME();
+    DECLARE @description85 AS sql_variant;
+    SET @description85 = N'Ưu tiên: 1 thấp, 2 bình thường, 3 cao';
+    EXEC sp_addextendedproperty 'MS_Description', @description85, 'SCHEMA', @defaultSchema85, 'TABLE', N'HuTietKiem', 'COLUMN', N'MucUuTien';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [NghiepVuHoanThanhId] uniqueidentifier NULL;
+    DECLARE @defaultSchema86 AS sysname;
+    SET @defaultSchema86 = SCHEMA_NAME();
+    DECLARE @description86 AS sql_variant;
+    SET @description86 = N'Nghiệp vụ chi thực hiện mục tiêu (liên kết lần rút hũ + giao dịch chi)';
+    EXEC sp_addextendedproperty 'MS_Description', @description86, 'SCHEMA', @defaultSchema86, 'TABLE', N'HuTietKiem', 'COLUMN', N'NghiepVuHoanThanhId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD [TichLuyDuKienThang] decimal(19,4) NULL;
+    DECLARE @defaultSchema87 AS sysname;
+    SET @defaultSchema87 = SCHEMA_NAME();
+    DECLARE @description87 AS sql_variant;
+    SET @description87 = N'Mức tích luỹ dự kiến mỗi tháng (chỉ là kế hoạch)';
+    EXEC sp_addextendedproperty 'MS_Description', @description87, 'SCHEMA', @defaultSchema87, 'TABLE', N'HuTietKiem', 'COLUMN', N'TichLuyDuKienThang';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [GiaoDich] ADD [NghiepVuId] uniqueidentifier NULL;
+    DECLARE @defaultSchema88 AS sysname;
+    SET @defaultSchema88 = SCHEMA_NAME();
+    DECLARE @description88 AS sql_variant;
+    SET @description88 = N'Nghiệp vụ liên kết (chi từ hũ): cùng Id với lần rút hũ tương ứng';
+    EXEC sp_addextendedproperty 'MS_Description', @description88, 'SCHEMA', @defaultSchema88, 'TABLE', N'GiaoDich', 'COLUMN', N'NghiepVuId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    CREATE INDEX [IX_LichSuHu_NghiepVuId] ON [LichSuHu] ([NghiepVuId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    CREATE INDEX [IX_HuTietKiem_DanhMucId] ON [HuTietKiem] ([DanhMucId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    CREATE INDEX [IX_HuTietKiem_NghiepVuHoanThanhId] ON [HuTietKiem] ([NghiepVuHoanThanhId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    CREATE INDEX [IX_GiaoDich_HuTietKiemId] ON [GiaoDich] ([HuTietKiemId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    CREATE INDEX [IX_GiaoDich_NghiepVuId] ON [GiaoDich] ([NghiepVuId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    ALTER TABLE [HuTietKiem] ADD CONSTRAINT [FK_HuTietKiem_DanhMuc_DanhMucId] FOREIGN KEY ([DanhMucId]) REFERENCES [DanhMuc] ([Id]) ON DELETE NO ACTION;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205044537_MucTieuHuTietKiem'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261205044537_MucTieuHuTietKiem', N'10.0.15');
+END;
+
+COMMIT;
+GO
+

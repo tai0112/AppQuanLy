@@ -16,5 +16,7 @@ public class TransactionConfig : IEntityTypeConfiguration<Transaction>
         b.HasIndex(x => new { x.UserId, x.CategoryId, x.OccurredAt });
         b.HasIndex(x => new { x.UserId, x.AccountId, x.OccurredAt });
         b.HasIndex(x => x.EventId);
+        b.HasIndex(x => x.OperationId);
+        b.HasIndex(x => x.JarId);
     }
 }

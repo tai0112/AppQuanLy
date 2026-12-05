@@ -27,6 +27,11 @@ class TxType {
   static const expense = 1, income = 2, transfer = 3;
 }
 
+/// Loại danh mục (khớp CategoryType phía server; chỉ thêm mới, không đổi số cũ).
+class CatType {
+  static const expense = 1, income = 2, event = 3, activity = 4, jar = 5;
+}
+
 class AccType {
   static const cash = 1, bank = 2, ewallet = 3, credit = 4, other = 99;
   static const names = {cash: 'Tiền mặt', bank: 'Ngân hàng', ewallet: 'Ví điện tử', credit: 'Thẻ tín dụng', other: 'Khác'};
@@ -97,6 +102,9 @@ extension type Txn(Map<String, dynamic> m) {
   double? get longitude => m['longitude'] == null ? null : _num(m['longitude']);
   String? get eventId => m['eventId'];
   String? get jarId => m['jarId'];
+
+  /// Giao dịch chi từ hũ (cùng nghiệp vụ với lần rút hũ) → chỉ sửa / hoàn tác tại màn hũ.
+  String? get operationId => m['operationId'];
   String? get recurringRuleId => m['recurringRuleId'];
 }
 
@@ -129,6 +137,22 @@ extension type Jar(Map<String, dynamic> m) {
   String get currencyCode => m['currencyCode'] ?? 'VND';
   DateTime? get deadline => _d(m['deadline']);
   bool get isClosed => m['isClosed'] == true;
+  String? get coverFileId => m['coverFileId'];
+
+  /// Danh mục hũ (loại 5); null / đã xoá = "Chưa phân loại".
+  String? get categoryId => m['categoryId'];
+  String? get note => m['note'];
+  bool get hasSpendingGoal => m['hasSpendingGoal'] == true;
+  String? get productUrl => m['productUrl'];
+
+  /// 1 thấp, 2 bình thường, 3 cao.
+  int get priority => ((m['priority'] as num?)?.toInt() ?? 2).clamp(1, 3);
+  double? get plannedMonthly => m['plannedMonthlyAmount'] == null ? null : _num(m['plannedMonthlyAmount']);
+  bool get remindEnabled => m['remindEnabled'] == true;
+  DateTime? get completedAt => _dt(m['completedAt']);
+  double? get actualCost => m['actualCost'] == null ? null : _num(m['actualCost']);
+  String? get completionOperationId => m['completionOperationId'];
+  DateTime get createdAt => _dt(m['createdAt']) ?? DateTime.now();
 }
 
 extension type JarTxn(Map<String, dynamic> m) {
@@ -138,6 +162,9 @@ extension type JarTxn(Map<String, dynamic> m) {
   double get amount => _num(m['amount']);
   String? get note => m['note'];
   DateTime get occurredAt => _dt(m['occurredAt']) ?? DateTime.now();
+
+  /// Thuộc nghiệp vụ chi thực hiện mục tiêu (rút hũ + giao dịch chi cùng Id).
+  String? get operationId => m['operationId'];
 }
 
 /// Hướng công nợ: 1 = Cho vay (phải thu), 2 = Đi vay (phải trả).

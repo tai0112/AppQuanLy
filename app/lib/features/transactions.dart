@@ -22,9 +22,11 @@ import '../data/calendar_look.dart';
 import '../data/time_config.dart';
 import '../data/notify_prefs.dart';
 import '../data/session.dart';
+import '../data/savings_goals.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'date_range_sheet.dart';
+import 'jars.dart' show JarLinkedTxnPage;
 
 Color txColor(int type) => switch (type) {
   TxType.income => AppColors.income,
@@ -1152,7 +1154,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
 
   Widget _buildRow(Txn t) => Dismissible(
     key: ValueKey(t.id),
-    direction: DismissDirection.endToStart,
+    // Chi từ hũ: không vuốt xoá một nửa nghiệp vụ — hoàn tác tại màn hũ
+    direction: isJarLinked(ref.read(storeProvider), t) ? DismissDirection.none : DismissDirection.endToStart,
     background: Container(
       alignment: Alignment.centerRight,
       padding: const EdgeInsets.only(right: 20),
@@ -2702,6 +2705,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     // Chỉ theo dõi các bảng màn này hiển thị (danh mục, tài khoản, tiền tệ, cài đặt). KHÔNG theo dõi bảng giao dịch:
     // lúc bấm Lưu, màn đang đóng không phải dựng lại / quét lại hàng nghìn giao dịch.
     ref.watchTables(const [E.appSettings, E.currencies, E.accounts, E.categories]);
+    final linkedRec = ref.read(storeProvider).get(E.transactions, widget.id);
+    if (linkedRec != null && isJarLinked(ref.read(storeProvider), Txn(linkedRec))) return JarLinkedTxnPage(txn: Txn(linkedRec));
     final f = ref.read(financeProvider);
     final scheme = Theme.of(context).colorScheme;
     final color = txColor(type);

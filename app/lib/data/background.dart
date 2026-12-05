@@ -11,6 +11,7 @@ import 'logic.dart';
 import 'models.dart';
 import 'net_worth_snapshotter.dart';
 import 'notify_prefs.dart';
+import 'savings_goals.dart';
 import 'time_config.dart';
 
 /// Việc chạy nền khi app mở:
@@ -103,9 +104,17 @@ Future<void> _scheduleReminders(Services s) async {
       r.id,
       r.at,
       privateNotify ? '⭐ Ngày quan trọng' : '⭐ ${r.event.title}',
-      privateNotify ? (r.offset == 0 ? 'Hôm nay có một ngày quan trọng' : 'Còn ${r.offset} ngày tới một ngày quan trọng') : ImportantReminders.body(r.offset, r.occurrence, Fmt.date),
+      privateNotify
+          ? (r.offset == 0 ? 'Hôm nay có một ngày quan trọng' : 'Còn ${r.offset} ngày tới một ngày quan trọng')
+          : ImportantReminders.body(r.offset, r.occurrence, Fmt.date),
       payload: 'event:${r.event.id}|${Fmt.isoDate(r.occurrence)}',
     );
+    count++;
+  }
+
+  // Hũ tiết kiệm (bật theo từng hũ): trước hạn / đúng hạn / kỳ nạp theo kế hoạch. Id riêng 900000–989999, không lộ số tiền.
+  for (final r in JarReminders.plan(Finance(s.store), now, limit: 8)) {
+    await n.schedule(r.id, r.at, r.title, r.body, payload: 'jar:${r.jar.id}');
     count++;
   }
 

@@ -21,5 +21,8 @@ public class JarTransaction : OwnedEntity
     [Description("Thời điểm nạp/rút")]
     public DateTimeOffset OccurredAt { get; set; }
 
+    [Description("Nghiệp vụ liên kết (chi thực hiện mục tiêu): rút hũ + giao dịch chi cùng Id")]
+    public Guid? OperationId { get; set; }
+
     [System.Text.Json.Serialization.JsonIgnore] public SavingsJar? Jar { get; set; }
 }

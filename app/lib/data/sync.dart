@@ -121,7 +121,10 @@ class SyncEngine extends ChangeNotifier {
       await _uploadFiles();
       await _push();
       await _sendOutbox();
-      await _pull(forceFull: forceFull);
+      // Thao tác tiền bị từ chối → kéo lại toàn bộ để số dư hũ / tài khoản khớp server
+      final full = forceFull || store.meta('needFullPull') == '1';
+      await _pull(forceFull: full);
+      if (full) store.setMeta('needFullPull', null);
       _healOrphanTransactions();
       runDueRecurringRules(store);
       ensureActivityTemplates(store);
@@ -402,9 +405,19 @@ class SyncEngine extends ChangeNotifier {
 
   Future<void> _push() async {
     final cycleOk = _cycleSyncEnabled;
-    final all = store.dirtyRecords().where((r) => cycleOk || !r.entity.startsWith('cycle')).toList();
-    for (var i = 0; i < all.length; i += 200) {
-      final chunk = all.sublist(i, i + 200 > all.length ? all.length : i + 200);
+    final dirty = store.dirtyRecords().where((r) => cycleOk || !r.entity.startsWith('cycle')).toList();
+    // Bản ghi cùng nghiệp vụ tiền (operationId) phải tới server trong CÙNG một lần đẩy → tách riêng, đẩy sau các bản ghi thường
+    // (tài khoản / danh mục / hũ mới tạo offline đã có trên server trước).
+    String? opOf(({String entity, Map<String, dynamic> data}) r) =>
+        r.entity == E.transactions || r.entity == E.jarTransactions || r.entity == E.savingsJars ? r.data['operationId'] as String? : null;
+    final plain = dirty.where((r) => opOf(r) == null).toList();
+    final groups = <String, List<({String entity, Map<String, dynamic> data})>>{};
+    for (final r in dirty) {
+      final op = opOf(r);
+      if (op != null) groups.putIfAbsent(op, () => []).add(r);
+    }
+    final chunks = [for (var i = 0; i < plain.length; i += 200) plain.sublist(i, i + 200 > plain.length ? plain.length : i + 200), ...groups.values];
+    for (final chunk in chunks) {
       final res = await api.post<Map<String, dynamic>>('/sync/push', {
         'changes': [
           for (final r in chunk) {'entity': r.entity, 'data': _prepareData(r.entity, r.data)},
