@@ -8,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'app.dart';
 import 'core/http_overrides.dart';
 import 'data/background.dart';
+import 'data/home_style.dart';
 import 'data/logic.dart';
 import 'data/savings_goals.dart';
 import 'data/widget_launch.dart';
@@ -21,6 +22,11 @@ Future<void> main() async {
     setupHttpOverrides();
     await initializeDateFormatting('vi');
     services = await Services.create();
+    try {
+      HomeStyleRepo.instance = await HomeStyleRepo.open(); // phong cách trang chủ (trên máy) — lỗi thì dùng Classic
+    } catch (e) {
+      debugPrint('Không mở được kho phong cách trang chủ: $e');
+    }
     await services.session.boot();
     Motion.load(services.store); // giảm chuyển động / rung phản hồi (cài đặt theo máy)
     GoalActions.recover(services.store); // hoàn tất nghiệp vụ hũ bị ngắt giữa chừng (journal)

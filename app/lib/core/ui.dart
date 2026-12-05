@@ -89,6 +89,22 @@ class _PressableState extends State<Pressable> {
 }
 
 /// Thẻ bo góc có thể bấm.
+/// Kiểu thẻ trên trang chủ đã cá nhân hóa (AppCard / OpenCard đọc để đổi nền thẻ). Không có → thẻ đặc như cũ.
+class HomeSkin extends InheritedWidget {
+  const HomeSkin({super.key, required this.cardColor, required this.cardBorder, required this.flat, required this.chipColor, required super.child});
+  final Color? cardColor;
+
+  /// Nền viên thuốc cho nút chữ nằm trên nền trang chủ (vd "Xem tất cả") — cùng độ đặc với thẻ, để chữ luôn đọc rõ.
+  final Color chipColor;
+  final BoxBorder? cardBorder;
+  final bool flat;
+
+  static HomeSkin? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<HomeSkin>();
+
+  @override
+  bool updateShouldNotify(HomeSkin old) => old.cardColor != cardColor || old.cardBorder != cardBorder || old.flat != flat || old.chipColor != chipColor;
+}
+
 class AppCard extends StatelessWidget {
   const AppCard({super.key, required this.child, this.onTap, this.padding = const EdgeInsets.all(16), this.color, this.gradient});
   final Widget child;
@@ -100,17 +116,19 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Trang chủ đã cá nhân hóa: thẻ mềm / kính nhẹ (chỉ thẻ nền mặc định; thẻ có màu / gradient riêng giữ nguyên)
+    final skin = gradient == null && color == null ? HomeSkin.maybeOf(context) : null;
     final card = Container(
       padding: padding,
       decoration: BoxDecoration(
         color: gradient == null
-            ? (color ?? (Theme.of(context).brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest))
+            ? (color ?? skin?.cardColor ?? (Theme.of(context).brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest))
             : null,
         gradient: gradient,
         borderRadius: BorderRadius.circular(AppRadius.lg),
         // Tối: viền sáng rất mảnh tạo chiều sâu; sáng: bóng mềm
-        border: Theme.of(context).brightness == Brightness.dark ? Border.all(color: Colors.white.withValues(alpha: 0.05)) : null,
-        boxShadow: Theme.of(context).brightness == Brightness.dark
+        border: skin?.cardBorder ?? (Theme.of(context).brightness == Brightness.dark ? Border.all(color: Colors.white.withValues(alpha: 0.05)) : null),
+        boxShadow: Theme.of(context).brightness == Brightness.dark || (skin?.flat ?? false)
             ? null
             : [BoxShadow(color: scheme.primary.withValues(alpha: 0.06), blurRadius: 24, offset: const Offset(0, 8))],
       ),
@@ -505,7 +523,14 @@ class SectionTitle extends StatelessWidget {
         Expanded(
           child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         ),
-        if (trailing != null) trailing!,
+        if (trailing != null)
+          if (HomeSkin.maybeOf(context) case final skin?)
+            DecoratedBox(
+              decoration: ShapeDecoration(color: skin.chipColor, shape: const StadiumBorder()),
+              child: trailing!,
+            )
+          else
+            trailing!,
       ],
     ),
   );
@@ -818,7 +843,7 @@ class OpenCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bg = color ?? (theme.brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
+    final bg = color ?? HomeSkin.maybeOf(context)?.cardColor ?? (theme.brightness == Brightness.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
     return OpenContainer(
       transitionDuration: Motion.of(context) ? const Duration(milliseconds: 150) : const Duration(milliseconds: 520),
       transitionType: ContainerTransitionType.fadeThrough,

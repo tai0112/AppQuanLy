@@ -400,9 +400,12 @@ class HomeLayout {
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};
     final menu = MenuLayout.of(store);
+    final data = menuLayoutData(store);
+    // Giữ khoá lạ trong cấu hình cũ (bản mới hơn ghi) — chỉ ghi đè phần bố cục biết.
+    final oldHome = data['home'] is Map ? (data['home'] as Map).cast<String, dynamic>() : const <String, dynamic>{};
     store.put(E.appSettings, {
       ...s,
-      'menuLayoutJson': jsonEncode({...menuLayoutData(store), 'tabs': menu.tabs, 'shortcuts': menu.shortcuts, 'home': toJson()}),
+      'menuLayoutJson': jsonEncode({...data, 'tabs': menu.tabs, 'shortcuts': menu.shortcuts, 'home': {...oldHome, ...toJson()}}),
     });
   }
 }

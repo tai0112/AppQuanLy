@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'home_style.dart';
 import 'local_store.dart';
 import 'realtime.dart';
 import 'seed.dart';
@@ -182,6 +183,8 @@ class Session extends ChangeNotifier {
   /// Xoá tài khoản vĩnh viễn trên máy chủ (cần mật khẩu), rồi xoá sạch dữ liệu trên máy. Không đẩy dữ liệu chờ lên nữa.
   Future<void> deleteAccount(String password) async {
     await api.post('/me/delete', {'password': password});
+    final deletedId = userId;
+    if (deletedId != null) await HomeStyleRepo.instance?.purge(HomeStyleRepo.ownerOf(deletedId)); // ảnh nền / phong cách trên máy
     await realtime.disconnect();
     api.clearTokens();
     await store.wipe();

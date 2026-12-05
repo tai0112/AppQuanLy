@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import 'data/api.dart';
 import 'data/couple.dart';
+import 'data/home_style.dart';
 import 'data/local_store.dart';
 import 'data/logic.dart';
 import 'data/notifications.dart';
@@ -128,3 +131,32 @@ int featureCount(WidgetRef ref, String featureId) => switch (featureId) {
   'friends' || 'love' => ref.watch(coupleProvider).incoming.length,
   _ => 0,
 };
+
+/// Chủ sở hữu phong cách trang chủ trên máy: id tài khoản đang đăng nhập hoặc "guest".
+final homeStyleOwnerProvider = Provider<String>((ref) => HomeStyleRepo.ownerOf(ref.watch(sessionProvider.select((s) => s.userId))));
+
+/// Phong cách trang chủ đã áp dụng (lưu trên máy, theo tài khoản). Chưa mở kho (test) → Classic.
+final homeStyleProvider = NotifierProvider<HomeStyleNotifier, HomeStyle>(HomeStyleNotifier.new);
+
+class HomeStyleNotifier extends Notifier<HomeStyle> {
+  @override
+  HomeStyle build() {
+    final owner = ref.watch(homeStyleOwnerProvider);
+    final repo = HomeStyleRepo.instance;
+    if (repo == null) return HomeStyle.defaults;
+    Future.microtask(() => repo.cleanup(owner)); // dọn ảnh nền mồ côi (xem trước bị huỷ khi app tắt…)
+    return repo.load(owner);
+  }
+
+  /// Áp dụng & lưu. Trả về phong cách thực sự được lưu (ảnh thiếu → Classic).
+  Future<HomeStyle> apply(HomeStyle style) async {
+    final repo = HomeStyleRepo.instance;
+    if (repo == null) return state = style;
+    return state = await repo.save(ref.read(homeStyleOwnerProvider), style);
+  }
+}
+
+/// Nội dung ảnh nền (đọc từ kho ảnh nền của tài khoản). Tự giải phóng khi không còn màn nào hiển thị.
+final wallpaperBytesProvider = FutureProvider.autoDispose.family<Uint8List?, (String, String)>((ref, key) async {
+  return HomeStyleRepo.instance?.readWallpaper(key.$1, key.$2);
+});

@@ -12,7 +12,9 @@ import '../data/logic.dart';
 import '../data/models.dart';
 import '../data/session.dart';
 import '../providers.dart';
+import '../data/home_style.dart';
 import 'budgets.dart';
+import 'home_style_view.dart';
 import 'important_dates.dart';
 import 'jars.dart';
 import 'market.dart';
@@ -25,15 +27,23 @@ import 'transactions.dart';
 import '../core/motion.dart';
 
 class HomePage extends ConsumerWidget {
-  const HomePage({super.key, this.previewLayout});
+  const HomePage({super.key, this.previewLayout, this.previewStyle});
   final HomeLayout? previewLayout;
+
+  /// Phong cách đang xem trước (chưa áp dụng). null = phong cách đã lưu trên máy.
+  final HomeStyle? previewStyle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(financeProvider);
     final store = ref.watchTables(const [...scheduleTables, E.loveCounters, E.savingsJars, E.jarTransactions, E.debts, E.debtPayments]);
     final session = ref.watch(sessionProvider);
-    final scheme = Theme.of(context).colorScheme;
+    // Phong cách trang chủ (chỉ thẩm mỹ, lưu trên máy). Classic → dựng y như cũ.
+    final HomeStyle saved = ref.watch(homeStyleProvider);
+    final style = previewStyle ?? saved;
+    final styled = !style.isClassic;
+    final theme = styled ? homeThemeFor(context, style, seedOf(ref.watchTables(const [E.appSettings]))) : Theme.of(context);
+    final scheme = theme.colorScheme;
     final (from, to) = f.monthRange(DateTime.now());
     final month = f.totalsIn(from, to);
     final layout = MenuLayout.of(store);
@@ -352,21 +362,27 @@ SectionTitle(
 
     ],
     };
-    return Scaffold(
+    final page = Scaffold(
+      backgroundColor: styled ? Colors.transparent : null,
       body: RefreshIndicator(
         onRefresh: () async { if (previewLayout == null) await ref.read(syncProvider).sync(); },
         child: CustomScrollView(
           slivers: [
             SliverAppBar(
               floating: true,
+              // Có nền riêng: trong suốt ở đầu trang (thấy nền), có nền mờ khi nổi trên nội dung lúc cuộn → chữ không chồng nhau.
+              backgroundColor: styled
+                  ? WidgetStateColor.resolveWith((s) => s.contains(WidgetState.scrolledUnder) ? scheme.surface.withValues(alpha: 0.94) : Colors.transparent)
+                  : null,
+              systemOverlayStyle: styled ? homeOverlayStyle(theme) : null,
               automaticallyImplyLeading: previewLayout == null,
               title: Row(children: [
                 if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
                 Expanded(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(name == null ? 'Xin chào 👋' : 'Chào $name 👋', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                  Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  Text(style.greeting ? greetingText(DateTime.now(), name) : (name == null ? 'Xin chào 👋' : 'Chào $name 👋'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: styled ? scheme.onSurface : scheme.onSurfaceVariant)),
                 ],
               )),]),
               actions: [
@@ -415,6 +431,7 @@ SectionTitle(
         ),
       ),
     );
+    return styled ? HomeStyleFrame(style: style, theme: theme, child: page) : page;
   }
 }
 
