@@ -104,20 +104,32 @@ public sealed class MarketProductOptions
 
     /// <summary>false = ngừng niêm yết: vẫn hiện (đánh dấu) và giữ lịch sử, không nhận giá mới.</summary>
     public bool Active { get; set; } = true;
+
+    /// <summary>
+    /// Nguồn lấy tự động: tên sản phẩm đúng như trên bảng giá của nguồn (so không phân biệt hoa thường / dấu / khoảng trắng),
+    /// vd "Vàng SJC 1L, 10L, 1KG". Rỗng = dùng Name. Nguồn đổi tên sản phẩm → sửa ở đây, không cần sửa code.
+    /// </summary>
+    public string? Match { get; set; }
+
+    /// <summary>Nguồn lấy tự động: mã vùng → tên chi nhánh / khu vực trên bảng nguồn, vd { "HCM": "Hồ Chí Minh", "HN": "Miền Bắc" }.</summary>
+    public Dictionary<string, string> RegionNames { get; set; } = [];
 }
 
 /// <summary>
-/// Các nguồn vàng / xăng dầu mà giá được QUẢN TRỊ VIÊN NHẬP theo bảng công bố chính thức (có nhãn rõ trong app).
-/// Lý do: các trang này chưa có API công khai được phép tích hợp (SJC chặn truy cập tự động, Petrolimex dùng API nội bộ mã hoá) —
-/// không vượt chặn, không dùng API ẩn.
+/// Danh mục nguồn vàng / xăng dầu được phép khai báo trong cấu hình.
+/// - Auto = true: máy chủ tự lấy từ trang công khai (robots.txt cho phép, không vượt chặn, không dùng khoá API của người khác):
+///   SJC (bảng giá sjc.com.vn/GoldPrice), Saigon Petro (bảng giá bán lẻ trên trang chủ).
+/// - Còn lại: QUẢN TRỊ VIÊN NHẬP theo bảng công bố chính thức (DOJI/PNJ/BTMC chỉ có API riêng cần khoá; Petrolimex đăng giá dạng ảnh,
+///   PVOIL chặn truy cập tự động).
 /// </summary>
 public static class ManualMarketSources
 {
-    public sealed record Source(string Key, string Kind, string Name, string Url);
+    public sealed record Source(string Key, string Kind, string Name, string Url, bool Auto = false);
 
     public static readonly Source[] All =
     [
-        new("sjc", MarketKinds.Gold, "SJC", "https://sjc.com.vn/gia-vang-online"),
+        new("sjc", MarketKinds.Gold, "SJC", "https://sjc.com.vn/gia-vang-online", Auto: true),
+        new("saigonpetro", MarketKinds.Fuel, "Saigon Petro", "https://saigonpetro.com.vn", Auto: true),
         new("doji", MarketKinds.Gold, "DOJI", "https://giavang.doji.vn"),
         new("pnj", MarketKinds.Gold, "PNJ", "https://www.pnj.com.vn/site/gia-vang"),
         new("btmc", MarketKinds.Gold, "Bảo Tín Minh Châu", "https://btmc.vn"),
@@ -313,6 +325,8 @@ public sealed partial class MarketConfig
                 Unit = p.Unit.Trim(),
                 Sides = (p.Sides ?? []).Count > 0 ? p.Sides!.ToList() : [.. ManualMarketSources.SidesOf(kind)],
                 Active = p.Active,
+                Match = string.IsNullOrWhiteSpace(p.Match) ? null : p.Match.Trim(),
+                RegionNames = (p.RegionNames ?? []).Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key.Trim(), kv => kv.Value.Trim()),
             }).ToList(),
         };
         var d = new MarketPricesOptions();

@@ -75,10 +75,14 @@ public sealed class FxFeedClient(HttpClient http, TimeProvider clock)
         }
     }
 
-    private async Task<string> GetAsync(string url, CancellationToken ct)
+    private Task<string> GetAsync(string url, CancellationToken ct) => FetchTextAsync(http, clock, url, ct);
+
+    /// <summary>GET một địa chỉ cố định: chặn chuyển hướng (ở HttpClient), giới hạn 2 MB, 429 → Retry-After; lỗi chỉ mang mã ngắn.</summary>
+    public static async Task<string> FetchTextAsync(HttpClient http, TimeProvider clock, string url, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (compatible; LinTin/1.0)");
+        req.Headers.Accept.ParseAdd("application/json, text/xml, text/html;q=0.9, */*;q=0.8"); // header chuẩn của mọi HTTP client
         using var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (res.StatusCode == HttpStatusCode.TooManyRequests)
         {

@@ -71,6 +71,60 @@ public sealed class ManualMarketProvider(ManualMarketSources.Source source) : IM
     public static IEnumerable<ManualMarketProvider> CreateAll() => ManualMarketSources.All.Select(s => new ManualMarketProvider(s));
 }
 
+/// <summary>Một dòng đọc thô từ bảng giá vàng / xăng dầu của nguồn: tên sản phẩm + chi nhánh / khu vực đúng như nguồn ghi.</summary>
+public sealed record GoodsRawRow(string Name, string? Region, string Side, decimal Value);
+
+/// <summary>
+/// Ghép bảng giá thô của nguồn tự động vào danh mục sản phẩm cấu hình (Products: Match + RegionNames) → mã / vùng / đơn vị ổn định.
+/// Dòng nguồn không khớp sản phẩm nào bị bỏ (không tự sinh mã lạ); nguồn đổi tên sản phẩm thì sửa cấu hình.
+/// </summary>
+public static class GoodsCatalog
+{
+    public static string Fold(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        var d = s.Trim().ToLowerInvariant().Replace('đ', 'd').Normalize(System.Text.NormalizationForm.FormD);
+        var sb = new System.Text.StringBuilder(d.Length);
+        var space = false;
+        foreach (var c in d)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+            if (char.IsWhiteSpace(c)) { space = true; continue; }
+            if (space && sb.Length > 0) sb.Append(' ');
+            space = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    public static List<MarketRow> Map(string source, IReadOnlyList<GoodsRawRow> raws, GoodsOptions g, DateTimeOffset? effectiveAt = null)
+    {
+        var rows = new List<MarketRow>();
+        foreach (var p in g.Products.Where(p => p.Active && p.Source.Equals(source, StringComparison.OrdinalIgnoreCase)))
+        {
+            var want = Fold(p.Match ?? p.Name);
+            var named = raws.Where(r => Fold(r.Name) == want).ToList();
+            if (named.Count == 0) continue;
+            foreach (var region in p.Regions.Count == 0 ? [null] : p.Regions.Select(x => (string?)x))
+            {
+                List<GoodsRawRow> hit;
+                if (region is null) hit = named;
+                else
+                {
+                    var srcRegion = Fold(p.RegionNames.TryGetValue(region, out var n) ? n : region);
+                    hit = named.Where(r => Fold(r.Region) == srcRegion).ToList();
+                    // Nguồn không chia vùng (vd Saigon Petro chỉ niêm yết vùng 1) → gán cho vùng duy nhất cấu hình
+                    if (hit.Count == 0 && p.Regions.Count == 1) hit = named.Where(r => r.Region is null).ToList();
+                }
+                foreach (var side in p.Sides)
+                    if (hit.FirstOrDefault(r => r.Side == side) is { } r)
+                        rows.Add(new MarketRow(p.Code, side, r.Value, p.Name, region, 1, effectiveAt, p.Unit));
+            }
+        }
+        return rows;
+    }
+}
+
 /// <summary>Tên tiếng Việt + từ khoá tìm kiếm cho mã ISO 4217 phổ biến. Mã khác dùng tên nguồn hoặc chính mã.</summary>
 public static class CurrencyNames
 {

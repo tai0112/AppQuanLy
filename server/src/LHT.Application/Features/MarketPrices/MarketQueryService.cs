@@ -159,11 +159,12 @@ public sealed class MarketQueryService(
         {
             var sources = g.Sources.Where(prov.ContainsKey).ToList();
             var manual = sources.Where(s => prov[s].IsManual).ToHashSet();
-            // Sản phẩm theo danh mục cấu hình (nguồn nhập tay): đúng thứ tự Products, tên/đơn vị/loại giá theo cấu hình
+            // Nguồn có danh mục Products (nhập tay hoặc tự động ghép theo danh mục): đúng thứ tự Products, tên/đơn vị/loại giá theo cấu hình
+            var catalogSources = sources.Where(s => manual.Contains(s) || g.Products.Any(pr => pr.Source == s)).ToHashSet();
             var catalogList = new List<MarketInstrumentDto>();
             var catalogMissing = new List<string>();
             if (o.Enabled && g.Enabled)
-                foreach (var pr in g.Products.Where(pr => manual.Contains(pr.Source)))
+                foreach (var pr in g.Products.Where(pr => catalogSources.Contains(pr.Source)))
                     foreach (var region in pr.Regions.Count == 0 ? [null] : pr.Regions.Select(x => (string?)x))
                     {
                         var key = MarketRefreshService.KeyOf(kind, pr.Source, pr.Code, region);
@@ -172,9 +173,9 @@ public sealed class MarketQueryService(
                         var p = prov[pr.Source];
                         var unit = kind == MarketKinds.Gold && ManualMarketSources.GoldUnitsAllowed.Contains(g.DisplayUnit) ? g.DisplayUnit : pr.Unit;
                         catalogList.Add(new(key, kind, pr.Code, pr.Name, "", pr.Source, p.DisplayName, region, inst.QuoteCurrency, unit, 1,
-                            pr.Sides, false, pr.Active, pr.Unit, true));
+                            pr.Sides, false, pr.Active, pr.Unit, p.IsManual));
                     }
-            var auto = sources.Where(s => !manual.Contains(s)).ToList();
+            var auto = sources.Where(s => !catalogSources.Contains(s)).ToList();
             var list = !(o.Enabled && g.Enabled) ? catalogList : catalogList.Concat(instruments
                 .Where(i => i.Kind == kind && auto.Contains(i.SourceKey) && (g.ProductKeys.Count == 0 || g.ProductKeys.Contains(i.ProductCode))
                     && (g.Regions.Count == 0 || i.RegionCode is null || g.Regions.Contains(i.RegionCode)))
@@ -183,7 +184,7 @@ public sealed class MarketQueryService(
                 .Select(Dto)).ToList();
             string? note = !g.Enabled ? "Chưa có nguồn dữ liệu được duyệt quyền sử dụng"
                 : sources.Count == 0 ? "Nguồn dữ liệu chưa được tích hợp"
-                : list.Count == 0 ? (manual.Count > 0 ? "Quản trị viên chưa nhập bảng giá" : "Chưa có dữ liệu từ nguồn") : null;
+                : list.Count == 0 ? (manual.Count == sources.Count ? "Quản trị viên chưa nhập bảng giá" : "Chưa lấy được giá từ nguồn, máy chủ sẽ tự thử lại") : null;
             groups.Add(new(kind, o.Enabled && g.Enabled, list.Count > 0, note, g.OfficialUrl, g.PreferredSide, g.DisplayUnit, list, catalogMissing));
         }
 
