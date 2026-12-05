@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import '../core/format.dart';
 import '../core/motion.dart';
 import '../core/theme.dart';
+import '../core/app_style.dart';
 import '../core/ui.dart';
 import '../data/market.dart';
 import '../data/session.dart';
@@ -241,7 +242,8 @@ class _MarketPageState extends ConsumerState<MarketPage> {
           ],
         ),
       ),
-      backgroundColor: scheme.surface,
+      // Nền trang trí toàn app phía sau → để Scaffold trong suốt theo khung route
+      backgroundColor: BackdropSkin.decorated(context) ? null : scheme.surface,
     );
   }
 }

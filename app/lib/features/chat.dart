@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/format.dart';
 import '../core/theme.dart';
+import '../core/app_style.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
@@ -793,8 +794,9 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
         ],
       ),
       body: Container(
+        // Nền trang trí toàn app phía sau → không phủ gradient đục lên trên
         decoration: BoxDecoration(
-          gradient: LinearGradient(
+          gradient: BackdropSkin.decorated(context) ? null : LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [scheme.surface, Color.lerp(scheme.surface, scheme.primary, 0.05)!],

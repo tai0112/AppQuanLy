@@ -100,7 +100,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: PageTransitionSwitcher(
         duration: const Duration(milliseconds: 220),
         transitionBuilder: (child, a, b) =>
-            FadeThroughTransition(animation: a, secondaryAnimation: b, fillColor: AppStyleTokens.solidOf(context), child: child),
+            // Có nền trang trí của route phía sau (đục) → lấp trong suốt, không che nền (vd sao của Midnight)
+            FadeThroughTransition(
+              animation: a,
+              secondaryAnimation: b,
+              fillColor: BackdropSkin.decorated(context) ? Colors.transparent : AppStyleTokens.solidOf(context),
+              child: child,
+            ),
         child: KeyedSubtree(key: ValueKey(current.id), child: _pages[current.id]!),
       ),
       floatingActionButton: canAdd && (current.id == 'home' || current.id == 'transactions')
