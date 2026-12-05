@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../data/market.dart';
 import '../data/net_worth.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'market.dart';
 import 'registry.dart';
 import '../core/motion.dart';
 
@@ -278,6 +280,153 @@ Future<void> showValuationForm(BuildContext context, WidgetRef ref, NwItem item)
   });
 }
 
+/// Định giá tài sản vàng theo giá MUA VÀO của doanh nghiệp (ước tính giá bán lại) — chỉ khi máy chủ bật khả năng này.
+/// Người dùng chọn sản phẩm, nhập khối lượng và xác nhận: mỗi lần thêm MỘT bản định giá mới (giữ lịch sử, mốc cũ không đổi),
+/// không tạo giao dịch, không tự cập nhật về sau. Thiếu giá → không cho lưu (không bao giờ ghi 0).
+Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem item) {
+  final repo = ref.read(marketProvider);
+  final insts = repo.config?.group(MarketKinds.gold)?.instruments.where((i) => i.active).toList() ?? const <MarketInstrument>[];
+  var id = insts.firstOrNull?.id;
+  final qty = TextEditingController(text: '1');
+  var unit = 'chi';
+  final hide = HomeLayout.of(ref.read(storeProvider)).hideMoney;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    sheetAnimationStyle: kSheetAnim,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        final scheme = Theme.of(ctx).colorScheme;
+        final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+        final inst = insts.where((i) => i.id == id).firstOrNull;
+        final q = inst == null ? null : repo.latest?.of(inst.id)['buy'];
+        final n = double.tryParse(qty.text.trim().replaceAll(',', '.'));
+        final currencyOk = inst == null || inst.currency == item.currencyCode;
+        final value = q == null || n == null || !currencyOk ? null : GoldMath.value(pricePerUnit: q.value, priceUnit: inst!.unit, quantity: n, qtyUnit: unit);
+        String? problem;
+        if (insts.isEmpty) {
+          problem = 'Chưa có sản phẩm vàng nào có giá trên máy chủ.';
+        } else if (!currencyOk) {
+          problem = 'Tài sản tính bằng ${item.currencyCode}, giá vàng tính bằng ${inst.currency} — hãy cập nhật giá trị thủ công.';
+        } else if (q == null) {
+          problem = 'Sản phẩm này chưa có giá mua vào — không thể định giá. Có thể cập nhật giá trị thủ công.';
+        } else if (n == null || n <= 0) {
+          problem = 'Nhập khối lượng lớn hơn 0.';
+        }
+        return FormSheetBody(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          action: FilledButton(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            onPressed: value == null
+                ? null
+                : () {
+                    final v = value.roundToDouble();
+                    final err = NetWorthActions.validateValuation(value: v, date: DateTime.now());
+                    if (err != null) return showToast(ctx, err, error: true);
+                    NetWorthActions.addValuation(
+                      ref.read(storeProvider),
+                      itemId: item.id,
+                      value: v,
+                      date: DateTime.now(),
+                      note:
+                          'Theo giá mua vào ${inst!.name} (${inst.sourceName}${inst.region == null ? '' : ', ${inst.region}'}) '
+                          '${marketPrice(q!.value)} VND/${marketUnitLabel(inst.unit)} lúc ${Fmt.dateTime(q.asOf)} × ${qty.text.trim()} ${marketUnitLabel(unit)}',
+                    );
+                    Haptic.mediumImpact();
+                    Navigator.pop(ctx);
+                  },
+            child: const Text('Thêm lần định giá này', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          ),
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('Định giá theo giá vàng', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
+                IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+              ],
+            ),
+            Text(
+              'Dùng giá MUA VÀO (doanh nghiệp mua lại của khách) để ước tính giá trị nếu bán. '
+              'Chỉ thêm một lần định giá mới cho "${item.name}"; không tạo giao dịch và không tự cập nhật về sau.',
+              style: muted,
+            ),
+            const SizedBox(height: 14),
+            if (insts.isNotEmpty)
+              DropdownButtonFormField<String>(
+                initialValue: id,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Sản phẩm vàng'),
+                items: [
+                  for (final i in insts)
+                    DropdownMenuItem(
+                      value: i.id,
+                      child: Text('${i.name} · ${i.sourceName}${i.region == null ? '' : ' · ${i.region}'}', overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => set(() => id = v),
+              ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: qty,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Khối lượng'),
+                    onChanged: (_) => set(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SegmentTabs<String>(
+                    value: unit,
+                    values: GoldMath.units,
+                    labels: [for (final u in GoldMath.units) marketUnitLabel(u)],
+                    icons: const [Icons.scale_rounded, Icons.scale_outlined, Icons.grain_rounded],
+                    height: 44,
+                    onChanged: (u) => set(() => unit = u),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: problem != null
+                  ? Text(
+                      problem,
+                      key: ValueKey(problem),
+                      style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w600),
+                    )
+                  : Column(
+                      key: const ValueKey('ok'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Giá mua vào: ${marketPrice(q!.value)} VND/${marketUnitLabel(inst!.unit)} · ${inst.sourceName} · ${Fmt.dateTime(q.asOf)}',
+                          style: muted,
+                        ),
+                        if (q.stale) const Text('Giá này đã cũ — nguồn chưa cập nhật lại', style: TextStyle(fontSize: 12.5, color: AppColors.warning)),
+                        const SizedBox(height: 6),
+                        Text(
+                          hide ? '••••••' : '${marketPrice(value!.roundToDouble())} ${item.currencyCode}',
+                          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, fontFeatures: [FontFeature.tabularFigures()]),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
+    ),
+  ).whenComplete(qty.dispose);
+}
+
 /// Chi tiết một tài sản / nghĩa vụ nhập tay: giá trị hiện tại, biểu đồ & lịch sử định giá.
 class NetWorthItemPage extends ConsumerWidget {
   const NetWorthItemPage({super.key, required this.id});
@@ -292,6 +441,8 @@ class NetWorthItemPage extends ConsumerWidget {
     final f = ref.read(financeProvider);
     final hide = HomeLayout.of(store).hideMoney;
     final canEdit = ref.watch(sessionProvider).can(Perm.taiSanRong);
+    // Định giá theo giá vàng: chỉ tài sản nhóm Vàng và khi máy chủ bật khả năng này
+    final goldValuation = canEdit && ref.watch(marketProvider.select((m) => m.config?.goldValuation ?? false));
     if (item == null) {
       return Scaffold(
         appBar: AppBar(),
@@ -308,6 +459,8 @@ class NetWorthItemPage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (goldValuation && item.isAsset && item.group == 1 && !item.isArchived)
+            IconButton(tooltip: 'Định giá theo giá vàng', icon: const Icon(Icons.diamond_rounded), onPressed: () => showGoldValuationSheet(context, ref, item)),
           if (canEdit) ...[
             IconButton(
               tooltip: 'Sửa',

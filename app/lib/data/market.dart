@@ -24,7 +24,7 @@ class MarketKinds {
 String marketSideLabel(String side, {bool short = false}) => switch (side) {
   'buyCash' => short ? 'Mua TM' : 'Mua tiền mặt',
   'buyTransfer' => short ? 'Mua CK' : 'Mua chuyển khoản',
-  'sell' => 'Bán',
+  'sell' => short ? 'Bán' : 'Bán ra',
   'buy' => 'Mua vào',
   'retail' => 'Giá bán lẻ',
   _ => 'Tham chiếu',
@@ -36,8 +36,30 @@ String marketUnitLabel(String unit) => switch (unit) {
   'chi' => 'chỉ',
   'lit' => 'lít',
   'g' => 'gam',
+  'kg' => 'kg',
   _ => unit,
 };
+
+/// Quy đổi khối lượng vàng: 1 lượng = 10 chỉ = 37,5 g.
+class GoldMath {
+  static const gramsPer = {'luong': 37.5, 'chi': 3.75, 'g': 1.0};
+  static const units = ['luong', 'chi', 'g'];
+
+  /// Giá trị = giá trên 1 [priceUnit] × số lượng (đổi [qtyUnit] sang [priceUnit]). null nếu đơn vị lạ / giá không hợp lệ.
+  static double? value({required double pricePerUnit, required String priceUnit, required double quantity, required String qtyUnit}) {
+    final a = gramsPer[priceUnit], b = gramsPer[qtyUnit];
+    if (a == null || b == null || pricePerUnit <= 0 || quantity <= 0) return null;
+    return pricePerUnit * quantity * b / a;
+  }
+}
+
+/// Chi phí nhiên liệu (chỉ tính thử).
+class FuelMath {
+  static double cost(double liters, double pricePerLiter) => liters * pricePerLiter;
+
+  /// Số lít cho quãng đường với mức tiêu hao lít/100 km.
+  static double litersFor(double km, double litersPer100Km) => km * litersPer100Km / 100;
+}
 
 /// Định dạng giá đủ chữ số: 26.280 · 166,72 · 18,95 · 0,9339 · 0,005714 (không làm tròn dữ liệu lưu).
 String marketPrice(double v) {
@@ -75,6 +97,12 @@ class MarketInstrument {
   bool get isReference => j['isReference'] == true;
   bool get active => j['active'] != false;
 
+  /// Đơn vị nguồn niêm yết (khác [unit] khi máy chủ quy đổi để hiển thị, vd niêm yết theo chỉ → hiện theo lượng).
+  String get nativeUnit => j['nativeUnit'] as String? ?? unit;
+
+  /// Giá do quản trị viên nhập theo bảng công bố của nguồn (không lấy tự động).
+  bool get manual => j['manual'] == true;
+
   late final String _search = Fmt.fold('$code $name $aliases ${region ?? ''}');
 
   /// Tìm theo mã / tên có dấu / không dấu: "yen", "yên", "JPY".
@@ -91,6 +119,7 @@ class MarketGroup {
   String? get note => j['note'] as String?;
   String? get officialUrl => j['officialUrl'] as String?;
   String get preferredSide => j['preferredSide'] as String? ?? 'sell';
+  String? get displayUnit => j['displayUnit'] as String?;
   List<String> get missing => _strs(j['missing']);
 }
 
@@ -126,6 +155,10 @@ class MarketConfig {
   String get version => j['version'] as String? ?? '';
   bool get enabled => j['enabled'] == true;
   String get baseCode => j['baseCode'] as String? ?? 'VND';
+  List<String> get capabilities => _strs(j['capabilities']);
+
+  /// Máy chủ cho phép định giá tài sản vàng theo giá thị trường (người dùng tự xác nhận từng lần).
+  bool get goldValuation => capabilities.contains('goldValuation');
 
   MarketGroup? group(String kind) => groups.where((g) => g.kind == kind).firstOrNull;
   MarketSource? source(String key) => sources.where((s) => s.key == key).firstOrNull;
@@ -177,9 +210,17 @@ class MarketLatest {
       final m = MarketQuote(Map<String, dynamic>.from(q as Map));
       (bySeries[m.instrumentId] ??= {})[m.side] = m;
     }
+    for (final q in (j['upcoming'] as List? ?? const [])) {
+      final m = MarketQuote(Map<String, dynamic>.from(q as Map));
+      (upcomingBySeries[m.instrumentId] ??= {})[m.side] = m;
+    }
   }
   final Map<String, dynamic> j;
   final Map<String, Map<String, MarketQuote>> bySeries = {};
+
+  /// Giá đã công bố nhưng chưa tới giờ áp dụng (vd kỳ điều chỉnh xăng dầu) — không thay giá hiện hành.
+  final Map<String, Map<String, MarketQuote>> upcomingBySeries = {};
+  Map<String, MarketQuote> upcomingOf(String id) => upcomingBySeries[id] ?? const {};
   String get version => j['version'] as String? ?? '';
   String get baseCode => j['baseCode'] as String? ?? 'VND';
   List<String> get missing => _strs(j['missing']);

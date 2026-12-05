@@ -32,6 +32,7 @@ class Perm {
   static const qtChucNang = 'QUAN_TRI.CHUC_NANG';
   static const qtBaoCao = 'QUAN_TRI.BAO_CAO';
   static const qtNhatKy = 'QUAN_TRI.NHAT_KY';
+  static const qtGiaThiTruong = 'QUAN_TRI.GIA_THI_TRUONG';
 
   /// Chức năng cá nhân dùng được khi chưa đăng nhập (offline).
   static const offline = {giaoDich, taiKhoan, thongKe, danhMuc, dinhMuc, huTietKiem, congNo, taiSanRong, tienDien, ngayYeu, chuKy, nhacNho, lichTrinh};

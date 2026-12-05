@@ -28,6 +28,7 @@ import 'features/net_worth.dart';
 import 'features/net_worth_items.dart';
 import 'features/love.dart';
 import 'features/market.dart';
+import 'features/market_admin.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
 import 'features/important_dates.dart';
@@ -217,6 +218,7 @@ final router = GoRouter(
     GoRoute(path: '/settings/notifications', pageBuilder: (c, s) => _page(s, const NotifySettingsPage())),
     GoRoute(path: '/settings/time', pageBuilder: (c, s) => _page(s, const TimeSettingsPage())),
     GoRoute(path: '/admin', pageBuilder: (c, s) => _page(s, const AdminPage())),
+    GoRoute(path: '/admin/market', pageBuilder: (c, s) => _page(s, const MarketAdminPage())),
     GoRoute(path: '/admin/reports', pageBuilder: (c, s) => _page(s, const AdminReportsPage())),
     GoRoute(path: '/admin/logs', pageBuilder: (c, s) => _page(s, const ApiLogsPage())),
     GoRoute(path: '/admin/system-logs', pageBuilder: (c, s) => _page(s, const SystemLogsPage())),

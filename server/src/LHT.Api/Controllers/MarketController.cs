@@ -11,7 +11,7 @@ namespace LHT.Api.Controllers;
 /// Kéo làm mới trong app chỉ đọc lại dữ liệu đã lưu trên máy chủ, không gọi nguồn.
 /// </summary>
 [Route("api/v1/market")]
-public class MarketController(MarketQueryService market) : BaseApiController
+public class MarketController(MarketQueryService market, MarketManualEntryService manual, LHT.Application.Abstractions.ICurrentUser user) : BaseApiController
 {
     /// <summary>Cấu hình công bố: nhóm, mã theo thứ tự, nguồn, loại giá, khối trang chủ, phiên bản.</summary>
     [HttpGet("config")]
@@ -38,4 +38,19 @@ public class MarketController(MarketQueryService market) : BaseApiController
     /// <summary>Tình trạng từng nguồn: lần lấy thành công, dữ liệu cũ, lần thử kế tiếp.</summary>
     [HttpGet("status")]
     public async Task<ActionResult<ApiResponse<List<MarketSourceStatusDto>>>> Status(CancellationToken ct) => OkResponse(await market.GetStatusAsync(ct));
+
+    /// <summary>Quản trị: danh mục sản phẩm vàng / xăng dầu do máy chủ cấu hình kèm giá gần nhất, để nhập bảng giá mới.</summary>
+    [HttpGet("admin/entry")]
+    [HasPermission(LHT.Application.Features.Permissions.Perm.QuanTriGiaThiTruong)]
+    public async Task<ActionResult<ApiResponse<ManualFormDto>>> AdminEntry([FromQuery] string kind, CancellationToken ct)
+        => OkResponse(await manual.GetFormAsync(kind, ct));
+
+    /// <summary>
+    /// Quản trị: nhập bảng giá theo công bố chính thức (chỉ sản phẩm trong danh mục cấu hình). Giá lệch nhiều so với lần trước
+    /// → không lưu, trả danh sách để xác nhận lại (gửi lại với confirmDeviation = true).
+    /// </summary>
+    [HttpPost("admin/quotes")]
+    [HasPermission(LHT.Application.Features.Permissions.Perm.QuanTriGiaThiTruong)]
+    public async Task<ActionResult<ApiResponse<ManualEntryResult>>> AdminQuotes([FromBody] ManualEntryRequest req, CancellationToken ct)
+        => OkResponse(await manual.SubmitAsync(req, user.RequireUserId(), ct));
 }

@@ -43,6 +43,7 @@ public static class PermissionCatalog
             new(Perm.QuanTriChucNang, "Chức năng", "/admin/operations", "tune", false),
             new(Perm.QuanTriBaoCao, "Báo cáo vi phạm", "/admin/reports", "flag", false),
             new(Perm.QuanTriNhatKy, "Nhật ký hệ thống", "/admin/logs", "history", false),
+            new(Perm.QuanTriGiaThiTruong, "Nhập giá vàng, xăng dầu", "/admin/market", "price_change", false),
         ]),
     ];
 }

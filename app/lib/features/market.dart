@@ -30,6 +30,12 @@ IconData _kindIcon(String kind) => switch (kind) {
 
 String _asOfText(MarketQuote q) => '${q.hasPublishedTime ? 'Nguồn công bố' : 'Máy chủ ghi nhận'} ${Fmt.dateTime(q.asOf)}';
 
+/// "Vùng 1" (xăng dầu) / "Khu vực HCM" (vàng).
+String _regionText(MarketInstrument i) => i.kind == MarketKinds.fuel ? 'Vùng ${i.region}' : 'Khu vực ${i.region}';
+
+/// Đơn vị giá: "VND/lượng", "VND/lít", "VND/kg".
+String _unitText(MarketInstrument i) => '${i.currency}/${marketUnitLabel(i.unit)}';
+
 class MarketPage extends ConsumerStatefulWidget {
   const MarketPage({super.key});
 
@@ -143,7 +149,7 @@ class _MarketPageState extends ConsumerState<MarketPage> {
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 sliver: SliverToBoxAdapter(
-                  child: _ListHeader(kind: _kind, baseCode: cfg.baseCode),
+                  child: _ListHeader(kind: _kind, baseCode: cfg.baseCode, group: group),
                 ),
               ),
               SliverPadding(
@@ -156,6 +162,7 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                       key: ValueKey(list[i].id),
                       inst: list[i],
                       quotes: m.latest?.of(list[i].id) ?? const {},
+                      upcoming: m.latest?.upcomingOf(list[i].id) ?? const {},
                       preferred: group.preferredSide,
                       baseCode: cfg.baseCode,
                       onTap: () => context.push('/market/${Uri.encodeComponent(list[i].id)}'),
@@ -232,16 +239,19 @@ class _StatusLine extends StatelessWidget {
 }
 
 class _ListHeader extends StatelessWidget {
-  const _ListHeader({required this.kind, required this.baseCode});
+  const _ListHeader({required this.kind, required this.baseCode, required this.group});
   final String kind;
   final String baseCode;
+  final MarketGroup group;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = kind == MarketKinds.fx
         ? (baseCode == 'VND' ? 'Giá 1 đơn vị ngoại tệ tính bằng VND' : 'Tỷ giá tham chiếu tính chéo theo $baseCode')
-        : 'Giá theo đơn vị niêm yết của nguồn';
+        : kind == MarketKinds.gold
+        ? 'Giá VND/${marketUnitLabel(group.displayUnit ?? 'luong')} · Mua vào: doanh nghiệp mua của khách · Bán ra: doanh nghiệp bán cho khách'
+        : 'Giá bán lẻ theo vùng của nguồn · VND/lít (mazut VND/kg)';
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
       child: Text(text, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
@@ -311,9 +321,18 @@ class _CodeBadge extends StatelessWidget {
 }
 
 class _InstrumentRow extends StatelessWidget {
-  const _InstrumentRow({super.key, required this.inst, required this.quotes, required this.preferred, required this.baseCode, required this.onTap});
+  const _InstrumentRow({
+    super.key,
+    required this.inst,
+    required this.quotes,
+    this.upcoming = const {},
+    required this.preferred,
+    required this.baseCode,
+    required this.onTap,
+  });
   final MarketInstrument inst;
   final Map<String, MarketQuote> quotes;
+  final Map<String, MarketQuote> upcoming;
   final String preferred;
   final String baseCode;
   final VoidCallback onTap;
@@ -348,11 +367,26 @@ class _InstrumentRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  [inst.sourceName, if (inst.region != null) 'Vùng ${inst.region}', if (!inst.active) 'ngừng niêm yết'].join(' · '),
+                  [
+                    inst.sourceName,
+                    if (inst.region != null) _regionText(inst),
+                    if (inst.kind != MarketKinds.fx) _unitText(inst),
+                    if (!inst.active) 'ngừng niêm yết',
+                  ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
                 ),
+                if (upcoming.values.firstOrNull case final u?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Sắp áp dụng: ${marketPrice(u.value)} từ ${u.effectiveAt == null ? '—' : Fmt.dateTime(u.effectiveAt!)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.warning),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -460,7 +494,11 @@ class _Footer extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (group != null && group!.missing.isNotEmpty) Text('Chưa có nguồn hợp lệ cho: ${group!.missing.join(', ')}', style: style),
+        if (group != null && group!.missing.isNotEmpty)
+          Text(
+            group!.kind == MarketKinds.fx ? 'Chưa có nguồn hợp lệ cho: ${group!.missing.join(', ')}' : 'Chưa có giá: ${group!.missing.join(', ')}',
+            style: style,
+          ),
         for (final s in srcs)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -568,8 +606,9 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                               if (inst.kind == MarketKinds.fx)
                                 cross ? '1 ${inst.code} = ? ${repo.config!.baseCode}' : '1 ${inst.code} = ? VND'
                               else
-                                'VND / ${marketUnitLabel(inst.unit)}',
-                              if (inst.region != null) 'Vùng ${inst.region}',
+                                _unitText(inst),
+                              if (inst.region != null) _regionText(inst),
+                              if (inst.nativeUnit != inst.unit) 'nguồn niêm yết theo ${marketUnitLabel(inst.nativeUnit)}, quy đổi 1 lượng = 10 chỉ = 37,5 g',
                               if (inst.unitFactor != 1) 'nguồn niêm yết theo ${inst.unitFactor.toStringAsFixed(0)} đơn vị',
                             ].join(' · '),
                             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
@@ -599,6 +638,38 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                       ],
                     ),
                   ),
+                if (inst.kind == MarketKinds.gold && quotes['buy'] != null && quotes['sell'] != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        const Expanded(child: Text('Chênh lệch mua – bán')),
+                        Text(
+                          marketPrice(quotes['sell']!.value - quotes['buy']!.value),
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()]),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final u in (repo.latest?.upcomingOf(inst.id) ?? const <String, MarketQuote>{}).values)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.schedule_rounded, size: 18, color: AppColors.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Sắp áp dụng (${marketSideLabel(u.side).toLowerCase()}): ${marketPrice(u.value)} ${_unitText(inst)} '
+                            'từ ${u.effectiveAt == null ? '—' : Fmt.dateTime(u.effectiveAt!)}. Giá hiện hành giữ nguyên tới lúc đó.',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (quotes.values.firstOrNull case final q?) ...[
                   const Divider(height: 18),
                   Text(_asOfText(q), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
@@ -610,6 +681,11 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                   if (q.stale) Text('Dữ liệu cũ — nguồn chưa cập nhật lại', style: const TextStyle(fontSize: 12, color: AppColors.warning)),
                   if (inst.isReference)
                     Text('Tỷ giá tham chiếu, không phải giá giao dịch ngân hàng', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  if (inst.manual)
+                    Text(
+                      'Quản trị viên nhập theo bảng công bố của ${inst.sourceName} — đối chiếu trang chính thức trước khi giao dịch',
+                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
                 ],
               ],
             ),
@@ -637,6 +713,10 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
           if (inst.kind == MarketKinds.fx && quotes.isNotEmpty) ...[
             const SizedBox(height: 12),
             _Converter(inst: inst, quotes: quotes, baseCode: cross ? repo.config!.baseCode : 'VND'),
+          ],
+          if (inst.kind == MarketKinds.fuel && inst.unit == 'lit' && quotes['retail'] != null) ...[
+            const SizedBox(height: 12),
+            FuelCostCalculator(inst: inst, quote: quotes['retail']!),
           ],
           if (src?.attribution != null || src?.url != null) ...[
             const SizedBox(height: 12),
@@ -941,6 +1021,106 @@ class _ConverterState extends State<_Converter> {
   }
 }
 
+/// Máy tính chi phí nhiên liệu — chỉ tính thử: số lít × đơn giá, hoặc quãng đường × mức tiêu hao. Không tạo giao dịch, không lưu.
+class FuelCostCalculator extends StatefulWidget {
+  const FuelCostCalculator({super.key, required this.inst, required this.quote});
+  final MarketInstrument inst;
+  final MarketQuote quote;
+
+  @override
+  State<FuelCostCalculator> createState() => _FuelCostCalculatorState();
+}
+
+class _FuelCostCalculatorState extends State<FuelCostCalculator> {
+  bool _byDistance = false;
+  final _liters = TextEditingController(text: '20');
+  final _km = TextEditingController(text: '100');
+  final _per100 = TextEditingController(text: '6');
+
+  static double? _parse(String s) => double.tryParse(s.replaceAll(' ', '').replaceAll(',', '.'));
+
+  @override
+  void dispose() {
+    _liters.dispose();
+    _km.dispose();
+    _per100.dispose();
+    super.dispose();
+  }
+
+  double? get _litersValue {
+    if (!_byDistance) return _parse(_liters.text);
+    final km = _parse(_km.text), per = _parse(_per100.text);
+    return km == null || per == null ? null : FuelMath.litersFor(km, per);
+  }
+
+  Widget _field(TextEditingController c, String label, String suffix) => Expanded(
+    child: TextField(
+      controller: c,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: InputDecoration(isDense: true, labelText: label, suffixText: suffix),
+      onChanged: (_) => setState(() {}),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l = _litersValue;
+    final cost = l == null || l < 0 ? null : FuelMath.cost(l, widget.quote.value);
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Tính chi phí nhiên liệu', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const SizedBox(height: 8),
+          SegmentTabs<bool>(
+            value: _byDistance,
+            values: const [false, true],
+            labels: const ['Theo số lít', 'Theo quãng đường'],
+            icons: const [Icons.local_gas_station_rounded, Icons.route_rounded],
+            height: 40,
+            onChanged: (v) {
+              Haptic.selectionClick();
+              setState(() => _byDistance = v);
+            },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: _byDistance
+                ? [_field(_km, 'Quãng đường', 'km'), const SizedBox(width: 10), _field(_per100, 'Tiêu hao', 'lít/100km')]
+                : [_field(_liters, 'Số lít', 'lít')],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l == null ? '—' : '${marketPrice(l)} lít × ${marketPrice(widget.quote.value)}',
+                  style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              AnimatedSwitcher(
+                duration: Motion.d(context, const Duration(milliseconds: 200)),
+                child: Text(
+                  cost == null ? '—' : '${marketPrice(cost)} ${widget.quote.currency}',
+                  key: ValueKey(cost?.round()),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18, fontFeatures: [FontFeature.tabularFigures()]),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Theo giá bán lẻ ${widget.inst.name}${widget.inst.region == null ? '' : ' ${_regionText(widget.inst)}'} · ${_asOfText(widget.quote)}. '
+            'Chỉ tính thử, không tạo giao dịch.',
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // ───────────────────────────── Trang chủ ─────────────────────────────
 
 /// Khối thị trường trên trang chủ: bật/tắt, thứ tự, số dòng theo cấu hình MÁY CHỦ (không có công tắc trong Cấu hình trang chủ).
@@ -1023,6 +1203,7 @@ class _MarketHomeBlocksState extends ConsumerState<MarketHomeBlocks> {
                                   Text(
                                     [
                                       inst.sourceName,
+                                      if (inst.region != null) _regionText(inst),
                                       if (q != null) (q.cross ? 'tham chiếu' : marketSideLabel(q.side, short: true).toLowerCase()),
                                       if (q?.stale ?? false) 'dữ liệu cũ',
                                     ].join(' · '),

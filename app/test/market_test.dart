@@ -135,6 +135,94 @@ Map<String, dynamic> latest({String fresh = 'fresh'}) => {
   ],
 };
 
+Map<String, dynamic> _goods(
+  String kind,
+  String source,
+  String sourceName,
+  String code,
+  String name,
+  String? region,
+  String unit,
+  List<String> sides, {
+  String? nativeUnit,
+}) => {
+  'id': region == null ? '$kind:$source:$code' : '$kind:$source:$code:$region',
+  'kind': kind,
+  'code': code,
+  'name': name,
+  'aliases': '',
+  'source': source,
+  'sourceName': sourceName,
+  'region': region,
+  'currency': 'VND',
+  'unit': unit,
+  'unitFactor': 1,
+  'sides': sides,
+  'isReference': false,
+  'active': true,
+  'nativeUnit': nativeUnit ?? unit,
+  'manual': true,
+};
+
+/// Cấu hình có vàng (SJC, DOJI cùng tên nhẫn) và xăng dầu (2 vùng, mazut theo kg), bật định giá vàng.
+Map<String, dynamic> goodsConfig() {
+  final c = config();
+  final groups = (c['groups'] as List).cast<Map<String, dynamic>>();
+  groups[1] = {
+    ...groups[1],
+    'enabled': true,
+    'available': true,
+    'note': null,
+    'instruments': [
+      _goods('gold', 'sjc', 'SJC', 'SJC_1L', 'Vàng miếng SJC', 'HCM', 'luong', ['buy', 'sell']),
+      _goods('gold', 'doji', 'DOJI', 'NHAN', 'Nhẫn tròn 9999', 'HN', 'luong', ['buy', 'sell'], nativeUnit: 'chi'),
+    ],
+    'missing': ['Nhẫn PNJ'],
+  };
+  groups[2] = {
+    ...groups[2],
+    'enabled': true,
+    'available': true,
+    'note': null,
+    'preferredSide': 'retail',
+    'instruments': [
+      _goods('fuel', 'petrolimex', 'Petrolimex', 'RON95_III', 'Xăng RON 95-III', '1', 'lit', ['retail']),
+      _goods('fuel', 'petrolimex', 'Petrolimex', 'RON95_III', 'Xăng RON 95-III', '2', 'lit', ['retail']),
+      _goods('fuel', 'petrolimex', 'Petrolimex', 'FO', 'Mazut No2B', '1', 'kg', ['retail']),
+    ],
+  };
+  c['sources'] = [
+    ...c['sources'] as List,
+    {
+      'key': 'sjc',
+      'name': 'SJC',
+      'url': 'https://sjc.com.vn/gia-vang-online',
+      'attribution': 'Giá do quản trị viên LinTin nhập theo bảng công bố của SJC',
+      'isReference': false,
+    },
+    {'key': 'petrolimex', 'name': 'Petrolimex', 'url': 'https://www.petrolimex.com.vn', 'attribution': null, 'isReference': false},
+  ];
+  c['capabilities'] = ['goldValuation'];
+  return c;
+}
+
+Map<String, dynamic> goodsLatest() {
+  final l = latest();
+  l['quotes'] = [
+    ...l['quotes'] as List,
+    q('gold:sjc:SJC_1L:HCM', 'buy', 150000000, prev: 149000000),
+    q('gold:sjc:SJC_1L:HCM', 'sell', 152000000, prev: 151000000),
+    q('gold:doji:NHAN:HN', 'buy', 148000000), // chỉ có giá mua
+    q('fuel:petrolimex:RON95_III:1', 'retail', 20000, prev: 20500),
+    q('fuel:petrolimex:RON95_III:2', 'retail', 20400),
+    q('fuel:petrolimex:FO:1', 'retail', 15200),
+  ];
+  l['upcoming'] = [
+    {...q('fuel:petrolimex:RON95_III:1', 'retail', 21000), 'effectiveAt': '2026-12-05T08:00:00Z'},
+  ];
+  return l;
+}
+
 class _Fake implements HttpClientAdapter {
   final requested = <String>[];
   Map<String, dynamic> cfg = config();
@@ -442,6 +530,102 @@ void main() {
       expect(find.text('Yên Nhật'), findsOneWidget);
       expect(find.text('Won Hàn Quốc'), findsOneWidget);
       expect(find.text('Đài tệ'), findsNothing); // giới hạn 2 dòng
+    });
+  });
+
+  group('Vàng & xăng dầu', () {
+    test('G02/G12 định giá vàng: 2 chỉ theo giá mua/lượng = giá × 0,2; đơn vị lạ hoặc giá 0 → không tính (không ghi 0)', () {
+      expect(GoldMath.value(pricePerUnit: 100000000, priceUnit: 'luong', quantity: 2, qtyUnit: 'chi'), closeTo(20000000, 1e-6));
+      expect(GoldMath.value(pricePerUnit: 100000000, priceUnit: 'luong', quantity: 1, qtyUnit: 'luong'), 100000000);
+      expect(GoldMath.value(pricePerUnit: 10000000, priceUnit: 'chi', quantity: 37.5, qtyUnit: 'g'), closeTo(100000000, 1e-6));
+      expect(GoldMath.value(pricePerUnit: 0, priceUnit: 'luong', quantity: 1, qtyUnit: 'chi'), isNull);
+      expect(GoldMath.value(pricePerUnit: 1, priceUnit: 'ozt', quantity: 1, qtyUnit: 'chi'), isNull);
+    });
+
+    test('F09/F10 chi phí nhiên liệu: 20 lít × 20.000 = 400.000; 100 km × 6 lít/100km = 6 lít', () {
+      expect(FuelMath.cost(20, 20000), 400000);
+      expect(FuelMath.litersFor(100, 6), 6);
+      expect(FuelMath.cost(FuelMath.litersFor(100, 6), 20000), 120000);
+    });
+
+    test('F05 giá sắp áp dụng tách riêng, không thay giá hiện hành; khả năng định giá vàng theo máy chủ', () {
+      final l = MarketLatest(goodsLatest());
+      expect(l.of('fuel:petrolimex:RON95_III:1')['retail']!.value, 20000);
+      expect(l.upcomingOf('fuel:petrolimex:RON95_III:1')['retail']!.value, 21000);
+      expect(l.upcomingOf('fuel:petrolimex:RON95_III:2'), isEmpty);
+      final cfg = MarketConfig(goodsConfig());
+      expect(cfg.goldValuation, isTrue);
+      expect(MarketConfig(config()).goldValuation, isFalse);
+      expect(cfg.instrument('gold:doji:NHAN:HN')!.nativeUnit, 'chi');
+      expect(cfg.instrument('gold:doji:NHAN:HN')!.manual, isTrue);
+    });
+
+    Widget app(Widget home) => ProviderScope(
+      child: MaterialApp(theme: buildTheme(Brightness.light, AppColors.seeds.first), home: home),
+    );
+
+    testWidgets('U01/G01/G07/F01/F04/F05 tab vàng & xăng: mua/bán, thiếu giá bán → —, vùng, đơn vị kg, sắp áp dụng', (t) async {
+      t.view.physicalSize = const Size(800 * 3, 1600 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      fake.cfg = goodsConfig();
+      fake.lat = goodsLatest();
+      await t.pumpWidget(app(const MarketPage()));
+      await _settle(t);
+      await t.tap(find.text('Vàng'));
+      await _settle(t);
+      expect(find.text('Vàng miếng SJC'), findsOneWidget);
+      expect(find.text('Nhẫn tròn 9999'), findsOneWidget);
+      expect(find.textContaining('Khu vực HCM'), findsOneWidget);
+      expect(find.text('150.000.000'), findsOneWidget);
+      expect(find.text('152.000.000'), findsOneWidget);
+      expect(find.text('148.000.000'), findsOneWidget);
+      expect(find.textContaining('Chưa có giá: Nhẫn PNJ'), findsOneWidget);
+      expect(find.textContaining('quản trị viên LinTin nhập theo bảng công bố của SJC'), findsOneWidget);
+
+      await t.tap(find.text('Xăng dầu'));
+      await _settle(t);
+      expect(find.textContaining('Vùng 1'), findsNWidgets(2));
+      expect(find.textContaining('Vùng 2'), findsOneWidget);
+      expect(find.textContaining('Vùng 1 · VND/kg'), findsOneWidget); // mazut theo kg
+      expect(find.text('20.000'), findsOneWidget); // giá hiện hành giữ nguyên
+      expect(find.textContaining('Sắp áp dụng: 21.000'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('F09 chi tiết xăng: máy tính chi phí 20 lít × 20.000 = 400.000; chi tiết vàng có chênh lệch mua – bán', (t) async {
+      t.view.physicalSize = const Size(800 * 3, 2200 * 3);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      fake.cfg = goodsConfig();
+      fake.lat = goodsLatest();
+      fake.history = (u) => {'side': 'retail', 'unit': 'lit', 'currency': 'VND', 'points': <Object>[]};
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await t.runAsync(() => container.read(marketProvider).refresh(force: true));
+      Widget page(String id) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light, AppColors.seeds.first),
+          home: MarketDetailPage(id: id),
+        ),
+      );
+      await t.pumpWidget(page('fuel:petrolimex:RON95_III:1'));
+      await _settle(t);
+      expect(find.text('Tính chi phí nhiên liệu'), findsOneWidget);
+      expect(find.text('400.000 VND'), findsOneWidget);
+      expect(find.textContaining('Sắp áp dụng (giá bán lẻ)'), findsOneWidget);
+
+      await t.pumpWidget(page('fuel:petrolimex:FO:1'));
+      await _settle(t);
+      expect(find.text('Tính chi phí nhiên liệu'), findsNothing, reason: 'mazut tính theo kg, không quy đổi sang lít');
+
+      fake.history = (u) => {'side': 'sell', 'unit': 'luong', 'currency': 'VND', 'points': <Object>[]};
+      await t.pumpWidget(page('gold:sjc:SJC_1L:HCM'));
+      await _settle(t);
+      expect(find.text('Chênh lệch mua – bán'), findsOneWidget);
+      expect(find.text('2.000.000'), findsOneWidget);
+      expect(t.takeException(), isNull);
     });
   });
 }

@@ -19,7 +19,9 @@ public sealed record MarketInstrumentDto(
     decimal UnitFactor,
     IReadOnlyList<string> Sides,
     bool IsReference,
-    bool Active);
+    bool Active,
+    string? NativeUnit = null,
+    bool Manual = false);
 
 public sealed record MarketGroupDto(
     string Kind,
@@ -42,7 +44,8 @@ public sealed record MarketConfigDto(
     string BaseCode,
     IReadOnlyList<MarketGroupDto> Groups,
     IReadOnlyList<MarketSourceDto> Sources,
-    IReadOnlyList<MarketHomeBlockDto> Home);
+    IReadOnlyList<MarketHomeBlockDto> Home,
+    IReadOnlyList<string>? Capabilities = null);
 
 public sealed record MarketQuoteDto(
     string InstrumentId,
@@ -75,7 +78,8 @@ public sealed record MarketLatestDto(
     string BaseCode,
     IReadOnlyList<MarketQuoteDto> Quotes,
     IReadOnlyList<string> Missing,
-    IReadOnlyList<MarketSourceStatusDto> Sources);
+    IReadOnlyList<MarketSourceStatusDto> Sources,
+    IReadOnlyList<MarketQuoteDto>? Upcoming = null);
 
 public sealed record MarketPointDto(DateTimeOffset At, decimal Value, bool Baseline);
 
@@ -152,16 +156,33 @@ public sealed class MarketQueryService(
         foreach (var (kind, g) in new[] { (MarketKinds.Gold, o.Gold), (MarketKinds.Fuel, o.Fuel) })
         {
             var sources = g.Sources.Where(prov.ContainsKey).ToList();
-            var list = !(o.Enabled && g.Enabled) ? [] : instruments
-                .Where(i => i.Kind == kind && sources.Contains(i.SourceKey) && (g.ProductKeys.Count == 0 || g.ProductKeys.Contains(i.ProductCode))
+            var manual = sources.Where(s => prov[s].IsManual).ToHashSet();
+            // Sản phẩm theo danh mục cấu hình (nguồn nhập tay): đúng thứ tự Products, tên/đơn vị/loại giá theo cấu hình
+            var catalogList = new List<MarketInstrumentDto>();
+            var catalogMissing = new List<string>();
+            if (o.Enabled && g.Enabled)
+                foreach (var pr in g.Products.Where(pr => manual.Contains(pr.Source)))
+                    foreach (var region in pr.Regions.Count == 0 ? [null] : pr.Regions.Select(x => (string?)x))
+                    {
+                        var key = MarketRefreshService.KeyOf(kind, pr.Source, pr.Code, region);
+                        var inst = instruments.FirstOrDefault(i => i.Key == key && i.Unit == pr.Unit);
+                        if (inst is null) { catalogMissing.Add(region is null ? pr.Name : $"{pr.Name} (vùng {region})"); continue; }
+                        var p = prov[pr.Source];
+                        var unit = kind == MarketKinds.Gold && ManualMarketSources.GoldUnitsAllowed.Contains(g.DisplayUnit) ? g.DisplayUnit : pr.Unit;
+                        catalogList.Add(new(key, kind, pr.Code, pr.Name, "", pr.Source, p.DisplayName, region, inst.QuoteCurrency, unit, 1,
+                            pr.Sides, false, pr.Active, pr.Unit, true));
+                    }
+            var auto = sources.Where(s => !manual.Contains(s)).ToList();
+            var list = !(o.Enabled && g.Enabled) ? catalogList : catalogList.Concat(instruments
+                .Where(i => i.Kind == kind && auto.Contains(i.SourceKey) && (g.ProductKeys.Count == 0 || g.ProductKeys.Contains(i.ProductCode))
                     && (g.Regions.Count == 0 || i.RegionCode is null || g.Regions.Contains(i.RegionCode)))
                 .OrderBy(i => g.ProductKeys.IndexOf(i.ProductCode) is var x && x < 0 ? int.MaxValue : x)
                 .ThenBy(i => i.RegionCode).ThenBy(i => i.Name)
-                .Select(Dto).ToList();
+                .Select(Dto)).ToList();
             string? note = !g.Enabled ? "Chưa có nguồn dữ liệu được duyệt quyền sử dụng"
                 : sources.Count == 0 ? "Nguồn dữ liệu chưa được tích hợp"
-                : list.Count == 0 ? "Chưa có dữ liệu từ nguồn" : null;
-            groups.Add(new(kind, o.Enabled && g.Enabled, list.Count > 0, note, g.OfficialUrl, MarketSides.Sell, g.DisplayUnit, list, []));
+                : list.Count == 0 ? (manual.Count > 0 ? "Quản trị viên chưa nhập bảng giá" : "Chưa có dữ liệu từ nguồn") : null;
+            groups.Add(new(kind, o.Enabled && g.Enabled, list.Count > 0, note, g.OfficialUrl, g.PreferredSide, g.DisplayUnit, list, catalogMissing));
         }
 
         var used = groups.SelectMany(g => g.Instruments).Select(i => i.Source).Distinct();
@@ -176,7 +197,9 @@ public sealed class MarketQueryService(
         // Phiên bản đổi khi cấu hình HOẶC danh mục mã đổi → app biết làm mới danh sách
         var catalogSig = string.Join(',', groups.SelectMany(g => g.Instruments.Select(i => i.Id)));
         var version = $"{config.Version}-{(uint)catalogSig.GetHashCode():x8}";
-        return new(version, o.Enabled, o.Fx.BaseCode, groups, srcs, home);
+        var caps = new List<string>();
+        if (o.Enabled && o.Gold.Enabled && o.Gold.ValuationEnabled) caps.Add("goldValuation");
+        return new(version, o.Enabled, o.Fx.BaseCode, groups, srcs, home, caps);
     }
 
     public async Task<MarketLatestDto> GetLatestAsync(string? kind, IReadOnlyCollection<string>? ids, CancellationToken ct)
@@ -211,18 +234,26 @@ public sealed class MarketQueryService(
         var idOf = insts.ToDictionary(i => i.Key, i => i.Id);
         var instIds = insts.Select(i => i.Id).ToList();
         // 2 điểm mới nhất của từng chuỗi: hiện tại + kỳ trước (cùng nguồn, cùng mã, cùng loại giá)
-        var newest = await db.Set<MarketQuote>().AsNoTracking()
+        // Giá đã có hiệu lực (giá công bố cho tương lai không thay giá hiện hành)
+        var current = db.Set<MarketQuote>().AsNoTracking().Where(q => q.EffectiveAt == null || q.EffectiveAt <= now);
+        var newest = await current
             .Where(q => instIds.Contains(q.InstrumentId))
             .GroupBy(q => new { q.InstrumentId, q.Side })
             .Select(g => g.OrderByDescending(q => q.ObservedAt).First())
             .ToListAsync(ct);
         var newestIds = newest.Select(q => q.Id).ToList();
-        var older = await db.Set<MarketQuote>().AsNoTracking()
+        var older = await current
             .Where(q => instIds.Contains(q.InstrumentId) && !newestIds.Contains(q.Id))
             .GroupBy(q => new { q.InstrumentId, q.Side })
             .Select(g => g.OrderByDescending(q => q.ObservedAt).First())
             .ToListAsync(ct);
         var rows = newest.Concat(older).ToList();
+        var future = await db.Set<MarketQuote>().AsNoTracking()
+            .Where(q => instIds.Contains(q.InstrumentId) && q.EffectiveAt > now)
+            .ToListAsync(ct);
+        // Mỗi chuỗi một giá sắp áp dụng: bản nhập sau cùng (sửa lại thì bản mới thay bản cũ)
+        var upcomingOf = future.GroupBy(q => (q.InstrumentId, q.Side)).ToDictionary(g => g.Key, g => g.OrderByDescending(q => q.ObservedAt).First());
+        var upcoming = new List<MarketQuoteDto>();
         var series = rows.GroupBy(q => (q.InstrumentId, q.Side)).ToDictionary(g => g.Key, g => g.OrderByDescending(q => q.ObservedAt).ToList());
 
         var statuses = await GetStatusAsync(ct);
@@ -253,27 +284,30 @@ public sealed class MarketQueryService(
                 continue;
             }
             var any = false;
+            var factor = DisplayFactor(meta);
             foreach (var side in meta.Sides.Count > 0 ? meta.Sides : MarketSides.All.ToList())
             {
+                if (upcomingOf.TryGetValue((iid, side), out var up))
+                {
+                    upcoming.Add(Q(k, meta, up, null, st, fresh, factor));
+                    any = true;
+                }
                 if (!series.TryGetValue((iid, side), out var s)) continue;
                 any = true;
-                var cur = s[0];
-                // Giá công bố cho tương lai chưa thay giá hiện hành
-                if (cur.EffectiveAt is { } eff && eff > now && s.Count > 1)
-                {
-                    quotes.Add(Q(k, meta, s[1], s.Count > 2 ? s[2] : null, st, fresh));
-                    continue;
-                }
-                quotes.Add(Q(k, meta, cur, s.Count > 1 ? s[1] : null, st, fresh));
+                quotes.Add(Q(k, meta, s[0], s.Count > 1 ? s[1] : null, st, fresh, factor));
             }
             if (!any) missing.Add(k);
         }
-        return new(cfg.Version, baseCode, quotes, missing, statuses);
+        return new(cfg.Version, baseCode, quotes, missing, statuses, upcoming);
     }
 
-    private static MarketQuoteDto Q(string key, MarketInstrumentDto meta, MarketQuote cur, MarketQuote? prev, MarketSourceStatusDto? st, string fresh)
-        => new(key, cur.Side, cur.Value, meta.Currency, meta.Unit, cur.PublishedAt, cur.EffectiveAt, cur.ObservedAt, st?.LastSuccessAt, meta.Source, fresh,
-            prev?.Value, prev?.ObservedAt, false);
+    /// <summary>Hệ số đổi giá lưu (theo đơn vị niêm yết) sang đơn vị hiển thị của nhóm — chỉ vàng (lượng / chỉ / gam). Không làm tròn.</summary>
+    public static decimal DisplayFactor(MarketInstrumentDto meta)
+        => meta.NativeUnit is { } n && n != meta.Unit && meta.Kind == MarketKinds.Gold ? GoldUnits.GramsOf(meta.Unit) / GoldUnits.GramsOf(n) : 1m;
+
+    private static MarketQuoteDto Q(string key, MarketInstrumentDto meta, MarketQuote cur, MarketQuote? prev, MarketSourceStatusDto? st, string fresh, decimal factor = 1)
+        => new(key, cur.Side, cur.Value * factor, meta.Currency, meta.Unit, cur.PublishedAt, cur.EffectiveAt, cur.ObservedAt, st?.LastSuccessAt, meta.Source, fresh,
+            prev is null ? null : prev.Value * factor, prev is null ? null : prev.EffectiveAt ?? prev.PublishedAt ?? prev.ObservedAt, false);
 
     public async Task<List<MarketSourceStatusDto>> GetStatusAsync(CancellationToken ct)
     {
@@ -310,12 +344,15 @@ public sealed class MarketQueryService(
             var from = to.AddDays(-days);
             var iid = await db.Set<MarketInstrument>().AsNoTracking().Where(i => i.Key == id).Select(i => (Guid?)i.Id).FirstOrDefaultAsync(ct);
             if (iid is null) return new MarketHistoryDto(id, side, meta.Currency, meta.Unit, meta.Source, from, to, [], false);
-            var q = db.Set<MarketQuote>().AsNoTracking().Where(x => x.InstrumentId == iid && x.Side == side);
+            // Chỉ điểm đã có hiệu lực; nguồn nhập tay lấy mốc giờ công bố/áp dụng
+            var manual = meta.Manual;
+            var factor = DisplayFactor(meta);
+            var q = db.Set<MarketQuote>().AsNoTracking().Where(x => x.InstrumentId == iid && x.Side == side && (x.EffectiveAt == null || x.EffectiveAt <= to));
             var points = await q.Where(x => x.ObservedAt >= from && x.ObservedAt <= to).OrderBy(x => x.ObservedAt)
-                .Select(x => new { At = x.EffectiveAt ?? x.ObservedAt, x.Value }).ToListAsync(ct);
+                .Select(x => new { At = x.EffectiveAt ?? (manual ? x.PublishedAt : null) ?? x.ObservedAt, x.Value }).ToListAsync(ct);
             var before = await q.Where(x => x.ObservedAt < from).OrderByDescending(x => x.ObservedAt)
-                .Select(x => new { At = x.EffectiveAt ?? x.ObservedAt, x.Value }).FirstOrDefaultAsync(ct);
-            var list = points.Select(p => new MarketPointDto(p.At, p.Value, false)).ToList();
+                .Select(x => new { At = x.EffectiveAt ?? (manual ? x.PublishedAt : null) ?? x.ObservedAt, x.Value }).FirstOrDefaultAsync(ct);
+            var list = points.OrderBy(p => p.At).Select(p => new MarketPointDto(p.At, p.Value * factor, false)).ToList();
             var down = false;
             if (list.Count > MaxPoints)
             {
@@ -324,7 +361,7 @@ public sealed class MarketQueryService(
                 list = list.GroupBy(p => p.At.ToOffset(vn).Date).Select(g => g.Last()).ToList();
                 down = true;
             }
-            if (before is not null) list.Insert(0, new MarketPointDto(before.At, before.Value, true));
+            if (before is not null) list.Insert(0, new MarketPointDto(before.At, before.Value * factor, true));
             return new MarketHistoryDto(id, side, meta.Currency, meta.Unit, meta.Source, from, to, list, down);
         });
     }

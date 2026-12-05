@@ -186,7 +186,7 @@ public sealed class MarketPricesTests : IAsyncLifetime
     private static readonly DateTimeOffset T0 = new(2026, 12, 5, 3, 0, 0, TimeSpan.Zero); // 10:00 giờ VN
 
     private AppDbContext CreateDb(TimeProvider? clock = null) => new(new DbContextOptionsBuilder<AppDbContext>()
-        .UseSqlServer(TestDb.ConnStr(_dbName))
+        .UseSqlServer(TestDb.ConnStr(_dbName), sql => sql.EnableRetryOnFailure()) // giống máy chủ thật
         .AddInterceptors(new AuditInterceptor(clock ?? TimeProvider.System))
         .Options);
 

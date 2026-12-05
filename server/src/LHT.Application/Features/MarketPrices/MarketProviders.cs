@@ -8,7 +8,8 @@ public sealed record MarketRow(
     string? Name = null,
     string? Region = null,
     decimal UnitFactor = 1,
-    DateTimeOffset? EffectiveAt = null)
+    DateTimeOffset? EffectiveAt = null,
+    string? Unit = null)
 {
     /// <summary>Nguồn niêm yết theo lô (vd 17.000 VND cho 100 JPY) → giá 1 đơn vị (170), ghi lại số đơn vị gốc.</summary>
     public static MarketRow Listed(string code, string side, decimal listedValue, decimal listedUnits, string? name = null, string? region = null)
@@ -49,6 +50,25 @@ public interface IMarketQuoteProvider
     IReadOnlyList<string> Sides { get; }
 
     Task<MarketBatch> FetchAsync(CancellationToken ct);
+
+    /// <summary>Nguồn không lấy tự động: giá do quản trị viên nhập theo bảng công bố (job nền bỏ qua).</summary>
+    bool IsManual => false;
+}
+
+/// <summary>Nguồn vàng / xăng dầu nhập tay bởi quản trị viên (xem <see cref="ManualMarketSources"/>).</summary>
+public sealed class ManualMarketProvider(ManualMarketSources.Source source) : IMarketQuoteProvider
+{
+    public string SourceKey => source.Key;
+    public string Kind => source.Kind;
+    public string DisplayName => source.Name;
+    public string? SourceUrl => source.Url;
+    public string? Attribution => $"Giá do quản trị viên LinTin nhập theo bảng công bố của {source.Name}";
+    public bool IsReference => false;
+    public IReadOnlyList<string> Sides => ManualMarketSources.SidesOf(source.Kind);
+    public bool IsManual => true;
+    public Task<MarketBatch> FetchAsync(CancellationToken ct) => throw new NotSupportedException("Nguồn nhập tay không lấy tự động");
+
+    public static IEnumerable<ManualMarketProvider> CreateAll() => ManualMarketSources.All.Select(s => new ManualMarketProvider(s));
 }
 
 /// <summary>Tên tiếng Việt + từ khoá tìm kiếm cho mã ISO 4217 phổ biến. Mã khác dùng tên nguồn hoặc chính mã.</summary>
@@ -107,5 +127,5 @@ public static class GoldUnits
     };
 
     /// <summary>Đổi giá trên 1 <paramref name="from"/> sang giá trên 1 <paramref name="to"/>.</summary>
-    public static decimal ConvertPrice(decimal pricePerFrom, string from, string to) => pricePerFrom / GramsOf(from) * GramsOf(to);
+    public static decimal ConvertPrice(decimal pricePerFrom, string from, string to) => pricePerFrom * GramsOf(to) / GramsOf(from);
 }

@@ -324,6 +324,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 keywords: 'quan tri admin nguoi dung vai tro phan quyen role',
                 onTap: () => context.push('/admin'),
               ),
+            if (session.can(Perm.qtGiaThiTruong))
+              _S(
+                icon: Icons.price_change_rounded,
+                color: const Color(0xFFD6409F),
+                title: 'Nhập giá vàng, xăng dầu',
+                subtitle: 'Nhập bảng giá theo công bố chính thức cho tiện ích Thị trường',
+                keywords: 'gia vang xang dau thi truong nhap gia sjc petrolimex quan tri',
+                onTap: () => context.push('/admin/market'),
+              ),
             if (session.can(Perm.qtBaoCao))
               _S(
                 icon: Icons.flag_rounded,

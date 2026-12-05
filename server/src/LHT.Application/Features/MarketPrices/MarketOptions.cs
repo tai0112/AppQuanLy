@@ -16,15 +16,18 @@ public sealed class MarketPricesOptions
 {
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Chu kỳ job lấy giá (phút). Vietcombank yêu cầu tối đa 1 lần / 5 phút.</summary>
-    public int IntervalMinutes { get; set; } = 60;
+    /// <summary>Tự lấy lại giá sau bấy nhiêu phút kể từ lần lấy gần nhất. Vietcombank yêu cầu tối đa 1 lần / 5 phút.</summary>
+    public int IntervalMinutes { get; set; } = 30;
+
+    /// <summary>Nút "Lấy giá ngay" trong app: mỗi nguồn cách lần thử trước tối thiểu bấy nhiêu phút (chặn bấm dồn làm nguồn chặn máy chủ).</summary>
+    public int ManualCooldownMinutes { get; set; } = 5;
 
     /// <summary>Giữ lịch sử bao nhiêu ngày (giá mới nhất của mỗi chuỗi luôn được giữ).</summary>
     public int RetentionDays { get; set; } = 365;
 
     public FxOptions Fx { get; set; } = new();
-    public GoodsOptions Gold { get; set; } = new() { DisplayUnit = "luong", OfficialUrl = "https://sjc.com.vn/gia-vang-online" };
-    public GoodsOptions Fuel { get; set; } = new() { DisplayUnit = "lit", OfficialUrl = "https://www.petrolimex.com.vn", Regions = ["1", "2"] };
+    public GoodsOptions Gold { get; set; } = new() { DisplayUnit = "luong", PreferredSide = MarketSides.Sell, OfficialUrl = "https://sjc.com.vn/gia-vang-online" };
+    public GoodsOptions Fuel { get; set; } = new() { DisplayUnit = "lit", PreferredSide = MarketSides.Retail, OfficialUrl = "https://www.petrolimex.com.vn", Regions = ["1", "2"] };
     public HomeOptions Home { get; set; } = new();
 }
 
@@ -62,6 +65,76 @@ public sealed class GoodsOptions
     public string? OfficialUrl { get; set; }
 
     public int StaleAfterMinutes { get; set; } = 360;
+
+    /// <summary>Loại giá ưu tiên khi chỉ hiện một cột (trang chủ). Rỗng = vàng "sell", xăng dầu "retail".</summary>
+    public string PreferredSide { get; set; } = "";
+
+    /// <summary>
+    /// Danh mục sản phẩm công bố, đúng thứ tự hiển thị: thương hiệu (nguồn), mã, tên, vùng, đơn vị niêm yết, loại giá.
+    /// Giá của các sản phẩm này do quản trị viên nhập theo bảng công bố chính thức (nguồn chưa có API được phép tích hợp).
+    /// </summary>
+    public List<MarketProductOptions> Products { get; set; } = [];
+
+    /// <summary>Giá mới lệch quá % này so với giá gần nhất cùng chuỗi → quản trị viên phải xác nhận lại (chống gõ nhầm số).</summary>
+    public decimal MaxDeviationPct { get; set; } = 15;
+
+    /// <summary>Chỉ nhóm Vàng: cho phép người dùng định giá tài sản vàng (Tài sản ròng) theo giá mua vào — người dùng tự xác nhận từng lần.</summary>
+    public bool ValuationEnabled { get; set; }
+}
+
+/// <summary>Một sản phẩm vàng / nhiên liệu được công bố.</summary>
+public sealed class MarketProductOptions
+{
+    /// <summary>Mã nguồn / thương hiệu: sjc, doji, pnj, btmc (vàng) · petrolimex, pvoil (xăng dầu).</summary>
+    public string Source { get; set; } = "";
+
+    /// <summary>Mã ổn định (không đổi khi đổi tên hiển thị), vd SJC_1L, RON95_III. Đổi đơn vị niêm yết thì phải dùng mã mới.</summary>
+    public string Code { get; set; } = "";
+
+    public string Name { get; set; } = "";
+
+    /// <summary>Vùng / khu vực giá theo bảng nguồn (vd "1","2" hoặc "HCM"). Rỗng = sản phẩm không chia vùng.</summary>
+    public List<string> Regions { get; set; } = [];
+
+    /// <summary>Đơn vị niêm yết: luong, chi, g (vàng) · lit, kg (nhiên liệu). Không tự quy đổi kg ↔ lít.</summary>
+    public string Unit { get; set; } = "";
+
+    /// <summary>Loại giá: vàng buy/sell; xăng dầu retail. Rỗng = mặc định theo nhóm.</summary>
+    public List<string> Sides { get; set; } = [];
+
+    /// <summary>false = ngừng niêm yết: vẫn hiện (đánh dấu) và giữ lịch sử, không nhận giá mới.</summary>
+    public bool Active { get; set; } = true;
+}
+
+/// <summary>
+/// Các nguồn vàng / xăng dầu mà giá được QUẢN TRỊ VIÊN NHẬP theo bảng công bố chính thức (có nhãn rõ trong app).
+/// Lý do: các trang này chưa có API công khai được phép tích hợp (SJC chặn truy cập tự động, Petrolimex dùng API nội bộ mã hoá) —
+/// không vượt chặn, không dùng API ẩn.
+/// </summary>
+public static class ManualMarketSources
+{
+    public sealed record Source(string Key, string Kind, string Name, string Url);
+
+    public static readonly Source[] All =
+    [
+        new("sjc", MarketKinds.Gold, "SJC", "https://sjc.com.vn/gia-vang-online"),
+        new("doji", MarketKinds.Gold, "DOJI", "https://giavang.doji.vn"),
+        new("pnj", MarketKinds.Gold, "PNJ", "https://www.pnj.com.vn/site/gia-vang"),
+        new("btmc", MarketKinds.Gold, "Bảo Tín Minh Châu", "https://btmc.vn"),
+        new("petrolimex", MarketKinds.Fuel, "Petrolimex", "https://www.petrolimex.com.vn"),
+        new("pvoil", MarketKinds.Fuel, "PVOIL", "https://www.pvoil.com.vn"),
+    ];
+
+    public static Source? Find(string key) => All.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    public static readonly string[] GoldUnitsAllowed = ["luong", "chi", "g"];
+    public static readonly string[] FuelUnitsAllowed = ["lit", "kg"];
+    public static readonly string[] GoldSides = [MarketSides.Buy, MarketSides.Sell];
+    public static readonly string[] FuelSides = [MarketSides.Retail];
+
+    public static string[] SidesOf(string kind) => kind == MarketKinds.Gold ? GoldSides : FuelSides;
+    public static string[] UnitsOf(string kind) => kind == MarketKinds.Gold ? GoldUnitsAllowed : FuelUnitsAllowed;
+    public static string DefaultSide(string kind) => kind == MarketKinds.Gold ? MarketSides.Sell : MarketSides.Retail;
 }
 
 public sealed class HomeOptions
@@ -145,6 +218,7 @@ public sealed partial class MarketConfig
         var e = new List<string>();
         if (o.IntervalMinutes is < 15 or > 1440) e.Add("IntervalMinutes phải trong 15..1440");
         if (o.RetentionDays is < 7 or > 3650) e.Add("RetentionDays phải trong 7..3650");
+        if (o.ManualCooldownMinutes is < 5 or > 1440) e.Add("ManualCooldownMinutes phải trong 5..1440");
         var fx = o.Fx ?? new FxOptions();
         var codes = (fx.Codes ?? []).Select(c => c?.Trim().ToUpperInvariant() ?? "").ToList();
         if (codes.Count > 200) e.Add("Fx.Codes tối đa 200 mã");
@@ -160,14 +234,46 @@ public sealed partial class MarketConfig
         var h = o.Home ?? new HomeOptions();
         if (h.FxLimit is < 0 or > 20 || h.GoldLimit is < 0 or > 20 || h.FuelLimit is < 0 or > 20) e.Add("Home.*Limit phải trong 0..20");
         foreach (var k in (h.Order ?? []).Where(k => !MarketKinds.All.Contains(k))) e.Add($"Home.Order có nhóm lạ: '{k}'");
-        foreach (var (name, g) in new[] { ("Gold", o.Gold), ("Fuel", o.Fuel) })
+        foreach (var (name, kind, g) in new[] { ("Gold", MarketKinds.Gold, o.Gold), ("Fuel", MarketKinds.Fuel, o.Fuel) })
         {
             if (g is null) continue;
+            ValidateGoods(name, kind, g, providers, e);
             if (g.StaleAfterMinutes is < 15 or > 10080) e.Add($"{name}.StaleAfterMinutes phải trong 15..10080");
             if (g.OfficialUrl is { Length: > 0 } u && !(Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps))
                 e.Add($"{name}.OfficialUrl phải là địa chỉ https");
         }
         return e;
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9_.-]{1,60}$")]
+    private static partial Regex ProductCodeRe();
+
+    private static void ValidateGoods(string name, string kind, GoodsOptions g, ISet<string> providers, List<string> e)
+    {
+        var sides = ManualMarketSources.SidesOf(kind);
+        if (!string.IsNullOrWhiteSpace(g.PreferredSide) && !sides.Contains(g.PreferredSide)) e.Add($"{name}.PreferredSide không hỗ trợ: '{g.PreferredSide}'");
+        if (kind == MarketKinds.Gold && !string.IsNullOrWhiteSpace(g.DisplayUnit) && !ManualMarketSources.GoldUnitsAllowed.Contains(g.DisplayUnit.Trim()))
+            e.Add($"Gold.DisplayUnit không hỗ trợ: '{g.DisplayUnit}' (luong, chi, g)");
+        if (g.MaxDeviationPct is < 1 or > 100) e.Add($"{name}.MaxDeviationPct phải trong 1..100");
+        foreach (var s in (g.Sources ?? []).Where(s => !providers.Contains(s ?? ""))) e.Add($"{name}.Sources có nguồn chưa được tích hợp: '{s}'");
+        var products = g.Products ?? [];
+        if (products.Count > 200) e.Add($"{name}.Products tối đa 200 sản phẩm");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in products)
+        {
+            var label = $"{name}.Products[{p.Source}:{p.Code}]";
+            if (!ProductCodeRe().IsMatch(p.Code ?? "")) e.Add($"{label}: mã không hợp lệ");
+            if (string.IsNullOrWhiteSpace(p.Name)) e.Add($"{label}: thiếu tên");
+            var src = ManualMarketSources.Find(p.Source ?? "");
+            if (src is null || src.Kind != kind) e.Add($"{label}: nguồn '{p.Source}' không thuộc nhóm {name}");
+            else if (!(g.Sources ?? []).Contains(src.Key, StringComparer.OrdinalIgnoreCase)) e.Add($"{label}: nguồn '{p.Source}' chưa có trong {name}.Sources");
+            if (!ManualMarketSources.UnitsOf(kind).Contains(p.Unit?.Trim() ?? "")) e.Add($"{label}: đơn vị '{p.Unit}' không hỗ trợ ({string.Join(", ", ManualMarketSources.UnitsOf(kind))})");
+            foreach (var sd in (p.Sides ?? []).Where(sd => !sides.Contains(sd))) e.Add($"{label}: loại giá '{sd}' không hỗ trợ");
+            var regions = (p.Regions ?? []).Select(r => r?.Trim() ?? "").ToList();
+            foreach (var r in regions.Where(r => r.Length is 0 or > 30)) e.Add($"{label}: vùng không hợp lệ");
+            foreach (var d in regions.GroupBy(r => r).Where(x => x.Count() > 1)) e.Add($"{label}: trùng vùng {d.Key}");
+            if (!seen.Add($"{p.Source}:{p.Code}")) e.Add($"{label}: trùng sản phẩm");
+        }
     }
 
     /// <summary>Cảnh báo không chặn: nhóm bật nhưng chưa có nguồn đã duyệt → app báo "chưa khả dụng".</summary>
@@ -186,7 +292,7 @@ public sealed partial class MarketConfig
     {
         static List<string> Up(IEnumerable<string>? l) => (l ?? []).Select(c => c.Trim().ToUpperInvariant()).ToList();
         static List<string> Low(IEnumerable<string>? l) => (l ?? []).Select(c => c.Trim().ToLowerInvariant()).Distinct().ToList();
-        GoodsOptions G(GoodsOptions? g, GoodsOptions d) => g is null ? d : new()
+        GoodsOptions G(GoodsOptions? g, GoodsOptions d, string kind) => g is null ? d : new()
         {
             Enabled = g.Enabled,
             Sources = Low(g.Sources),
@@ -195,6 +301,19 @@ public sealed partial class MarketConfig
             Regions = (g.Regions ?? []).Select(k => k.Trim()).Where(k => k.Length > 0).Distinct().ToList(),
             OfficialUrl = string.IsNullOrWhiteSpace(g.OfficialUrl) ? d.OfficialUrl : g.OfficialUrl.Trim(),
             StaleAfterMinutes = g.StaleAfterMinutes,
+            PreferredSide = string.IsNullOrWhiteSpace(g.PreferredSide) ? ManualMarketSources.DefaultSide(kind) : g.PreferredSide.Trim(),
+            MaxDeviationPct = g.MaxDeviationPct,
+            ValuationEnabled = g.ValuationEnabled,
+            Products = (g.Products ?? []).Select(p => new MarketProductOptions
+            {
+                Source = p.Source.Trim().ToLowerInvariant(),
+                Code = p.Code.Trim().ToUpperInvariant(),
+                Name = p.Name.Trim(),
+                Regions = (p.Regions ?? []).Select(r => r.Trim()).ToList(),
+                Unit = p.Unit.Trim(),
+                Sides = (p.Sides ?? []).Count > 0 ? p.Sides!.ToList() : [.. ManualMarketSources.SidesOf(kind)],
+                Active = p.Active,
+            }).ToList(),
         };
         var d = new MarketPricesOptions();
         var order = (o.Home?.Order ?? []).Distinct().ToList();
@@ -203,6 +322,7 @@ public sealed partial class MarketConfig
         {
             Enabled = o.Enabled,
             IntervalMinutes = o.IntervalMinutes,
+            ManualCooldownMinutes = o.ManualCooldownMinutes,
             RetentionDays = o.RetentionDays,
             Fx = new FxOptions
             {
@@ -213,8 +333,8 @@ public sealed partial class MarketConfig
                 Sources = Low(o.Fx?.Sources),
                 StaleAfterMinutes = o.Fx?.StaleAfterMinutes ?? 240,
             },
-            Gold = G(o.Gold, d.Gold),
-            Fuel = G(o.Fuel, d.Fuel),
+            Gold = G(o.Gold, d.Gold, MarketKinds.Gold),
+            Fuel = G(o.Fuel, d.Fuel, MarketKinds.Fuel),
             Home = new HomeOptions
             {
                 FxEnabled = o.Home?.FxEnabled ?? true,

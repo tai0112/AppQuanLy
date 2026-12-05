@@ -27,7 +27,11 @@ public sealed partial class MarketRefreshService(
     private static DateTimeOffset _lastCleanup;
     private static readonly SemaphoreSlim SingleFlight = new(1, 1);
 
-    public sealed record SourceResult(string Source, string Status, int Inserted, string? ErrorCode);
+    /// <summary>Kết quả từng nguồn. Status: ok, error, skipped (chưa tới lượt / đang chờ Retry-After). NextAt: lần lấy kế tiếp sớm nhất.</summary>
+    public sealed record SourceResult(string Source, string Status, int Inserted, string? ErrorCode, DateTimeOffset? NextAt = null);
+
+    /// <summary>Lịch: mỗi nguồn được lấy lại khi đã qua IntervalMinutes kể từ lần thử gần nhất (bấm "Lấy giá ngay" cũng tính là một lần).</summary>
+    public enum Mode { Scheduled, Manual }
 
     [GeneratedRegex("^[A-Za-z0-9_.-]{1,60}$")]
     private static partial Regex ProductCodeRe();
@@ -41,7 +45,8 @@ public sealed partial class MarketRefreshService(
     }
 
     /// <param name="force">Bỏ qua lịch giãn cách (chỉ dùng cho quản trị / test).</param>
-    public async Task<List<SourceResult>> RunAsync(CancellationToken ct, bool force = false)
+    /// <param name="mode">Manual = người dùng bấm "Lấy giá ngay": chỉ cần cách lần thử trước ManualCooldownMinutes.</param>
+    public async Task<List<SourceResult>> RunAsync(CancellationToken ct, bool force = false, Mode mode = Mode.Scheduled)
     {
         var results = new List<SourceResult>();
         // Một lượt tại một thời điểm trong tiến trình (nhiều yêu cầu cùng lúc không nhân số lần gọi nguồn)
@@ -50,8 +55,8 @@ public sealed partial class MarketRefreshService(
         {
             var o = config.Current;
             var enabled = EnabledSources(o).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in providers.Where(p => enabled.Contains(p.SourceKey)))
-                results.Add(await RunSourceAsync(p, o, force, ct));
+            foreach (var p in providers.Where(p => enabled.Contains(p.SourceKey) && !p.IsManual))
+                results.Add(await RunSourceAsync(p, o, force, mode, ct));
             await CleanupAsync(o, ct);
         }
         finally
@@ -61,7 +66,7 @@ public sealed partial class MarketRefreshService(
         return results;
     }
 
-    private async Task<SourceResult> RunSourceAsync(IMarketQuoteProvider p, MarketPricesOptions o, bool force, CancellationToken ct)
+    private async Task<SourceResult> RunSourceAsync(IMarketQuoteProvider p, MarketPricesOptions o, bool force, Mode mode, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var status = await db.Set<MarketSourceStatus>().FirstOrDefaultAsync(s => s.SourceKey == p.SourceKey, ct);
@@ -70,8 +75,12 @@ public sealed partial class MarketRefreshService(
             status = new MarketSourceStatus { Id = Guid.CreateVersion7(), SourceKey = p.SourceKey };
             db.Set<MarketSourceStatus>().Add(status);
         }
-        if (!force && status.RetryAfter is { } ra && ra > now)
-            return new(p.SourceKey, "skipped", 0, status.ErrorCode);
+        if (!force)
+        {
+            if (status.RetryAfter is { } ra && ra > now) return new(p.SourceKey, "skipped", 0, status.ErrorCode, ra);
+            var gap = TimeSpan.FromMinutes(mode == Mode.Manual ? o.ManualCooldownMinutes : o.IntervalMinutes);
+            if (status.LastAttemptAt is { } la && now - la < gap) return new(p.SourceKey, "skipped", 0, null, la + gap);
+        }
 
         status.LastAttemptAt = now;
         try
@@ -89,7 +98,7 @@ public sealed partial class MarketRefreshService(
             status.LastSuccessAt = batch.FetchedAt;
             status.LastPublishedAt = batch.PublishedAt ?? status.LastPublishedAt;
             await db.SaveChangesAsync(ct);
-            if (inserted > 0) Interlocked.Increment(ref _dataVersion);
+            Interlocked.Increment(ref _dataVersion); // giờ lấy thành công đổi → làm mới bộ đệm đọc
             return new(p.SourceKey, "ok", inserted, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -150,6 +159,30 @@ public sealed partial class MarketRefreshService(
     public static string KeyOf(string kind, string source, string code, string? region)
         => region is null ? $"{kind}:{source}:{code}" : $"{kind}:{source}:{code}:{region}";
 
+    /// <summary>
+    /// Ghi một lô giá quản trị viên nhập (đã kiểm tra theo danh mục). Lịch sử chỉ thêm; cập nhật tình trạng nguồn.
+    /// </summary>
+    public async Task<int> PersistManualAsync(IMarketQuoteProvider p, MarketBatch batch, IReadOnlyList<MarketRow> rows, CancellationToken ct)
+    {
+        var inserted = await PersistAsync(p, config.Current, batch, rows.ToList(), ct);
+        var status = await db.Set<MarketSourceStatus>().FirstOrDefaultAsync(s => s.SourceKey == p.SourceKey, ct);
+        if (status is null)
+        {
+            status = new MarketSourceStatus { Id = Guid.CreateVersion7(), SourceKey = p.SourceKey };
+            db.Set<MarketSourceStatus>().Add(status);
+        }
+        status.LastAttemptAt = batch.FetchedAt;
+        status.LastSuccessAt = batch.FetchedAt;
+        status.LastPublishedAt = batch.PublishedAt ?? status.LastPublishedAt;
+        status.Status = "ok";
+        status.ErrorCode = null;
+        status.ConsecutiveFailures = 0;
+        status.RetryAfter = null;
+        await db.SaveChangesAsync(ct);
+        Interlocked.Increment(ref _dataVersion); // trạng thái nguồn đổi → bộ đệm truy vấn làm mới
+        return inserted;
+    }
+
     private async Task<int> PersistAsync(IMarketQuoteProvider p, MarketPricesOptions o, MarketBatch batch, List<MarketRow> rows, CancellationToken ct)
     {
         // Ngoại tệ: chỉ lưu các mã được công bố (+ đồng đối chiếu để tính chéo) — không phình CSDL bằng 160 mã không ai xem
@@ -157,15 +190,16 @@ public sealed partial class MarketRefreshService(
         var keep = rows.Where(r => wanted is null || wanted.Contains(r.ProductCode)).ToList();
         var listed = rows.Select(r => KeyOf(p.Kind, p.SourceKey, r.ProductCode, r.Region)).ToHashSet();
 
-        var tx = db.IsRelationalDatabase ? await db.Database.BeginTransactionAsync(ct) : null;
-        try
+        // Máy chủ bật tự thử lại kết nối (EnableRetryOnFailure) → transaction phải chạy trong execution strategy;
+        // mỗi lần thử lại bỏ các mã / điểm giá còn dở của lần trước để không ghi trùng.
+        async Task<int> Body()
         {
-            if (tx is not null) await db.AcquireAppLockAsync($"market:{p.SourceKey}", ct);
 
             var instruments = await db.Set<MarketInstrument>().Where(i => i.SourceKey == p.SourceKey).ToListAsync(ct);
             var byKey = instruments.ToDictionary(i => i.Key);
-            // Sản phẩm không còn trong bảng nguồn → đánh dấu ngừng niêm yết, giữ lịch sử
-            foreach (var i in instruments) i.IsActive = listed.Contains(i.Key);
+            // Sản phẩm không còn trong bảng nguồn → đánh dấu ngừng niêm yết, giữ lịch sử.
+            // Nguồn nhập tay: một lần nhập có thể chỉ gồm vài sản phẩm → trạng thái niêm yết lấy theo danh mục cấu hình, không theo lô.
+            if (!p.IsManual) foreach (var i in instruments) i.IsActive = listed.Contains(i.Key);
 
             foreach (var g in keep.GroupBy(r => KeyOf(p.Kind, p.SourceKey, r.ProductCode, r.Region)))
             {
@@ -182,7 +216,7 @@ public sealed partial class MarketRefreshService(
                         ProductCode = r.ProductCode,
                         RegionCode = r.Region,
                         QuoteCurrency = "VND",
-                        Unit = p.Kind == MarketKinds.Fx ? $"1 {r.ProductCode}" : (p.Kind == MarketKinds.Gold ? o.Gold.DisplayUnit : o.Fuel.DisplayUnit),
+                        Unit = r.Unit ?? (p.Kind == MarketKinds.Fx ? $"1 {r.ProductCode}" : (p.Kind == MarketKinds.Gold ? o.Gold.DisplayUnit : o.Fuel.DisplayUnit)),
                         IsActive = true,
                         Name = name,
                         UnitFactor = r.UnitFactor,
@@ -227,13 +261,20 @@ public sealed partial class MarketRefreshService(
                 inserted++;
             }
             await db.SaveChangesAsync(ct);
-            if (tx is not null) await tx.CommitAsync(ct);
             return inserted;
         }
-        finally
+
+        if (!db.IsRelationalDatabase) return await Body();
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            if (tx is not null) await tx.DisposeAsync();
-        }
+            foreach (var e in db.ChangeTracker.Entries().Where(e => e.Entity is MarketInstrument or MarketQuote).ToList())
+                e.State = EntityState.Detached;
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.AcquireAppLockAsync($"market:{p.SourceKey}", ct);
+            var inserted = await Body();
+            await tx.CommitAsync(ct);
+            return inserted;
+        });
     }
 
     /// <summary>Xoá lịch sử quá hạn giữ (mỗi ngày một lần); giá mới nhất của từng chuỗi luôn còn.</summary>

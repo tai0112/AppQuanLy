@@ -24,8 +24,8 @@ App: GET /api/v1/market/config | latest | history/{id}?side=&days= | status   (c
 |---|---|---|
 | Vietcombank XML `portal.vietcombank.com.vn/.../pXML.aspx` | Đang dùng (code đã có từ trước) | XML ghi "For reference only. Only one request every 5 minutes"; máy chủ gọi tối đa 1 lần mỗi 10 phút. Có 3 loại giá: mua tiền mặt, mua chuyển khoản, bán; ô "-" nghĩa là không niêm yết. Thẻ `DateTime` là giờ tạo trang (đổi theo mỗi lần gọi) nên chỉ lưu giờ máy chủ quan sát (`observed`). **Chưa có văn bản cho phép tái sử dụng.** |
 | ExchangeRate-API `open.er-api.com/v6/latest/USD` | Đang dùng, ghi là **tỷ giá tham chiếu** | Bắt buộc ghi công: "Rates By Exchange Rate API". Cập nhật mỗi ngày (giờ công bố lấy từ `time_last_update_unix`). Đổi gốc VND sang gốc USD vì gốc VND chỉ có khoảng 2 chữ số có nghĩa (AUD lệch khoảng 2,4%). |
-| SJC / DOJI / PNJ (vàng) | **Chưa tích hợp** | Chưa tìm được nguồn công khai có điều khoản cho phép. Nhóm Vàng tắt, app hiện "chưa khả dụng" kèm link trang chính thức. |
-| Petrolimex / Bộ Công Thương (xăng dầu) | **Chưa tích hợp** | Tương tự nhóm Vàng. |
+| SJC / DOJI / PNJ / Bảo Tín Minh Châu (vàng) | **Quản trị viên nhập** | Không lấy tự động: SJC chặn truy cập tự động bằng Cloudflare; DOJI, PNJ, BTMC nạp giá qua API nội bộ không công bố. Theo plan không vượt chặn, không dùng API ẩn. App ghi rõ "quản trị viên nhập theo bảng công bố của …". |
+| Petrolimex / PVOIL (xăng dầu) | **Quản trị viên nhập** | Petrolimex đăng bảng giá dạng ảnh, còn popup giá dùng API nội bộ có mã hoá phiên. Văn bản điều hành của Bộ Công Thương là ảnh scan. Lý do và cách làm như nhóm Vàng. |
 
 Thêm một nguồn mới gồm ba bước:
 1. Viết một lớp `IMarketQuoteProvider`.
@@ -34,15 +34,45 @@ Thêm một nguồn mới gồm ba bước:
 
 Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
 
+## Vàng và xăng dầu: quản trị viên nhập giá
+
+- **Danh mục ở máy chủ:** `Gold.Products` / `Fuel.Products` khai báo từng sản phẩm, đúng thứ tự hiển thị. Mỗi sản phẩm gồm:
+  - `Source`: thương hiệu, một trong `ManualMarketSources`;
+  - `Code`: mã ổn định;
+  - `Name`;
+  - `Regions`: khu vực hoặc vùng theo bảng nguồn;
+  - `Unit`: `luong`/`chi`/`g` hoặc `lit`/`kg`;
+  - `Sides`: vàng `buy`/`sell`, xăng dầu `retail`;
+  - `Active`.
+
+  Cùng tên nhưng khác thương hiệu hoặc khác vùng là các chuỗi giá riêng, không ghép lịch sử. Đổi đơn vị niêm yết thì phải dùng mã mới; máy chủ từ chối ghép chuỗi khác đơn vị.
+- **Nhập giá:** app → Cài đặt → Quản trị → "Nhập giá vàng, xăng dầu" (`/admin/market`). Cần quyền `QUAN_TRI.GIA_THI_TRUONG`; chức năng này được seed và ADMIN có sẵn.
+  - API: `GET /api/v1/market/admin/entry?kind=gold|fuel` và `POST /api/v1/market/admin/quotes`.
+  - Chỉ nhận sản phẩm, vùng và loại giá có trong danh mục; giá phải > 0.
+  - Có giờ nguồn công bố. Xăng dầu có thêm giờ áp dụng: nếu ở tương lai thì giá vào mục "sắp áp dụng" và giá hiện hành giữ nguyên tới giờ đó.
+  - Giá lệch quá `MaxDeviationPct` so với lần trước sẽ không được lưu cho tới khi quản trị viên xác nhận lại (chống gõ nhầm số).
+  - Màn này không sửa cấu hình. Người dùng thường nhận 403.
+- **Hiển thị:**
+  - Vàng hiện theo `Gold.DisplayUnit`. Máy chủ quy đổi từ đơn vị niêm yết (1 lượng = 10 chỉ = 37,5 g) và lưu nguyên giá gốc.
+  - Mazut tính theo kg, không quy đổi sang lít.
+  - Freshness theo `StaleAfterMinutes` của từng nhóm, tính từ lần nhập gần nhất.
+- **Máy tính chi phí xăng** (chi tiết sản phẩm tính theo lít): số lít × giá, hoặc km × lít/100 km × giá. Chỉ tính thử.
+- **Định giá vàng trong Tài sản ròng:** bật bằng `Gold.ValuationEnabled` (máy chủ trả capability `goldValuation`).
+  - Hiện ở trang chi tiết tài sản nhóm "Vàng, trang sức": người dùng chọn sản phẩm, nhập khối lượng, xem giá trị theo giá **mua vào** rồi xác nhận.
+  - Mỗi lần xác nhận chỉ thêm một bản định giá mới (có ghi chú nguồn và thời điểm). Không tạo giao dịch, không tự cập nhật về sau, mốc lịch sử cũ giữ nguyên.
+  - Thiếu giá mua vào hoặc khác loại tiền thì không cho lưu, không bao giờ ghi 0.
+
 ## Cấu hình (ví dụ đang chạy)
 
 ```json
 "MarketPrices": {
   "Enabled": true, "IntervalMinutes": 60, "RetentionDays": 365,
   "Fx": { "Enabled": true, "BaseCode": "VND", "Codes": ["USD","EUR","JPY", "..."], "PreferredSide": "sell", "Sources": ["vcb","erapi"], "StaleAfterMinutes": 240 },
-  "Gold": { "Enabled": false, "Sources": [], "OfficialUrl": "https://sjc.com.vn/gia-vang-online" },
-  "Fuel": { "Enabled": false, "Sources": [], "Regions": ["1","2"], "OfficialUrl": "https://www.petrolimex.com.vn" },
-  "Home": { "FxEnabled": true, "FxLimit": 4, "Order": ["fx","gold","fuel"] }
+  "Gold": { "Enabled": true, "Sources": ["sjc","doji","pnj"], "DisplayUnit": "luong", "StaleAfterMinutes": 1440, "MaxDeviationPct": 10, "ValuationEnabled": true,
+            "Products": [ { "Source": "sjc", "Code": "SJC_1L", "Name": "Vàng miếng SJC 1L, 10L, 1KG", "Regions": ["HCM","HN"], "Unit": "luong" }, "..." ] },
+  "Fuel": { "Enabled": true, "Sources": ["petrolimex"], "StaleAfterMinutes": 10080, "MaxDeviationPct": 15,
+            "Products": [ { "Source": "petrolimex", "Code": "RON95_III", "Name": "Xăng RON 95-III", "Regions": ["1","2"], "Unit": "lit" }, "..." ] },
+  "Home": { "FxEnabled": true, "GoldEnabled": true, "FuelEnabled": true, "FxLimit": 4, "GoldLimit": 2, "FuelLimit": 3, "Order": ["fx","gold","fuel"] }
 }
 ```
 
@@ -78,6 +108,7 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
   - Job hạch toán (`AutoExchangeRateService`) giữ nguyên cách làm cũ, nhưng bỏ qua giá có `AsOf` cũ hơn `ExchangeRates:MaxQuoteAgeHours` (mặc định 12 giờ). Nhờ vậy, nguồn lỗi qua đêm không làm giá cũ bị ghi thành tỷ giá hôm nay.
   - Giá thị trường không tạo hay sửa `Currency`/`ExchangeRate`.
 - **Xoá lịch sử quá `RetentionDays`:** chạy mỗi ngày một lần; giá mới nhất của mỗi chuỗi luôn được giữ.
+- **Transaction:** máy chủ bật `EnableRetryOnFailure`, nên việc ghi lô giá chạy trong `CreateExecutionStrategy()`; mỗi lần thử lại bỏ phần ghi dở của lần trước. Test Thị trường cũng bật chế độ này để giống máy chủ thật.
 - **An toàn khi gọi nguồn:**
   - Chỉ gọi 2 URL HTTPS cố định, không theo chuyển hướng.
   - Giới hạn phản hồi 2 MB; XML cấm DTD.
@@ -89,11 +120,13 @@ Chỉ làm khi đã có điều khoản cho phép dùng nguồn đó.
 | File | Nội dung |
 |---|---|
 | `server/tests/LHT.Tests/MarketPricesTests.cs` | Phần thuần: cấu hình (BE03, FX02), bộ đọc VCB/ER (FX05–07, FX11, FX12, S05, S17), đơn vị vàng (G02–G04), giãn cách khi lỗi. Phần tích hợp SQL Server: S02–S04, S06–S08, S10, S12, S13, FX01, FX02, FX04, FX09, FX15, FX18, BE05, lịch sử. |
-| `app/test/market_test.dart` | FX03 (tìm yen/yên), định dạng, U01, U02, U05–U08, U11, U12, U14, U15, BE02, BE06, BE07, S10. |
+| `server/tests/LHT.Tests/MarketGoodsTests.cs` | Danh mục vàng/xăng (BE03), G01, G03, G05–G08, G10, F01, F02, F04–F08, F11, BE08, giá lệch cần xác nhận, dòng sai bị từ chối, capability định giá. |
+| `app/test/market_test.dart` | FX03 (tìm yen/yên), định dạng, U01, U02, U05–U08, U11, U12, U14, U15, BE02, BE06, BE07, S10; vàng/xăng: G02, G12, F05, F09, F10, tab Vàng/Xăng, chi tiết xăng (máy tính), chênh lệch mua – bán. |
 
 ## Chưa làm / giới hạn
 
-- Vàng, xăng dầu: chưa có nguồn được duyệt (blocker). Các ca G01, G05–G14, F01–F11 chưa nghiệm thu.
-- Chưa làm: định giá tài sản vàng trong Tài sản ròng, máy tính chi phí nhiên liệu, cảnh báo ngưỡng giá (thuộc P1). Đã có máy tính quy đổi ngoại tệ.
+- Vàng, xăng dầu chưa lấy tự động được (xem bảng nguồn); giá cần quản trị viên nhập. Khi có nguồn được phép tích hợp: viết một lớp `IMarketQuoteProvider` cho nguồn đó (không có `IsManual`) và thêm vào `Sources`.
+- Chưa có giá vàng thế giới XAU/USD (G09), vì chưa có feed hợp lệ.
+- Cảnh báo ngưỡng giá (P1) chưa làm. Cần hạ tầng đẩy thông báo và cấu hình theo người dùng, nhưng plan cấm cấu hình Thị trường cá nhân khi chưa được chấp thuận.
 - Chưa có ETag. App so sánh `version` và đệm 60 giây trên máy chủ.
 - Chưa đo hiệu năng trên thiết bị thật.

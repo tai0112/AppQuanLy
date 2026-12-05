@@ -52,12 +52,16 @@ builder.Services.AddHostedService<ExchangeRateWorker>();
 builder.Services.Configure<LHT.Application.Features.MarketPrices.MarketPricesOptions>(config.GetSection("MarketPrices"));
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, VcbMarketProvider>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, ErApiMarketProvider>();
+// Vàng / xăng dầu: quản trị viên nhập theo bảng công bố (nguồn chưa có API được phép tích hợp)
+foreach (var mp in LHT.Application.Features.MarketPrices.ManualMarketProvider.CreateAll())
+    builder.Services.AddSingleton<LHT.Application.Features.MarketPrices.IMarketQuoteProvider>(mp);
 builder.Services.AddSingleton(sp => new LHT.Application.Features.MarketPrices.MarketConfig(
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<LHT.Application.Features.MarketPrices.MarketPricesOptions>>(),
-    ["vcb", "erapi"],
+    ["vcb", "erapi", .. LHT.Application.Features.MarketPrices.ManualMarketSources.All.Select(s => s.Key)],
     sp.GetRequiredService<ILogger<LHT.Application.Features.MarketPrices.MarketConfig>>()));
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketRefreshService>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketQueryService>();
+builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketManualEntryService>();
 builder.Services.AddHostedService<MarketPriceWorker>();
 
 // Xác thực JWT (dùng cho cả REST và SignalR)
