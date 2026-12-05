@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/home_style.dart';
 import '../data/local_store.dart';
+import 'registry.dart';
 import '../providers.dart';
 import 'nav_bar.dart';
 import 'style_backdrop.dart';
@@ -97,7 +98,7 @@ class AppStylePreview extends ConsumerWidget {
     final theme = appThemeFor(context, store, style);
     final name = ref.watch(sessionProvider.select((s) => s.user?['displayName'] as String?));
     final content = Builder(
-      builder: (context) => _PreviewContent(style: style, screen: screen, name: name),
+      builder: (context) => _PreviewContent(style: style, screen: screen, name: name, layout: HomeLayout.of(store)),
     );
     final onHome = screen == PreviewScreen.home;
     final decorate = style.decorated && (style.scope == HomeStyle.scopeApp || onHome);
@@ -163,8 +164,9 @@ class AppStylePreview extends ConsumerWidget {
 }
 
 class _PreviewContent extends StatelessWidget {
-  const _PreviewContent({required this.style, required this.screen, required this.name});
+  const _PreviewContent({required this.style, required this.screen, required this.name, required this.layout});
   final HomeStyle style;
+  final HomeLayout layout;
   final PreviewScreen screen;
   final String? name;
 
@@ -214,7 +216,7 @@ class _PreviewContent extends StatelessWidget {
     );
     final hero = AppCard(
       padding: const EdgeInsets.all(14),
-      gradient: LinearGradient(colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)]),
+      gradient: layout.heroGradient(scheme.primary),
       child: masked('Tổng số dư', color: Colors.white, size: 20),
     );
     final List<Widget> children = switch (screen) {

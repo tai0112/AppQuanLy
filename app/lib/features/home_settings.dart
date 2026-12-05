@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../core/theme.dart';
 import '../core/ui.dart';
 import '../providers.dart';
 import 'registry.dart';
@@ -45,14 +46,15 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
     original = layout.toJson().toString();
   }
 
-  void change({List<String>? order, Set<String>? hidden, bool? compact, bool? detailed, bool? hideMoney, int? recentCount}) {
-    setState(() => layout = HomeLayout(
-      order: order ?? [...layout.order],
-      hidden: hidden ?? {...layout.hidden},
-      compact: compact ?? layout.compact,
-      detailed: detailed ?? layout.detailed,
-      hideMoney: hideMoney ?? layout.hideMoney,
-      recentCount: recentCount ?? layout.recentCount,
+  void change({List<String>? order, Set<String>? hidden, bool? compact, bool? detailed, bool? hideMoney, int? recentCount, String? Function()? heroColor}) {
+    setState(() => layout = layout.copyWith(
+      order: order,
+      hidden: hidden,
+      compact: compact,
+      detailed: detailed,
+      hideMoney: hideMoney,
+      recentCount: recentCount,
+      heroColor: heroColor,
     ));
   }
 
@@ -177,6 +179,8 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
               for (final (id, label) in const [('compact', 'Thu gọn'), ('normal', 'Tiêu chuẩn'), ('detail', 'Chi tiết')])
                 ChoiceChip(label: Text(label), selected: mode == id, onSelected: (_) => change(compact: id == 'compact', detailed: id == 'detail')),
             ])),
+            heading('Màu thẻ số dư', 'Màu được tự làm đậm để chữ trắng luôn đọc rõ.'),
+            HeroColorPicker(value: layout.heroColor, onChanged: (hex) => change(heroColor: () => hex)),
             heading('Thành phần trang chủ', 'Giữ tay ở biểu tượng kéo để đổi thứ tự.'),
           ]),
           onReorder: (oldIndex, newIndex) {
@@ -251,6 +255,75 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
           ]),
         )),
       ),
+    );
+  }
+}
+
+/// Chọn màu thẻ "Tổng số dư": xem trước trực tiếp + "Theo màu chủ đạo" + bảng màu (chấm hiện đúng màu sẽ dùng sau khi làm đậm).
+class HeroColorPicker extends StatelessWidget {
+  const HeroColorPicker({super.key, required this.value, required this.onChanged});
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Color shown(String? hex) => HomeLayout(order: const [], hidden: const {}, heroColor: hex).heroGradient(scheme.primary).colors.first;
+    final gradient = HomeLayout(order: const [], hidden: const {}, heroColor: value).heroGradient(scheme.primary);
+    Widget dot({required Color color, required bool selected, required VoidCallback onTap, required String label, IconData? icon}) => Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Pressable(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color,
+            border: Border.all(color: selected ? scheme.onSurface : Colors.transparent, width: 2.5),
+            boxShadow: selected ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 10)] : null,
+          ),
+          child: Icon(selected ? Icons.check_rounded : icon, color: Colors.white, size: 20),
+        ),
+      ),
+    );
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // Xem trước: đổi màu mượt (gradient nội suy)
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          height: 64,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.centerLeft,
+          decoration: BoxDecoration(gradient: gradient, borderRadius: BorderRadius.circular(AppRadius.md)),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Tổng số dư', style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12)),
+            const Text('12.345.678 đ', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18)),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          dot(
+            color: shown(null),
+            selected: value == null,
+            onTap: () => onChanged(null),
+            label: 'Theo màu chủ đạo',
+            icon: Icons.auto_awesome_rounded,
+          ),
+          for (final c in AppColors.palette)
+            dot(color: shown(colorHex(c)), selected: value == colorHex(c), onTap: () => onChanged(colorHex(c)), label: 'Màu ${colorHex(c)}'),
+        ]),
+        const SizedBox(height: 6),
+        Text(
+          value == null ? 'Đang theo màu chủ đạo (đổi trong Giao diện & phong cách)' : 'Màu riêng cho thẻ số dư',
+          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+        ),
+      ]),
     );
   }
 }

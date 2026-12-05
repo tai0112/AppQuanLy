@@ -126,14 +126,7 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
             ),
             onPressed: () {
               Haptic.selectionClick();
-              HomeLayout(
-                order: layout.order,
-                hidden: layout.hidden,
-                compact: layout.compact,
-                recentCount: layout.recentCount,
-                detailed: layout.detailed,
-                hideMoney: !hide,
-              ).save(ref.read(storeProvider));
+              layout.copyWith(hideMoney: !hide).save(ref.read(storeProvider));
             },
           ),
         ],

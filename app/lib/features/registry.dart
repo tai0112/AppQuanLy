@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
+import '../core/theme.dart';
+import '../data/home_style.dart';
 import '../data/local_store.dart';
 import '../data/session.dart';
 
@@ -344,13 +346,59 @@ Map<String, dynamic> menuLayoutData(LocalStore store) {
 
 /// Cấu hình trang chủ dùng chung JSON với menu, giữ nguyên các khóa khác.
 class HomeLayout {
-  HomeLayout({required this.order, required this.hidden, this.compact = true, this.recentCount = 6, this.detailed = false, this.hideMoney = false});
+  HomeLayout({
+    required this.order,
+    required this.hidden,
+    this.compact = true,
+    this.recentCount = 6,
+    this.detailed = false,
+    this.hideMoney = false,
+    this.heroColor,
+  });
   final List<String> order;
   final Set<String> hidden;
   final bool compact;
   final bool detailed;
   final bool hideMoney;
   final int recentCount;
+
+  /// Màu thẻ "Tổng số dư" (#RRGGBB) do người dùng chọn; null = theo màu chủ đạo. Luôn được làm đậm để chữ trắng đọc rõ.
+  final String? heroColor;
+
+  HomeLayout copyWith({
+    List<String>? order,
+    Set<String>? hidden,
+    bool? compact,
+    bool? detailed,
+    bool? hideMoney,
+    int? recentCount,
+    String? Function()? heroColor,
+  }) => HomeLayout(
+    order: order ?? [...this.order],
+    hidden: hidden ?? {...this.hidden},
+    compact: compact ?? this.compact,
+    detailed: detailed ?? this.detailed,
+    hideMoney: hideMoney ?? this.hideMoney,
+    recentCount: recentCount ?? this.recentCount,
+    heroColor: heroColor == null ? this.heroColor : heroColor(),
+  );
+
+  /// Gradient thẻ số dư: màu đã chọn (hoặc màu chủ đạo [primary]) → bản đậm + màu đồng hành.
+  LinearGradient heroGradient(Color primary) {
+    final base = _whiteReadable(heroOf(heroColor == null ? primary : hexColor(heroColor, primary)));
+    return LinearGradient(colors: [base, _whiteReadable(accentOf(base, light: -0.08))], begin: Alignment.topLeft, end: Alignment.bottomRight);
+  }
+
+  /// Làm đậm dần tới khi chữ trắng (cả chữ nhỏ "Thu tháng này") đạt ≥ 4.5:1 — màu sáng như vàng / cam vẫn đọc rõ.
+  /// Màu đã đủ đậm giữ nguyên.
+  static Color _whiteReadable(Color c) {
+    var h = HSLColor.fromColor(c);
+    while (contrastRatio(Colors.white, h.toColor()) < 4.5 && h.lightness > 0.05) {
+      h = h.withLightness(h.lightness - 0.02);
+    }
+    return h.toColor();
+  }
+
   static const labels = <String, String>{
     'balance': 'Tổng quan tài chính',
     'quick': 'Thao tác nhanh',
@@ -387,6 +435,7 @@ class HomeLayout {
       detailed: raw['detailed'] == true,
       hideMoney: raw['hideMoney'] == true,
       recentCount: raw['recentCount'] is int && [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
+      heroColor: raw['heroColor'] is String && RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(raw['heroColor'] as String) ? raw['heroColor'] as String : null,
     );
   }
   Map<String, dynamic> toJson() => {
@@ -396,6 +445,7 @@ class HomeLayout {
     'recentCount': recentCount,
     'detailed': detailed,
     'hideMoney': hideMoney,
+    'heroColor': heroColor,
   };
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};

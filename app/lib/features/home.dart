@@ -89,11 +89,7 @@ class HomePage extends ConsumerWidget {
                     AppCard(
                       onTap: () => context.push('/accounts'),
                       padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
-                      gradient: LinearGradient(
-                        colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
+                      gradient: homeLayout.heroGradient(scheme.primary),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -267,7 +263,7 @@ if (budgets.isNotEmpty) ...[
                     
     ],
     'chart': <Widget>[
-      SectionTitle('Biến động thu chi', trailing: TextButton(onPressed: () => context.push('/stats'), child: const Text('Thống kê'))),
+      SectionTitle('Biến động thu chi'), // mở Thống kê bằng mũi tên trên thẻ biểu đồ
       if (!homeLayout.hidden.contains('chart'))
         AppCard(onTap: () => context.push('/stats'), child: homeLayout.hideMoney
           ? const Center(child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('Số tiền đang được ẩn')))
@@ -387,7 +383,7 @@ SectionTitle(
                 Expanded(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(style.greeting ? greetingText(DateTime.now(), name) : (name == null ? 'Xin chào 👋' : 'Chào $name 👋'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  HomeGreeting(name: name, timeOfDay: style.greeting),
                   Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: styled ? scheme.onSurface : scheme.onSurfaceVariant)),
                 ],
               )),]),
@@ -958,4 +954,53 @@ class _RatesCard extends StatelessWidget {
             ),
     );
   }
+}
+
+/// Lời chào đầu trang chủ: luôn hiện TRỌN chữ trên một dòng (không "Chào Lê Ngọc…").
+/// Thử lần lượt: họ tên đầy đủ cỡ 22 → cỡ 18 → tên gọi (chữ cuối của họ tên) cỡ 22 → cỡ 18; vẫn không vừa mới rút gọn.
+class HomeGreeting extends StatelessWidget {
+  const HomeGreeting({super.key, required this.name, required this.timeOfDay});
+  final String? name;
+
+  /// Chào theo buổi (sáng / trưa / chiều / tối) — tuỳ chọn trong Giao diện & phong cách.
+  final bool timeOfDay;
+
+  String _text(String? n) => timeOfDay ? greetingText(DateTime.now(), n) : (n == null || n.trim().isEmpty ? 'Xin chào 👋' : 'Chào ${n.trim()} 👋');
+
+  /// Các phương án từ đầy đủ tới gọn nhất (cỡ chữ, nội dung).
+  List<(double, String)> get candidates {
+    final full = name?.trim();
+    final parts = full == null ? const <String>[] : full.split(RegExp(r'\s+'));
+    final given = parts.length > 1 ? parts.last : null;
+    return [(22, _text(full)), (18, _text(full)), if (given != null) ...[(22, _text(given)), (18, _text(given))]];
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final scaler = MediaQuery.textScalerOf(context);
+      final dir = Directionality.of(context);
+      final options = candidates;
+      var pick = options.last;
+      for (final o in options) {
+        final tp = TextPainter(
+          text: TextSpan(text: o.$2, style: TextStyle(fontSize: o.$1, fontWeight: FontWeight.w800)),
+          maxLines: 1,
+          textDirection: dir,
+          textScaler: scaler,
+        )..layout();
+        final fits = tp.width <= c.maxWidth;
+        tp.dispose();
+        if (fits) {
+          pick = o;
+          break;
+        }
+      }
+      return AnimatedDefaultTextStyle(
+        duration: const Duration(milliseconds: 200),
+        style: DefaultTextStyle.of(context).style.copyWith(fontSize: pick.$1, fontWeight: FontWeight.w800),
+        child: Text(pick.$2, maxLines: 1, overflow: TextOverflow.ellipsis, semanticsLabel: _text(name?.trim())),
+      );
+    },
+  );
 }
