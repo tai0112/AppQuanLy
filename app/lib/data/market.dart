@@ -121,6 +121,9 @@ class MarketGroup {
   String get preferredSide => j['preferredSide'] as String? ?? 'sell';
   String? get displayUnit => j['displayUnit'] as String?;
   List<String> get missing => _strs(j['missing']);
+
+  /// Nhóm có nguồn máy chủ tự lấy (nút "Lấy giá ngay" có ý nghĩa, kể cả khi chưa có giá nào).
+  bool get auto => j['auto'] == true || instruments.any((i) => !i.manual);
 }
 
 class MarketSource {

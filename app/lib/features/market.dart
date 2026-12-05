@@ -84,8 +84,8 @@ class _MarketPageState extends ConsumerState<MarketPage> {
       appBar: AppBar(
         title: const Text('Thị trường'),
         actions: [
-          // Chỉ nhóm có nguồn tự động (tỷ giá) mới có gì để lấy; vàng / xăng do quản trị viên nhập
-          if (group != null && group.instruments.any((i) => !i.manual) && services.api.isLoggedIn)
+          // Chỉ nhóm có nguồn tự động mới có gì để lấy (nguồn nhập tay thì không)
+          if (group != null && group.auto && services.api.isLoggedIn)
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: AnimatedSwitcher(
@@ -242,7 +242,7 @@ class _StatusLine extends StatelessWidget {
     final quotes = [for (final id in ids) ...?latest?.bySeries[id]?.values];
     final newest = quotes.isEmpty ? null : quotes.map((q) => q.fetchedAt ?? q.observedAt).reduce((a, b) => a.isAfter(b) ? a : b);
     final stale = quotes.any((q) => q.stale);
-    final auto = cfg?.group(kind)?.instruments.any((i) => !i.manual) ?? false;
+    final auto = cfg?.group(kind)?.auto ?? false;
     final srcErr = latest?.sources.any((s) => s.error && quotes.any((q) => q.source == s.source)) ?? false;
     final (IconData icon, Color color, String text) = switch (repo.issue) {
       MarketIssue.offline => (

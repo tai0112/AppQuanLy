@@ -32,7 +32,8 @@ public sealed record MarketGroupDto(
     string PreferredSide,
     string? DisplayUnit,
     IReadOnlyList<MarketInstrumentDto> Instruments,
-    IReadOnlyList<string> Missing);
+    IReadOnlyList<string> Missing,
+    bool Auto = false);
 
 public sealed record MarketSourceDto(string Key, string Name, string? Url, string? Attribution, bool IsReference);
 
@@ -127,6 +128,7 @@ public sealed class MarketQueryService(
         var prov = Providers;
         var groups = new List<MarketGroupDto>();
         var instruments = o.Enabled ? await db.Set<MarketInstrument>().AsNoTracking().ToListAsync(ct) : [];
+        var statuses = o.Enabled ? await db.Set<MarketSourceStatus>().AsNoTracking().ToListAsync(ct) : [];
 
         MarketInstrumentDto Dto(MarketInstrument i)
         {
@@ -182,10 +184,25 @@ public sealed class MarketQueryService(
                 .OrderBy(i => g.ProductKeys.IndexOf(i.ProductCode) is var x && x < 0 ? int.MaxValue : x)
                 .ThenBy(i => i.RegionCode).ThenBy(i => i.Name)
                 .Select(Dto)).ToList();
+            var autoSources = sources.Where(s => !prov[s].IsManual).ToList();
             string? note = !g.Enabled ? "Chưa có nguồn dữ liệu được duyệt quyền sử dụng"
-                : sources.Count == 0 ? "Nguồn dữ liệu chưa được tích hợp"
-                : list.Count == 0 ? (manual.Count == sources.Count ? "Quản trị viên chưa nhập bảng giá" : "Chưa lấy được giá từ nguồn, máy chủ sẽ tự thử lại") : null;
-            groups.Add(new(kind, o.Enabled && g.Enabled, list.Count > 0, note, g.OfficialUrl, g.PreferredSide, g.DisplayUnit, list, catalogMissing));
+                : sources.Count == 0 ? $"Nguồn dữ liệu chưa được tích hợp (cấu hình {(kind == MarketKinds.Gold ? "Gold" : "Fuel")}.Sources trên máy chủ)"
+                : list.Count == 0 ? (autoSources.Count == 0 ? "Quản trị viên chưa nhập bảng giá" : AutoNote(autoSources)) : null;
+            groups.Add(new(kind, o.Enabled && g.Enabled, list.Count > 0, note, g.OfficialUrl, g.PreferredSide, g.DisplayUnit, list, catalogMissing, autoSources.Count > 0));
+        }
+
+        // Nhóm tự động chưa có giá → nói rõ vì sao (mã lỗi nguồn / đang chờ lần lấy đầu) để người dùng tự kiểm tra
+        string AutoNote(List<string> keys)
+        {
+            var parts = keys.Select(k =>
+            {
+                var st = statuses.FirstOrDefault(x => x.SourceKey == k);
+                var name = prov[k].DisplayName;
+                return st is null || st.LastAttemptAt is null ? $"{name}: máy chủ chưa lấy lần nào (job chạy sau khi khởi động ~1 phút)"
+                    : st.Status == "error" ? $"{name}: lỗi {st.ErrorCode}{(st.RetryAfter is { } ra ? $", tự thử lại lúc {ra.ToOffset(TimeSpan.FromHours(7)):HH:mm}" : "")}"
+                    : $"{name}: lấy được nhưng không khớp sản phẩm nào trong danh mục (kiểm tra Match / RegionNames)";
+            });
+            return "Chưa có giá. " + string.Join("; ", parts);
         }
 
         var used = groups.SelectMany(g => g.Instruments).Select(i => i.Source).Distinct();
