@@ -15,6 +15,7 @@ import '../core/motion.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/market.dart';
+import '../data/session.dart';
 import '../providers.dart';
 
 final marketProvider = ChangeNotifierProvider<MarketRepository>((ref) => MarketRepository(services.api, services.store));
@@ -106,6 +107,20 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                         icon: const Icon(Icons.cloud_sync_rounded, size: 20),
                         label: const Text('Lấy giá ngay'),
                       ),
+              ),
+            ),
+          // Vàng / xăng: không có nguồn tự động hợp lệ — người có quyền nhập bảng giá theo công bố chính thức
+          if (group != null && group.instruments.any((i) => i.manual) && ref.watch(sessionProvider).can(Perm.qtGiaThiTruong))
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton.icon(
+                onPressed: () async {
+                  Haptic.lightImpact();
+                  await context.push('/admin/market');
+                  if (mounted) ref.read(marketProvider).refresh(force: true);
+                },
+                icon: const Icon(Icons.price_change_rounded, size: 20),
+                label: const Text('Nhập giá'),
               ),
             ),
         ],
@@ -252,8 +267,8 @@ class _StatusLine extends StatelessWidget {
         Icons.check_circle_outline_rounded,
         scheme.onSurfaceVariant,
         newest == null
-            ? 'Chưa có dữ liệu'
-            : 'Cập nhật lúc ${Fmt.dateTime(newest)}${auto && cfg != null ? ' · tự lấy lại mỗi ${cfg.intervalMinutes} phút' : ''}',
+            ? (auto ? 'Chưa có dữ liệu' : 'Chưa có giá · quản trị viên nhập theo công bố chính thức (không tự lấy)')
+            : 'Cập nhật lúc ${Fmt.dateTime(newest)}${auto && cfg != null ? ' · tự lấy lại mỗi ${cfg.intervalMinutes} phút' : ' · do quản trị viên nhập'}',
       ),
     };
     return AnimatedSwitcher(
