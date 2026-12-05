@@ -25,5 +25,10 @@ Future<void> main() async {
     startBackgroundTasks(services);
     runApp(const ProviderScope(child: LhtApp()));
     listenHomeWidgetLaunch();
+    // Bấm thông báo ngày quan trọng → mở đúng lịch trình (cả khi app đang tắt).
+    services.notifier.onTap = openNotificationPayload;
+    services.notifier.launchPayload().then((p) {
+      if (p != null) openNotificationPayload(p);
+    });
   }, (error, stack) => debugPrint('Lỗi không xử lý: $error'));
 }

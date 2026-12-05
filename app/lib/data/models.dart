@@ -302,6 +302,13 @@ extension type EventRec(Map<String, dynamic> m) {
   int? get remindBefore => (m['remindBeforeMinutes'] as num?)?.toInt();
   String? get coverFileId => m['coverFileId'];
   double? get estimatedCost => m['estimatedCost'] == null ? null : _num(m['estimatedCost']);
+
+  // Ngày quan trọng (đọc an toàn cho dữ liệu cũ: thiếu / sai kiểu → mặc định)
+  bool get isImportant => m['isImportant'] == true;
+  int get countdownMode => (m['countdownMode'] as num?)?.toInt() == 2 ? 2 : 1; // 1 đếm ngược, 2 đếm xuôi
+  int get calendarType => (m['calendarType'] as num?)?.toInt() == 2 ? 2 : 1; // 1 dương, 2 âm
+  String? get lunarDateJson => m['lunarDateJson'] is String ? m['lunarDateJson'] as String : null;
+  String? get reminderOffsetsJson => m['reminderOffsetsJson'] is String ? m['reminderOffsetsJson'] as String : null;
 }
 
 extension type EventPhoto(Map<String, dynamic> m) {

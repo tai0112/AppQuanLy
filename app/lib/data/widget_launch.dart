@@ -17,6 +17,15 @@ void listenHomeWidgetLaunch() {
   HomeWidget.widgetClicked.listen(_open, onError: (_) {});
 }
 
+/// Mở lịch trình từ payload thông báo "event:<id>|<yyyy-MM-dd>" (lịch đã xoá → trang chi tiết tự báo không còn tồn tại).
+void openNotificationPayload(String payload) {
+  if (!payload.startsWith('event:')) return;
+  final parts = payload.substring(6).split('|');
+  if (parts.first.isEmpty) return;
+  final occ = parts.length > 1 ? DateTime.tryParse(parts[1]) : null;
+  WidgetsBinding.instance.addPostFrameCallback((_) => router.push('/schedule/detail', extra: {'id': parts.first, 'occurrence': occ}));
+}
+
 void _open(Uri? uri) {
   if (uri == null || uri.host != 'tx' || uri.path != '/add') return;
   final type = int.tryParse(uri.queryParameters['type'] ?? '') ?? TxType.expense;

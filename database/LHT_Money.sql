@@ -3625,3 +3625,579 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261125093500_ViTriGiaoDich'
+)
+BEGIN
+    ALTER TABLE [GiaoDich] ADD [DiaDiem] nvarchar(500) NULL;
+    DECLARE @defaultSchema61 AS sysname;
+    SET @defaultSchema61 = SCHEMA_NAME();
+    DECLARE @description61 AS sql_variant;
+    SET @description61 = N'Địa điểm';
+    EXEC sp_addextendedproperty 'MS_Description', @description61, 'SCHEMA', @defaultSchema61, 'TABLE', N'GiaoDich', 'COLUMN', N'DiaDiem';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261125093500_ViTriGiaoDich'
+)
+BEGIN
+    ALTER TABLE [GiaoDich] ADD [KinhDo] float NULL;
+    DECLARE @defaultSchema62 AS sysname;
+    SET @defaultSchema62 = SCHEMA_NAME();
+    DECLARE @description62 AS sql_variant;
+    SET @description62 = N'Kinh độ';
+    EXEC sp_addextendedproperty 'MS_Description', @description62, 'SCHEMA', @defaultSchema62, 'TABLE', N'GiaoDich', 'COLUMN', N'KinhDo';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261125093500_ViTriGiaoDich'
+)
+BEGIN
+    ALTER TABLE [GiaoDich] ADD [ViDo] float NULL;
+    DECLARE @defaultSchema63 AS sysname;
+    SET @defaultSchema63 = SCHEMA_NAME();
+    DECLARE @description63 AS sql_variant;
+    SET @description63 = N'Vĩ độ';
+    EXEC sp_addextendedproperty 'MS_Description', @description63, 'SCHEMA', @defaultSchema63, 'TABLE', N'GiaoDich', 'COLUMN', N'ViDo';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261125093500_ViTriGiaoDich'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261125093500_ViTriGiaoDich', N'10.0.15');
+END;
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE TABLE [CongNo] (
+        [Id] uniqueidentifier NOT NULL,
+        [PhanLoai] tinyint NOT NULL,
+        [NguoiLienQuan] nvarchar(200) NOT NULL,
+        [SoTien] decimal(19,4) NOT NULL,
+        [MaTienTe] nvarchar(10) NOT NULL,
+        [TaiKhoanId] uniqueidentifier NULL,
+        [ThoiDiem] datetimeoffset NOT NULL,
+        [HanTra] date NULL,
+        [GhiChu] nvarchar(max) NULL,
+        [NgayTao] datetimeoffset NOT NULL,
+        [NgayCapNhat] datetimeoffset NOT NULL,
+        [NgayXoa] datetimeoffset NULL,
+        [NguoiDungId] uniqueidentifier NOT NULL,
+        CONSTRAINT [PK_CongNo] PRIMARY KEY ([Id])
+    );
+    DECLARE @defaultSchema64 AS sysname;
+    SET @defaultSchema64 = SCHEMA_NAME();
+    DECLARE @description64 AS sql_variant;
+    SET @description64 = N'Khoản công nợ (cho vay / đi vay)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo';
+    SET @description64 = N'Khoá chính (UUID v7 do app sinh)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'Id';
+    SET @description64 = N'Hướng nợ: 1 = Cho vay (phải thu), 2 = Đi vay (phải trả)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'PhanLoai';
+    SET @description64 = N'Tên người vay hoặc người cho vay';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'NguoiLienQuan';
+    SET @description64 = N'Số tiền gốc';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'SoTien';
+    SET @description64 = N'Mã tiền tệ (VND, USD...)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'MaTienTe';
+    SET @description64 = N'Tài khoản ảnh hưởng số dư khi giải ngân / nhận vay (NULL = chỉ theo dõi)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'TaiKhoanId';
+    SET @description64 = N'Thời điểm phát sinh khoản nợ';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'ThoiDiem';
+    SET @description64 = N'Ngày hẹn trả (tuỳ chọn)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'HanTra';
+    SET @description64 = N'Ghi chú';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'GhiChu';
+    SET @description64 = N'Thời điểm tạo (UTC)';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'NgayTao';
+    SET @description64 = N'Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'NgayCapNhat';
+    SET @description64 = N'Thời điểm xoá mềm (UTC), NULL = chưa xoá';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'NgayXoa';
+    SET @description64 = N'Người dùng sở hữu bản ghi';
+    EXEC sp_addextendedproperty 'MS_Description', @description64, 'SCHEMA', @defaultSchema64, 'TABLE', N'CongNo', 'COLUMN', N'NguoiDungId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE TABLE [ThanhToanCongNo] (
+        [Id] uniqueidentifier NOT NULL,
+        [CongNoId] uniqueidentifier NOT NULL,
+        [SoTien] decimal(19,4) NOT NULL,
+        [TaiKhoanId] uniqueidentifier NULL,
+        [ThoiDiem] datetimeoffset NOT NULL,
+        [GhiChu] nvarchar(max) NULL,
+        [NgayTao] datetimeoffset NOT NULL,
+        [NgayCapNhat] datetimeoffset NOT NULL,
+        [NgayXoa] datetimeoffset NULL,
+        [NguoiDungId] uniqueidentifier NOT NULL,
+        CONSTRAINT [PK_ThanhToanCongNo] PRIMARY KEY ([Id])
+    );
+    DECLARE @defaultSchema65 AS sysname;
+    SET @defaultSchema65 = SCHEMA_NAME();
+    DECLARE @description65 AS sql_variant;
+    SET @description65 = N'Lịch sử thanh toán công nợ (thu nợ / trả nợ)';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo';
+    SET @description65 = N'Khoá chính (UUID v7 do app sinh)';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'Id';
+    SET @description65 = N'Khoản công nợ';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'CongNoId';
+    SET @description65 = N'Số tiền thu / trả';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'SoTien';
+    SET @description65 = N'Tài khoản nhận / trả tiền (NULL = không liên kết tài khoản)';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'TaiKhoanId';
+    SET @description65 = N'Thời điểm thanh toán';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'ThoiDiem';
+    SET @description65 = N'Ghi chú';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'GhiChu';
+    SET @description65 = N'Thời điểm tạo (UTC)';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'NgayTao';
+    SET @description65 = N'Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'NgayCapNhat';
+    SET @description65 = N'Thời điểm xoá mềm (UTC), NULL = chưa xoá';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'NgayXoa';
+    SET @description65 = N'Người dùng sở hữu bản ghi';
+    EXEC sp_addextendedproperty 'MS_Description', @description65, 'SCHEMA', @defaultSchema65, 'TABLE', N'ThanhToanCongNo', 'COLUMN', N'NguoiDungId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE INDEX [IX_CongNo_NguoiDungId_HanTra] ON [CongNo] ([NguoiDungId], [HanTra]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE INDEX [IX_CongNo_NguoiDungId_NgayCapNhat] ON [CongNo] ([NguoiDungId], [NgayCapNhat]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE INDEX [IX_CongNo_TaiKhoanId] ON [CongNo] ([TaiKhoanId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE INDEX [IX_ThanhToanCongNo_CongNoId_ThoiDiem] ON [ThanhToanCongNo] ([CongNoId], [ThoiDiem]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE INDEX [IX_ThanhToanCongNo_NguoiDungId_NgayCapNhat] ON [ThanhToanCongNo] ([NguoiDungId], [NgayCapNhat]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    CREATE INDEX [IX_ThanhToanCongNo_TaiKhoanId] ON [ThanhToanCongNo] ([TaiKhoanId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261203130254_QuanLyCongNo'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261203130254_QuanLyCongNo', N'10.0.15');
+END;
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205020447_TyGiaTuDong'
+)
+BEGIN
+    DECLARE @defaultSchema66 AS sysname;
+    SET @defaultSchema66 = SCHEMA_NAME();
+    DECLARE @description66 AS sql_variant;
+    EXEC sp_dropextendedproperty 'MS_Description', 'SCHEMA', @defaultSchema66, 'TABLE', N'TyGia';
+    SET @description66 = N'Tỷ giá theo ngày (nhập tay hoặc tự động)';
+    EXEC sp_addextendedproperty 'MS_Description', @description66, 'SCHEMA', @defaultSchema66, 'TABLE', N'TyGia';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205020447_TyGiaTuDong'
+)
+BEGIN
+    ALTER TABLE [TyGia] ADD [Nguon] tinyint NOT NULL DEFAULT CAST(0 AS tinyint);
+    DECLARE @defaultSchema67 AS sysname;
+    SET @defaultSchema67 = SCHEMA_NAME();
+    DECLARE @description67 AS sql_variant;
+    SET @description67 = N'Nguồn: 0 = nhập tay, 1 = tự động (job lấy tỷ giá thị trường)';
+    EXEC sp_addextendedproperty 'MS_Description', @description67, 'SCHEMA', @defaultSchema67, 'TABLE', N'TyGia', 'COLUMN', N'Nguon';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205020447_TyGiaTuDong'
+)
+BEGIN
+    ALTER TABLE [TienTe] ADD [TuDongTyGia] bit NOT NULL DEFAULT CAST(1 AS bit);
+    DECLARE @defaultSchema68 AS sysname;
+    SET @defaultSchema68 = SCHEMA_NAME();
+    DECLARE @description68 AS sql_variant;
+    SET @description68 = N'Tự động cập nhật tỷ giá hằng ngày so với tiền chính (mặc định bật)';
+    EXEC sp_addextendedproperty 'MS_Description', @description68, 'SCHEMA', @defaultSchema68, 'TABLE', N'TienTe', 'COLUMN', N'TuDongTyGia';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205020447_TyGiaTuDong'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261205020447_TyGiaTuDong', N'10.0.15');
+END;
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE TABLE [DinhGiaTaiSan] (
+        [Id] uniqueidentifier NOT NULL,
+        [TaiSanId] uniqueidentifier NOT NULL,
+        [GiaTri] decimal(19,4) NOT NULL,
+        [NgayApDung] date NOT NULL,
+        [GhiChu] nvarchar(max) NULL,
+        [NgayTao] datetimeoffset NOT NULL,
+        [NgayCapNhat] datetimeoffset NOT NULL,
+        [NgayXoa] datetimeoffset NULL,
+        [NguoiDungId] uniqueidentifier NOT NULL,
+        CONSTRAINT [PK_DinhGiaTaiSan] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_DinhGiaTaiSan_NguoiDung_NguoiDungId] FOREIGN KEY ([NguoiDungId]) REFERENCES [NguoiDung] ([Id]) ON DELETE NO ACTION
+    );
+    DECLARE @defaultSchema69 AS sysname;
+    SET @defaultSchema69 = SCHEMA_NAME();
+    DECLARE @description69 AS sql_variant;
+    SET @description69 = N'Lịch sử định giá tài sản / nghĩa vụ khác (mỗi lần cập nhật là một bản ghi riêng)';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan';
+    SET @description69 = N'Khoá chính (UUID v7 do app sinh)';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'Id';
+    SET @description69 = N'Tài sản / nghĩa vụ được định giá';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'TaiSanId';
+    SET @description69 = N'Giá trị tại ngày áp dụng';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'GiaTri';
+    SET @description69 = N'Ngày áp dụng giá trị';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'NgayApDung';
+    SET @description69 = N'Ghi chú';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'GhiChu';
+    SET @description69 = N'Thời điểm tạo (UTC)';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'NgayTao';
+    SET @description69 = N'Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'NgayCapNhat';
+    SET @description69 = N'Thời điểm xoá mềm (UTC), NULL = chưa xoá';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'NgayXoa';
+    SET @description69 = N'Người dùng sở hữu bản ghi';
+    EXEC sp_addextendedproperty 'MS_Description', @description69, 'SCHEMA', @defaultSchema69, 'TABLE', N'DinhGiaTaiSan', 'COLUMN', N'NguoiDungId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE TABLE [MocTaiSanRong] (
+        [Id] uniqueidentifier NOT NULL,
+        [NgayMoc] date NOT NULL,
+        [TienCoSo] nvarchar(10) NOT NULL,
+        [TongTaiSan] decimal(19,4) NOT NULL,
+        [TongNo] decimal(19,4) NOT NULL,
+        [TaiSanRong] decimal(19,4) NOT NULL,
+        [ChiTietJson] nvarchar(max) NULL,
+        [DayDuTyGia] bit NOT NULL,
+        [TienThieuTyGia] nvarchar(100) NULL,
+        [PhienBanCongThuc] int NOT NULL,
+        [NgayTao] datetimeoffset NOT NULL,
+        [NgayCapNhat] datetimeoffset NOT NULL,
+        [NgayXoa] datetimeoffset NULL,
+        [NguoiDungId] uniqueidentifier NOT NULL,
+        CONSTRAINT [PK_MocTaiSanRong] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_MocTaiSanRong_NguoiDung_NguoiDungId] FOREIGN KEY ([NguoiDungId]) REFERENCES [NguoiDung] ([Id]) ON DELETE NO ACTION
+    );
+    DECLARE @defaultSchema70 AS sysname;
+    SET @defaultSchema70 = SCHEMA_NAME();
+    DECLARE @description70 AS sql_variant;
+    SET @description70 = N'Mốc tài sản ròng theo ngày (app ghi khi được mở) để vẽ lịch sử';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong';
+    SET @description70 = N'Khoá chính (UUID v7 do app sinh)';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'Id';
+    SET @description70 = N'Ngày của mốc (ngày địa phương)';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'NgayMoc';
+    SET @description70 = N'Tiền cơ sở lúc ghi';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'TienCoSo';
+    SET @description70 = N'Tổng tài sản';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'TongTaiSan';
+    SET @description70 = N'Tổng nợ phải trả';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'TongNo';
+    SET @description70 = N'Tài sản ròng = tài sản − nợ';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'TaiSanRong';
+    SET @description70 = N'Tổng theo nhóm (JSON)';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'ChiTietJson';
+    SET @description70 = N'Đủ tỷ giá cho mọi khoản';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'DayDuTyGia';
+    SET @description70 = N'Các loại tiền thiếu tỷ giá';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'TienThieuTyGia';
+    SET @description70 = N'Phiên bản công thức tính';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'PhienBanCongThuc';
+    SET @description70 = N'Thời điểm tạo (UTC)';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'NgayTao';
+    SET @description70 = N'Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'NgayCapNhat';
+    SET @description70 = N'Thời điểm xoá mềm (UTC), NULL = chưa xoá';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'NgayXoa';
+    SET @description70 = N'Người dùng sở hữu bản ghi';
+    EXEC sp_addextendedproperty 'MS_Description', @description70, 'SCHEMA', @defaultSchema70, 'TABLE', N'MocTaiSanRong', 'COLUMN', N'NguoiDungId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE TABLE [TaiSanKhac] (
+        [Id] uniqueidentifier NOT NULL,
+        [PhanLoai] tinyint NOT NULL,
+        [Nhom] tinyint NOT NULL,
+        [Ten] nvarchar(200) NOT NULL,
+        [MaTienTe] nvarchar(10) NOT NULL,
+        [GiaTriBanDau] decimal(19,4) NULL,
+        [TinhVaoTong] bit NOT NULL DEFAULT CAST(1 AS bit),
+        [DaLuuTru] bit NOT NULL,
+        [BieuTuong] nvarchar(50) NULL,
+        [MauSac] nvarchar(20) NULL,
+        [ThuTu] int NOT NULL,
+        [GhiChu] nvarchar(max) NULL,
+        [NgayTao] datetimeoffset NOT NULL,
+        [NgayCapNhat] datetimeoffset NOT NULL,
+        [NgayXoa] datetimeoffset NULL,
+        [NguoiDungId] uniqueidentifier NOT NULL,
+        CONSTRAINT [PK_TaiSanKhac] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_TaiSanKhac_NguoiDung_NguoiDungId] FOREIGN KEY ([NguoiDungId]) REFERENCES [NguoiDung] ([Id]) ON DELETE NO ACTION
+    );
+    DECLARE @defaultSchema71 AS sysname;
+    SET @defaultSchema71 = SCHEMA_NAME();
+    DECLARE @description71 AS sql_variant;
+    SET @description71 = N'Tài sản / nghĩa vụ khác nhập tay cho tài sản ròng (vàng, xe, nhà, trả góp...)';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac';
+    SET @description71 = N'Khoá chính (UUID v7 do app sinh)';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'Id';
+    SET @description71 = N'1 = Tài sản, 2 = Nghĩa vụ (nợ)';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'PhanLoai';
+    SET @description71 = N'Nhóm: tài sản 1 vàng, 2 xe, 3 bất động sản, 4 đầu tư, 5 tiền chưa theo dõi, 9 khác; nghĩa vụ 11 trả góp, 12 vay ngoài app, 19 khác';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'Nhom';
+    SET @description71 = N'Tên tài sản / nghĩa vụ';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'Ten';
+    SET @description71 = N'Mã tiền tệ';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'MaTienTe';
+    SET @description71 = N'Giá trị ban đầu (dùng khi chưa có lần định giá nào)';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'GiaTriBanDau';
+    SET @description71 = N'Có tính vào tài sản ròng không';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'TinhVaoTong';
+    SET @description71 = N'Đã lưu trữ';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'DaLuuTru';
+    SET @description71 = N'Biểu tượng';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'BieuTuong';
+    SET @description71 = N'Màu';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'MauSac';
+    SET @description71 = N'Thứ tự hiển thị';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'ThuTu';
+    SET @description71 = N'Ghi chú';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'GhiChu';
+    SET @description71 = N'Thời điểm tạo (UTC)';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'NgayTao';
+    SET @description71 = N'Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'NgayCapNhat';
+    SET @description71 = N'Thời điểm xoá mềm (UTC), NULL = chưa xoá';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'NgayXoa';
+    SET @description71 = N'Người dùng sở hữu bản ghi';
+    EXEC sp_addextendedproperty 'MS_Description', @description71, 'SCHEMA', @defaultSchema71, 'TABLE', N'TaiSanKhac', 'COLUMN', N'NguoiDungId';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE INDEX [IX_DinhGiaTaiSan_NguoiDungId_NgayCapNhat] ON [DinhGiaTaiSan] ([NguoiDungId], [NgayCapNhat]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE INDEX [IX_DinhGiaTaiSan_NguoiDungId_TaiSanId] ON [DinhGiaTaiSan] ([NguoiDungId], [TaiSanId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE INDEX [IX_DinhGiaTaiSan_TaiSanId_NgayApDung] ON [DinhGiaTaiSan] ([TaiSanId], [NgayApDung]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE INDEX [IX_MocTaiSanRong_NguoiDungId_NgayCapNhat] ON [MocTaiSanRong] ([NguoiDungId], [NgayCapNhat]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    EXEC(N'CREATE UNIQUE INDEX [IX_MocTaiSanRong_NguoiDungId_NgayMoc] ON [MocTaiSanRong] ([NguoiDungId], [NgayMoc]) WHERE [NgayXoa] IS NULL');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE INDEX [IX_TaiSanKhac_NguoiDungId] ON [TaiSanKhac] ([NguoiDungId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    CREATE INDEX [IX_TaiSanKhac_NguoiDungId_NgayCapNhat] ON [TaiSanKhac] ([NguoiDungId], [NgayCapNhat]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205032320_QuanLyTaiSanRong'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261205032320_QuanLyTaiSanRong', N'10.0.15');
+END;
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205034745_NgayQuanTrong'
+)
+BEGIN
+    ALTER TABLE [LichTrinh] ADD [CheDoDem] tinyint NOT NULL DEFAULT CAST(1 AS tinyint);
+    DECLARE @defaultSchema72 AS sysname;
+    SET @defaultSchema72 = SCHEMA_NAME();
+    DECLARE @description72 AS sql_variant;
+    SET @description72 = N'Chế độ đếm ngày quan trọng: 1 = đếm ngược tới lần tiếp theo, 2 = đếm xuôi từ ngày gốc';
+    EXEC sp_addextendedproperty 'MS_Description', @description72, 'SCHEMA', @defaultSchema72, 'TABLE', N'LichTrinh', 'COLUMN', N'CheDoDem';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205034745_NgayQuanTrong'
+)
+BEGIN
+    ALTER TABLE [LichTrinh] ADD [LaNgayQuanTrong] bit NOT NULL DEFAULT CAST(0 AS bit);
+    DECLARE @defaultSchema73 AS sysname;
+    SET @defaultSchema73 = SCHEMA_NAME();
+    DECLARE @description73 AS sql_variant;
+    SET @description73 = N'Là ngày quan trọng (sinh nhật, kỷ niệm, ngày giỗ...) — hiện ở tab Ngày quan trọng';
+    EXEC sp_addextendedproperty 'MS_Description', @description73, 'SCHEMA', @defaultSchema73, 'TABLE', N'LichTrinh', 'COLUMN', N'LaNgayQuanTrong';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205034745_NgayQuanTrong'
+)
+BEGIN
+    ALTER TABLE [LichTrinh] ADD [LoaiLich] tinyint NOT NULL DEFAULT CAST(1 AS tinyint);
+    DECLARE @defaultSchema74 AS sysname;
+    SET @defaultSchema74 = SCHEMA_NAME();
+    DECLARE @description74 AS sql_variant;
+    SET @description74 = N'Loại lịch của ngày gốc: 1 = dương lịch, 2 = âm lịch Việt Nam';
+    EXEC sp_addextendedproperty 'MS_Description', @description74, 'SCHEMA', @defaultSchema74, 'TABLE', N'LichTrinh', 'COLUMN', N'LoaiLich';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205034745_NgayQuanTrong'
+)
+BEGIN
+    ALTER TABLE [LichTrinh] ADD [MocNhacJson] nvarchar(max) NULL;
+    DECLARE @defaultSchema75 AS sysname;
+    SET @defaultSchema75 = SCHEMA_NAME();
+    DECLARE @description75 AS sql_variant;
+    SET @description75 = N'Mốc nhắc riêng của ngày quan trọng (JSON v1: days, time); NULL = dùng nhắc cũ';
+    EXEC sp_addextendedproperty 'MS_Description', @description75, 'SCHEMA', @defaultSchema75, 'TABLE', N'LichTrinh', 'COLUMN', N'MocNhacJson';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205034745_NgayQuanTrong'
+)
+BEGIN
+    ALTER TABLE [LichTrinh] ADD [NgayAmJson] nvarchar(max) NULL;
+    DECLARE @defaultSchema76 AS sysname;
+    SET @defaultSchema76 = SCHEMA_NAME();
+    DECLARE @description76 AS sql_variant;
+    SET @description76 = N'Ngày gốc âm lịch (JSON v1: y, m, d, leap, leapPolicy)';
+    EXEC sp_addextendedproperty 'MS_Description', @description76, 'SCHEMA', @defaultSchema76, 'TABLE', N'LichTrinh', 'COLUMN', N'NgayAmJson';
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261205034745_NgayQuanTrong'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261205034745_NgayQuanTrong', N'10.0.15');
+END;
+
+COMMIT;
+GO
+

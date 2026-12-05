@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:uuid/uuid.dart';
 
 import '../core/format.dart';
+import 'important_dates.dart';
 import 'local_store.dart';
 import 'models.dart';
 import 'net_worth.dart';
@@ -926,6 +927,8 @@ class Recurrence {
 
   /// Các lần diễn ra trong [from, to).
   static List<DateTime> occurrences(EventRec e, DateTime from, DateTime to) {
+    // Ngày quan trọng: dùng bộ tính riêng (ngày dân sự, kẹp cuối tháng, âm lịch) — chung cho lịch / nhắc / widget.
+    if (ImportantDates.handles(e)) return ImportantDates.occurrences(e, from, to);
     final start = e.startAt;
     final r = parse(e.rrule);
     final until = e.repeatUntil?.add(const Duration(days: 1));

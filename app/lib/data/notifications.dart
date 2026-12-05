@@ -17,6 +17,20 @@ class LocalNotifier {
   /// Cấu hình âm thanh hiện tại (gán khi khởi tạo Services).
   NotifyPrefs Function() prefs = () => NotifyPrefs({});
 
+  /// Bấm vào thông báo có payload (VD "event:<id>|<yyyy-MM-dd>") → mở đúng màn. Gán ở main.
+  void Function(String payload)? onTap;
+
+  /// Payload của thông báo đã mở app (khởi động nguội); đọc một lần.
+  Future<String?> launchPayload() async {
+    if (!_ready || kIsWeb) return null;
+    try {
+      final d = await _plugin.getNotificationAppLaunchDetails();
+      return d?.didNotificationLaunchApp == true ? d?.notificationResponse?.payload : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Phòng chat đang mở (không báo tin nhắn của phòng này).
   String? activeConversation;
 
@@ -67,6 +81,10 @@ class LocalNotifier {
           iOS: DarwinInitializationSettings(),
           web: WebInitializationSettings(),
         ),
+        onDidReceiveNotificationResponse: (r) {
+          final p = r.payload;
+          if (p != null && p.isNotEmpty) onTap?.call(p);
+        },
       );
       _ready = true;
     } catch (e) {
@@ -115,7 +133,7 @@ class LocalNotifier {
   }
 
   /// Hẹn giờ thông báo (chỉ mobile; iOS giới hạn 64 thông báo chờ).
-  Future<void> schedule(int id, DateTime when, String title, String body, {String kind = NotifyKind.reminder}) async {
+  Future<void> schedule(int id, DateTime when, String title, String body, {String kind = NotifyKind.reminder, String? payload}) async {
     final p = prefs();
     if (!_ready || kIsWeb || when.isBefore(DateTime.now()) || !p.enabled || !p.kindEnabled(kind)) return;
     try {
@@ -126,6 +144,7 @@ class LocalNotifier {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         title: title,
         body: body,
+        payload: payload,
       );
     } catch (e) {
       debugPrint('schedule: $e');

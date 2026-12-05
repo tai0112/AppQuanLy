@@ -29,6 +29,7 @@ import 'features/net_worth_items.dart';
 import 'features/love.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
+import 'features/important_dates.dart';
 import 'features/schedule.dart';
 import 'features/settings.dart';
 import 'features/home_settings.dart';
@@ -167,9 +168,11 @@ final router = GoRouter(
           date: _extra(s)['date'] as DateTime?,
           endDate: _extra(s)['end'] as DateTime?,
           timed: _extra(s)['timed'] == true,
+          important: _extra(s)['important'] == true,
         ),
       ),
     ),
+    GoRoute(path: '/schedule/important', pageBuilder: (c, s) => _page(s, const ImportantDatesPage())),
     GoRoute(
       path: '/schedule/detail',
       pageBuilder: (c, s) => _page(s, EventDetailPage(id: _extra(s)['id'] as String, occurrence: _extra(s)['occurrence'] as DateTime?)),

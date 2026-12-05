@@ -125,6 +125,25 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Ngày quan trọng (ẩn khi không có) -->
+    <TextView
+        android:id="@+id/important"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/lht_widget_chip"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="10dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="4dp"
+        android:text=""
+        android:textColor="@color/lht_widget_text"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Biểu đồ chi tiêu: tiêu đề + tổng + chuyển Tuần/Tháng -->
     <LinearLayout
         android:layout_width="match_parent"

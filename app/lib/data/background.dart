@@ -6,6 +6,7 @@ import 'package:home_widget/home_widget.dart';
 import '../core/format.dart';
 import '../providers.dart';
 import 'local_store.dart';
+import 'important_dates.dart';
 import 'logic.dart';
 import 'models.dart';
 import 'net_worth_snapshotter.dart';
@@ -94,8 +95,22 @@ Future<void> _scheduleReminders(Services s) async {
     count++;
   }
 
-  // Lịch trình 14 ngày tới (iOS giới hạn 64 thông báo chờ → tối đa 50).
-  final events = s.store.all(E.events).map(EventRec.new).where((e) => e.remindBefore != null);
+  // Ngày quan trọng: nhắc nhiều mốc (trước N ngày, giờ riêng), 45 ngày tới, tối đa 15. Id riêng 800000–889999.
+  final allEvents = s.store.all(E.events).map(EventRec.new).toList();
+  final privateNotify = ImportantPrefs.of(s.store).privateNotify;
+  for (final r in ImportantReminders.plan(allEvents, now, limit: 15)) {
+    await n.schedule(
+      r.id,
+      r.at,
+      privateNotify ? '⭐ Ngày quan trọng' : '⭐ ${r.event.title}',
+      privateNotify ? (r.offset == 0 ? 'Hôm nay có một ngày quan trọng' : 'Còn ${r.offset} ngày tới một ngày quan trọng') : ImportantReminders.body(r.offset, r.occurrence, Fmt.date),
+      payload: 'event:${r.event.id}|${Fmt.isoDate(r.occurrence)}',
+    );
+    count++;
+  }
+
+  // Lịch trình 14 ngày tới (iOS giới hạn 64 thông báo chờ → tối đa 50). Ngày quan trọng có nhắc riêng thì không nhắc kiểu cũ.
+  final events = allEvents.where((e) => e.remindBefore != null && !(e.isImportant && ReminderSpec.parse(e.reminderOffsetsJson) != null));
   final upcoming = <(DateTime, EventRec)>[];
   for (final e in events) {
     for (final o in Recurrence.occurrences(e, now, now.add(const Duration(days: 14)))) {
@@ -104,7 +119,14 @@ Future<void> _scheduleReminders(Services s) async {
   }
   upcoming.sort((a, b) => a.$1.compareTo(b.$1));
   for (final (at, e) in upcoming.take(50 - count)) {
-    await n.schedule(id++, at, 'Sắp tới: ${e.title}', '${Fmt.time(at.add(Duration(minutes: e.remindBefore!)))}${e.location != null ? ' · ${e.location}' : ''}');
+    final occ = at.add(Duration(minutes: e.remindBefore!));
+    await n.schedule(
+      id++,
+      at,
+      'Sắp tới: ${e.title}',
+      '${Fmt.time(occ)}${e.location != null ? ' · ${e.location}' : ''}',
+      payload: 'event:${e.id}|${Fmt.isoDate(occ)}',
+    );
     count++;
   }
 
@@ -175,6 +197,19 @@ Future<void> _scheduleReminders(Services s) async {
   }
 }
 
+/// Ngày quan trọng cho widget: "tiêu đề|chế độ|ngày gốc|ngày1,ngày2,ngày3" (3 lần tới để widget tự đếm đúng qua nửa đêm
+/// khi app chưa mở lại). Rỗng = không có. Chọn: ngày người dùng chọn cho widget → ghim → gần nhất.
+String _widgetImportant(Services s, DateTime today, String Function(DateTime) day) {
+  final prefs = ImportantPrefs.of(s.store);
+  final list = ImportantDates.list(s.store, today, pinned: prefs.pinned).where((x) => x.$2.upcoming || x.$2.mode == CountdownMode.up).toList();
+  final pick = list.where((x) => x.$1.id == prefs.widgetEventId).firstOrNull ?? list.firstOrNull;
+  if (pick == null) return '';
+  final e = pick.$1;
+  final next = ImportantDates.forward(e, today).take(3).map(day).join(',');
+  final title = prefs.privateWidget ? 'Ngày quan trọng' : e.title.replaceAll(RegExp(r'[|\n]'), ' ');
+  return '$title|${e.countdownMode}|${day(ImportantDates.origin(e))}|$next';
+}
+
 Future<void> _updateHomeWidget(Services s) async {
   if (kIsWeb) return;
   try {
@@ -217,6 +252,7 @@ Future<void> _updateHomeWidget(Services s) async {
     await HomeWidget.saveWidgetData<String>('month_income', f.money(t.income));
     await HomeWidget.saveWidgetData<String>('love_start', love == null ? '' : day(love.startDate));
     await HomeWidget.saveWidgetData<String>('events', lines);
+    await HomeWidget.saveWidgetData<String>('important', _widgetImportant(s, today, day));
     await HomeWidget.updateWidget(iOSName: 'LHTWidget', androidName: 'LHTWidgetProvider');
   } catch (_) {
     // Widget chưa được thêm vào máy → bỏ qua.

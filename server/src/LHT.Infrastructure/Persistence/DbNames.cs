@@ -309,6 +309,13 @@ internal static class DbNames
         ["DueDate"] = "HanTra",
         ["DebtId"] = "CongNoId",
 
+        // Ngày quan trọng (lịch trình)
+        ["IsImportant"] = "LaNgayQuanTrong",
+        ["CountdownMode"] = "CheDoDem",
+        ["CalendarType"] = "LoaiLich",
+        ["LunarDateJson"] = "NgayAmJson",
+        ["ReminderOffsetsJson"] = "MocNhacJson",
+
         // Tài sản ròng
         ["Group"] = "Nhom",
         ["InitialValue"] = "GiaTriBanDau",

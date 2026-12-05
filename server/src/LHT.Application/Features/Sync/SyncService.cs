@@ -261,7 +261,9 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         // Kiểm tra quyền
         switch (incoming)
         {
-            case Event:
+            case Event inEvent:
+                var importantErr = PrepareImportantFields(inEvent, existing as Event, data);
+                if (importantErr is not null) return importantErr;
                 if (existing is Event ev && ev.UserId != me)
                 {
                     var canEdit = await db.Set<EventParticipant>().AnyAsync(p => p.EventId == ev.Id && p.ParticipantUserId == me
@@ -799,5 +801,95 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                   || await db.Set<NetWorthSnapshot>().AnyAsync(x => x.UserId == me && x.SnapshotDate == s.SnapshotDate && x.Id != s.Id, ct);
         if (dup) return "conflict";
         return null;
+    }
+
+    // ---------------------------------------------------------------- Ngày quan trọng (trường mở rộng của Event)
+
+    private static readonly System.Text.RegularExpressions.Regex TimeRe = new(@"^\d{1,2}:\d{2}$");
+
+    /// <summary>
+    /// App cũ không biết các trường ngày quan trọng → JSON gửi lên thiếu hẳn trường đó: giữ nguyên giá trị đang có
+    /// (khác với gửi null/false chủ ý). App cũ sửa NGÀY của lịch âm → từ chối để không làm lệch ngày âm gốc.
+    /// Sau đó kiểm tra hợp lệ (enum, JSON có phiên bản, giới hạn độ dài).
+    /// </summary>
+    private static string? PrepareImportantFields(Event e, Event? existing, JsonElement data)
+    {
+        bool Has(string name) => data.TryGetProperty(name, out _);
+        if (existing is not null)
+        {
+            if (!Has("isImportant")) e.IsImportant = existing.IsImportant;
+            if (!Has("countdownMode")) e.CountdownMode = existing.CountdownMode;
+            if (!Has("calendarType"))
+            {
+                e.CalendarType = existing.CalendarType;
+                if (existing.CalendarType == 2 && e.DeletedAt is null && DateOnly.FromDateTime(e.StartAt.DateTime) != DateOnly.FromDateTime(existing.StartAt.DateTime))
+                    return "legacy_client_lunar";
+            }
+            if (!Has("lunarDateJson")) e.LunarDateJson = existing.LunarDateJson;
+            if (!Has("reminderOffsetsJson")) e.ReminderOffsetsJson = existing.ReminderOffsetsJson;
+        }
+        else
+        {
+            if (!Has("countdownMode")) e.CountdownMode = 1;
+            if (!Has("calendarType")) e.CalendarType = 1;
+        }
+        if (e.DeletedAt is not null) return null;
+
+        if (e.CountdownMode is not (1 or 2) || e.CalendarType is not (1 or 2)) return "invalid";
+        if (e.LunarDateJson?.Length > 500 || e.ReminderOffsetsJson?.Length > 500) return "invalid";
+        if (e.CalendarType == 2)
+        {
+            if (!ValidLunar(e.LunarDateJson)) return "invalid";
+            // Âm lịch: chỉ một lần hoặc lặp hằng năm (lặp âm hằng tháng chưa hỗ trợ)
+            if (e.RRule is not null && e.RRule != "FREQ=YEARLY") return "invalid";
+        }
+        else if (e.LunarDateJson is not null && !ValidLunar(e.LunarDateJson)) return "invalid";
+        if (e.ReminderOffsetsJson is not null && !ValidReminders(e.ReminderOffsetsJson)) return "invalid";
+        return null;
+    }
+
+    private static bool ValidLunar(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return false;
+            int Int(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : int.MinValue;
+            if (Int("v") != 1) return false;
+            var y = Int("y"); var m = Int("m"); var d = Int("d");
+            if (y is < 1900 or > 2100 || m is < 1 or > 12 || d is < 1 or > 30) return false;
+            if (r.TryGetProperty("leap", out var leap) && leap.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+            if (r.TryGetProperty("leapPolicy", out var lp) && lp.GetString() is not ("skip" or "normal")) return false;
+            return true;
+        }
+        catch (JsonException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    private static bool ValidReminders(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return false;
+            if (!r.TryGetProperty("v", out var v) || !v.TryGetInt32(out var ver) || ver != 1) return false;
+            if (!r.TryGetProperty("days", out var days) || days.ValueKind != JsonValueKind.Array || days.GetArrayLength() > 10) return false;
+            foreach (var d in days.EnumerateArray())
+                if (d.ValueKind != JsonValueKind.Number || !d.TryGetInt32(out var n) || n is < 0 or > 365) return false;
+            if (r.TryGetProperty("time", out var t))
+            {
+                var ts = t.GetString() ?? "";
+                if (!TimeRe.IsMatch(ts)) return false;
+                var parts = ts.Split(':');
+                if (int.Parse(parts[0]) > 23 || int.Parse(parts[1]) > 59) return false;
+            }
+            return true;
+        }
+        catch (JsonException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        catch (FormatException) { return false; }
     }
 }

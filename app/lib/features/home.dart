@@ -13,6 +13,7 @@ import '../data/models.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'budgets.dart';
+import 'important_dates.dart';
 import 'net_worth.dart';
 import 'registry.dart';
 import 'schedule.dart';
@@ -143,6 +144,9 @@ SectionTitle(
                     ),
 
                     
+    ],
+    'important': <Widget>[
+      if (session.can(Perm.lichTrinh)) const ImportantHomeBlock(),
     ],
     'networth': <Widget>[
       if (session.can(Perm.taiKhoan)) ...[

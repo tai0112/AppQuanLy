@@ -14,5 +14,9 @@ public class EventConfig : IEntityTypeConfiguration<Event>
         b.HasOne<Plan>().WithMany().HasForeignKey(x => x.PlanId);
         b.HasIndex(x => new { x.UserId, x.StartAt });
         b.HasIndex(x => x.CategoryId);
+        b.Property(x => x.CountdownMode).HasDefaultValue((byte)1);
+        b.Property(x => x.CalendarType).HasDefaultValue((byte)1);
+        b.Property(x => x.LunarDateJson).HasMaxLength(500);
+        b.Property(x => x.ReminderOffsetsJson).HasMaxLength(500);
     }
 }

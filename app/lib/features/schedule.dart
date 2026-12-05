@@ -15,15 +15,18 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/calendar_look.dart';
+import '../data/important_dates.dart';
 import '../data/local_store.dart';
 import '../data/location.dart';
 import '../data/logic.dart';
+import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/schedule_index.dart';
 import '../data/time_config.dart';
 import '../providers.dart';
 import 'categories.dart';
 import 'common.dart';
+import 'important_dates.dart';
 
 const _kinds = {1: ('Đi chơi', Icons.beach_access_rounded), 2: ('Công việc', Icons.work_rounded), 99: ('Khác', Icons.event_rounded)};
 
@@ -69,6 +72,15 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   void _setView(int v) {
     setState(() => view = v);
     ref.read(storeProvider).setMeta('scheduleView', '$v');
+  }
+
+  /// Tab: 0 = Lịch trình, 1 = Ngày quan trọng. Nhớ trên máy.
+  late int tab = (int.tryParse(ref.read(storeProvider).meta('scheduleTab') ?? '') ?? 0).clamp(0, 1);
+
+  void _setTab(int v) {
+    HapticFeedback.selectionClick();
+    setState(() => tab = v);
+    ref.read(storeProvider).setMeta('scheduleTab', '$v');
   }
 
   /// Bảng nhỏ chọn ngày đầu tuần (dùng chung cho mọi lịch trong app).
@@ -224,15 +236,55 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Lịch trình'),
-        actions: [IconButton(tooltip: 'Ngày đầu tuần', onPressed: _pickFirstDay, icon: const Icon(Icons.tune_rounded))],
+        actions: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: tab == 0
+                ? IconButton(key: const ValueKey(0), tooltip: 'Ngày đầu tuần', onPressed: _pickFirstDay, icon: const Icon(Icons.tune_rounded))
+                : const SizedBox(key: ValueKey(1), width: 48),
+          ),
+        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: SegmentTabs<int>(
+              value: tab,
+              values: const [0, 1],
+              labels: const ['Lịch trình', 'Ngày quan trọng'],
+              icons: const [Icons.event_note_rounded, Icons.star_rounded],
+              height: 44,
+              onChanged: _setTab,
+            ),
+          ),
+        ),
       ),
       floatingActionButton: FloatingActionButton(
-        tooltip: 'Thêm lịch',
-        onPressed: () => context.push('/schedule/edit', extra: {'date': day}),
+        tooltip: tab == 0 ? 'Thêm lịch' : 'Thêm ngày quan trọng',
+        onPressed: () => context.push('/schedule/edit', extra: tab == 0 ? {'date': day} : {'important': true}),
         child: const Icon(Icons.add_rounded, size: 30),
       ),
-      // Vuốt từ mép trái / phải màn hình để lùi / tiến một tuần hoặc một tháng (theo kiểu xem).
-      body: EdgeSwipe(
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 260),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (c, a) => FadeTransition(
+          opacity: a,
+          child: SlideTransition(
+            position: Tween(begin: Offset(c.key == const ValueKey('important') ? 0.06 : -0.06, 0), end: Offset.zero).animate(a),
+            child: c,
+          ),
+        ),
+        child: tab == 1 ? const ImportantDatesView(key: ValueKey('important')) : _calendarBody(store, scheme, fdw, start, items),
+      ),
+    );
+  }
+
+  Widget _calendarBody(LocalStore store, ColorScheme scheme, int fdw, DateTime start, List<(DateTime, EventRec)> items) {
+    // Vuốt từ mép trái / phải màn hình để lùi / tiến một tuần hoặc một tháng (theo kiểu xem).
+    return KeyedSubtree(
+      key: const ValueKey('calendar'),
+      child: EdgeSwipe(
         onPrev: () => _shift(-1),
         onNext: () => _shift(1),
         child: RefreshIndicator(
@@ -620,6 +672,7 @@ class _TimelineItem extends ConsumerWidget {
                           Expanded(
                             child: Text(event.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                           ),
+                          if (event.isImportant) Icon(Icons.star_rounded, size: 17, color: color),
                           if (shared) const Icon(Icons.group_rounded, size: 16),
                           if (event.rrule != null) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.repeat_rounded, size: 16)),
                         ],
@@ -744,8 +797,11 @@ class _Pill extends StatelessWidget {
 }
 
 class EventEditPage extends ConsumerStatefulWidget {
-  const EventEditPage({super.key, this.id, this.date, this.endDate, this.timed = false});
+  const EventEditPage({super.key, this.id, this.date, this.endDate, this.timed = false, this.important = false});
   final String? id;
+
+  /// Tạo từ tab Ngày quan trọng: bật sẵn "Ngày quan trọng" + cả ngày.
+  final bool important;
   final DateTime? date;
 
   /// Giờ kết thúc khi tạo bằng cách quét khoảng giờ trên lưới tuần.
@@ -785,6 +841,15 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
   int? remind = 30;
   String? cover;
 
+  // ---- Ngày quan trọng
+  bool important = false;
+  int calType = CalendarKind.solar;
+  int cdMode = CountdownMode.down;
+  LunarDate? lunar; // ngày âm gốc (khi calType = âm), luôn khớp với [start]
+  String leapPolicy = 'skip';
+  ReminderSpec rspec = const ReminderSpec();
+  bool pinned = false;
+
   @override
   void initState() {
     super.initState();
@@ -810,7 +875,29 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
       until = e.repeatUntil;
       remind = e.remindBefore;
       cover = e.coverFileId;
+      important = e.isImportant;
+      cdMode = e.countdownMode;
+      final ls = e.calendarType == CalendarKind.lunar ? LunarSpec.parse(e.lunarDateJson) : null;
+      if (ls != null) {
+        calType = CalendarKind.lunar;
+        lunar = ls.date;
+        leapPolicy = ls.leapPolicy;
+      }
+      // Ngày quan trọng: lấy đúng ngày dân sự đã ghi (không trôi ngày khi máy đổi múi giờ).
+      if (e.isImportant) {
+        final o = ImportantDates.origin(e);
+        if (end != null) end = o.add(end!.difference(start));
+        start = o;
+      }
+      rspec = ReminderSpec.parse(e.reminderOffsetsJson) ?? const ReminderSpec();
+      pinned = ImportantPrefs.of(ref.read(storeProvider)).pinned.contains(e.id);
     } else {
+      if (widget.important) {
+        important = true;
+        allDay = true;
+        start = dateOnly(widget.date ?? DateTime.now());
+        end = null;
+      }
       remind = TimeConfig.of(ref.read(storeProvider)).defaultRemind;
       // Lịch mới: chọn sẵn danh mục lịch trình đầu tiên và lấy màu của nó.
       final first = _eventCategories().firstOrNull;
@@ -826,6 +913,11 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
   void _save() {
     if (title.text.trim().isEmpty) return showToast(context, 'Nhập tên lịch trình', error: true);
     if (end != null && end!.isBefore(start)) return showToast(context, 'Kết thúc phải sau bắt đầu', error: true);
+    final lunarOn = important && calType == CalendarKind.lunar;
+    if (lunarOn && (lunar == null || LunarCalendar.toSolar(lunar!) == null)) return showToast(context, 'Ngày âm lịch không hợp lệ', error: true);
+    if (important && freq != 'NONE' && freq != 'YEARLY' && (lunarOn || freq != 'MONTHLY')) {
+      return showToast(context, lunarOn ? 'Âm lịch chỉ lặp hằng năm' : 'Ngày quan trọng chỉ lặp hằng tháng / hằng năm', error: true);
+    }
     final store = ref.read(storeProvider);
     final existing = store.get(E.events, widget.id);
     final saved = store.put(E.events, {
@@ -845,7 +937,21 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
       'coverFileId': cover,
       'estimatedCost': cost.text.isEmpty ? null : parseAmount(cost.text),
       'currencyCode': ref.read(financeProvider).baseCurrency,
+      // Tắt "quan trọng" chỉ đổi cờ: cấu hình còn lại giữ nguyên nhưng không có tác dụng (bật lại không phải nhập lại).
+      'isImportant': important,
+      if (important || existing?['countdownMode'] == null) 'countdownMode': cdMode,
+      if (important) ...{
+        'calendarType': calType,
+        'lunarDateJson': lunarOn
+            ? LunarSpec(day: lunar!.day, month: lunar!.month, year: lunar!.year, leap: lunar!.leap, leapPolicy: leapPolicy).encode()
+            : null,
+        'reminderOffsetsJson': rspec.encode(),
+      } else ...{
+        'calendarType': existing?['calendarType'] ?? CalendarKind.solar,
+      },
     });
+    final prefs = ImportantPrefs.of(store);
+    if (prefs.pinned.contains(saved['id']) != (pinned && important)) prefs.togglePin(saved['id'] as String).save(store);
     HapticFeedback.lightImpact();
     if (widget.id == null) {
       context.pushReplacement('/schedule/detail', extra: {'id': saved['id'], 'occurrence': start});
@@ -961,6 +1067,189 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Bản xem trước dùng đúng bộ tính chung của lịch / nhắc / widget.
+  EventRec _previewRec() => EventRec({
+    'id': widget.id ?? 'preview',
+    'startAt': toIso8601WithOffset(start),
+    'isAllDay': allDay,
+    'rRule': Recurrence.build(freq),
+    'repeatUntil': until == null ? null : Fmt.isoDate(until!),
+    'isImportant': true,
+    'countdownMode': cdMode,
+    'calendarType': calType,
+    'lunarDateJson': calType == CalendarKind.lunar && lunar != null
+        ? LunarSpec(day: lunar!.day, month: lunar!.month, year: lunar!.year, leap: lunar!.leap, leapPolicy: leapPolicy).encode()
+        : null,
+  });
+
+  void _setCalType(int t) {
+    setState(() {
+      calType = t;
+      if (t == CalendarKind.lunar) {
+        lunar = LunarCalendar.fromSolar(start);
+        if (freq != 'NONE') freq = 'YEARLY';
+      }
+    });
+  }
+
+  Future<void> _pickLunar() async {
+    final l = await showLunarDatePicker(context, initial: lunar ?? LunarCalendar.fromSolar(start) ?? const LunarDate(1, 1, 2025));
+    final s = l == null ? null : LunarCalendar.toSolar(l);
+    if (l == null || s == null) return;
+    setState(() {
+      lunar = l;
+      final dur = end?.difference(start);
+      start = DateTime(s.year, s.month, s.day, start.hour, start.minute);
+      if (dur != null) end = start.add(dur);
+    });
+  }
+
+  Widget _importantSection(ColorScheme scheme) {
+    final lunarOn = important && calType == CalendarKind.lunar;
+    final leapOrigin = lunarOn && (lunar?.leap ?? false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _head(
+          Icons.star_rounded,
+          'Ngày quan trọng',
+          trailing: Transform.scale(
+            scale: 0.85,
+            child: Switch(
+              value: important,
+              onChanged: (v) => setState(() {
+                important = v;
+                if (v && freq != 'NONE' && freq != 'YEARLY' && !(freq == 'MONTHLY' && calType == CalendarKind.solar)) freq = 'YEARLY';
+              }),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !important
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 2),
+                  child: Text(
+                    'Đếm ngày tới sinh nhật, kỷ niệm, giỗ… và nhắc trước nhiều mốc',
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      height: 38,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _chip('Dương lịch', calType == CalendarKind.solar, () => _setCalType(CalendarKind.solar), icon: Icons.wb_sunny_rounded),
+                          _chip('Âm lịch', calType == CalendarKind.lunar, () => _setCalType(CalendarKind.lunar), icon: Icons.nightlight_round),
+                        ],
+                      ),
+                    ),
+                    if (lunarOn) ...[
+                      const SizedBox(height: 10),
+                      AppCard(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                        child: InfoTile(
+                          icon: Icons.nightlight_round,
+                          label: 'Ngày âm gốc',
+                          value: lunar == null
+                              ? 'Chọn ngày'
+                              : '${lunar!.day}/${lunar!.month}${lunar!.leap ? ' nhuận' : ''}/${lunar!.year} · dương ${Fmt.date(start)}',
+                          color: color,
+                          onTap: _pickLunar,
+                        ),
+                      ),
+                      if (leapOrigin) ...[
+                        const SizedBox(height: 8),
+                        Text('Năm không có tháng ${lunar!.month} nhuận:', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          height: 38,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              _chip('Bỏ qua năm đó', leapPolicy == 'skip', () => setState(() => leapPolicy = 'skip')),
+                              _chip('Dùng tháng ${lunar!.month} thường', leapPolicy == 'normal', () => setState(() => leapPolicy = 'normal')),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      Text(
+                        'Quy đổi theo lịch Việt Nam (UTC+7). Ngày 30 ở tháng thiếu sẽ tính là ngày 29.',
+                        style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 38,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _chip(
+                            'Đếm ngược tới ngày',
+                            cdMode == CountdownMode.down,
+                            () => setState(() => cdMode = CountdownMode.down),
+                            icon: Icons.hourglass_bottom_rounded,
+                          ),
+                          _chip(
+                            'Đếm số ngày đã qua',
+                            cdMode == CountdownMode.up,
+                            () => setState(() => cdMode = CountdownMode.up),
+                            icon: Icons.trending_up_rounded,
+                          ),
+                          _chip('Ghim lên đầu', pinned, () => setState(() => pinned = !pinned), icon: Icons.push_pin_rounded),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Builder(
+                      builder: (_) {
+                        final c = ImportantDates.countdown(_previewRec(), DateTime.now());
+                        final dsp = c.display;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 250),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(18)),
+                          child: Row(
+                            children: [
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 220),
+                                child: Text(
+                                  dsp.number,
+                                  key: ValueKey(dsp.number),
+                                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: color, fontFeatures: const [FontFeature.tabularFigures()]),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(dsp.label, style: const TextStyle(fontWeight: FontWeight.w800)),
+                                    Text(
+                                      c.next != null ? 'Lần tới: ${_short(c.next!)}' : 'Không còn kỳ tiếp theo',
+                                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+        ),
+      ],
     );
   }
 
@@ -1215,6 +1504,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                     // Dời cả giờ kết thúc theo để giữ nguyên thời lượng
                     if (end != null) end = d.add(end!.difference(start));
                     start = d;
+                    if (calType == CalendarKind.lunar) lunar = LunarCalendar.fromSolar(d);
                   });
                 }
               }),
@@ -1265,25 +1555,60 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
             ),
           ),
 
+          // ---------- Ngày quan trọng
+          _importantSection(scheme),
+
           // ---------- Nhắc
           _head(
             Icons.notifications_active_rounded,
-            'Nhắc trước',
-            trailing: TextButton(onPressed: () => context.push('/settings/time'), child: const Text('Sửa mốc')),
+            important ? 'Nhắc ngày quan trọng' : 'Nhắc trước',
+            trailing: important
+                ? TextButton.icon(
+                    onPressed: () async {
+                      final t = await showModernTimePicker(
+                        context,
+                        initial: TimeOfDay(hour: rspec.hour, minute: rspec.minute),
+                        title: 'Giờ nhắc',
+                      );
+                      if (t != null) setState(() => rspec = ReminderSpec(days: rspec.days, hour: t.hour, minute: t.minute));
+                    },
+                    icon: const Icon(Icons.schedule_rounded, size: 16),
+                    label: Text('Lúc ${rspec.timeText}'),
+                  )
+                : TextButton(onPressed: () => context.push('/settings/time'), child: const Text('Sửa mốc')),
           ),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final m in remindOpts)
-                  _chip(
-                    m == -1 ? 'Không nhắc' : _remindLabel(m).replaceFirst('Trước ', ''),
-                    m == -1 ? remind == null : remind == m,
-                    () => setState(() => remind = m == -1 ? null : m),
-                    icon: m == -1 ? Icons.notifications_off_rounded : null,
-                  ),
-              ],
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: SizedBox(
+              key: ValueKey(important),
+              height: 38,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: important
+                    ? [
+                        _chip(
+                          'Không nhắc',
+                          rspec.days.isEmpty,
+                          () => setState(() => rspec = ReminderSpec(days: const [], hour: rspec.hour, minute: rspec.minute)),
+                          icon: Icons.notifications_off_rounded,
+                        ),
+                        for (final d in ReminderSpec.options)
+                          _chip(d == 0 ? 'Đúng ngày' : 'Trước $d ngày', rspec.days.contains(d), () {
+                            final days = {...rspec.days};
+                            days.contains(d) ? days.remove(d) : days.add(d);
+                            setState(() => rspec = ReminderSpec(days: (days.toList()..sort()), hour: rspec.hour, minute: rspec.minute));
+                          }),
+                      ]
+                    : [
+                        for (final m in remindOpts)
+                          _chip(
+                            m == -1 ? 'Không nhắc' : _remindLabel(m).replaceFirst('Trước ', ''),
+                            m == -1 ? remind == null : remind == m,
+                            () => setState(() => remind = m == -1 ? null : m),
+                            icon: m == -1 ? Icons.notifications_off_rounded : null,
+                          ),
+                      ],
+              ),
             ),
           ),
 
@@ -1295,7 +1620,8 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
               scrollDirection: Axis.horizontal,
               children: [
                 for (final e in {'NONE': 'Không lặp', 'DAILY': 'Mỗi ngày', 'WEEKLY': 'Mỗi tuần', 'MONTHLY': 'Mỗi tháng', 'YEARLY': 'Mỗi năm'}.entries)
-                  _chip(e.value, freq == e.key, () => setState(() => freq = e.key)),
+                  if (!important || e.key == 'NONE' || e.key == 'YEARLY' || (e.key == 'MONTHLY' && calType == CalendarKind.solar))
+                    _chip(e.value, freq == e.key, () => setState(() => freq = e.key)),
               ],
             ),
           ),
@@ -1326,7 +1652,12 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                     padding: const EdgeInsets.only(top: 10),
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Text('Lặp vào ngày ${start.day} hằng tháng', style: TextStyle(color: scheme.onSurfaceVariant)),
+                      child: Text(
+                        important && start.day > 28
+                            ? 'Lặp vào ngày ${start.day} hằng tháng — tháng không có ngày ${start.day} thì dùng ngày cuối tháng'
+                            : 'Lặp vào ngày ${start.day} hằng tháng',
+                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      ),
                     ),
                   ),
                 if (freq != 'NONE')
@@ -2785,6 +3116,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
             sliver: SliverList.list(
               children: [
+                if (e.isImportant) ...[ImportantCountdownBlock(event: e, color: color), const SizedBox(height: 12)],
                 // Tổng quan: 3 số chính + thông tin chi tiết
                 AppCard(
                   padding: const EdgeInsets.all(12),

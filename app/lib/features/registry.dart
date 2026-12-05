@@ -46,6 +46,7 @@ const features = <Feature>[
   Feature('cycle', 'Chu kỳ', Icons.water_drop_rounded, '/cycle', perm: Perm.chuKy, color: Color(0xFFD6409F)),
   Feature('reminders', 'Nhắc nhở', Icons.alarm_rounded, '/reminders', perm: Perm.nhacNho, color: Color(0xFFF76B15)),
   Feature('schedule', 'Lịch trình', Icons.event_rounded, '/schedule', perm: Perm.lichTrinh, color: Color(0xFF0090FF)),
+  Feature('important', 'Ngày quan trọng', Icons.star_rounded, '/schedule/important', perm: Perm.lichTrinh, color: Color(0xFFF5A524)),
   Feature('feed', 'Bảng tin', Icons.dynamic_feed_rounded, '/feed', perm: Perm.baiViet, color: Color(0xFF6E56CF), loginOnly: true),
   Feature('chat', 'Tin nhắn', Icons.chat_bubble_rounded, '/chat', perm: Perm.tinNhan, color: Color(0xFF12A594), loginOnly: true),
   Feature('friends', 'Bạn bè', Icons.group_rounded, '/friends', perm: Perm.banBe, color: Color(0xFF0090FF), loginOnly: true),
@@ -115,10 +116,11 @@ class HomeLayout {
     'rates': 'Tỷ giá',
     'networth': 'Tài sản ròng',
     'love': 'Ngày yêu',
+    'important': 'Ngày quan trọng',
     'today': 'Lịch trình hôm nay',
     'recent': 'Giao dịch gần đây',
   };
-  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'jars', 'debts', 'rates', 'networth'});
+  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'jars', 'debts', 'rates', 'networth', 'important'});
   factory HomeLayout.of(LocalStore store) {
     return HomeLayout.fromJson(menuLayoutData(store)['home']);
   }
@@ -131,7 +133,7 @@ class HomeLayout {
     final newIds = labels.keys.where((id) => !order.contains(id)).toList();
     order.addAll(labels.keys);
     final hidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : <String>{};
-    hidden.addAll(newIds.where((id) => id == 'jars' || id == 'debts' || id == 'rates' || id == 'networth'));
+    hidden.addAll(newIds.where((id) => id == 'jars' || id == 'debts' || id == 'rates' || id == 'networth' || id == 'important'));
     return HomeLayout(
       order: order.toList(),
       hidden: hidden,

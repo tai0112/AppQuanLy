@@ -1560,6 +1560,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("Id")
                         .HasComment("Khoá chính (UUID v7 do app sinh)");
 
+                    b.Property<byte>("CalendarType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint")
+                        .HasDefaultValue((byte)1)
+                        .HasColumnName("LoaiLich")
+                        .HasComment("Loại lịch của ngày gốc: 1 = dương lịch, 2 = âm lịch Việt Nam");
+
                     b.Property<Guid?>("CategoryId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("DanhMucId")
@@ -1570,6 +1577,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(9)")
                         .HasColumnName("MauSac")
                         .HasComment("Màu (hex)");
+
+                    b.Property<byte>("CountdownMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint")
+                        .HasDefaultValue((byte)1)
+                        .HasColumnName("CheDoDem")
+                        .HasComment("Chế độ đếm ngày quan trọng: 1 = đếm ngược tới lần tiếp theo, 2 = đếm xuôi từ ngày gốc");
 
                     b.Property<Guid?>("CoverFileId")
                         .HasColumnType("uniqueidentifier")
@@ -1608,6 +1622,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("CaNgay")
                         .HasComment("Cả ngày");
 
+                    b.Property<bool>("IsImportant")
+                        .HasColumnType("bit")
+                        .HasColumnName("LaNgayQuanTrong")
+                        .HasComment("Là ngày quan trọng (sinh nhật, kỷ niệm, ngày giỗ...) — hiện ở tab Ngày quan trọng");
+
                     b.Property<byte>("Kind")
                         .HasColumnType("tinyint")
                         .HasColumnName("PhanLoai")
@@ -1629,6 +1648,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("KinhDo")
                         .HasComment("Kinh độ");
 
+                    b.Property<string>("LunarDateJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("NgayAmJson")
+                        .HasComment("Ngày gốc âm lịch (JSON v1: y, m, d, leap, leapPolicy)");
+
                     b.Property<string>("Note")
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("GhiChu")
@@ -1648,6 +1672,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("int")
                         .HasColumnName("NhacTruocPhut")
                         .HasComment("Nhắc trước bao nhiêu phút, NULL = không nhắc");
+
+                    b.Property<string>("ReminderOffsetsJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("MocNhacJson")
+                        .HasComment("Mốc nhắc riêng của ngày quan trọng (JSON v1: days, time); NULL = dùng nhắc cũ");
 
                     b.Property<DateOnly?>("RepeatUntil")
                         .HasColumnType("date")

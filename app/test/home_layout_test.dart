@@ -8,7 +8,7 @@ void main() {
     expect(layout.compact, isTrue);
     expect(layout.recentCount, 6);
     // Biểu đồ thu chi hiện mặc định; các khối thêm sau (Công nợ, Tỷ giá, Tài sản ròng) mặc định ẩn để không đổi bố cục
-    expect(layout.hidden, {'jars', 'debts', 'rates', 'networth'});
+    expect(layout.hidden, {'jars', 'debts', 'rates', 'networth', 'important'});
     expect(layout.hidden, isNot(contains('chart')));
     expect(layout.order.toSet(), HomeLayout.labels.keys.toSet());
   });

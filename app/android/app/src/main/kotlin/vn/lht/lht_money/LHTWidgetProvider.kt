@@ -101,12 +101,19 @@ class LHTWidgetProvider : HomeWidgetProvider() {
       v.setViewVisibility(R.id.love, View.GONE)
     }
     v.setTextViewText(R.id.events, events.ifEmpty { "Không có lịch trình" })
+    val important = importantLine(d.getString("important", "") ?: "", today)
+    if (important != null) {
+      v.setViewVisibility(R.id.important, View.VISIBLE)
+      v.setTextViewText(R.id.important, important)
+    } else {
+      v.setViewVisibility(R.id.important, View.GONE)
+    }
 
     val opts = mgr.getAppWidgetOptions(id)
     // Dọc màn hình: rộng = MIN_WIDTH, cao = MAX_HEIGHT. Biểu đồ lấp phần còn lại sau các dòng chữ (~180dp).
     val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 0 } ?: 300
     val heightDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 0 } ?: 250
-    val chartDp = (heightDp - OTHER_CONTENT_DP).coerceIn(48, 160)
+    val chartDp = (heightDp - OTHER_CONTENT_DP - (if (important != null) IMPORTANT_DP else 0)).coerceIn(48, 160)
     v.setImageViewBitmap(R.id.chart, drawChart(context, widthDp - 28, chartDp, days, values, today, period, money))
     mgr.updateAppWidget(id, v)
   }
@@ -186,6 +193,28 @@ class LHTWidgetProvider : HomeWidgetProvider() {
     return s to at(s.plusMonths(1))
   }
 
+  /**
+   * Ngày quan trọng: "tiêu đề|chế độ|ngày gốc|ngày1,ngày2,ngày3". Tự đếm theo hôm nay (đúng cả khi qua nửa đêm mà app chưa mở).
+   * Chế độ 1 = đếm ngược tới lần gần nhất ≥ hôm nay; 2 = số ngày từ ngày gốc. Hết kỳ đã biết → ẩn (chờ app cập nhật).
+   */
+  private fun importantLine(raw: String, today: LocalDate): String? {
+    val p = raw.split('|')
+    if (p.size < 4 || p[0].isBlank()) return null
+    val title = p[0]
+    if (p[1] == "2") {
+      val origin = date(p[2]) ?: return null
+      val n = ChronoUnit.DAYS.between(origin, today)
+      return when {
+        n > 0 -> "★ $title · đã $n ngày"
+        n == 0L -> "★ $title · hôm nay"
+        else -> "★ $title · còn ${-n} ngày"
+      }
+    }
+    val next = p[3].split(',').mapNotNull { date(it) }.firstOrNull { !it.isBefore(today) } ?: return null
+    val n = ChronoUnit.DAYS.between(today, next)
+    return if (n == 0L) "★ $title · hôm nay" else "★ $title · còn $n ngày"
+  }
+
   private fun date(s: String?): LocalDate? = s?.takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
   private fun int(d: SharedPreferences, key: String, def: Int) = runCatching { d.getInt(key, def) }.getOrDefault(def)
@@ -221,6 +250,7 @@ class LHTWidgetProvider : HomeWidgetProvider() {
     private const val WEEK = "week"
     private const val MONTH = "month"
     private const val OTHER_CONTENT_DP = 182
+    private const val IMPORTANT_DP = 30
 
     // Màu trung tính đọc được trên cả nền sáng và tối
     private val EXPENSE = Color.parseColor("#F0534F")

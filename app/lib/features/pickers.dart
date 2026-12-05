@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/calendar_look.dart';
+import '../data/lunar.dart';
 import '../data/time_config.dart';
 import '../providers.dart';
 
@@ -517,4 +520,166 @@ class _Actions extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// Bộ chọn ngày âm lịch Việt Nam (bánh xe ngày / tháng (kèm tháng nhuận nếu năm có) / năm), xem trước ngày dương.
+/// Ngày không tồn tại (30 ở tháng thiếu) → báo và không cho xác nhận.
+Future<LunarDate?> showLunarDatePicker(BuildContext context, {required LunarDate initial, String title = 'Chọn ngày âm lịch'}) {
+  HapticFeedback.selectionClick();
+  return showModalBottomSheet<LunarDate>(
+    context: context,
+    showDragHandle: true,
+    sheetAnimationStyle: kSheetAnim,
+    builder: (_) => _LunarSheet(initial: initial, title: title),
+  );
+}
+
+class _LunarSheet extends StatefulWidget {
+  const _LunarSheet({required this.initial, required this.title});
+  final LunarDate initial;
+  final String title;
+
+  @override
+  State<_LunarSheet> createState() => _LunarSheetState();
+}
+
+class _LunarSheetState extends State<_LunarSheet> {
+  late int day = widget.initial.day.clamp(1, 30), year = widget.initial.year.clamp(LunarCalendar.minYear, LunarCalendar.maxYear);
+  // Chỉ số tháng trong danh sách [months] (tháng nhuận chen ngay sau tháng thường cùng số).
+  late List<(int, bool)> months = _months(year);
+  late int mi = math.max(0, months.indexOf((widget.initial.month, widget.initial.leap && LunarCalendar.leapMonthOf(year) == widget.initial.month)));
+  late final _dc = FixedExtentScrollController(initialItem: day - 1);
+  late final _mc = FixedExtentScrollController(initialItem: mi);
+  late final _yc = FixedExtentScrollController(initialItem: year - LunarCalendar.minYear);
+
+  static List<(int, bool)> _months(int y) {
+    final leap = LunarCalendar.leapMonthOf(y);
+    return [
+      for (var m = 1; m <= 12; m++) ...[(m, false), if (leap == m) (m, true)],
+    ];
+  }
+
+  @override
+  void dispose() {
+    _dc.dispose();
+    _mc.dispose();
+    _yc.dispose();
+    super.dispose();
+  }
+
+  LunarDate get _value => LunarDate(day, months[mi].$1, year, leap: months[mi].$2);
+
+  void _setYear(int y) {
+    final cur = months[mi];
+    final next = _months(y);
+    var idx = next.indexOf(cur);
+    if (idx < 0) idx = next.indexOf((cur.$1, false));
+    setState(() {
+      year = y;
+      months = next;
+      mi = idx;
+    });
+    if (_mc.hasClients && _mc.selectedItem != idx) _mc.jumpToItem(idx);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final solar = LunarCalendar.toSolar(_value);
+    Widget wheel(FixedExtentScrollController c, int count, String Function(int) label, ValueChanged<int> on, {int flex = 1}) => Expanded(
+      flex: flex,
+      child: CupertinoPicker(
+        scrollController: c,
+        itemExtent: 40,
+        selectionOverlay: const SizedBox.shrink(),
+        onSelectedItemChanged: (i) {
+          HapticFeedback.selectionClick();
+          on(i);
+        },
+        children: [
+          for (var i = 0; i < count; i++)
+            Center(
+              child: Text(
+                label(i),
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: scheme.onSurface),
+              ),
+            ),
+        ],
+      ),
+    );
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            Container(
+              height: 170,
+              decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(20)),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    height: 42,
+                    margin: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+                  ),
+                  Row(
+                    children: [
+                      wheel(_dc, 30, (i) => 'Ngày ${i + 1}', (i) => setState(() => day = i + 1), flex: 3),
+                      wheel(
+                        _mc,
+                        months.length,
+                        (i) => 'Th ${months[i].$1}${months[i].$2 ? ' nhuận' : ''}',
+                        (i) => setState(() => mi = i.clamp(0, months.length - 1)),
+                        flex: 4,
+                      ),
+                      wheel(
+                        _yc,
+                        LunarCalendar.maxYear - LunarCalendar.minYear + 1,
+                        (i) => '${LunarCalendar.minYear + i}',
+                        (i) => _setYear(LunarCalendar.minYear + i),
+                        flex: 3,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: Row(
+                key: ValueKey(solar),
+                children: [
+                  Icon(solar == null ? Icons.error_outline_rounded : Icons.wb_sunny_rounded, size: 18, color: solar == null ? scheme.error : scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      solar == null
+                          ? 'Tháng ${months[mi].$1}${months[mi].$2 ? ' nhuận' : ''}/$year chỉ có 29 ngày'
+                          : 'Dương lịch: ${Fmt.weekdaysShort[solar.weekday - 1]}, ${Fmt.date(solar)}',
+                      style: TextStyle(fontWeight: FontWeight.w600, color: solar == null ? scheme.error : null),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            AnimatedOpacity(
+              duration: const Duration(milliseconds: 200),
+              opacity: solar == null ? 0.45 : 1,
+              child: IgnorePointer(
+                ignoring: solar == null,
+                child: _Actions(onDone: () => Navigator.pop(context, _value)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

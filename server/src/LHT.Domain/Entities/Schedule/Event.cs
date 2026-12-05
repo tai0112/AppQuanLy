@@ -60,4 +60,19 @@ public class Event : OwnedEntity
 
     [Description("Mã tiền tệ của chi phí")]
     public string? CurrencyCode { get; set; }
+
+    [Description("Là ngày quan trọng (sinh nhật, kỷ niệm, ngày giỗ...) — hiện ở tab Ngày quan trọng")]
+    public bool IsImportant { get; set; }
+
+    [Description("Chế độ đếm ngày quan trọng: 1 = đếm ngược tới lần tiếp theo, 2 = đếm xuôi từ ngày gốc")]
+    public byte CountdownMode { get; set; } = 1;
+
+    [Description("Loại lịch của ngày gốc: 1 = dương lịch, 2 = âm lịch Việt Nam")]
+    public byte CalendarType { get; set; } = 1;
+
+    [Description("Ngày gốc âm lịch (JSON v1: y, m, d, leap, leapPolicy)")]
+    public string? LunarDateJson { get; set; }
+
+    [Description("Mốc nhắc riêng của ngày quan trọng (JSON v1: days, time); NULL = dùng nhắc cũ")]
+    public string? ReminderOffsetsJson { get; set; }
 }
