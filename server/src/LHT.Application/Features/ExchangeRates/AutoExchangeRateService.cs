@@ -4,8 +4,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.ExchangeRates;
 
-/// <summary>Giá 1 đơn vị ngoại tệ tính bằng VND, kèm tên nguồn (để hiển thị "Vietcombank", "open.er-api.com").</summary>
-public sealed record VndQuote(decimal VndPerUnit, string Source);
+/// <summary>
+/// Giá 1 đơn vị ngoại tệ tính bằng VND, kèm tên nguồn và thời điểm lấy được từ nguồn (AsOf).
+/// AsOf cũ hơn <see cref="AutoExchangeRateService.MaxQuoteAge"/> → không được ghi thành tỷ giá hôm nay.
+/// </summary>
+public sealed record VndQuote(decimal VndPerUnit, string Source, DateTimeOffset? AsOf = null);
 
 /// <summary>Nguồn tỷ giá thị trường (HTTP thật ở tầng Api; bản giả trong test).</summary>
 public interface IMarketRateSource
@@ -25,6 +28,9 @@ public interface IMarketRateSource
 public sealed class AutoExchangeRateService(IAppDbContext db, IMarketRateSource source, TimeProvider clock, IRealtimeNotifier realtime)
 {
     public const byte SourceManual = 0, SourceAuto = 1;
+
+    /// <summary>Giá lấy từ nguồn cũ hơn mức này (nguồn lỗi, đang dùng bản đệm cũ) thì bỏ qua — không biến dữ liệu cũ thành tỷ giá hôm nay.</summary>
+    public TimeSpan MaxQuoteAge { get; set; } = TimeSpan.FromHours(12);
 
     /// <summary>Múi giờ chốt "ngày" của tỷ giá (Việt Nam).</summary>
     public static TimeZoneInfo VietnamTz { get; } = FindTz();
@@ -68,7 +74,9 @@ public sealed class AutoExchangeRateService(IAppDbContext db, IMarketRateSource 
 
         var needed = pairs.SelectMany(p => new[] { p.From, p.To }).Where(c => c != "VND").Distinct().ToList();
         var quotes = needed.Count == 0 ? new Dictionary<string, VndQuote>() : await source.GetVndQuotesAsync(needed, ct);
-        decimal? Vnd(string code) => code == "VND" ? 1m : quotes.TryGetValue(code, out var q) && q.VndPerUnit > 0 ? q.VndPerUnit : null;
+        var nowUtc = clock.GetUtcNow();
+        bool Fresh(VndQuote q) => q.AsOf is not { } at || nowUtc - at <= MaxQuoteAge;
+        decimal? Vnd(string code) => code == "VND" ? 1m : quotes.TryGetValue(code, out var q) && q.VndPerUnit > 0 && Fresh(q) ? q.VndPerUnit : null;
 
         // Mọi bản ghi của hôm nay (kể cả đã xoá) của các người dùng liên quan
         var pairUsers = pairs.Select(p => p.UserId).Distinct().ToList();

@@ -36,10 +36,29 @@ builder.Services.AddSingleton<ApiLogQueue>();
 builder.Services.AddSingleton<IApiLogQueue>(sp => sp.GetRequiredService<ApiLogQueue>());
 builder.Services.AddHostedService<ApiLogProcessor>();
 builder.Services.AddHostedService<RecurringRuleWorker>();
-// Tỷ giá tự động (Vietcombank / open.er-api.com) — xem Services/ExchangeRateWorker.cs
-builder.Services.AddHttpClient<LHT.Application.Features.ExchangeRates.IMarketRateSource, HttpMarketRateSource>(c => c.Timeout = TimeSpan.FromSeconds(20));
-builder.Services.AddScoped<LHT.Application.Features.ExchangeRates.AutoExchangeRateService>();
+// Lấy bảng tỷ giá (Vietcombank / ExchangeRate-API) — một lần gọi nguồn dùng chung cho tỷ giá hạch toán và Thị trường
+builder.Services.AddHttpClient<FxFeedClient>(c => c.Timeout = TimeSpan.FromSeconds(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+// Tỷ giá tự động cho hạch toán — xem Services/ExchangeRateWorker.cs
+builder.Services.AddScoped<LHT.Application.Features.ExchangeRates.IMarketRateSource, HttpMarketRateSource>();
+builder.Services.AddScoped(sp =>
+{
+    var svc = ActivatorUtilities.CreateInstance<LHT.Application.Features.ExchangeRates.AutoExchangeRateService>(sp);
+    svc.MaxQuoteAge = TimeSpan.FromHours(Math.Clamp(config.GetValue("ExchangeRates:MaxQuoteAgeHours", 12.0), 1, 72));
+    return svc;
+});
 builder.Services.AddHostedService<ExchangeRateWorker>();
+// Thị trường (giá công khai dùng chung, cấu hình tập trung ở mục MarketPrices) — xem Services/MarketPriceWorker.cs
+builder.Services.Configure<LHT.Application.Features.MarketPrices.MarketPricesOptions>(config.GetSection("MarketPrices"));
+builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, VcbMarketProvider>();
+builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, ErApiMarketProvider>();
+builder.Services.AddSingleton(sp => new LHT.Application.Features.MarketPrices.MarketConfig(
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<LHT.Application.Features.MarketPrices.MarketPricesOptions>>(),
+    ["vcb", "erapi"],
+    sp.GetRequiredService<ILogger<LHT.Application.Features.MarketPrices.MarketConfig>>()));
+builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketRefreshService>();
+builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketQueryService>();
+builder.Services.AddHostedService<MarketPriceWorker>();
 
 // Xác thực JWT (dùng cho cả REST và SignalR)
 var jwtKey = config["Jwt:Key"];

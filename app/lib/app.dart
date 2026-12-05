@@ -27,6 +27,7 @@ import 'features/jars.dart';
 import 'features/net_worth.dart';
 import 'features/net_worth_items.dart';
 import 'features/love.dart';
+import 'features/market.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
 import 'features/important_dates.dart';
@@ -128,6 +129,11 @@ final router = GoRouter(
       pageBuilder: (c, s) => _page(s, AccountEditPage(id: _extra(s)['id'] as String?)),
     ),
     GoRoute(path: '/currencies', pageBuilder: (c, s) => _page(s, const CurrenciesPage())),
+    GoRoute(path: '/market', pageBuilder: (c, s) => _page(s, const MarketPage())),
+    GoRoute(
+      path: '/market/:id',
+      pageBuilder: (c, s) => _page(s, MarketDetailPage(id: s.pathParameters['id']!)),
+    ),
     GoRoute(
       path: '/categories',
       pageBuilder: (c, s) => _page(s, CategoriesPage(initialType: _extra(s)['type'] as int? ?? 1)),

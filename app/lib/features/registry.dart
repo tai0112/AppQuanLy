@@ -141,6 +141,16 @@ const features = <Feature>[
     keywords: 'tai san net worth von tong tai san',
   ),
   Feature(
+    'market',
+    'Thị trường',
+    Icons.candlestick_chart_rounded,
+    '/market',
+    loginOnly: true,
+    color: Color(0xFFD6409F),
+    group: FeatureGroup.finance,
+    keywords: 'ty gia ngoai te usd do la gia vang sjc xang dau petrolimex thi truong',
+  ),
+  Feature(
     'recurring',
     'Định kỳ',
     Icons.event_repeat_rounded,

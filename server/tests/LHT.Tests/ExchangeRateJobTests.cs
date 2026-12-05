@@ -11,11 +11,12 @@ internal sealed class FakeRates(Dictionary<string, decimal> vnd) : IMarketRateSo
 {
     public Dictionary<string, decimal> Vnd { get; } = vnd;
     public int Calls { get; private set; }
+    public DateTimeOffset? AsOf { get; set; }
 
     public Task<IReadOnlyDictionary<string, VndQuote>> GetVndQuotesAsync(IReadOnlyCollection<string> codes, CancellationToken ct)
     {
         Calls++;
-        IReadOnlyDictionary<string, VndQuote> r = codes.Where(Vnd.ContainsKey).ToDictionary(c => c, c => new VndQuote(Vnd[c], "Fake"));
+        IReadOnlyDictionary<string, VndQuote> r = codes.Where(Vnd.ContainsKey).ToDictionary(c => c, c => new VndQuote(Vnd[c], "Fake", AsOf));
         return Task.FromResult(r);
     }
 }
@@ -194,17 +195,23 @@ public sealed class ExchangeRateJobTests : IAsyncLifetime
               <Exrate CurrencyCode="ZZZ" CurrencyName="BROKEN" Buy="-" Transfer="-" Sell="-" />
             </ExrateList>
             """;
-        var vcb = HttpMarketRateSource.ParseVcb(xml);
-        Assert.Equal(25_980m, vcb["USD"]);   // ưu tiên giá chuyển khoản
-        Assert.Equal(3_702.05m, vcb["DKK"]);
-        Assert.Equal(88_000m, vcb["KWD"]);   // chỉ có giá bán
+        var vcb = FxFeedClient.ParseVcb(xml).ToDictionary(r => r.Code);
+        Assert.Equal(25_980m, vcb["USD"].BuyTransfer);   // giữ đủ 3 loại giá
+        Assert.Equal(25_950m, vcb["USD"].BuyCash);
+        Assert.Equal(26_340m, vcb["USD"].Sell);
+        Assert.Null(vcb["DKK"].BuyCash);                  // "-" → thiếu, không tự điền từ cột khác
+        Assert.Equal(3_702.05m, vcb["DKK"].BuyTransfer);
+        Assert.Equal(88_000m, vcb["KWD"].Sell);           // chỉ có giá bán
         Assert.False(vcb.ContainsKey("ZZZ"));
 
-        const string json = """{"result":"success","base_code":"VND","rates":{"VND":1,"USD":0.00004,"THB":0.0013,"BAD":0}}""";
-        var er = HttpMarketRateSource.ParseErApi(json);
-        Assert.Equal(25_000m, er["USD"]);
-        Assert.Equal(Math.Round(1m / 0.0013m, 10), er["THB"]);
-        Assert.False(er.ContainsKey("BAD"));
-        Assert.Empty(HttpMarketRateSource.ParseErApi("""{"result":"error","rates":{}}"""));
+        // Gốc USD: 1 X = rates[VND] / rates[X] VND
+        const string json = """{"result":"success","time_last_update_unix":1796428951,"base_code":"USD","rates":{"USD":1,"VND":25000,"THB":32.5,"BAD":0}}""";
+        var er = FxFeedClient.ParseErApi(json, DateTimeOffset.UnixEpoch);
+        Assert.Equal(25_000m, er.VndPerUnit["USD"]);
+        Assert.Equal(Math.Round(25_000m / 32.5m, 10), er.VndPerUnit["THB"]);
+        Assert.False(er.VndPerUnit.ContainsKey("BAD"));
+        Assert.False(er.VndPerUnit.ContainsKey("VND"));
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796428951), er.PublishedAt);
+        Assert.Throws<LHT.Application.Features.MarketPrices.MarketSourceException>(() => FxFeedClient.ParseErApi("""{"result":"error","rates":{}}""", DateTimeOffset.UnixEpoch));
     }
 }

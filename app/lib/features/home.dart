@@ -15,6 +15,7 @@ import '../providers.dart';
 import 'budgets.dart';
 import 'important_dates.dart';
 import 'jars.dart';
+import 'market.dart';
 import 'net_worth.dart';
 import 'registry.dart';
 import 'schedule.dart';
@@ -393,12 +394,19 @@ SectionTitle(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (previewLayout == null) const LiveSyncBanner(),
-                    for (final id in homeLayout.order)
+                    for (final id in homeLayout.order) ...[
                       if (!homeLayout.hidden.contains(id) && (blocks[id]?.isNotEmpty ?? false)) ...[
                         SizedBox(height: homeLayout.compact ? 6 : homeLayout.detailed ? 20 : 14),
                         for (final widget in blocks[id]!)
                           IgnorePointer(ignoring: previewLayout != null, child: widget),
                       ],
+                      // Khối Thị trường (bật/tắt, số dòng do máy chủ cấu hình) nằm ngay sau vị trí khối "Tỷ giá"; bỏ mã khối Tỷ giá đang hiện
+                      if (id == 'rates')
+                        MarketHomeBlocks(
+                          exclude: homeLayout.hidden.contains('rates') ? const {} : _RatesCard.shownCodes(f, homeLayout.detailed ? 8 : 4),
+                          interactive: previewLayout == null,
+                        ),
+                    ],
                   ].map((w) => w is SizedBox || w is SectionTitle ? w : RepaintBoundary(child: w)).toList(),
                 ),
               ),
@@ -824,12 +832,20 @@ class _RatesCard extends StatelessWidget {
 
   static String _fmt(double v, String symbol) => Fmt.money(v, symbol: symbol, decimals: v >= 100 ? 0 : (v >= 1 ? 2 : 6));
 
+  static List<({String code, String name, List<({DateTime date, double rate, bool auto})> points})> _rows(Finance f) {
+    final base = f.baseCurrency;
+    return [for (final c in f.currencies.where((c) => c.code != base)) (code: c.code, name: c.name, points: f.rateHistory(c.code, base))]
+      ..sort((a, b) => (a.points.isEmpty ? 1 : 0).compareTo(b.points.isEmpty ? 1 : 0));
+  }
+
+  /// Mã ngoại tệ thẻ này đang hiện (để khối Thị trường không lặp lại).
+  static Set<String> shownCodes(Finance f, int max) => {for (final r in _rows(f).take(max)) r.code};
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final base = f.baseCurrency;
-    final rows = [for (final c in f.currencies.where((c) => c.code != base)) (code: c.code, name: c.name, points: f.rateHistory(c.code, base))]
-      ..sort((a, b) => (a.points.isEmpty ? 1 : 0).compareTo(b.points.isEmpty ? 1 : 0));
+    final rows = _rows(f);
     return AppCard(
       onTap: onTap,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),

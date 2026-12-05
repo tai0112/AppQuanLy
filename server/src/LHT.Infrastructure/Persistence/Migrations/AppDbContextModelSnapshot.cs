@@ -2249,6 +2249,270 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.MarketInstrument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit")
+                        .HasColumnName("DangBat")
+                        .HasComment("Còn được nguồn niêm yết");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)")
+                        .HasColumnName("MaDinhDanh")
+                        .HasComment("Định danh ổn định dùng ở API, vd fx:vcb:USD (không đổi khi tên hiển thị đổi)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("PhanLoai")
+                        .HasComment("Nhóm: fx, gold, fuel");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("Ten")
+                        .HasComment("Tên hiển thị");
+
+                    b.Property<string>("ProductCode")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("MaSanPham")
+                        .HasComment("Mã sản phẩm tại nguồn (USD, SJC_1L, RON95…)");
+
+                    b.Property<string>("QuoteCurrency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("TienYetGia")
+                        .HasComment("Đồng tiền của giá (VND)");
+
+                    b.Property<string>("RegionCode")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("MaKhuVuc")
+                        .HasComment("Khu vực / vùng giá (nếu nguồn có)");
+
+                    b.Property<string>("SourceKey")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("MaNguon")
+                        .HasComment("Mã nguồn: vcb, erapi…");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("DonVi")
+                        .HasComment("Đơn vị đã chuẩn hoá của giá: 1 USD, luong, chi, lit, kg");
+
+                    b.Property<decimal>("UnitFactor")
+                        .HasPrecision(19, 6)
+                        .HasColumnType("decimal(19,6)")
+                        .HasColumnName("HeSoDonViGoc")
+                        .HasComment("Số đơn vị gốc nguồn niêm yết (vd 100 JPY) — giá lưu đã chia về 1 đơn vị");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.ToTable("ThiTruongMaGia", null, t =>
+                        {
+                            t.HasComment("Thị trường: mã giá công khai theo nguồn (ngoại tệ, vàng, nhiên liệu)");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.MarketQuote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateTimeOffset?>("EffectiveAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("HieuLucLuc")
+                        .HasComment("Thời điểm giá bắt đầu hiệu lực (NULL = ngay khi công bố)");
+
+                    b.Property<Guid>("InstrumentId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("MaGiaId")
+                        .HasComment("Mã giá");
+
+                    b.Property<DateTimeOffset>("ObservedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("QuanSatLuc")
+                        .HasComment("Thời điểm máy chủ lấy được giá này lần đầu");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("CongBoLuc")
+                        .HasComment("Thời điểm nguồn công bố (NULL = nguồn không ghi giờ)");
+
+                    b.Property<string>("Side")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("LoaiGia")
+                        .HasComment("Loại giá: reference, buyCash, buyTransfer, buy, sell, retail");
+
+                    b.Property<string>("SourceRevision")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("PhienBanNguon")
+                        .HasComment("Phiên bản công bố của nguồn (vd mốc cập nhật)");
+
+                    b.Property<string>("TimestampQuality")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("DoTinCayThoiGian")
+                        .HasComment("Độ tin cậy thời gian: published (nguồn có giờ) hoặc observed (chỉ biết lúc lấy)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(28, 12)
+                        .HasColumnType("decimal(28,12)")
+                        .HasColumnName("Gia")
+                        .HasComment("Giá cho 1 đơn vị chuẩn hoá (không làm tròn theo số chữ số hiển thị)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("InstrumentId", "Side", "ObservedAt")
+                        .IsDescending(false, false, true);
+
+                    b.ToTable("ThiTruongLichSuGia", null, t =>
+                        {
+                            t.HasComment("Thị trường: lịch sử giá đã quan sát (chỉ thêm, không sửa)");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.MarketSourceStatus", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("int")
+                        .HasColumnName("SoLanLoiLienTiep")
+                        .HasComment("Số lần lỗi liên tiếp");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)")
+                        .HasColumnName("MaLoi")
+                        .HasComment("Mã lỗi đã làm sạch (không chứa nội dung trả về)");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThuLanCuoiLuc")
+                        .HasComment("Lần thử lấy gần nhất");
+
+                    b.Property<DateTimeOffset?>("LastPublishedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("CongBoMoiNhatLuc")
+                        .HasComment("Thời điểm công bố mới nhất của nguồn (nếu nguồn có)");
+
+                    b.Property<DateTimeOffset?>("LastSuccessAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThanhCongLanCuoiLuc")
+                        .HasComment("Lần lấy thành công gần nhất");
+
+                    b.Property<DateTimeOffset?>("RetryAfter")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThuLaiSau")
+                        .HasComment("Không gọi lại nguồn trước thời điểm này (Retry-After / giãn cách khi lỗi)");
+
+                    b.Property<string>("SourceKey")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasColumnName("MaNguon")
+                        .HasComment("Mã nguồn: vcb, erapi…");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("TrangThai")
+                        .HasComment("ok, error");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SourceKey")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.ToTable("ThiTruongNguon", null, t =>
+                        {
+                            t.HasComment("Thị trường: tình trạng từng nguồn giá");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.Message", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4382,6 +4646,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasOne("LHT.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.MarketQuote", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.MarketInstrument", null)
+                        .WithMany()
+                        .HasForeignKey("InstrumentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -60,6 +60,9 @@ internal static class DbNames
         ["UserRole"] = "NguoiDungVaiTro",
         ["RoleOperation"] = "VaiTroChucNang",
         ["ApiLog"] = "NhatKyApi",
+        ["MarketInstrument"] = "ThiTruongMaGia",
+        ["MarketQuote"] = "ThiTruongLichSuGia",
+        ["MarketSourceStatus"] = "ThiTruongNguon",
     };
 
     /// <summary>Tên cột riêng cho từng bảng (ưu tiên hơn <see cref="Columns"/>).</summary>
@@ -77,6 +80,12 @@ internal static class DbNames
         ["UserRole.MemberUserId"] = "NguoiDungId",
         ["Transaction.OperationId"] = "NghiepVuId",
         ["JarTransaction.OperationId"] = "NghiepVuId",
+        ["MarketInstrument.Key"] = "MaDinhDanh",
+        ["MarketInstrument.Unit"] = "DonVi",
+        ["MarketInstrument.UnitFactor"] = "HeSoDonViGoc",
+        ["MarketQuote.Value"] = "Gia",
+        ["MarketQuote.Side"] = "LoaiGia",
+        ["MarketSourceStatus.ErrorCode"] = "MaLoi",
     };
 
     /// <summary>Tên cột dùng chung theo tên thuộc tính.</summary>
@@ -339,6 +348,23 @@ internal static class DbNames
         ["IsComplete"] = "DayDuTyGia",
         ["MissingCurrencies"] = "TienThieuTyGia",
         ["FormulaVersion"] = "PhienBanCongThuc",
+
+        // Thị trường (giá công khai dùng chung)
+        ["SourceKey"] = "MaNguon",
+        ["ProductCode"] = "MaSanPham",
+        ["RegionCode"] = "MaKhuVuc",
+        ["QuoteCurrency"] = "TienYetGia",
+        ["InstrumentId"] = "MaGiaId",
+        ["PublishedAt"] = "CongBoLuc",
+        ["EffectiveAt"] = "HieuLucLuc",
+        ["ObservedAt"] = "QuanSatLuc",
+        ["SourceRevision"] = "PhienBanNguon",
+        ["TimestampQuality"] = "DoTinCayThoiGian",
+        ["LastAttemptAt"] = "ThuLanCuoiLuc",
+        ["LastSuccessAt"] = "ThanhCongLanCuoiLuc",
+        ["LastPublishedAt"] = "CongBoMoiNhatLuc",
+        ["RetryAfter"] = "ThuLaiSau",
+        ["ConsecutiveFailures"] = "SoLanLoiLienTiep",
     };
 
     public static string Table(Type clr)

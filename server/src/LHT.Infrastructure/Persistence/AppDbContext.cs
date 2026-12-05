@@ -74,6 +74,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<RoleOperation> RoleOperations => Set<RoleOperation>();
 
+    // Thị trường (giá công khai dùng chung, client chỉ đọc)
+    public DbSet<MarketInstrument> MarketInstruments => Set<MarketInstrument>();
+    public DbSet<MarketQuote> MarketQuotes => Set<MarketQuote>();
+    public DbSet<MarketSourceStatus> MarketSourceStatuses => Set<MarketSourceStatus>();
+
     // Nhật ký hệ thống
     public DbSet<ApiLog> ApiLogs => Set<ApiLog>();
 
