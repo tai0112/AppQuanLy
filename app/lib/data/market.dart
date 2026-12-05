@@ -11,7 +11,9 @@ import 'api.dart';
 import 'local_store.dart';
 
 DateTime? _dt(Object? v) => v is String ? DateTime.tryParse(v)?.toLocal() : null;
-double? _num(Object? v) => v is num ? v.toDouble() : null;
+
+/// Số hữu hạn (NaN / vô cực từ dữ liệu hỏng → null, không biến thành 0).
+double? _num(Object? v) => v is num && v.toDouble().isFinite ? v.toDouble() : null;
 List<String> _strs(Object? v) => v is List ? v.whereType<String>().toList() : const [];
 
 class MarketKinds {
@@ -62,7 +64,10 @@ class FuelMath {
 }
 
 /// Định dạng giá đủ chữ số: 26.280 · 166,72 · 18,95 · 0,9339 · 0,005714 (không làm tròn dữ liệu lưu).
-String marketPrice(double v) {
+String marketPrice(double v) => Fmt.money(v, symbol: '', decimals: marketDecimals(v)).trim();
+
+/// Số chữ số thập phân hiển thị theo độ lớn của giá.
+int marketDecimals(double v) {
   final a = v.abs();
   final int d;
   if (a >= 10000) {
@@ -76,8 +81,76 @@ String marketPrice(double v) {
   } else {
     d = (3 - (math.log(a) / math.ln10).floor()).clamp(4, 10);
   }
-  return Fmt.money(v, symbol: '', decimals: d).trim();
+  return d;
 }
+
+/// Hướng biến động: tăng / giảm / không đổi (đã có kỳ trước). Không có kỳ trước → không có [MarketChangeView] (ẩn, không hiện dấu gạch).
+enum MarketTrend { up, down, flat }
+
+/// Biến động của MỘT loại giá so với kỳ trước cùng chuỗi — lớp trình bày dùng chung cho thẻ, chi tiết, trang chủ.
+class MarketChangeView {
+  const MarketChangeView(this.trend, this.abs, this.pct, {this.ref = 0});
+  final MarketTrend trend;
+  final double abs;
+  final double? pct;
+
+  /// Giá hiện tại — số lẻ của mức đổi theo độ lớn của GIÁ (26.280 → "+20", không "+20,00").
+  final double ref;
+
+  /// "+500.000" / "−20" / "+0,5" — mức đổi nhỏ hơn 1 vẫn đủ chữ số, không bị làm tròn thành 0.
+  String get absText {
+    if (abs >= 1) return '$_sign${Fmt.money(abs, symbol: '', decimals: marketDecimals(ref)).trim()}';
+    var t = Fmt.money(abs, symbol: '', decimals: math.max(marketDecimals(ref), marketDecimals(abs))).trim();
+    if (t.contains(',')) t = t.replaceFirst(RegExp(r',?0+$'), '');
+    return '$_sign$t';
+  }
+
+  /// "+0,33%" / "<0,01%" khi mức đổi khác 0 nhưng nhỏ hơn 0,01%.
+  String? get pctText {
+    final p = pct;
+    if (p == null) return null;
+    final a = p.abs();
+    if (a > 0 && a < 0.005) return '$_sign<0,01%';
+    return '$_sign${Fmt.money(a, symbol: '', decimals: 2).trim()}%';
+  }
+
+  String get _sign => switch (trend) {
+    MarketTrend.up => '+',
+    MarketTrend.down => '−',
+    MarketTrend.flat => '',
+  };
+
+  /// "+500.000 (+0,33%)" · "Không đổi".
+  String get text => trend == MarketTrend.flat ? 'Không đổi' : (pctText == null ? absText : '$absText ($pctText)');
+
+  String semantics(String sideLabel) => switch (trend) {
+    MarketTrend.flat => '$sideLabel không đổi so với kỳ trước',
+    MarketTrend.up => '$sideLabel tăng ${absText.substring(1)}${pct == null ? '' : ', ${pctText!.substring(1)}'} so với kỳ trước',
+    MarketTrend.down => '$sideLabel giảm ${absText.substring(1)}${pct == null ? '' : ', ${pctText!.substring(1)}'} so với kỳ trước',
+  };
+
+  /// null = chưa có kỳ trước (không biết biến động) — khác với "không đổi".
+  static MarketChangeView? of(MarketQuote? q) {
+    final prev = q?.previousValue;
+    if (q == null || prev == null) return null;
+    final c = q.value - prev;
+    if (c == 0) return MarketChangeView(MarketTrend.flat, 0, 0, ref: q.value);
+    return MarketChangeView(c > 0 ? MarketTrend.up : MarketTrend.down, c.abs(), prev > 0 ? c / prev * 100 : null, ref: q.value);
+  }
+}
+
+/// Các loại giá hiện trên thẻ danh sách (chỉ loại máy chủ công bố, tối đa 2; chi tiết hiện đủ).
+/// Tỷ giá ngân hàng: mua chuyển khoản + bán ra; vàng: mua vào + bán ra; xăng dầu: giá bán lẻ; tham chiếu / tính chéo: một giá.
+List<String> marketCardSides(MarketInstrument i, Map<String, MarketQuote> quotes) {
+  if (quotes.values.any((q) => q.cross)) return const ['reference'];
+  final s = i.sides;
+  if (s.contains('buyTransfer') && s.contains('sell')) return const ['buyTransfer', 'sell'];
+  return s.take(2).toList();
+}
+
+/// "Nguồn công bố 10:00 · 05/12/2026" hoặc nói rõ chưa rõ giờ công bố (không giả giờ).
+String marketAsOfText(MarketQuote q) =>
+    q.hasPublishedTime ? 'Nguồn công bố ${Fmt.dateTime(q.publishedAt!)}' : 'Chưa rõ giờ công bố · máy chủ ghi nhận ${Fmt.dateTime(q.observedAt)}';
 
 class MarketInstrument {
   MarketInstrument(this.j);
@@ -248,22 +321,45 @@ class MarketPoint {
   const MarketPoint(this.at, this.value, this.baseline);
   final DateTime at;
   final double value;
+
+  /// Điểm trước khoảng đang xem (giá đầu kỳ) — không phải lần quan sát mới.
   final bool baseline;
 }
 
+/// Lịch sử điểm giá THẬT của một chuỗi (nguồn × mã × loại giá). Dữ liệu hỏng (thiếu mốc, NaN) bị bỏ, không đổi thành 0.
 class MarketHistory {
-  MarketHistory(Map<String, dynamic> j)
+  MarketHistory(this.j, {this.cachedAt})
     : side = j['side'] as String? ?? '',
       unit = j['unit'] as String? ?? '',
       currency = j['currency'] as String? ?? 'VND',
+      source = j['source'] as String? ?? '',
       downsampled = j['downsampled'] == true,
+      from = _dt(j['from']),
+      to = _dt(j['to']),
+      min = _num(j['min']),
+      max = _num(j['max']),
       points = [
         for (final p in (j['points'] as List? ?? const []))
-          if (p is Map && _dt(p['at']) != null && _num(p['value']) != null) MarketPoint(_dt(p['at'])!, _num(p['value'])!, p['baseline'] == true),
-      ];
-  final String side, unit, currency;
+          if (p is Map && _dt(p['at']) != null && _num(p['value']) != null && _num(p['value'])! > 0)
+            MarketPoint(_dt(p['at'])!, _num(p['value'])!, p['baseline'] == true),
+      ]..sort((a, b) => a.baseline != b.baseline ? (a.baseline ? -1 : 1) : a.at.compareTo(b.at));
+  final Map<String, dynamic> j;
+  final String side, unit, currency, source;
   final bool downsampled;
+  final DateTime? from, to;
+
+  /// Thấp / cao nhất trong kỳ do máy chủ tính trên TOÀN BỘ điểm thật (kể cả khi đã rút gọn để vẽ). null = máy chủ cũ.
+  final double? min, max;
   final List<MarketPoint> points;
+
+  /// Lấy từ bản lưu trên máy (ngoại tuyến) — hiện kèm thời điểm lưu.
+  final DateTime? cachedAt;
+
+  MarketPoint? get baseline => points.where((p) => p.baseline).firstOrNull;
+  List<MarketPoint> get real => [
+    for (final p in points)
+      if (!p.baseline) p,
+  ];
 }
 
 /// Trạng thái tải.
@@ -291,7 +387,16 @@ class MarketRepository extends ChangeNotifier {
   MarketIssue issue = MarketIssue.none;
   String? errorText;
   int _generation = 0;
-  final Map<String, MarketHistory> _history = {};
+
+  /// Lịch sử đệm theo khoá đầy đủ (phiên bản cấu hình + mã + loại giá + kỳ): giới hạn số mục (LRU) và thời hạn.
+  final Map<String, ({MarketHistory h, DateTime at})> _history = {};
+  final Map<String, Future<MarketHistory>> _inflight = {};
+  static const historyCapacity = 30;
+  static const historyTtl = Duration(minutes: 5);
+
+  /// Bản lưu lịch sử trên máy để xem khi ngoại tuyến (giới hạn [historyPersistMax] chuỗi gần nhất).
+  static const historyCacheKey = 'market.history';
+  static const historyPersistMax = 12;
 
   bool get hasData => config != null;
 
@@ -330,9 +435,11 @@ class MarketRepository extends ChangeNotifier {
       final latestJson = await api.get<Map<String, dynamic>>('/market/latest');
       if (gen != _generation) return; // đã có yêu cầu mới hơn → bỏ kết quả cũ
       final cfg = MarketConfig(cfgJson);
-      if (config?.version != cfg.version) _history.clear(); // cấu hình / danh mục đổi → bỏ lịch sử đệm
+      final lat = MarketLatest(latestJson);
+      // Cấu hình / danh mục đổi hoặc có giá mới → bỏ lịch sử đệm (không dùng lại chuỗi khác đơn vị / thiếu điểm mới)
+      if (config?.version != cfg.version || latest?.version != lat.version || _quotesSig(latest) != _quotesSig(lat)) _history.clear();
       config = cfg;
-      latest = MarketLatest(latestJson);
+      latest = lat;
       loadedAt = DateTime.now();
       issue = MarketIssue.none;
       errorText = null;
@@ -404,13 +511,69 @@ class MarketRepository extends ChangeNotifier {
     return parts.join('\n');
   }
 
-  /// Lịch sử điểm giá thật của một chuỗi (đệm trong phiên).
-  Future<MarketHistory> history(String id, String side, int days) async {
-    final key = '$id|$side|$days';
-    final cached = _history[key];
-    if (cached != null) return cached;
-    final j = await api.get<Map<String, dynamic>>('/market/history/${Uri.encodeComponent(id)}', query: {'side': side, 'days': days});
-    return _history[key] = MarketHistory(j);
+  static String _quotesSig(MarketLatest? l) => l == null
+      ? ''
+      : [
+          for (final e in l.bySeries.entries)
+            for (final q in e.value.values) '${e.key}${q.side}${q.value}${q.observedAt.millisecondsSinceEpoch}',
+        ].join('|');
+
+  /// Lịch sử điểm giá thật của một chuỗi. Đệm trong phiên (đúng khoá, có hạn), gộp yêu cầu trùng đang chạy;
+  /// mất mạng thì dùng bản lưu trên máy của ĐÚNG chuỗi đó (kèm thời điểm lưu), không có thì báo lỗi.
+  Future<MarketHistory> history(String id, String side, int days) {
+    final key = '${config?.version ?? ''}|$id|$side|$days';
+    final hit = _history.remove(key);
+    if (hit != null && DateTime.now().difference(hit.at) < historyTtl) {
+      _history[key] = hit; // LRU: dời lên mới nhất
+      return Future.value(hit.h);
+    }
+    // Lưu ý: callback không được trả về chính Future đang chờ (whenComplete sẽ chờ nó → treo)
+    return _inflight[key] ??= _fetchHistory(key, id, side, days).whenComplete(() {
+      _inflight.remove(key);
+    });
+  }
+
+  Future<MarketHistory> _fetchHistory(String key, String id, String side, int days) async {
+    try {
+      final j = await api.get<Map<String, dynamic>>('/market/history/${Uri.encodeComponent(id)}', query: {'side': side, 'days': days});
+      final h = MarketHistory(j);
+      _history[key] = (h: h, at: DateTime.now());
+      while (_history.length > historyCapacity) {
+        _history.remove(_history.keys.first);
+      }
+      _persistHistory(key, j);
+      return h;
+    } on ApiException catch (e) {
+      if (!e.offline) rethrow;
+      final saved = _readPersisted()[key];
+      if (saved is Map && saved['data'] is Map) {
+        return MarketHistory(Map<String, dynamic>.from(saved['data'] as Map), cachedAt: DateTime.tryParse(saved['savedAt'] as String? ?? '')?.toLocal());
+      }
+      rethrow;
+    }
+  }
+
+  Map<String, dynamic> _readPersisted() {
+    final raw = store.meta(historyCacheKey);
+    if (raw == null) return {};
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      store.setMeta(historyCacheKey, null); // bản lưu hỏng → bỏ
+      return {};
+    }
+  }
+
+  void _persistHistory(String key, Map<String, dynamic> data) {
+    final m = _readPersisted()..remove(key);
+    m[key] = {'savedAt': DateTime.now().toUtc().toIso8601String(), 'data': data};
+    // Chỉ giữ chuỗi của cấu hình hiện tại và tối đa [historyPersistMax] chuỗi gần nhất
+    final ver = '${config?.version ?? ''}|';
+    m.removeWhere((k, _) => !k.startsWith(ver));
+    while (m.length > historyPersistMax) {
+      m.remove(m.keys.first);
+    }
+    store.setMeta(historyCacheKey, jsonEncode(m));
   }
 
   @visibleForTesting

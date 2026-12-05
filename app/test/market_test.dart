@@ -11,9 +11,11 @@ import 'package:hive_ce/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:lht_money/core/format.dart';
 import 'package:lht_money/core/theme.dart';
+import 'package:lht_money/data/api.dart';
 import 'package:lht_money/data/local_store.dart';
 import 'package:lht_money/data/market.dart';
 import 'package:lht_money/features/market.dart';
+import 'package:lht_money/features/market_chart.dart';
 import 'package:lht_money/features/registry.dart';
 import 'package:lht_money/providers.dart';
 
@@ -227,7 +229,10 @@ class _Fake implements HttpClientAdapter {
   final requested = <String>[];
   Map<String, dynamic> cfg = config();
   Map<String, dynamic> lat = latest();
+
+  /// Mặc định: chưa có điểm lịch sử (biểu đồ tổng quan trên trang danh sách luôn hỏi lịch sử của mã đang chọn).
   Map<String, dynamic> Function(Uri)? history;
+  int historyCalls = 0;
   List<Map<String, dynamic>> refreshResult = [
     {'source': 'vcb', 'status': 'ok', 'inserted': 3, 'errorCode': null, 'nextAt': null},
     {'source': 'erapi', 'status': 'ok', 'inserted': 0, 'errorCode': null, 'nextAt': null},
@@ -259,7 +264,7 @@ class _Fake implements HttpClientAdapter {
         ? cfg
         : path.endsWith('/market/latest')
         ? lat
-        : history!(o.uri);
+        : _history(o.uri);
     return ResponseBody.fromString(
       jsonEncode({'success': true, 'data': data, 'error': null}),
       200,
@@ -267,6 +272,11 @@ class _Fake implements HttpClientAdapter {
         Headers.contentTypeHeader: ['application/json'],
       },
     );
+  }
+
+  Map<String, dynamic> _history(Uri u) {
+    historyCalls++;
+    return (history ?? (u) => {'side': u.queryParameters['side'], 'unit': '', 'currency': 'VND', 'points': <Object>[]})(u);
   }
 
   @override
@@ -294,6 +304,7 @@ void main() {
     store.setMeta('refreshToken', 'x');
     // Hive giữ box đang mở giữa các test → xoá bản lưu Thị trường của test trước
     store.setMeta(MarketRepository.cacheKey, null);
+    store.setMeta(MarketRepository.historyCacheKey, null);
     fake = _Fake();
     services.api.testAdapter = fake;
   });
@@ -427,6 +438,192 @@ void main() {
     });
   });
 
+  group('Thẻ & biểu đồ 2.0', () {
+    MarketQuote mq(double v, double? prev) => MarketQuote({'instrumentId': 'x', 'side': 'sell', 'value': v, 'previousValue': prev});
+    MarketHistory hist(List<List<Object>> pts, {double? min, double? max}) => MarketHistory({
+      'side': 'sell',
+      'from': '2026-11-05T00:00:00Z',
+      'to': '2026-12-05T00:00:00Z',
+      'min': min,
+      'max': max,
+      'points': [
+        for (final p in pts) {'at': p[0], 'value': p[1], 'baseline': p.length > 2 && p[2] == true},
+      ],
+    });
+
+    test('S02/S03 biến động: số lẻ theo độ lớn của giá, đổi nhỏ không thành 0, không có kỳ trước → không hiện', () {
+      expect(MarketChangeView.of(mq(26280, 26260))!.text, '+20 (+0,08%)');
+      expect(MarketChangeView.of(mq(26260, 26280))!.absText, '−20');
+      expect(MarketChangeView.of(mq(151500000, 151000000))!.absText, '+500.000');
+      expect(MarketChangeView.of(mq(20.56, 20.56))!.text, 'Không đổi');
+      final small = MarketChangeView.of(mq(20.565, 20.56))!;
+      expect(small.absText, isNot('+0'));
+      expect(small.absText.startsWith('+0,00'), isTrue);
+      expect(MarketChangeView.of(mq(100000.01, 100000))!.pctText, '+<0,01%');
+      expect(MarketChangeView.of(mq(26280, null)), isNull);
+      expect(MarketChangeView.of(mq(26280, 26260))!.semantics('Bán ra'), 'Bán ra tăng 20, 0,08% so với kỳ trước');
+    });
+
+    test('C04/C05/C07 thẻ: ngân hàng = mua CK + bán; vàng = mua + bán; xăng = 1 giá; tính chéo = tham chiếu', () {
+      MarketInstrument ins(List<String> sides) => MarketInstrument({'id': 'x', 'sides': sides});
+      expect(marketCardSides(ins(['buyCash', 'buyTransfer', 'sell']), const {}), ['buyTransfer', 'sell']);
+      expect(marketCardSides(ins(['buy', 'sell']), const {}), ['buy', 'sell']);
+      expect(marketCardSides(ins(['retail']), const {}), ['retail']);
+      expect(
+        marketCardSides(ins(['buy', 'sell']), {
+          'reference': MarketQuote({'instrumentId': 'x', 'side': 'reference', 'value': 1, 'cross': true}),
+        }),
+        ['reference'],
+      );
+    });
+
+    test('H03/H04 trục giá: mốc tròn bao trọn dữ liệu; giá phẳng vẫn có trục; nhãn không trùng', () {
+      final a = MarketAxis.of(26180, 26310);
+      expect(a.min <= 26180 && a.max >= 26310, isTrue);
+      expect(((a.max - a.min) / a.step).round(), inInclusiveRange(2, 6));
+      final flat = MarketAxis.of(20.56, 20.56);
+      expect(flat.max > flat.min, isTrue);
+      final labels = {for (var v = a.min; v <= a.max + 1e-9; v += a.step) marketAxisLabel(v, a.step)};
+      expect(labels.length, ((a.max - a.min) / a.step).round() + 1);
+      expect(marketAxisLabel(151500000, 500000), '151,5tr');
+      expect(marketAxisLabel(20.5, 0.5), '20,5');
+    });
+
+    test('H19/H20 thống kê: đầu kỳ = giá đầu kỳ; cao/thấp ưu tiên máy chủ; không có điểm thật → null', () {
+      final h = hist([
+        ['2026-11-01T00:00:00Z', 100, true],
+        ['2026-11-10T00:00:00Z', 120],
+        ['2026-11-20T00:00:00Z', 90],
+        ['2026-12-01T00:00:00Z', 110],
+      ]);
+      final st = MarketPeriodStats.of(h)!;
+      expect(st.start, 100);
+      expect(st.startIsBaseline, isTrue);
+      expect(st.end, 110);
+      expect(st.high, 120);
+      expect(st.low, 90);
+      expect(st.change, 10);
+      expect(st.pct, 10);
+      expect(st.realCount, 3);
+      expect(
+        MarketPeriodStats.of(
+          hist(
+            [
+              ['2026-11-10T00:00:00Z', 120],
+            ],
+            min: 80,
+            max: 130,
+          ),
+        )!.high,
+        130,
+      ); // H20: đã rút gọn vẫn đúng
+      expect(
+        MarketPeriodStats.of(
+          hist([
+            ['2026-11-01T00:00:00Z', 100, true],
+          ]),
+        ),
+        isNull,
+      );
+    });
+
+    test('H09/H14 điểm vẽ & dữ liệu hỏng: giá đầu kỳ kẹp vào biên trái, điểm lỗi bị bỏ, sắp xếp đúng', () {
+      final h = MarketHistory({
+        'side': 'sell',
+        'points': [
+          {'at': '2026-12-01T00:00:00Z', 'value': 110},
+          {'at': 'không-phải-ngày', 'value': 1},
+          {'at': '2026-11-10T00:00:00Z', 'value': 'NaN'},
+          {'at': '2026-11-12T00:00:00Z', 'value': 0},
+          {'at': '2026-11-20T00:00:00Z', 'value': 90},
+          {'at': '2026-10-01T00:00:00Z', 'value': 100, 'baseline': true},
+        ],
+      });
+      expect(h.points.length, 3);
+      expect(h.points.first.baseline, isTrue);
+      expect(h.real.map((p) => p.value), [90, 110]);
+      final from = DateTime.utc(2026, 11, 5);
+      final d = marketDrawPoints(h, from);
+      expect(d.first.x, from);
+      expect(d.first.at, DateTime.utc(2026, 10, 1).toLocal());
+      expect(d.last.x, d.last.at);
+    });
+
+    test('H17 so sánh mua – bán chỉ khi có đủ cặp', () {
+      expect(
+        marketComparePair(
+          MarketInstrument({
+            'id': 'x',
+            'sides': ['buy', 'sell'],
+          }),
+        ),
+        ['buy', 'sell'],
+      );
+      expect(
+        marketComparePair(
+          MarketInstrument({
+            'id': 'x',
+            'sides': ['buyCash', 'buyTransfer', 'sell'],
+          }),
+        ),
+        ['buyTransfer', 'sell'],
+      );
+      expect(
+        marketComparePair(
+          MarketInstrument({
+            'id': 'x',
+            'sides': ['retail'],
+          }),
+        ),
+        isNull,
+      );
+    });
+
+    test('R05 lịch sử: yêu cầu trùng đang chạy gộp làm một; gọi lại trong hạn dùng bộ đệm', () async {
+      final repo = MarketRepository(services.api, store);
+      await repo.refresh(force: true);
+      final hs = await Future.wait([repo.history('fx:vcb:USD', 'sell', 30), repo.history('fx:vcb:USD', 'sell', 30)]);
+      expect(fake.historyCalls, 1);
+      expect(identical(hs[0], hs[1]), isTrue);
+      await repo.history('fx:vcb:USD', 'sell', 30);
+      expect(fake.historyCalls, 1);
+      await repo.history('fx:vcb:USD', 'buyTransfer', 30); // khác khoá → gọi riêng
+      expect(fake.historyCalls, 2);
+    });
+
+    test('R01 giá mới về → bỏ bộ đệm lịch sử', () async {
+      final repo = MarketRepository(services.api, store);
+      await repo.refresh(force: true);
+      await repo.history('fx:vcb:USD', 'sell', 30);
+      fake.lat = latest()..['quotes'] = [q('fx:vcb:USD', 'sell', 26300)];
+      await repo.refresh(force: true);
+      await repo.history('fx:vcb:USD', 'sell', 30);
+      expect(fake.historyCalls, 2);
+    });
+
+    test('R03/R04 ngoại tuyến dùng bản lưu đúng chuỗi kèm giờ lưu; bản lưu hỏng bị bỏ, không vỡ', () async {
+      fake.history = (u) => {
+        'side': 'sell',
+        'points': [
+          {'at': '2026-12-01T00:00:00Z', 'value': 26280},
+        ],
+      };
+      final repo = MarketRepository(services.api, store);
+      await repo.refresh(force: true);
+      await repo.history('fx:vcb:USD', 'sell', 30);
+      repo.clearMemory();
+      fake.offline = true;
+      final h = await repo.history('fx:vcb:USD', 'sell', 30);
+      expect(h.cachedAt, isNotNull);
+      expect(h.real.single.value, 26280);
+      await expectLater(repo.history('fx:vcb:USD', 'sell', 90), throwsA(isA<ApiException>())); // chuỗi khác: không lấy nhầm
+
+      store.setMeta(MarketRepository.historyCacheKey, '{hỏng');
+      await expectLater(repo.history('fx:vcb:USD', 'sell', 30), throwsA(isA<ApiException>()));
+      expect(store.meta(MarketRepository.historyCacheKey), isNull);
+    });
+  });
+
   group('Giao diện', () {
     Widget app(Widget home) => ProviderScope(
       child: MaterialApp(theme: buildTheme(Brightness.light, AppColors.seeds.first), home: home),
@@ -447,10 +644,11 @@ void main() {
       expect(find.textContaining('ExchangeRate-API (tham chiếu)'), findsWidgets);
       expect(find.textContaining('Rates By Exchange Rate API'), findsOneWidget);
       expect(find.textContaining('Chưa có nguồn hợp lệ cho: XAF'), findsOneWidget);
-      // Biến động có mũi tên + dấu, không chỉ màu; không có kỳ trước → —
-      expect(find.text('▼ −0,08%'), findsOneWidget);
-      expect(find.text('▲ +0,08%'), findsOneWidget);
-      expect(find.text('—'), findsWidgets);
+      // Biến động: biểu tượng + dấu + số, đúng loại giá; giá không đổi → "Không đổi"; không có kỳ trước → ẩn, không dấu gạch (S01/S02)
+      expect(find.textContaining('−20 (−0,08%)', findRichText: true), findsOneWidget);
+      expect(find.textContaining('+20 (+0,08%)', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Không đổi', findRichText: true), findsOneWidget);
+      expect(find.text('—'), findsNothing);
       final dy = t.getTopLeft(find.text('Đô la Mỹ')).dy;
       expect(dy < t.getTopLeft(find.text('Yên Nhật')).dy, isTrue);
 
@@ -497,7 +695,8 @@ void main() {
       fake.lat = latest(fresh: 'stale');
       await t.pumpWidget(app(const MarketPage()));
       await _settle(t);
-      expect(find.textContaining('Dữ liệu cũ'), findsOneWidget);
+      expect(find.textContaining('Dữ liệu cũ · lấy được lần cuối'), findsOneWidget); // băng cảnh báo cả trang
+      expect(find.text('Dữ liệu cũ, nguồn chưa cập nhật lại'), findsWidgets); // từng thẻ
     });
 
     testWidgets('U11/U12 biểu đồ: 1 điểm → không vẽ đường giả; đổi khoảng → gọi đúng khoảng & loại giá', (t) async {
@@ -540,16 +739,19 @@ void main() {
       );
       await _settle(t);
       expect(asked, ['sell|30']);
-      expect(find.textContaining('Cần ít nhất 2 điểm'), findsOneWidget);
-      expect(find.text('Mua tiền mặt'), findsOneWidget);
+      expect(find.textContaining('Chưa đủ dữ liệu để xem xu hướng'), findsOneWidget); // H01: 1 điểm → không vẽ xu hướng giả
+      expect(find.text('Mua tiền mặt'), findsOneWidget); // C04: chi tiết hiện đủ 3 loại giá
       expect(find.text('Mua chuyển khoản'), findsOneWidget);
+      expect(find.text('Bán ra'), findsOneWidget);
       expect(find.text('Quy đổi thử'), findsOneWidget);
-      expect(find.textContaining('Máy chủ ghi nhận'), findsWidgets); // nguồn không có giờ công bố → không giả giờ
+      expect(find.textContaining('Chưa rõ giờ công bố · máy chủ ghi nhận'), findsWidgets); // S05: không giả giờ công bố
 
       await t.tap(find.text('90 ngày'));
       await _settle(t);
       expect(asked.last, 'sell|90');
-      expect(find.textContaining('Cần ít nhất 2 điểm'), findsNothing);
+      expect(find.textContaining('Chưa đủ dữ liệu'), findsNothing);
+      expect(find.text('Cao nhất'), findsOneWidget); // thống kê kỳ
+      expect(find.textContaining('giá từ mốc'), findsOneWidget); // H09/H19: đầu kỳ lấy giá đầu kỳ, ghi rõ mốc
 
       await t.tap(find.widgetWithText(ChoiceChip, 'Mua CK').first); // chip của biểu đồ (chip thứ hai thuộc máy tính quy đổi)
       await _settle(t);
@@ -584,6 +786,51 @@ void main() {
       expect(find.text('Won Hàn Quốc'), findsOneWidget);
       expect(find.text('Đài tệ'), findsNothing); // giới hạn 2 dòng
     });
+
+    testWidgets('C01/C02/R09 màn 320dp, chữ cỡ 200%: không tràn; trang danh sách chỉ hỏi lịch sử một lần', (t) async {
+      t.view.physicalSize = const Size(320 * 3, 720 * 3);
+      t.view.devicePixelRatio = 3;
+      t.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      fake.lat = latest()..['quotes'] = [...(latest()['quotes'] as List), q('fx:vcb:JPY', 'buyTransfer', 163.5)];
+      await t.pumpWidget(app(const MarketPage()));
+      await _settle(t);
+      expect(t.takeException(), isNull);
+      expect(fake.historyCalls, lessThanOrEqualTo(1)); // biểu đồ tổng quan: 1 mã, không N+1 theo từng thẻ
+      expect(find.text('—'), findsNothing);
+      expect(find.text('_ _'), findsNothing);
+      final price = find.textContaining('26.280', findRichText: true);
+      final list = find.descendant(of: find.byType(RefreshIndicator), matching: find.byType(Scrollable)).first;
+      for (var i = 0; i < 15 && price.evaluate().isEmpty; i++) {
+        await t.drag(list, const Offset(0, -250));
+        await _settle(t, 4);
+      }
+      expect(price, findsWidgets); // đủ chữ số, không cắt
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('C02 chi tiết 320dp, chữ cỡ 200%: không tràn', (t) async {
+      t.view.physicalSize = const Size(320 * 3, 720 * 3);
+      t.view.devicePixelRatio = 3;
+      t.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await t.runAsync(() => container.read(marketProvider).refresh());
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildTheme(Brightness.light, AppColors.seeds.first),
+            home: const MarketDetailPage(id: 'fx:vcb:USD'),
+          ),
+        ),
+      );
+      await _settle(t);
+      expect(t.takeException(), isNull);
+    });
   });
 
   group('Vàng & xăng dầu', () {
@@ -617,7 +864,7 @@ void main() {
       child: MaterialApp(theme: buildTheme(Brightness.light, AppColors.seeds.first), home: home),
     );
 
-    testWidgets('U01/G01/G07/F01/F04/F05 tab vàng & xăng: mua/bán, thiếu giá bán → —, vùng, đơn vị kg, sắp áp dụng', (t) async {
+    testWidgets('U01/G01/G07/F01/F04/F05 tab vàng & xăng: mua/bán, thiếu giá bán → "Chưa có giá", vùng, đơn vị kg, sắp áp dụng', (t) async {
       t.view.physicalSize = const Size(800 * 3, 1600 * 3);
       t.view.devicePixelRatio = 3;
       addTearDown(t.view.reset);
@@ -629,7 +876,9 @@ void main() {
       await _settle(t);
       expect(find.text('Vàng miếng SJC'), findsOneWidget);
       expect(find.text('Nhẫn tròn 9999'), findsOneWidget);
-      expect(find.textContaining('Khu vực HCM'), findsOneWidget);
+      expect(find.textContaining('Khu vực HCM'), findsWidgets);
+      expect(find.text('Chưa có giá'), findsOneWidget); // C06: DOJI thiếu giá bán → nói bằng chữ, giá mua giữ đúng
+      expect(find.text('—'), findsNothing);
       expect(find.text('150.000.000'), findsOneWidget);
       expect(find.text('152.000.000'), findsOneWidget);
       expect(find.text('148.000.000'), findsOneWidget);
@@ -638,8 +887,9 @@ void main() {
 
       await t.tap(find.text('Xăng dầu'));
       await _settle(t);
-      expect(find.textContaining('Vùng 1'), findsNWidgets(2));
-      expect(find.textContaining('Vùng 2'), findsOneWidget);
+      expect(find.textContaining('Petrolimex · Vùng 1'), findsNWidgets(2));
+      expect(find.textContaining('Petrolimex · Vùng 2'), findsOneWidget);
+      expect(find.text('Mua vào'), findsNothing, reason: 'C10: xăng dầu chỉ có giá bán lẻ, không mua/bán giả');
       expect(find.textContaining('Vùng 1 · VND/kg'), findsOneWidget); // mazut theo kg
       expect(find.text('20.000'), findsOneWidget); // giá hiện hành giữ nguyên
       expect(find.textContaining('Sắp áp dụng: 21.000'), findsOneWidget);

@@ -270,6 +270,34 @@ public sealed class MarketGoodsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task H11_H12_H13_History_UsesBusinessTime_NoUpcoming_LastCorrectionWins()
+    {
+        // H11: giá nhập hồi tố (công bố 10 ngày trước, máy chủ ghi nhận hôm nay) → nằm đúng mốc công bố, ngoài khoảng 7 ngày thì chỉ là giá đầu kỳ
+        await Submit(Gold("sjc", new ManualEntryItem("SJC_1L", "HCM", "sell", 150_000_000m)) with { PublishedAt = T0.AddDays(-10) });
+        // H13: nhập sửa cùng mốc công bố → bản ghi nhận sau cùng có hiệu lực, không ra hai điểm cùng mốc
+        _clock.Now = T0.AddMinutes(5);
+        await Submit(Gold("sjc", new ManualEntryItem("SJC_1L", "HCM", "sell", 151_000_000m)) with { PublishedAt = T0.AddHours(-1) });
+        _clock.Now = T0.AddMinutes(10);
+        await Submit(Gold("sjc", new ManualEntryItem("SJC_1L", "HCM", "sell", 151_500_000m)) with { PublishedAt = T0.AddHours(-1) });
+        // H12: giá xăng sắp áp dụng không vào lịch sử hiện hành
+        await Submit(new ManualEntryRequest(MarketKinds.Fuel, "petrolimex", _clock.Now, T0.AddHours(12), [new ManualEntryItem("RON95_III", "1", "retail", 21_000m)]));
+
+        await using var db = CreateDb();
+        var h7 = (await Query(db).GetHistoryAsync("gold:sjc:SJC_1L:HCM", "sell", 7, default))!;
+        Assert.Equal([(T0.AddDays(-10), 150_000_000m, true), (T0.AddHours(-1), 151_500_000m, false)], h7.Points.Select(p => (p.At, p.Value, p.Baseline)));
+        Assert.All(h7.Points.Where(p => !p.Baseline), p => Assert.True(p.At >= h7.From)); // không điểm nào ngoài khoảng
+        Assert.Equal((151_500_000m, 151_500_000m, 1), (h7.Min, h7.Max, h7.RealPoints));
+
+        var h30 = (await Query(db).GetHistoryAsync("gold:sjc:SJC_1L:HCM", "sell", 30, default))!;
+        Assert.Equal([150_000_000m, 151_500_000m], h30.Points.Select(p => p.Value));
+        Assert.DoesNotContain(h30.Points, p => p.Baseline);
+        Assert.Equal((150_000_000m, 151_500_000m), (h30.Min, h30.Max));
+
+        var fuel = (await Query(db).GetHistoryAsync("fuel:petrolimex:RON95_III:1", null, 30, default))!;
+        Assert.Empty(fuel.Points);
+    }
+
+    [Fact]
     public async Task F11_DiscontinuedProduct_KeepsHistory_MarkedInactive()
     {
         await Submit(new ManualEntryRequest(MarketKinds.Gold, "sjc", T0, null, [new ManualEntryItem("SJC_1L", "HCM", "sell", 152_000_000m)]));

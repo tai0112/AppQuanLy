@@ -95,7 +95,10 @@ public sealed record MarketHistoryDto(
     DateTimeOffset From,
     DateTimeOffset To,
     IReadOnlyList<MarketPointDto> Points,
-    bool Downsampled);
+    bool Downsampled,
+    decimal? Min = null,
+    decimal? Max = null,
+    int RealPoints = 0);
 
 /// <summary>
 /// Đọc dữ liệu thị trường cho app — chỉ trong phạm vi máy chủ công bố (mã ngoài danh sách bị từ chối, không mở rộng theo tham số).
@@ -364,15 +367,19 @@ public sealed class MarketQueryService(
             var from = to.AddDays(-days);
             var iid = await db.Set<MarketInstrument>().AsNoTracking().Where(i => i.Key == id).Select(i => (Guid?)i.Id).FirstOrDefaultAsync(ct);
             if (iid is null) return new MarketHistoryDto(id, side, meta.Currency, meta.Unit, meta.Source, from, to, [], false);
-            // Chỉ điểm đã có hiệu lực; nguồn nhập tay lấy mốc giờ công bố/áp dụng
-            var manual = meta.Manual;
+            // Mốc nghiệp vụ thống nhất cho LỌC, SẮP XẾP và HIỂN THỊ: giờ áp dụng → (nhập tay) giờ công bố → giờ máy chủ ghi nhận.
+            // Chỉ điểm đã có hiệu lực (giá sắp áp dụng không vào lịch sử hiện hành).
             var factor = DisplayFactor(meta);
             var q = db.Set<MarketQuote>().AsNoTracking().Where(x => x.InstrumentId == iid && x.Side == side && (x.EffectiveAt == null || x.EffectiveAt <= to));
-            var points = await q.Where(x => x.ObservedAt >= from && x.ObservedAt <= to).OrderBy(x => x.ObservedAt)
-                .Select(x => new { At = x.EffectiveAt ?? (manual ? x.PublishedAt : null) ?? x.ObservedAt, x.Value }).ToListAsync(ct);
-            var before = await q.Where(x => x.ObservedAt < from).OrderByDescending(x => x.ObservedAt)
-                .Select(x => new { At = x.EffectiveAt ?? (manual ? x.PublishedAt : null) ?? x.ObservedAt, x.Value }).FirstOrDefaultAsync(ct);
-            var list = points.OrderBy(p => p.At).Select(p => new MarketPointDto(p.At, p.Value * factor, false)).ToList();
+            var rows = meta.Manual
+                ? q.Select(x => new { At = x.EffectiveAt ?? x.PublishedAt ?? x.ObservedAt, x.ObservedAt, x.Value })
+                : q.Select(x => new { At = x.EffectiveAt ?? x.ObservedAt, x.ObservedAt, x.Value });
+            var raw = await rows.Where(x => x.At >= from && x.At <= to).OrderBy(x => x.At).ThenBy(x => x.ObservedAt).ToListAsync(ct);
+            var before = await rows.Where(x => x.At < from).OrderByDescending(x => x.At).ThenByDescending(x => x.ObservedAt).FirstOrDefaultAsync(ct);
+            // Nhiều bản ghi cùng mốc (nhập sửa lại) → bản ghi nhận sau cùng là bản có hiệu lực; không tự chọn giá cao/thấp
+            var list = raw.GroupBy(x => x.At).Select(g => g.Last()).Select(p => new MarketPointDto(p.At, p.Value * factor, false)).ToList();
+            decimal? min = list.Count > 0 ? list.Min(p => p.Value) : null, max = list.Count > 0 ? list.Max(p => p.Value) : null; // trên toàn bộ điểm thật, trước khi rút gọn
+            var real = list.Count;
             var down = false;
             if (list.Count > MaxPoints)
             {
@@ -382,7 +389,7 @@ public sealed class MarketQueryService(
                 down = true;
             }
             if (before is not null) list.Insert(0, new MarketPointDto(before.At, before.Value * factor, true));
-            return new MarketHistoryDto(id, side, meta.Currency, meta.Unit, meta.Source, from, to, list, down);
+            return new MarketHistoryDto(id, side, meta.Currency, meta.Unit, meta.Source, from, to, list, down, min, max, real);
         });
     }
 }
