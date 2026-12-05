@@ -36,6 +36,10 @@ builder.Services.AddSingleton<ApiLogQueue>();
 builder.Services.AddSingleton<IApiLogQueue>(sp => sp.GetRequiredService<ApiLogQueue>());
 builder.Services.AddHostedService<ApiLogProcessor>();
 builder.Services.AddHostedService<RecurringRuleWorker>();
+// Tỷ giá tự động (Vietcombank / open.er-api.com) — xem Services/ExchangeRateWorker.cs
+builder.Services.AddHttpClient<LHT.Application.Features.ExchangeRates.IMarketRateSource, HttpMarketRateSource>(c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddScoped<LHT.Application.Features.ExchangeRates.AutoExchangeRateService>();
+builder.Services.AddHostedService<ExchangeRateWorker>();
 
 // Xác thực JWT (dùng cho cả REST và SignalR)
 var jwtKey = config["Jwt:Key"];

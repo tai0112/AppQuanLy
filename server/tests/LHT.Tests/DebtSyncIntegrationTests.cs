@@ -30,7 +30,7 @@ internal sealed class NoopFileStorage : IFileStorage
 public sealed class DebtSyncIntegrationTests : IAsyncLifetime
 {
     private readonly string _dbName = $"LHT_DebtTest_{Guid.NewGuid():N}";
-    private string ConnStr(string db) => $"Server=localhost,1433;Database={db};User Id=sa;Password=Lht_2d40688fd9c65ef8A1!;TrustServerCertificate=True;MultipleActiveResultSets=True";
+    private static string ConnStr(string db) => TestDb.ConnStr(db);
 
     private AppDbContext CreateDb(string? dbName = null)
     {

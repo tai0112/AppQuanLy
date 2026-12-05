@@ -769,7 +769,11 @@ class CurrenciesPage extends ConsumerWidget {
                   ListTile(
                     leading: CircleAvatar(child: Text(c.symbol)),
                     title: Text('${c.code} · ${c.name}'),
-                    subtitle: Text('Ví dụ: ${f.money(1234567.89, c.code)}'),
+                    subtitle: Text(
+                      c.code == f.baseCurrency || !c.autoRate
+                          ? 'Ví dụ: ${f.money(1234567.89, c.code)}'
+                          : 'Ví dụ: ${f.money(1234567.89, c.code)} · tỷ giá tự động',
+                    ),
                     trailing: c.code == f.baseCurrency
                         ? const Chip(label: Text('Chính'))
                         : TextButton(
@@ -785,21 +789,13 @@ class CurrenciesPage extends ConsumerWidget {
             ),
           ),
           SectionTitle(
-            'Tỷ giá (nhập tay)',
-            trailing: TextButton.icon(onPressed: () => _addRate(context, ref), icon: const Icon(Icons.add), label: const Text('Thêm')),
+            'Tỷ giá',
+            trailing: TextButton.icon(onPressed: () => _addRate(context, ref), icon: const Icon(Icons.add), label: const Text('Nhập tay')),
           ),
-          if (rates.isEmpty) const Text('Chưa có tỷ giá. Thống kê sẽ cộng thẳng nếu khác tiền tệ.'),
-          for (final r in rates)
-            Card(
-              child: ListTile(
-                title: CountText(
-                  values: [r.rate],
-                  text: (cv) => '1 ${r.from} = ${Fmt.money(cv[0], symbol: r.to, decimals: 2)}',
-                ),
-                subtitle: Text('Áp dụng từ ${Fmt.date(r.effectiveDate)}'),
-                trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => store.remove(E.exchangeRates, r.m['id'] as String)),
-              ),
-            ),
+          const _AutoRateInfo(),
+          const SizedBox(height: 10),
+          if (rates.isEmpty) const Text('Chưa có tỷ giá. Thêm loại tiền khác tiền chính để máy chủ tự cập nhật, hoặc bấm "Nhập tay".'),
+          for (final (i, pair) in _groupRates(rates).indexed) _RatePairCard(key: ValueKey('${pair.first.from}>${pair.first.to}'), rates: pair).stagger(i),
         ],
       ),
     );
@@ -811,6 +807,8 @@ class CurrenciesPage extends ConsumerWidget {
     final symbol = TextEditingController(text: c?.symbol);
     final decimals = TextEditingController(text: '${c?.decimals ?? 0}');
     var before = c?.symbolBefore ?? false;
+    var autoRate = c?.autoRate ?? true;
+    final isBaseCur = c != null && c.code == ref.read(financeProvider).baseCurrency;
 
     await showModalBottomSheet(
       sheetAnimationStyle: kSheetAnim,
@@ -842,6 +840,7 @@ class CurrenciesPage extends ConsumerWidget {
                   'decimals': int.tryParse(decimals.text) ?? 0,
                   'symbolPosition': before ? 2 : 1,
                   'isBase': c?.isBase ?? false,
+                  'autoRate': autoRate,
                 });
                 Navigator.pop(ctx);
               },
@@ -934,6 +933,19 @@ class CurrenciesPage extends ConsumerWidget {
                   subtitle: Text(before ? 'Ví dụ: \$ 100' : 'Ví dụ: 100 ₫'),
                 ),
               ),
+              if (!isBaseCur) ...[
+                const SizedBox(height: 10),
+                AppCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    value: autoRate,
+                    onChanged: (v) => set(() => autoRate = v),
+                    title: const Text('Tự động cập nhật tỷ giá', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(autoRate ? 'Máy chủ lấy tỷ giá so với tiền chính mỗi 3 giờ' : 'Chỉ dùng tỷ giá bạn nhập tay'),
+                  ),
+                ),
+              ],
             ],
           );
         },
@@ -970,7 +982,15 @@ class CurrenciesPage extends ConsumerWidget {
                 if (r == null || r <= 0 || from == to) {
                   return showToast(ctx, 'Vui lòng nhập tỷ giá hợp lệ và 2 loại tiền khác nhau', error: true);
                 }
-                ref.read(storeProvider).put(E.exchangeRates, {'fromCode': from, 'toCode': to, 'rate': r, 'effectiveDate': Fmt.isoDate(date)});
+                final store = ref.read(storeProvider);
+                // Mỗi cặp tiền chỉ có 1 tỷ giá / ngày (máy chủ ràng buộc duy nhất): trùng ngày → sửa bản đã có
+                // (kể cả bản tự động — tỷ giá nhập tay luôn được ưu tiên, máy chủ không ghi đè nữa).
+                final day = Fmt.isoDate(date);
+                final same = store
+                    .all(E.exchangeRates)
+                    .where((m) => m['fromCode'] == from && m['toCode'] == to && (m['effectiveDate'] as String?)?.startsWith(day) == true)
+                    .firstOrNull;
+                store.put(E.exchangeRates, {...?same, 'fromCode': from, 'toCode': to, 'rate': r, 'effectiveDate': day, 'source': 0});
                 Navigator.pop(ctx);
               },
               child: const Text('Lưu tỷ giá', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
@@ -1068,6 +1088,155 @@ class CurrenciesPage extends ConsumerWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Gom tỷ giá theo cặp tiền (mới nhất trước); cặp có tỷ giá mới nhất đứng đầu.
+List<List<ExchangeRate>> _groupRates(List<ExchangeRate> rates) {
+  final map = <String, List<ExchangeRate>>{};
+  for (final r in rates) {
+    (map['${r.from}>${r.to}'] ??= []).add(r);
+  }
+  final groups = map.values.toList()..sort((a, b) => b.first.effectiveDate.compareTo(a.first.effectiveDate));
+  return groups;
+}
+
+class _AutoRateInfo extends StatelessWidget {
+  const _AutoRateInfo();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(AppRadius.md)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.autorenew_rounded, size: 20, color: scheme.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Máy chủ tự cập nhật tỷ giá mỗi 3 giờ: giá chuyển khoản Vietcombank, loại tiền Vietcombank không niêm yết lấy từ open.er-api.com. '
+              'Tỷ giá bạn nhập tay cho một ngày luôn được ưu tiên. Tắt tự động cho từng loại tiền ở phần sửa tiền tệ.',
+              style: TextStyle(fontSize: 12.5, height: 1.4, color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Một cặp tiền: tỷ giá đang áp dụng + nhãn nguồn; bấm để xem / xoá các mốc trước.
+class _RatePairCard extends ConsumerStatefulWidget {
+  const _RatePairCard({super.key, required this.rates});
+  final List<ExchangeRate> rates;
+
+  @override
+  ConsumerState<_RatePairCard> createState() => _RatePairCardState();
+}
+
+class _RatePairCardState extends ConsumerState<_RatePairCard> {
+  bool open = false;
+
+  static String _rate(ExchangeRate r) => '1 ${r.from} = ${Fmt.money(r.rate, symbol: r.to, decimals: r.rate >= 100 ? 0 : (r.rate >= 1 ? 2 : 6))}';
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final latest = widget.rates.first;
+    final history = widget.rates.take(60).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AppCard(
+        padding: EdgeInsets.zero,
+        onTap: () => setState(() => open = !open),
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_rate(latest), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                          const SizedBox(height: 3),
+                          Text(
+                            'Áp dụng từ ${Fmt.date(latest.effectiveDate)} · ${widget.rates.length} mốc',
+                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _SourceChip(auto: latest.isAuto),
+                    AnimatedRotation(
+                      turns: open ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 260),
+                      child: Icon(Icons.expand_more_rounded, color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              if (open) ...[
+                const Divider(height: 1),
+                for (final r in history)
+                  ListTile(
+                    dense: true,
+                    title: Text(_rate(r)),
+                    subtitle: Text(Fmt.date(r.effectiveDate)),
+                    leading: _SourceChip(auto: r.isAuto, compact: true),
+                    trailing: IconButton(
+                      tooltip: 'Xoá mốc này',
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                      onPressed: () => ref.read(storeProvider).remove(E.exchangeRates, r.m['id'] as String),
+                    ),
+                  ),
+                if (widget.rates.length > history.length)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text('… và ${widget.rates.length - history.length} mốc cũ hơn', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceChip extends StatelessWidget {
+  const _SourceChip({required this.auto, this.compact = false});
+  final bool auto;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = auto ? const Color(0xFF0EA5E9) : const Color(0xFF8B5CF6);
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: 3),
+      decoration: BoxDecoration(color: c.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(8)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(auto ? Icons.autorenew_rounded : Icons.edit_rounded, size: 12, color: c),
+          if (!compact) ...[
+            const SizedBox(width: 4),
+            Text(
+              auto ? 'Tự động' : 'Nhập tay',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c),
+            ),
+          ],
+        ],
       ),
     );
   }

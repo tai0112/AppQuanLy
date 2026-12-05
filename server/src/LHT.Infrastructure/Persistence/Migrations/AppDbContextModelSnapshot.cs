@@ -737,6 +737,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("Id")
                         .HasComment("Khoá chính (UUID v7 do app sinh)");
 
+                    b.Property<bool>("AutoRate")
+                        .HasColumnType("bit")
+                        .HasColumnName("TuDongTyGia")
+                        .HasComment("Tự động cập nhật tỷ giá hằng ngày so với tiền chính (mặc định bật)");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(10)
@@ -1953,6 +1958,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("TyGia")
                         .HasComment("1 đơn vị nguồn = Rate đơn vị đích");
 
+                    b.Property<byte>("Source")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("Nguon")
+                        .HasComment("Nguồn: 0 = nhập tay, 1 = tự động (job lấy tỷ giá thị trường)");
+
                     b.Property<string>("ToCode")
                         .IsRequired()
                         .HasMaxLength(10)
@@ -1980,7 +1990,7 @@ namespace LHT.Infrastructure.Persistence.Migrations
 
                     b.ToTable("TyGia", null, t =>
                         {
-                            t.HasComment("Tỷ giá nhập tay theo ngày");
+                            t.HasComment("Tỷ giá theo ngày (nhập tay hoặc tự động)");
                         });
                 });
 

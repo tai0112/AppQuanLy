@@ -76,6 +76,19 @@ class Finance {
 
   double convert(double amount, String from, String to, [DateTime? at]) => tryConvert(amount, from, to, at) ?? amount;
 
+  /// Các mốc tỷ giá của cặp [from] → [to] (mới nhất trước), gộp cả mốc nhập theo chiều ngược (đổi thành 1 / tỷ giá).
+  /// Cùng ngày có cả hai chiều thì lấy chiều thuận.
+  List<({DateTime date, double rate, bool auto})> rateHistory(String from, String to) {
+    final byDay = <DateTime, ({DateTime date, double rate, bool auto})>{};
+    for (final r in _pair(to, from)) {
+      if (r.rate > 0) byDay[r.effectiveDate] = (date: r.effectiveDate, rate: 1 / r.rate, auto: r.isAuto);
+    }
+    for (final r in _pair(from, to)) {
+      if (r.rate > 0) byDay[r.effectiveDate] = (date: r.effectiveDate, rate: r.rate, auto: r.isAuto);
+    }
+    return byDay.values.toList()..sort((a, b) => b.date.compareTo(a.date));
+  }
+
   double toBase(Txn t) => t.currencyCode == baseCurrency ? t.amount : convert(t.amount, t.currencyCode, baseCurrency, at(t));
 
   // ---------------------------------------------------- Tài khoản, danh mục

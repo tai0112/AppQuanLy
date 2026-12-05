@@ -133,6 +133,8 @@ internal static class DbNames
         ["FromCode"] = "MaTienNguon",
         ["ToCode"] = "MaTienDich",
         ["Rate"] = "TyGia",
+        ["Source"] = "Nguon",
+        ["AutoRate"] = "TuDongTyGia",
         ["EffectiveDate"] = "NgayApDung",
         ["OpeningBalance"] = "SoDuBanDau",
         ["IncludeInTotal"] = "TinhVaoTong",

@@ -3,7 +3,7 @@ using LHT.Domain.Common;
 
 namespace LHT.Domain.Entities;
 
-[Description("Tỷ giá nhập tay theo ngày")]
+[Description("Tỷ giá theo ngày (nhập tay hoặc tự động)")]
 public class ExchangeRate : OwnedEntity
 {
     [Description("Mã tiền tệ nguồn")]
@@ -17,4 +17,7 @@ public class ExchangeRate : OwnedEntity
 
     [Description("Ngày bắt đầu áp dụng")]
     public DateOnly EffectiveDate { get; set; }
+
+    [Description("Nguồn: 0 = nhập tay, 1 = tự động (job lấy tỷ giá thị trường)")]
+    public byte Source { get; set; }
 }

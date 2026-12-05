@@ -24,4 +24,7 @@ public class Currency : OwnedEntity
 
     [Description("Là tiền tệ chính để quy đổi thống kê")]
     public bool IsBase { get; set; }
+
+    [Description("Tự động cập nhật tỷ giá hằng ngày so với tiền chính (mặc định bật)")]
+    public bool AutoRate { get; set; } = true;
 }

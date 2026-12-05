@@ -142,6 +142,13 @@ SectionTitle(
 
                     
     ],
+    'rates': <Widget>[
+      SectionTitle(
+        'Tỷ giá',
+        trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/currencies'), child: const Text('Chi tiết')),
+      ),
+      _RatesCard(f: f, max: homeLayout.detailed ? 8 : 4, onTap: previewLayout != null ? null : () => context.push('/currencies')),
+    ],
     'love': <Widget>[
 if (love != null) ...[
                       const SizedBox(height: 12),
@@ -684,6 +691,108 @@ class _AllFeaturesSheetState extends State<_AllFeaturesSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Thẻ tỷ giá trên trang chủ: mỗi ngoại tệ (khác tiền chính) một dòng — tỷ giá đang áp dụng, thay đổi so với mốc trước,
+/// nguồn (tự động / nhập tay) và ngày. Tỷ giá không phải tiền của người dùng nên không ẩn khi bật "ẩn số tiền".
+class _RatesCard extends StatelessWidget {
+  const _RatesCard({required this.f, required this.max, this.onTap});
+  final Finance f;
+  final int max;
+  final VoidCallback? onTap;
+
+  static String _fmt(double v, String symbol) => Fmt.money(v, symbol: symbol, decimals: v >= 100 ? 0 : (v >= 1 ? 2 : 6));
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final base = f.baseCurrency;
+    final rows = [for (final c in f.currencies.where((c) => c.code != base)) (code: c.code, name: c.name, points: f.rateHistory(c.code, base))]
+      ..sort((a, b) => (a.points.isEmpty ? 1 : 0).compareTo(b.points.isEmpty ? 1 : 0));
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: rows.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.currency_exchange_rounded, color: scheme.primary),
+                  const SizedBox(width: 12),
+                  const Expanded(child: Text('Thêm ngoại tệ (USD, EUR…) để máy chủ tự cập nhật tỷ giá mỗi ngày')),
+                ],
+              ),
+            )
+          : Column(
+              children: [
+                for (final (i, r) in rows.take(max).indexed) ...[
+                  if (i > 0) Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
+                  Builder(
+                    builder: (_) {
+                      final cur = r.points.firstOrNull;
+                      final prev = r.points.length > 1 ? r.points[1] : null;
+                      final pct = cur != null && prev != null && prev.rate > 0 ? (cur.rate - prev.rate) / prev.rate * 100 : null;
+                      final up = (pct ?? 0) >= 0;
+                      final chg = pct == null || pct.abs() < 0.005 ? null : (up ? AppColors.income : AppColors.expense);
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
+                              child: Text(
+                                r.code,
+                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: scheme.primary),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    r.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                  ),
+                                  Text(
+                                    cur == null ? 'Chưa có tỷ giá' : '${cur.auto ? 'Tự động' : 'Nhập tay'} · ${Fmt.dateShort(cur.date)}',
+                                    style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(cur == null ? '—' : _fmt(cur.rate, base), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                                if (chg != null)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(up ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded, size: 18, color: chg),
+                                      Text(
+                                        '${pct!.abs().toStringAsFixed(2)}%',
+                                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: chg),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ).stagger(i);
+                    },
+                  ),
+                ],
+              ],
+            ),
     );
   }
 }

@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\LHT.Domain\LHT.Domain.csproj" />
     <ProjectReference Include="..\..\src\LHT.Application\LHT.Application.csproj" />
     <ProjectReference Include="..\..\src\LHT.Infrastructure\LHT.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\LHT.Api\LHT.Api.csproj" />
   </ItemGroup>
 
 </Project>

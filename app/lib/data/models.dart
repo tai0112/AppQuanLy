@@ -41,6 +41,9 @@ extension type Currency(Map<String, dynamic> m) {
   int get decimals => (m['decimals'] as num?)?.toInt() ?? 0;
   bool get symbolBefore => m['symbolPosition'] == 2;
   bool get isBase => m['isBase'] == true;
+
+  /// Máy chủ tự cập nhật tỷ giá hằng ngày cho tiền này (mặc định bật).
+  bool get autoRate => m['autoRate'] != false;
 }
 
 extension type ExchangeRate(Map<String, dynamic> m) {
@@ -48,6 +51,9 @@ extension type ExchangeRate(Map<String, dynamic> m) {
   String get to => m['toCode'];
   double get rate => _num(m['rate']);
   DateTime get effectiveDate => _d(m['effectiveDate']) ?? DateTime(2000);
+
+  /// Do job tỷ giá tự động của máy chủ ghi (Vietcombank / open.er-api.com); 0 = nhập tay.
+  bool get isAuto => (m['source'] as num?)?.toInt() == 1;
 }
 
 extension type Account(Map<String, dynamic> m) {
