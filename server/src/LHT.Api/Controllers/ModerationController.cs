@@ -17,8 +17,8 @@ public class ModerationController(ModerationService moderation) : BaseApiControl
         => OkResponse(await moderation.ReportAsync(CurrentUserId, req, ct));
 
     [HttpGet("blocks")]
-    public async Task<ActionResult<ApiResponse<List<UserSummary>>>> Blocked(CancellationToken ct)
-        => OkResponse(await moderation.BlockedAsync(CurrentUserId, ct));
+    public async Task<ActionResult<ApiResponse<List<UserSummary>>>> Blocked([FromQuery] string? q, [FromQuery] int skip = 0, [FromQuery] int take = 0, CancellationToken ct = default)
+        => OkResponse(await moderation.BlockedAsync(CurrentUserId, ct, q, skip, take));
 
     [HttpPost("blocks/{userId:guid}")]
     public async Task<ActionResult<ApiResponse<bool>>> Block(Guid userId, CancellationToken ct)

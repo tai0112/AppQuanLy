@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using LHT.Application.Abstractions;
 using LHT.Application.Common;
 using LHT.Domain.Entities;
@@ -8,10 +10,11 @@ namespace LHT.Application.Features.Social;
 
 public class PostService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime)
 {
-    /// <summary>Bảng tin: bài của mình + bài bạn bè mình được phép xem.</summary>
+    /// <summary>Bảng tin: bài của mình + bài bạn bè mình được phép xem (bỏ người chặn / bị chặn).</summary>
     public async Task<CursorPage<PostDto>> FeedAsync(Guid me, DateTimeOffset? before, int limit, CancellationToken ct)
     {
-        var friends = await lookup.FriendIdsAsync(me, ct);
+        var blocked = await lookup.BlockedIdsAsync(me, ct);
+        var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
         var q = db.Set<Post>().AsNoTracking().Where(p =>
             !db.Set<Report>().Any(r => r.ReporterId == me && r.TargetType == ReportTarget.Post && r.TargetId == p.Id)).Where(p =>
             p.AuthorId == me ||
@@ -22,7 +25,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
 
     public async Task<CursorPage<PostDto>> ByUserAsync(Guid me, Guid userId, DateTimeOffset? before, int limit, CancellationToken ct)
     {
-        var isFriend = userId == me || await lookup.AreFriendsAsync(me, userId, ct);
+        var isFriend = userId == me || (await lookup.AreFriendsAsync(me, userId, ct) && !await lookup.IsBlockedEitherWayAsync(me, userId, ct));
         var q = db.Set<Post>().AsNoTracking().Where(p => p.AuthorId == userId && (userId == me ||
             (isFriend && (p.Visibility == PostVisibility.Friends ||
                 (p.Visibility == PostVisibility.Custom && db.Set<PostAudience>().Any(a => a.PostId == p.Id && a.ViewerUserId == me))))));
@@ -34,43 +37,57 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
     {
         var p = await db.Set<Post>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw AppException.NotFound("Bài viết không còn tồn tại");
-        var ok = p.AuthorId == me || (await lookup.AreFriendsAsync(me, p.AuthorId, ct) && (p.Visibility == PostVisibility.Friends ||
-            (p.Visibility == PostVisibility.Custom && await db.Set<PostAudience>().AnyAsync(a => a.PostId == id && a.ViewerUserId == me, ct))));
-        if (!ok) throw AppException.NotFound("Bài viết không còn tồn tại");
+        if (!await CanViewAsync(me, p, ct)) throw AppException.NotFound("Bài viết không còn tồn tại");
         return (await MapAsync(me, [p], ct))[0];
     }
 
+    /// <summary>
+    /// Đăng bài. Idempotent theo Id do client sinh: gửi lại (retry sau timeout, hàng đợi offline) trả về đúng bài đã tạo, không tạo bài trùng.
+    /// </summary>
     public async Task<PostDto> CreateAsync(Guid me, CreatePostRequest req, CancellationToken ct)
     {
         if (req.Id == Guid.Empty) throw AppException.Validation(new { id = "Bắt buộc" });
-        var existing = await db.Set<Post>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == req.Id, ct);
-        if (existing is not null) return (await MapAsync(me, [existing], ct))[0];
+        var existing = await db.Set<Post>().AsNoTracking().IgnoreQueryFilters().FirstOrDefaultAsync(p => p.Id == req.Id, ct);
+        if (existing is not null) return await ExistingAsync(me, existing, ct);
         if (string.IsNullOrWhiteSpace(req.Content) && (req.PhotoFileIds?.Count ?? 0) == 0)
             throw AppException.Validation(new { content = "Bài viết cần có nội dung hoặc ảnh" });
 
-        var friends = await lookup.FriendIdsAsync(me, ct);
+        var blocked = await lookup.BlockedIdsAsync(me, ct);
+        var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
         var post = new Post
         {
             Id = req.Id, AuthorId = me, Content = req.Content?.Trim(), Visibility = req.Visibility,
-            EventId = req.EventId, JarId = req.JarId, Location = req.Location, Feeling = req.Feeling,
+            EventId = req.EventId, JarId = req.JarId, Location = string.IsNullOrWhiteSpace(req.Location) ? null : req.Location.Trim(), Feeling = req.Feeling,
         };
         db.Set<Post>().Add(post);
 
         var audience = req.Visibility == PostVisibility.Custom ? (req.AudienceIds ?? []).Where(friends.Contains).Distinct().ToList() : [];
         foreach (var a in audience)
             db.Set<PostAudience>().Add(new PostAudience { Id = Guid.CreateVersion7(), PostId = post.Id, ViewerUserId = a });
+        // Chỉ gắn thẻ bạn bè hiện tại, không chặn nhau.
         var tags = (req.TagIds ?? []).Where(friends.Contains).Distinct().ToList();
         foreach (var t in tags)
             db.Set<PostTag>().Add(new PostTag { Id = Guid.CreateVersion7(), PostId = post.Id, TaggedUserId = t });
 
         var order = 0;
         var myFiles = await db.Set<StoredFile>().Where(f => f.UserId == me && (req.PhotoFileIds ?? new List<Guid>()).Contains(f.Id)).Select(f => f.Id).ToListAsync(ct);
-        foreach (var fid in (req.PhotoFileIds ?? []).Where(myFiles.Contains))
+        foreach (var fid in (req.PhotoFileIds ?? []).Distinct().Where(myFiles.Contains))
             db.Set<Attachment>().Add(new Attachment
             {
                 Id = Guid.CreateVersion7(), UserId = me, OwnerType = AttachmentOwnerType.Post, OwnerId = post.Id, FileId = fid, SortOrder = order++,
             });
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Hai request cùng Id chạy song song (retry) → bản kia đã ghi trước: trả về bài đó, không báo lỗi / không tạo trùng.
+            db.ChangeTracker.Clear();
+            var again = await db.Set<Post>().AsNoTracking().IgnoreQueryFilters().FirstOrDefaultAsync(p => p.Id == req.Id, ct);
+            if (again is null) throw;
+            return await ExistingAsync(me, again, ct);
+        }
 
         var dto = (await MapAsync(me, [post], ct))[0];
         var viewers = post.Visibility switch
@@ -86,6 +103,14 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         return dto;
     }
 
+    private async Task<PostDto> ExistingAsync(Guid me, Post existing, CancellationToken ct)
+    {
+        // Trùng Id với bài của người khác / bài đã xoá: không trả nội dung của họ.
+        if (existing.AuthorId != me || existing.DeletedAt is not null)
+            throw new AppException(ErrorCodes.Conflict, "Bài viết đã tồn tại", 409);
+        return (await MapAsync(me, [existing], ct))[0];
+    }
+
     public async Task DeleteAsync(Guid me, Guid postId, CancellationToken ct)
     {
         var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
@@ -94,31 +119,147 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// Đặt / đổi / bỏ cảm xúc của mình trên một bài. Idempotent (gửi lại cùng trạng thái = không đổi gì, không thông báo lại);
+    /// tuần tự theo bài bằng khoá ứng dụng trong transaction, tổng được đếm lại từ bảng cảm xúc nên không lệch / không âm.
+    /// Quyền xem và chặn được kiểm tra lại ngay trước khi ghi (chống race chặn ↔ thả cảm xúc).
+    /// </summary>
     public async Task<PostDto> ReactAsync(Guid me, Guid postId, ReactionKind? kind, CancellationToken ct)
     {
-        var post = await EnsureVisibleAsync(me, postId, ct);
+        if (kind is not null && !Enum.IsDefined(kind.Value)) throw AppException.Validation(new { kind = "Loại cảm xúc không hợp lệ" });
+        var post = await db.Set<Post>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
+        if (!await CanViewAsync(me, post, ct)) throw AppException.NotFound();
+
+        var (changed, isNew) = (false, false);
+        if (db.IsRelationalDatabase)
+        {
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                if (post.AuthorId != me) await lookup.LockPairAsync(me, post.AuthorId, ct);
+                await db.AcquireAppLockAsync($"react:{postId:N}", ct);
+                (changed, isNew) = await ApplyReactionAsync(me, postId, kind, ct);
+                await tx.CommitAsync(ct);
+            });
+        }
+        else (changed, isNew) = await ApplyReactionAsync(me, postId, kind, ct);
+
+        var fresh = await db.Set<Post>().AsNoTracking().FirstAsync(p => p.Id == postId, ct);
+        var dto = (await MapAsync(me, [fresh], ct))[0];
+        if (!changed) return dto;
+
+        if (isNew && post.AuthorId != me)
+        {
+            // Mỗi người chỉ tạo MỘT thông báo cảm xúc cho một bài: bỏ / thả lại nhiều lần không gửi lại.
+            var payload = JsonSerializer.Serialize(new { postId }, JsonSerializerOptions.Web);
+            var notified = await db.Set<Notification>().AnyAsync(n => n.UserId == post.AuthorId && n.Type == NotificationType.NewReaction &&
+                n.ActorUserId == me && n.PayloadJson == payload, ct);
+            if (!notified)
+            {
+                var meUser = await lookup.UserAsync(me, ct);
+                await notifications.NotifyAsync(post.AuthorId, NotificationType.NewReaction, me, "Cảm xúc mới",
+                    $"{meUser.DisplayName} đã bày tỏ cảm xúc về bài viết của bạn", new { postId }, ct);
+            }
+        }
+        await BroadcastReactionsAsync(me, fresh, dto, ct);
+        return dto;
+    }
+
+    /// <returns>(có thay đổi, là cảm xúc mới).</returns>
+    private async Task<(bool, bool)> ApplyReactionAsync(Guid me, Guid postId, ReactionKind? kind, CancellationToken ct)
+    {
+        // Kiểm tra lại tại thời điểm ghi: bài còn, còn quyền xem, chưa chặn nhau.
+        var post = await db.Set<Post>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
+        if (!await CanViewAsync(me, post, ct)) throw AppException.NotFound();
+
         var r = await db.Set<Reaction>().FirstOrDefaultAsync(x => x.TargetType == ReactionTarget.Post && x.TargetId == postId && x.ReactorUserId == me, ct);
-        var isNew = false;
+        bool changed = false, isNew = false;
         if (kind is null)
         {
-            if (r is not null) { db.Set<Reaction>().Remove(r); post.ReactionCount = Math.Max(0, post.ReactionCount - 1); }
+            if (r is not null) { db.Set<Reaction>().Remove(r); changed = true; }
         }
         else if (r is null)
         {
             db.Set<Reaction>().Add(new Reaction { Id = Guid.CreateVersion7(), TargetType = ReactionTarget.Post, TargetId = postId, ReactorUserId = me, Kind = kind.Value });
-            post.ReactionCount++;
-            isNew = true;
+            changed = isNew = true;
         }
-        else r.Kind = kind.Value;
-        await db.SaveChangesAsync(ct);
-
-        if (isNew)
+        else if (r.Kind != kind.Value)
         {
-            var meUser = await lookup.UserAsync(me, ct);
-            await notifications.NotifyAsync(post.AuthorId, NotificationType.NewReaction, me, "Cảm xúc mới",
-                $"{meUser.DisplayName} đã bày tỏ cảm xúc về bài viết của bạn", new { postId }, ct);
+            r.Kind = kind.Value;
+            changed = true;
         }
-        return (await MapAsync(me, [post], ct))[0];
+        if (!changed) return (false, false);
+        await db.SaveChangesAsync(ct);
+        // Đếm lại từ nguồn chuẩn (tự sửa lệch cũ nếu có), không cộng/trừ dồn.
+        var now = DateTimeOffset.UtcNow;
+        await db.Set<Post>().Where(p => p.Id == postId).ExecuteUpdateAsync(s => s
+            .SetProperty(p => p.ReactionCount, p => db.Set<Reaction>().Count(x => x.TargetType == ReactionTarget.Post && x.TargetId == p.Id))
+            .SetProperty(p => p.UpdatedAt, now), ct);
+        return (true, isNew);
+    }
+
+    /// <summary>
+    /// Đẩy số cảm xúc mới tới người đang được xem bài. Người xem khác KHÔNG nhận cảm xúc của người thao tác (myReaction);
+    /// chỉ các máy của chính người thao tác nhận myReaction của mình.
+    /// </summary>
+    private async Task BroadcastReactionsAsync(Guid me, Post post, PostDto dto, CancellationToken ct)
+    {
+        var breakdown = dto.ReactionBreakdown ?? [];
+        var viewers = new HashSet<Guid> { post.AuthorId };
+        if (post.Visibility != PostVisibility.Private)
+        {
+            var blocked = await lookup.BlockedIdsAsync(post.AuthorId, ct);
+            var friends = (await lookup.FriendIdsAsync(post.AuthorId, ct)).Except(blocked);
+            if (post.Visibility == PostVisibility.Custom)
+            {
+                var audience = await db.Set<PostAudience>().AsNoTracking().Where(a => a.PostId == post.Id).Select(a => a.ViewerUserId).ToListAsync(ct);
+                friends = friends.Intersect(audience);
+            }
+            viewers.UnionWith(friends);
+        }
+        viewers.Remove(me);
+        if (viewers.Count > 0)
+            await realtime.ToUsersAsync(viewers, "PostReactions", new { postId = post.Id, reactionCount = dto.ReactionCount, reactionBreakdown = breakdown }, ct);
+        await realtime.ToUsersAsync([me], "PostReactions",
+            new { postId = post.Id, reactionCount = dto.ReactionCount, reactionBreakdown = breakdown, myReaction = dto.MyReaction, self = true }, ct);
+    }
+
+    /// <summary>
+    /// Danh sách người đã bày tỏ cảm xúc (phân trang theo con trỏ ổn định: thời điểm giảm dần + Id), lọc theo loại.
+    /// Chỉ người xem được bài mới gọi được; ẩn người mình chặn / chặn mình.
+    /// </summary>
+    public async Task<CursorPage<ReactorItem>> ReactorsAsync(Guid me, Guid postId, ReactionKind? kind, string? cursor, int limit, CancellationToken ct)
+    {
+        if (kind is not null && !Enum.IsDefined(kind.Value)) throw AppException.Validation(new { kind = "Loại cảm xúc không hợp lệ" });
+        var post = await db.Set<Post>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
+        if (!await CanViewAsync(me, post, ct)) throw AppException.NotFound();
+        limit = Math.Clamp(limit, 1, 50);
+        var blocked = await lookup.BlockedIdsAsync(me, ct);
+
+        var q = db.Set<Reaction>().AsNoTracking().Where(r => r.TargetType == ReactionTarget.Post && r.TargetId == postId && !blocked.Contains(r.ReactorUserId));
+        if (kind is not null) q = q.Where(r => r.Kind == kind);
+        if (TryParseCursor(cursor, out var at, out var lastId))
+            q = q.Where(r => r.CreatedAt < at || (r.CreatedAt == at && r.Id.CompareTo(lastId) < 0));
+        var rows = await q.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(limit)
+            .Select(r => new { r.Id, r.ReactorUserId, r.Kind, r.CreatedAt }).ToListAsync(ct);
+        var users = await lookup.UsersAsync(rows.Select(r => r.ReactorUserId), ct);
+        var next = rows.Count == limit ? $"{rows[^1].CreatedAt.UtcTicks.ToString(CultureInfo.InvariantCulture)}_{rows[^1].Id:N}" : null;
+        return new CursorPage<ReactorItem>(rows.Where(r => users.ContainsKey(r.ReactorUserId))
+            .Select(r => new ReactorItem(users[r.ReactorUserId], r.Kind, r.CreatedAt)).ToList(), next);
+    }
+
+    private static bool TryParseCursor(string? cursor, out DateTimeOffset at, out Guid id)
+    {
+        at = default;
+        id = default;
+        if (string.IsNullOrEmpty(cursor)) return false;
+        var parts = cursor.Split('_');
+        if (parts.Length != 2 || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) || !Guid.TryParse(parts[1], out id)) return false;
+        if (ticks < DateTimeOffset.MinValue.UtcTicks || ticks > DateTimeOffset.MaxValue.UtcTicks) return false;
+        at = new DateTimeOffset(ticks, TimeSpan.Zero);
+        return true;
     }
 
     public async Task<List<CommentDto>> CommentsAsync(Guid me, Guid postId, CancellationToken ct)
@@ -134,14 +275,35 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         return items.Select(c => new CommentDto(c.Id, c.PostId, users[c.AuthorId], c.ParentId, c.Content, c.CreatedAt)).ToList();
     }
 
+    /// <summary>Bình luận. Idempotent theo Id client gửi kèm: gửi lại sau lỗi mạng không tạo bình luận / thông báo trùng.</summary>
     public async Task<CommentDto> AddCommentAsync(Guid me, Guid postId, CreateCommentRequest req, CancellationToken ct)
     {
+        if (req.Id is { } cid)
+        {
+            var dup = await db.Set<Comment>().AsNoTracking().IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Id == cid, ct);
+            if (dup is not null)
+            {
+                if (dup.AuthorId != me || dup.PostId != postId || dup.DeletedAt is not null) throw new AppException(ErrorCodes.Conflict, "Bình luận đã tồn tại", 409);
+                return new CommentDto(dup.Id, postId, await lookup.UserAsync(me, ct), dup.ParentId, dup.Content, dup.CreatedAt);
+            }
+        }
         var post = await EnsureVisibleAsync(me, postId, ct);
         if (string.IsNullOrWhiteSpace(req.Content)) throw AppException.Validation(new { content = "Bình luận trống" });
         var c = new Comment { Id = req.Id ?? Guid.CreateVersion7(), PostId = postId, AuthorId = me, ParentId = req.ParentId, Content = req.Content.Trim() };
         db.Set<Comment>().Add(c);
-        post.CommentCount++;
-        await db.SaveChangesAsync(ct);
+        db.Entry(post).State = EntityState.Unchanged; // đếm bằng câu lệnh nguyên tử bên dưới, không ghi đè số cũ
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (req.Id is not null)
+        {
+            db.ChangeTracker.Clear();
+            var dup = await db.Set<Comment>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == c.Id && x.AuthorId == me, ct);
+            if (dup is null) throw;
+            return new CommentDto(dup.Id, postId, await lookup.UserAsync(me, ct), dup.ParentId, dup.Content, dup.CreatedAt);
+        }
+        await db.Set<Post>().Where(p => p.Id == postId).ExecuteUpdateAsync(s => s.SetProperty(p => p.CommentCount, p => p.CommentCount + 1), ct);
         var author = await lookup.UserAsync(me, ct);
         var dto = new CommentDto(c.Id, postId, author, c.ParentId, c.Content, c.CreatedAt);
         await notifications.NotifyAsync(post.AuthorId, NotificationType.NewComment, me, "Bình luận mới",
@@ -149,17 +311,22 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         return dto;
     }
 
+    /// <summary>
+    /// Quyền xem một bài: tác giả; hoặc bạn bè hiện tại (không chặn nhau) với bài "Bạn bè" / bài "Chọn người" có tên mình.
+    /// Hủy kết bạn hay chặn → mất quyền xem kể cả khi còn trong danh sách "Chọn người" cũ.
+    /// </summary>
+    private async Task<bool> CanViewAsync(Guid me, Post post, CancellationToken ct)
+    {
+        if (post.AuthorId == me) return true;
+        if (post.Visibility is not (PostVisibility.Friends or PostVisibility.Custom)) return false;
+        if (!await lookup.AreFriendsAsync(me, post.AuthorId, ct) || await lookup.IsBlockedEitherWayAsync(me, post.AuthorId, ct)) return false;
+        return post.Visibility == PostVisibility.Friends || await db.Set<PostAudience>().AnyAsync(a => a.PostId == post.Id && a.ViewerUserId == me, ct);
+    }
+
     private async Task<Post> EnsureVisibleAsync(Guid me, Guid postId, CancellationToken ct)
     {
         var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
-        if (post.AuthorId == me) return post;
-        var ok = post.Visibility switch
-        {
-            PostVisibility.Friends => await lookup.AreFriendsAsync(me, post.AuthorId, ct),
-            PostVisibility.Custom => await db.Set<PostAudience>().AnyAsync(a => a.PostId == postId && a.ViewerUserId == me, ct),
-            _ => false,
-        };
-        return ok ? post : throw AppException.NotFound();
+        return await CanViewAsync(me, post, ct) ? post : throw AppException.NotFound();
     }
 
     private async Task<CursorPage<PostDto>> PageAsync(Guid me, IQueryable<Post> q, DateTimeOffset? before, int limit, CancellationToken ct)
@@ -171,6 +338,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         return new CursorPage<PostDto>(await MapAsync(me, posts, ct), next);
     }
 
+    /// <summary>Dựng DTO cho cả trang bằng một số truy vấn cố định (không N+1): ảnh, thẻ, cảm xúc của mình, thống kê cảm xúc theo loại, lịch trình, người dùng.</summary>
     private async Task<List<PostDto>> MapAsync(Guid me, List<Post> posts, CancellationToken ct)
     {
         var ids = posts.Select(p => p.Id).ToList();
@@ -180,16 +348,27 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         var mine = await db.Set<Reaction>().AsNoTracking()
             .Where(r => r.TargetType == ReactionTarget.Post && ids.Contains(r.TargetId) && r.ReactorUserId == me)
             .ToDictionaryAsync(r => r.TargetId, r => r.Kind, ct);
+        var counts = (await db.Set<Reaction>().AsNoTracking()
+                .Where(r => r.TargetType == ReactionTarget.Post && ids.Contains(r.TargetId))
+                .GroupBy(r => new { r.TargetId, r.Kind })
+                .Select(g => new { g.Key.TargetId, g.Key.Kind, Count = g.Count() })
+                .ToListAsync(ct))
+            .GroupBy(x => x.TargetId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Count).ThenBy(x => x.Kind).Select(x => new ReactionCountDto(x.Kind, x.Count)).ToList());
         var eventIds = posts.Where(p => p.EventId != null).Select(p => p.EventId!.Value).ToList();
         var events = await db.Set<Event>().AsNoTracking().IgnoreQueryFilters().Where(e => eventIds.Contains(e.Id))
             .ToDictionaryAsync(e => e.Id, e => new EventBrief(e.Id, e.Title, e.StartAt, e.Location, e.CoverFileId), ct);
         var users = await lookup.UsersAsync(posts.Select(p => p.AuthorId).Concat(tags.Select(t => t.TaggedUserId)), ct);
 
-        return posts.Select(p => new PostDto(p.Id, users[p.AuthorId], p.Content, p.Visibility,
-            photos.Where(a => a.OwnerId == p.Id).Select(a => a.FileId).ToList(),
-            tags.Where(t => t.PostId == p.Id).Select(t => users[t.TaggedUserId]).ToList(),
-            p.EventId is { } e && events.TryGetValue(e, out var ev) ? ev : null,
-            p.Location, p.Feeling, p.ReactionCount, p.CommentCount,
-            mine.TryGetValue(p.Id, out var k) ? k : null, p.CreatedAt)).ToList();
+        return posts.Select(p =>
+        {
+            var breakdown = counts.GetValueOrDefault(p.Id) ?? [];
+            return new PostDto(p.Id, users[p.AuthorId], p.Content, p.Visibility,
+                photos.Where(a => a.OwnerId == p.Id).Select(a => a.FileId).ToList(),
+                tags.Where(t => t.PostId == p.Id && users.ContainsKey(t.TaggedUserId)).Select(t => users[t.TaggedUserId]).ToList(),
+                p.EventId is { } e && events.TryGetValue(e, out var ev) ? ev : null,
+                p.Location, p.Feeling, breakdown.Sum(b => b.Count), p.CommentCount,
+                mine.TryGetValue(p.Id, out var k) ? k : null, p.CreatedAt, breakdown);
+        }).ToList();
     }
 }

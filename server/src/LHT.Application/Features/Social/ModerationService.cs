@@ -10,7 +10,7 @@ namespace LHT.Application.Features.Social;
 /// Kiểm duyệt nội dung do người dùng tạo (App Store Review Guideline 1.2):
 /// báo cáo vi phạm, chặn người dùng, quản trị viên xử lý báo cáo.
 /// </summary>
-public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvider clock)
+public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvider clock, IRealtimeNotifier realtime)
 {
     // ================================================================ Báo cáo
 
@@ -103,27 +103,52 @@ public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvid
     // ================================================================ Chặn người dùng
 
     /// <summary>Chặn: không còn là bạn bè, không thấy bài / bình luận của nhau, không nhắn tin trực tiếp được, không tìm thấy nhau.</summary>
+    /// <remarks>
+    /// Cùng khoá cặp với kết bạn / chấp nhận nên lời mời gửi song song không thể commit sau khi đã chặn. Không cần hủy kết bạn trước;
+    /// quan hệ bạn bè / lời mời chờ được xoá trong cùng transaction. Idempotent; không gửi thông báo cho người bị chặn.
+    /// Lịch sử chat, ảnh, giao dịch, lịch chung giữ nguyên.
+    /// </remarks>
     public async Task BlockAsync(Guid me, Guid other, CancellationToken ct)
     {
         if (me == other) throw AppException.Validation(new { userId = "Không thể chặn chính mình" });
         if (!await db.Set<User>().AnyAsync(u => u.Id == other, ct)) throw AppException.NotFound("Không tìm thấy người dùng");
-        var rows = await db.Set<Friendship>().Where(f => (f.RequesterId == me && f.AddresseeId == other) || (f.RequesterId == other && f.AddresseeId == me)).ToListAsync(ct);
-        if (rows.Any(r => r.Status == FriendshipStatus.Blocked && r.RequesterId == me)) return;
-        db.Set<Friendship>().RemoveRange(rows.Where(r => r.Status != FriendshipStatus.Blocked));
-        db.Set<Friendship>().Add(new Friendship { Id = Guid.CreateVersion7(), RequesterId = me, AddresseeId = other, Status = FriendshipStatus.Blocked });
-        await db.SaveChangesAsync(ct);
+        var changed = await lookup.InPairLockAsync(me, other, async () =>
+        {
+            var rows = await db.Set<Friendship>().Where(f => (f.RequesterId == me && f.AddresseeId == other) || (f.RequesterId == other && f.AddresseeId == me)).ToListAsync(ct);
+            if (rows.Any(r => r.Status == FriendshipStatus.Blocked && r.RequesterId == me)) return false;
+            db.Set<Friendship>().RemoveRange(rows.Where(r => r.Status != FriendshipStatus.Blocked));
+            db.Set<Friendship>().Add(new Friendship { Id = Guid.CreateVersion7(), RequesterId = me, AddresseeId = other, Status = FriendshipStatus.Blocked });
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        // Chỉ các máy của chính mình cập nhật ngay; phía bị chặn không nhận sự kiện nào (không tiết lộ).
+        if (changed) await realtime.ToUsersAsync([me], "RelationshipChanged", new { userId = other }, ct);
     }
 
+    /// <summary>Bỏ chặn: chỉ xoá bản ghi chặn của mình. Không tự kết bạn lại, không khôi phục lời mời cũ. Idempotent.</summary>
     public async Task UnblockAsync(Guid me, Guid other, CancellationToken ct)
     {
-        var rows = await db.Set<Friendship>().Where(f => f.Status == FriendshipStatus.Blocked && f.RequesterId == me && f.AddresseeId == other).ToListAsync(ct);
-        db.Set<Friendship>().RemoveRange(rows);
-        await db.SaveChangesAsync(ct);
+        var changed = await lookup.InPairLockAsync(me, other, async () =>
+        {
+            var rows = await db.Set<Friendship>().Where(f => f.Status == FriendshipStatus.Blocked && f.RequesterId == me && f.AddresseeId == other).ToListAsync(ct);
+            if (rows.Count == 0) return false;
+            db.Set<Friendship>().RemoveRange(rows);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (changed) await realtime.ToUsersAsync([me], "RelationshipChanged", new { userId = other }, ct);
     }
 
-    public async Task<List<UserSummary>> BlockedAsync(Guid me, CancellationToken ct)
+    /// <summary>Người mình đã chặn (chỉ của mình), tìm theo tên / username, phân trang skip/take (mặc định trả tất cả như cũ).</summary>
+    public async Task<List<UserSummary>> BlockedAsync(Guid me, CancellationToken ct, string? q = null, int skip = 0, int take = 0)
     {
         var ids = await db.Set<Friendship>().AsNoTracking().Where(f => f.Status == FriendshipStatus.Blocked && f.RequesterId == me).Select(f => f.AddresseeId).ToListAsync(ct);
-        return (await lookup.UsersAsync(ids, ct)).Values.OrderBy(u => u.DisplayName).ToList();
+        IEnumerable<UserSummary> list = (await lookup.UsersAsync(ids, ct)).Values.OrderBy(u => u.DisplayName).ThenBy(u => u.Id);
+        var key = q?.Trim();
+        if (!string.IsNullOrEmpty(key))
+            list = list.Where(u => u.DisplayName.Contains(key, StringComparison.OrdinalIgnoreCase) || u.Username.Contains(key, StringComparison.OrdinalIgnoreCase));
+        list = list.Skip(Math.Max(0, skip));
+        if (take > 0) list = list.Take(Math.Min(take, 100));
+        return list.ToList();
     }
 }

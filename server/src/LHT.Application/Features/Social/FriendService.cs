@@ -6,29 +6,56 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Social;
 
-public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationService notifications)
+public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime)
 {
-    public async Task<List<UserSearchItem>> SearchAsync(Guid me, string q, CancellationToken ct)
+    public const int SearchPageSize = 30;
+
+    /// <summary>Thông báo trung tính khi không thể gửi lời mời (không cho biết có bị chặn hay không).</summary>
+    public const string CannotInvite = "Không thể gửi lời mời kết bạn cho người này";
+
+    /// <summary>
+    /// Tìm người theo tên đăng nhập / tên hiển thị (không tìm theo email/số điện thoại, không trả các trường riêng tư).
+    /// Bỏ người chặn mình / mình chặn. Phân trang ổn định theo (Username, Id) với skip/take.
+    /// </summary>
+    public async Task<List<UserSearchItem>> SearchAsync(Guid me, string q, CancellationToken ct, int skip = 0, int take = SearchPageSize)
     {
         q = q.Trim().ToLowerInvariant();
+        if (q.StartsWith('@')) q = q[1..];
         if (q.Length < 2) return [];
+        skip = Math.Max(0, skip);
+        take = Math.Clamp(take, 1, 50);
+        var blocked = await lookup.BlockedIdsAsync(me, ct);
         var users = await db.Set<User>().AsNoTracking()
-            .Where(u => u.Id != me && (u.Username.Contains(q) || u.DisplayName.Contains(q) || u.Email == q))
-            .OrderBy(u => u.Username).Take(30).Select(u => u.Id).ToListAsync(ct);
+            .Where(u => u.Id != me && !blocked.Contains(u.Id) && (u.Username.Contains(q) || u.DisplayName.Contains(q)))
+            .OrderBy(u => u.Username).ThenBy(u => u.Id).Skip(skip).Take(take).Select(u => u.Id).ToListAsync(ct);
         var summaries = await lookup.UsersAsync(users, ct);
         var rels = await db.Set<Friendship>().AsNoTracking()
-            .Where(f => (f.RequesterId == me && users.Contains(f.AddresseeId)) || (f.AddresseeId == me && users.Contains(f.RequesterId)))
+            .Where(f => f.Status != FriendshipStatus.Blocked &&
+                ((f.RequesterId == me && users.Contains(f.AddresseeId)) || (f.AddresseeId == me && users.Contains(f.RequesterId))))
             .ToListAsync(ct);
-
-        return users.Select(id =>
+        return users.Where(summaries.ContainsKey).Select(id =>
         {
             var f = rels.FirstOrDefault(r => r.RequesterId == id || r.AddresseeId == id);
-            var relation = f is null ? "none"
-                : f.Status == FriendshipStatus.Accepted ? "friend"
-                : f.Status == FriendshipStatus.Blocked ? "blocked"
-                : f.RequesterId == me ? "outgoing" : "incoming";
-            return new UserSearchItem(summaries[id], relation, f?.Id);
-        }).Where(x => x.Relation != "blocked").ToList();
+            return new UserSearchItem(summaries[id], RelationOf(me, f), f?.Id);
+        }).ToList();
+    }
+
+    private static string RelationOf(Guid me, Friendship? f) => f is null ? "none"
+        : f.Status == FriendshipStatus.Accepted ? "friend"
+        : f.Status == FriendshipStatus.Blocked ? (f.RequesterId == me ? "blocked" : "none")
+        : f.RequesterId == me ? "outgoing" : "incoming";
+
+    /// <summary>Quan hệ chuẩn hiện tại với một người (client dùng để đối soát sau mỗi thao tác / khi nhận sự kiện realtime).</summary>
+    public async Task<RelationDto> RelationAsync(Guid me, Guid other, CancellationToken ct)
+    {
+        if (other == me) return new RelationDto(other, "self", null);
+        var rows = await db.Set<Friendship>().AsNoTracking()
+            .Where(f => (f.RequesterId == me && f.AddresseeId == other) || (f.RequesterId == other && f.AddresseeId == me)).ToListAsync(ct);
+        // Mình chặn → "blocked"; người kia chặn mình → "none" (không tiết lộ).
+        if (rows.Any(r => r.Status == FriendshipStatus.Blocked && r.RequesterId == me)) return new RelationDto(other, "blocked", null);
+        if (rows.Any(r => r.Status == FriendshipStatus.Blocked)) return new RelationDto(other, "none", null);
+        var f = rows.FirstOrDefault();
+        return new RelationDto(other, RelationOf(me, f), f?.Id);
     }
 
     public async Task<List<UserSummary>> ListFriendsAsync(Guid me, CancellationToken ct)
@@ -51,60 +78,118 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
         }).ToList();
     }
 
+    /// <summary>
+    /// Gửi lời mời. Idempotent: bấm nhiều lần / retry / hai thiết bị cùng lúc → một lời mời duy nhất (khoá theo cặp).
+    /// Lời mời giao nhau (người kia đã mời mình) → chấp nhận luôn theo chính sách hiện có. Chặn (bất kỳ chiều) → từ chối trung tính.
+    /// </summary>
     public async Task<Guid> SendRequestAsync(Guid me, Guid target, CancellationToken ct)
     {
         if (me == target) throw AppException.Validation(new { userId = "Không thể kết bạn với chính mình" });
         if (!await db.Set<User>().AnyAsync(u => u.Id == target, ct)) throw AppException.NotFound("Không tìm thấy người dùng");
 
-        var existing = await db.Set<Friendship>().FirstOrDefaultAsync(f =>
-            (f.RequesterId == me && f.AddresseeId == target) || (f.RequesterId == target && f.AddresseeId == me), ct);
-        if (existing is not null)
+        var (id, outcome) = await lookup.InPairLockAsync(me, target, async () =>
         {
-            if (existing.Status == FriendshipStatus.Accepted) throw new AppException(ErrorCodes.Conflict, "Hai bạn đã là bạn bè", 409);
-            if (existing.Status == FriendshipStatus.Blocked) throw AppException.Forbidden();
-            // Người kia đã mời mình trước → chấp nhận luôn.
-            if (existing.AddresseeId == me) { await AcceptAsync(me, existing.Id, ct); return existing.Id; }
-            return existing.Id;
-        }
+            var rows = await db.Set<Friendship>().Where(f =>
+                (f.RequesterId == me && f.AddresseeId == target) || (f.RequesterId == target && f.AddresseeId == me)).ToListAsync(ct);
+            if (rows.Any(r => r.Status == FriendshipStatus.Blocked)) throw new AppException(ErrorCodes.Forbidden, CannotInvite, 403);
+            var existing = rows.FirstOrDefault();
+            if (existing is not null)
+            {
+                if (existing.Status == FriendshipStatus.Accepted) return (existing.Id, "friend");
+                if (existing.AddresseeId == me) { await AcceptLockedAsync(existing, ct); return (existing.Id, "accepted"); }
+                return (existing.Id, "exists");
+            }
+            var f = new Friendship { Id = Guid.CreateVersion7(), RequesterId = me, AddresseeId = target };
+            db.Set<Friendship>().Add(f);
+            await db.SaveChangesAsync(ct);
+            return (f.Id, "new");
+        }, ct);
 
-        var f = new Friendship { Id = Guid.CreateVersion7(), RequesterId = me, AddresseeId = target };
-        db.Set<Friendship>().Add(f);
-        await db.SaveChangesAsync(ct);
-        var meUser = await lookup.UserAsync(me, ct);
-        await notifications.NotifyAsync(target, NotificationType.FriendRequest, me, "Lời mời kết bạn",
-            $"{meUser.DisplayName} muốn kết bạn với bạn", new { friendshipId = f.Id }, ct);
-        return f.Id;
+        if (outcome is "new" or "accepted")
+        {
+            var meUser = await lookup.UserAsync(me, ct);
+            if (outcome == "new")
+                await notifications.NotifyAsync(target, NotificationType.FriendRequest, me, "Lời mời kết bạn",
+                    $"{meUser.DisplayName} muốn kết bạn với bạn", new { friendshipId = id, userId = me }, ct);
+            else
+                await notifications.NotifyAsync(target, NotificationType.FriendAccepted, me, "Đã chấp nhận kết bạn",
+                    $"{meUser.DisplayName} đã chấp nhận lời mời kết bạn", new { userId = me }, ct);
+            await ChangedAsync(me, target, ct);
+        }
+        return id;
     }
 
-    public async Task AcceptAsync(Guid me, Guid friendshipId, CancellationToken ct)
+    private async Task AcceptLockedAsync(Friendship f, CancellationToken ct)
     {
-        var f = await db.Set<Friendship>().FirstOrDefaultAsync(x => x.Id == friendshipId && x.AddresseeId == me, ct)
-            ?? throw AppException.NotFound();
-        if (f.Status != FriendshipStatus.Pending) return;
         f.Status = FriendshipStatus.Accepted;
         f.AcceptedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
-        var meUser = await lookup.UserAsync(me, ct);
-        await notifications.NotifyAsync(f.RequesterId, NotificationType.FriendAccepted, me, "Đã chấp nhận kết bạn",
-            $"{meUser.DisplayName} đã chấp nhận lời mời kết bạn", new { userId = me }, ct);
     }
 
-    /// <summary>Từ chối / huỷ lời mời / huỷ kết bạn.</summary>
+    /// <summary>Chấp nhận lời mời đến. Đã là bạn → không làm gì. Lời mời đã bị thu hồi / bị chặn → 404 để client tải lại trạng thái.</summary>
+    public async Task AcceptAsync(Guid me, Guid friendshipId, CancellationToken ct)
+    {
+        var other = await db.Set<Friendship>().AsNoTracking().Where(x => x.Id == friendshipId && x.AddresseeId == me)
+            .Select(x => (Guid?)x.RequesterId).FirstOrDefaultAsync(ct) ?? throw AppException.NotFound("Lời mời không còn hiệu lực");
+        var accepted = await lookup.InPairLockAsync(me, other, async () =>
+        {
+            var f = await db.Set<Friendship>().FirstOrDefaultAsync(x => x.Id == friendshipId && x.AddresseeId == me, ct)
+                ?? throw AppException.NotFound("Lời mời không còn hiệu lực");
+            if (f.Status == FriendshipStatus.Accepted) return false;
+            if (f.Status != FriendshipStatus.Pending || await lookup.IsBlockedEitherWayAsync(me, other, ct))
+                throw AppException.NotFound("Lời mời không còn hiệu lực");
+            await AcceptLockedAsync(f, ct);
+            return true;
+        }, ct);
+        if (!accepted) return;
+        var meUser = await lookup.UserAsync(me, ct);
+        await notifications.NotifyAsync(other, NotificationType.FriendAccepted, me, "Đã chấp nhận kết bạn",
+            $"{meUser.DisplayName} đã chấp nhận lời mời kết bạn", new { userId = me }, ct);
+        await ChangedAsync(me, other, ct);
+    }
+
+    /// <summary>
+    /// Từ chối (lời mời đến) / thu hồi (lời mời đã gửi). Chỉ tác động lời mời đang chờ: không xoá được quan hệ bạn bè hay bản ghi chặn.
+    /// Idempotent: lời mời đã không còn → coi như xong. Đã được chấp nhận trước đó → 409 để client tải lại.
+    /// </summary>
     public async Task RemoveAsync(Guid me, Guid friendshipId, CancellationToken ct)
     {
-        var f = await db.Set<Friendship>().FirstOrDefaultAsync(x => x.Id == friendshipId && (x.AddresseeId == me || x.RequesterId == me), ct)
-            ?? throw AppException.NotFound();
-        db.Set<Friendship>().Remove(f);
-        await db.SaveChangesAsync(ct);
+        var row = await db.Set<Friendship>().AsNoTracking().Where(x => x.Id == friendshipId && (x.AddresseeId == me || x.RequesterId == me))
+            .Select(x => new { x.RequesterId, x.AddresseeId }).FirstOrDefaultAsync(ct);
+        if (row is null) return;
+        var other = row.RequesterId == me ? row.AddresseeId : row.RequesterId;
+        var removed = await lookup.InPairLockAsync(me, other, async () =>
+        {
+            var f = await db.Set<Friendship>().FirstOrDefaultAsync(x => x.Id == friendshipId, ct);
+            if (f is null || f.Status == FriendshipStatus.Blocked) return false;
+            if (f.Status == FriendshipStatus.Accepted) throw new AppException(ErrorCodes.Conflict, "Hai bạn đã là bạn bè", 409);
+            db.Set<Friendship>().Remove(f);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (removed) await ChangedAsync(me, other, ct);
     }
 
+    /// <summary>Hủy kết bạn. Chỉ xoá quan hệ bạn bè (không đụng bản ghi chặn, giữ lịch sử chat/ảnh). Không còn là bạn → coi như xong.</summary>
     public async Task UnfriendAsync(Guid me, Guid other, CancellationToken ct)
     {
-        var f = await db.Set<Friendship>().FirstOrDefaultAsync(x =>
-            (x.RequesterId == me && x.AddresseeId == other) || (x.RequesterId == other && x.AddresseeId == me), ct)
-            ?? throw AppException.NotFound();
-        db.Set<Friendship>().Remove(f);
-        await db.SaveChangesAsync(ct);
+        var removed = await lookup.InPairLockAsync(me, other, async () =>
+        {
+            var f = await db.Set<Friendship>().FirstOrDefaultAsync(x => x.Status == FriendshipStatus.Accepted &&
+                ((x.RequesterId == me && x.AddresseeId == other) || (x.RequesterId == other && x.AddresseeId == me)), ct);
+            if (f is null) return false;
+            db.Set<Friendship>().Remove(f);
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+        if (removed) await ChangedAsync(me, other, ct);
+    }
+
+    /// <summary>Báo cả hai phía tải lại quan hệ (chỉ mang mã người kia, không mang trạng thái).</summary>
+    private async Task ChangedAsync(Guid me, Guid other, CancellationToken ct)
+    {
+        await realtime.ToUsersAsync([me], "RelationshipChanged", new { userId = other }, ct);
+        await realtime.ToUsersAsync([other], "RelationshipChanged", new { userId = me }, ct);
     }
 
     // ================================================================ Cặp đôi (xác nhận hai chiều)

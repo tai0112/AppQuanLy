@@ -13,6 +13,8 @@ public class NotificationService(IAppDbContext db, IRealtimeNotifier realtime, I
         object? payload, CancellationToken ct)
     {
         if (actorId == userId) return;
+        // Hai người chặn nhau: không phát thông báo nào giữa họ (lặng lẽ, không tiết lộ việc chặn).
+        if (actorId is { } a && await lookup.IsBlockedEitherWayAsync(a, userId, ct)) return;
         var n = new Notification
         {
             Id = Guid.CreateVersion7(), UserId = userId, Type = type, ActorUserId = actorId, Title = title, Body = body,

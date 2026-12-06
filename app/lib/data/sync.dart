@@ -7,6 +7,7 @@ import '../core/config.dart';
 import 'api.dart';
 import 'local_store.dart';
 import 'logic.dart';
+import 'post_draft.dart';
 import 'seed.dart';
 
 enum SyncState { idle, syncing, offline, error, localOnly }
@@ -358,6 +359,16 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
+  /// Chỉ tải lên các ảnh [ids] còn trong hàng đợi (lỗi mạng → ném lỗi để bài chờ lần sau, giữ nguyên thứ tự ảnh).
+  Future<void> _uploadOnly(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    for (final f in store.pendingUploads().where((f) => ids.contains(f.id))) {
+      final bytes = await store.readFile(f.id);
+      if (bytes != null) await api.upload(f.id, bytes, f.mime, f.name);
+      await store.fileUploaded(f.id, missing: bytes == null);
+    }
+  }
+
   /// Tải về các ảnh còn thiếu cho Session Cache dưới nền (ưu tiên ảnh lịch giao dịch trước).
   Future<void> _downloadFiles() async {
     if (kIsWeb) {
@@ -482,7 +493,10 @@ class SyncEngine extends ChangeNotifier {
       try {
         final Map<String, dynamic> result;
         if (item.kind == 'post') {
+          // Ảnh của bài phải lên máy chủ TRƯỚC (kể cả khi tắt tự động đồng bộ), nếu không máy chủ bỏ ảnh chưa có → bài mất ảnh.
+          await _uploadOnly(((item.payload['photoFileIds'] as List?) ?? const []).cast<String>().toSet());
           result = await api.post<Map<String, dynamic>>('/posts', item.payload);
+          PostDrafts.onSent(store, item.id);
         } else if (item.kind == 'message') {
           final p = Map<String, dynamic>.from(item.payload);
           final cid = p.remove('conversationId');

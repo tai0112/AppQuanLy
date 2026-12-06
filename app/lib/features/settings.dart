@@ -15,6 +15,7 @@ import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
+import '../data/post_location.dart' show PostLocationPrefs;
 import '../data/time_config.dart';
 import '../data/tx_entry.dart';
 import '../providers.dart';
@@ -258,6 +259,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             switchValue: store.meta('txAutoLocation') != 'off',
             onSwitch: (v) => setState(() => store.setMeta('txAutoLocation', v ? 'on' : 'off')),
           ),
+          if (session.isLoggedIn)
+            _S(
+              icon: Icons.add_location_alt_outlined,
+              color: const Color(0xFFF0605D),
+              title: 'Tự lấy vị trí khi tạo bài',
+              subtitle: 'Mặc định tắt · chỉ gợi ý tên khu vực khi mở màn tạo bài mới, bạn chọn mới thêm vào bài',
+              keywords: 'vi tri bai viet dang bai gps dia diem',
+              switchValue: PostLocationPrefs.autoSuggest(store, session.userId),
+              onSwitch: (v) => setState(() => PostLocationPrefs.setAutoSuggest(store, session.userId, v)),
+            ),
           _S(
             icon: Icons.palette_outlined,
             color: const Color(0xFF8E4EC6),
