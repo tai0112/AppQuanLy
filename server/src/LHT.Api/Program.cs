@@ -50,6 +50,9 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddHostedService<ExchangeRateWorker>();
 // Thị trường (giá công khai dùng chung, cấu hình tập trung ở mục MarketPrices) — xem Services/MarketPriceWorker.cs
 builder.Services.Configure<LHT.Application.Features.MarketPrices.MarketPricesOptions>(config.GetSection("MarketPrices"));
+// Cấu hình nhắc chung cho mọi người dùng (đọc nóng, giữ bản hợp lệ gần nhất)
+builder.Services.Configure<LHT.Application.Features.Reminders.ReminderOptions>(config.GetSection("Reminders"));
+builder.Services.AddSingleton<LHT.Application.Features.Reminders.ReminderConfig>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, VcbMarketProvider>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.IMarketQuoteProvider, ErApiMarketProvider>();
 // Vàng / xăng dầu tự động từ trang công khai (SJC, Bảo Tín Minh Châu, Saigon Petro) — xem Services/GoodsFeedClient.cs

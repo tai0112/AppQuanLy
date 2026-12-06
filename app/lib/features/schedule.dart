@@ -18,6 +18,7 @@ import '../data/api.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
 import '../data/important_dates.dart';
+import '../data/reminder_engine.dart';
 import '../data/local_store.dart';
 import '../data/location.dart';
 import '../data/logic.dart';
@@ -902,7 +903,18 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
   LunarDate? lunar; // ngày âm gốc (khi calType = âm), luôn khớp với [start]
   String leapPolicy = 'skip';
   ReminderSpec rspec = const ReminderSpec();
+  // Cấu hình nhắc riêng đang lưu: chỉ ghi lại khi người dùng thật sự sửa phần nhắc (giữ nguyên null / [] / JSON lạ).
+  SpecStatus rspecStatus = SpecStatus.absent;
+  bool rspecTouched = false;
   bool pinned = false;
+
+  /// Ngày quan trọng đang dùng nhắc theo ngày (nhiều mốc / tắt), không phải kiểu cũ hay cấu hình lỗi.
+  bool get _multiMode => widget.id == null || rspecTouched || rspecStatus == SpecStatus.ok;
+
+  void _touch(ReminderSpec s) => setState(() {
+    rspec = s;
+    rspecTouched = true;
+  });
 
   @override
   void initState() {
@@ -943,7 +955,9 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         if (end != null) end = o.add(end!.difference(start));
         start = o;
       }
-      rspec = ReminderSpec.parse(e.reminderOffsetsJson) ?? const ReminderSpec();
+      final ins = inspectReminderSpec(e.reminderOffsetsJson);
+      rspecStatus = ins.status;
+      rspec = ins.spec ?? ReminderConfig.of(ref.read(storeProvider)).defaultSpec;
       pinned = ImportantPrefs.of(ref.read(storeProvider)).pinned.contains(e.id);
     } else {
       if (widget.important) {
@@ -953,6 +967,8 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         end = null;
       }
       remind = TimeConfig.of(ref.read(storeProvider)).defaultRemind;
+      // Mốc nhắc mặc định của ngày quan trọng: cấu hình CHUNG do máy chủ cấp (không theo tài khoản).
+      rspec = ReminderConfig.of(ref.read(storeProvider)).defaultSpec;
       // Lịch mới: chọn sẵn danh mục lịch trình đầu tiên và lấy màu của nó.
       final first = _eventCategories().firstOrNull;
       if (first != null) {
@@ -960,6 +976,29 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         color = hexColor(first.color, color);
       }
     }
+  }
+
+  /// Ngày quan trọng chưa có cấu hình nhắc riêng (bản cũ) hoặc cấu hình lỗi: nói rõ, cho chuyển sang nhắc theo ngày.
+  Widget _legacyReminderNote(ColorScheme scheme) {
+    final bad = rspecStatus != SpecStatus.absent;
+    final text = bad
+        ? (rspecStatus == SpecStatus.unsupported
+              ? 'Cấu hình nhắc được tạo từ phiên bản mới hơn — giữ nguyên, chưa lập nhắc trên máy này.'
+              : 'Cấu hình nhắc bị lỗi — chưa lập nhắc. Đặt lại để dùng nhắc theo ngày.')
+        : 'Đang dùng nhắc kiểu cũ (${remind == null ? 'không nhắc' : _remindLabel(remind!).toLowerCase()}). Có thể chuyển sang nhắc nhiều mốc theo ngày.';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Icon(bad ? Icons.error_outline_rounded : Icons.info_outline_rounded, size: 18, color: bad ? scheme.error : scheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          ),
+          TextButton(onPressed: () => _touch(ReminderConfig.of(ref.read(storeProvider)).defaultSpec), child: Text(bad ? 'Đặt lại' : 'Dùng nhắc theo ngày')),
+        ],
+      ),
+    );
   }
 
   List<Category> _eventCategories() => ref.read(financeProvider).categories.where((c) => c.type == 3).toList();
@@ -999,7 +1038,8 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         'lunarDateJson': lunarOn
             ? LunarSpec(day: lunar!.day, month: lunar!.month, year: lunar!.year, leap: lunar!.leap, leapPolicy: leapPolicy).encode()
             : null,
-        'reminderOffsetsJson': rspec.encode(),
+        // Lịch mới: mặc định 7/1/0 lúc 09:00. Lịch cũ: chỉ ghi khi người dùng sửa phần nhắc (không tự bật lại nhắc đã tắt).
+        'reminderOffsetsJson': existing == null || rspecTouched ? rspec.encode() : existing['reminderOffsetsJson'],
       } else ...{
         'calendarType': existing?['calendarType'] ?? CalendarKind.solar,
       },
@@ -1616,7 +1656,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
           _head(
             Icons.notifications_active_rounded,
             important ? 'Nhắc ngày quan trọng' : 'Nhắc trước',
-            trailing: important
+            trailing: important && _multiMode
                 ? TextButton.icon(
                     onPressed: () async {
                       final t = await showModernTimePicker(
@@ -1624,33 +1664,43 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                         initial: TimeOfDay(hour: rspec.hour, minute: rspec.minute),
                         title: 'Giờ nhắc',
                       );
-                      if (t != null) setState(() => rspec = ReminderSpec(days: rspec.days, hour: t.hour, minute: t.minute));
+                      if (t != null) _touch(ReminderSpec(days: rspec.days, hour: t.hour, minute: t.minute));
                     },
                     icon: const Icon(Icons.schedule_rounded, size: 16),
                     label: Text('Lúc ${rspec.timeText}'),
                   )
                 : TextButton(onPressed: () => context.push('/settings/time'), child: const Text('Sửa mốc')),
           ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOutCubic,
+            child: important && !_multiMode ? _legacyReminderNote(scheme) : const SizedBox(width: double.infinity),
+          ),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 250),
             child: SizedBox(
-              key: ValueKey(important),
+              key: ValueKey(important && _multiMode),
               height: 38,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                children: important
+                children: important && rspecStatus != SpecStatus.ok && !_multiMode && rspecStatus != SpecStatus.absent
+                    ? const []
+                    : important && _multiMode
                     ? [
                         _chip(
                           'Không nhắc',
                           rspec.days.isEmpty,
-                          () => setState(() => rspec = ReminderSpec(days: const [], hour: rspec.hour, minute: rspec.minute)),
+                          () => _touch(ReminderSpec(days: const [], hour: rspec.hour, minute: rspec.minute)),
                           icon: Icons.notifications_off_rounded,
                         ),
-                        for (final d in ReminderSpec.options)
+                        // Mốc cho chọn theo cấu hình chung + mốc đang lưu (nếu cấu hình đổi, mốc cũ vẫn thấy để bỏ chọn).
+                        for (final d in ({...ReminderConfig.of(ref.read(storeProvider)).dayOptions, ...rspec.days}.toList()..sort()))
                           _chip(d == 0 ? 'Đúng ngày' : 'Trước $d ngày', rspec.days.contains(d), () {
                             final days = {...rspec.days};
+                            final max = ReminderConfig.of(ref.read(storeProvider)).maxMarks;
+                            if (!days.contains(d) && days.length >= max) return showToast(context, 'Tối đa $max mốc nhắc', error: true);
                             days.contains(d) ? days.remove(d) : days.add(d);
-                            setState(() => rspec = ReminderSpec(days: (days.toList()..sort()), hour: rspec.hour, minute: rspec.minute));
+                            _touch(ReminderSpec(days: (days.toList()..sort()), hour: rspec.hour, minute: rspec.minute));
                           }),
                       ]
                     : [
@@ -3172,7 +3222,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
             sliver: SliverList.list(
               children: [
-                if (e.isImportant) ...[ImportantCountdownBlock(event: e, color: color), const SizedBox(height: 12)],
+                if (e.isImportant) ...[ImportantCountdownBlock(event: e, color: color, occurrence: widget.occurrence), const SizedBox(height: 12)],
                 // Tổng quan: 3 số chính + thông tin chi tiết
                 AppCard(
                   padding: const EdgeInsets.all(12),
@@ -3208,10 +3258,12 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
                           ),
                         ],
                       ),
-                      if (e.location != null || e.rrule != null || e.remindBefore != null || e.note != null) const SizedBox(height: 6),
+                      if (e.location != null || e.rrule != null || (!e.isImportant && e.remindBefore != null) || e.note != null) const SizedBox(height: 6),
                       if (e.location != null) _InfoRow(Icons.place_rounded, 'Địa điểm', e.location!, color),
                       if (e.rrule != null) _InfoRow(Icons.repeat_rounded, 'Lặp lại', Recurrence.describe(e.rrule), color),
-                      if (e.remindBefore != null) _InfoRow(Icons.notifications_active_rounded, 'Nhắc nhở', TimeConfig.remindLabel(e.remindBefore), color),
+                      // Ngày quan trọng: nhắc hiệu lực hiển thị DUY NHẤT ở khối "Ngày quan trọng" phía trên (không lặp dòng 30 phút cũ).
+                      if (!e.isImportant && e.remindBefore != null)
+                        _InfoRow(Icons.notifications_active_rounded, 'Nhắc nhở', TimeConfig.remindLabel(e.remindBefore), color),
                       if (e.note != null)
                         Container(
                           margin: const EdgeInsets.only(top: 8),

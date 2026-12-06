@@ -9,6 +9,7 @@ import '../data/notify_prefs.dart';
 import '../data/local_store.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'notify_diagnostics.dart';
 import '../core/motion.dart';
 
 /// Cài đặt âm thanh thông báo: âm riêng cho từng nhóm, rung, âm lượng trong app, giờ yên lặng.
@@ -63,6 +64,17 @@ class NotifySettingsPage extends ConsumerWidget {
                 ),
                 Switch(value: p.enabled, onChanged: (v) => save(p.copyWith({'enabled': v}))),
               ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.fact_check_rounded),
+              title: const Text('Kiểm tra thông báo'),
+              subtitle: const Text('Quyền, lịch đang chờ trên máy, thông báo thử'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotifyDiagnosticsPage())),
             ),
           ),
           AnimatedOpacity(

@@ -12,6 +12,9 @@ import '../core/ui.dart';
 import '../data/important_dates.dart';
 import '../data/local_store.dart';
 import '../data/models.dart';
+import '../data/reminder_coordinator.dart';
+import '../data/reminder_engine.dart';
+import '../data/time_config.dart';
 import '../providers.dart';
 import '../core/motion.dart';
 
@@ -499,16 +502,21 @@ class _LoveTile extends StatelessWidget {
 
 /// Khối đếm ngày trên trang chi tiết lịch trình (chỉ khi lịch là ngày quan trọng).
 class ImportantCountdownBlock extends StatelessWidget {
-  const ImportantCountdownBlock({super.key, required this.event, required this.color});
+  const ImportantCountdownBlock({super.key, required this.event, required this.color, this.occurrence, this.now});
   final EventRec event;
   final Color color;
+
+  /// Lần diễn ra đang xem (mở từ lịch / thông báo). Null = lần tới.
+  final DateTime? occurrence;
+
+  /// Đồng hồ (test).
+  final DateTime? now;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final c = ImportantDates.countdown(event, DateTime.now());
+    final c = ImportantDates.countdown(event, now ?? DateTime.now());
     final d = c.display;
-    final reminders = ReminderSpec.parse(event.reminderOffsetsJson);
     return AppCard(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -555,13 +563,8 @@ class ImportantCountdownBlock extends StatelessWidget {
           _row(context, Icons.event_rounded, 'Ngày gốc', ImportantDates.originText(event, Fmt.date)),
           if (c.next != null) _row(context, Icons.upcoming_rounded, 'Lần tới', _fmtDate(c.next!)),
           if (c.last != null) _row(context, Icons.history_rounded, 'Lần gần nhất', _fmtDate(c.last!)),
-          if (reminders != null)
-            _row(
-              context,
-              Icons.notifications_active_rounded,
-              'Nhắc',
-              reminders.days.isEmpty ? 'Tắt' : '${reminders.days.map((x) => x == 0 ? 'đúng ngày' : 'trước $x ngày').join(', ')} · ${reminders.timeText}',
-            ),
+          const SizedBox(height: 4),
+          ImportantReminderStatus(event: event, occurrence: occurrence, now: now),
         ],
       ),
     );
@@ -615,4 +618,119 @@ class ImportantHomeBlock extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Nhắc của ngày quan trọng trên trang chi tiết — MỘT khu duy nhất, dùng resolver chung: từng mốc của lần đang xem / lần tới
+/// kèm ngày giờ thực tế và trạng thái trên máy này (đã lưu / đã lập lịch / chưa lập + lý do / đã qua). Không bao giờ ghi "đã gửi".
+class ImportantReminderStatus extends StatelessWidget {
+  const ImportantReminderStatus({super.key, required this.event, this.occurrence, this.now});
+  final EventRec event;
+  final DateTime? occurrence;
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    final coord = ReminderCoordinator.instance;
+    if (coord == null) return _body(context, null);
+    return ListenableBuilder(listenable: coord, builder: (context, _) => _body(context, coord));
+  }
+
+  Widget _body(BuildContext context, ReminderCoordinator? coord) {
+    final scheme = Theme.of(context).colorScheme;
+    final t = now ?? DateTime.now();
+    final eff = EffectiveEventReminder.of(event);
+    final lines = <Widget>[];
+    String status(String key, DateTime at) {
+      if (!at.isAfter(t)) return 'Đã qua';
+      return coord?.statusOf(key)?.label ?? 'Đã lưu · chưa lập lịch trên máy này';
+    }
+
+    Widget mark(String label, DateTime at, String st) => Padding(
+      padding: const EdgeInsets.only(top: 6, left: 24),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text('$label · ${Fmt.time(at)} ${_fmtDate(at)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              st,
+              textAlign: TextAlign.end,
+              style: TextStyle(fontSize: 12, color: st.startsWith('Chưa lập') ? scheme.error : scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (eff.mode == ReminderMode.multi) {
+      final spec = eff.spec!;
+      final viewed = occurrence == null ? null : ImportantDates.dateOf(occurrence!);
+      final viewedPast = viewed != null && viewed.isBefore(ImportantDates.dateOf(t));
+      final target = viewed != null && !viewedPast ? viewed : ImportantPlanner.nextWithFutureMark(event, spec, t);
+      if (viewedPast) {
+        lines.add(_note(context, 'Lần đang xem (${Fmt.date(viewed)}) đã qua — dưới đây là nhắc của lần tới.'));
+      }
+      if (target == null) {
+        lines.add(_note(context, 'Không còn lần diễn ra nào có mốc nhắc ở tương lai.'));
+      } else {
+        for (final m in ImportantPlanner.marksOf(event, target, spec)) {
+          lines.add(mark(EffectiveEventReminder.offsetLabel(m.offset), m.at, status(m.key, m.at)));
+        }
+      }
+    } else if (eff.mode == ReminderMode.legacy) {
+      final minutes = eff.legacyMinutes!;
+      DateTime? next;
+      var checked = 0;
+      for (final o in ImportantDates.forward(event, t)) {
+        if (++checked > 60) break;
+        if (o.subtract(Duration(minutes: minutes)).isAfter(t)) {
+          next = o;
+          break;
+        }
+      }
+      if (next != null) {
+        final at = next.subtract(Duration(minutes: minutes));
+        lines.add(mark(TimeConfig.remindLabel(minutes), at, status(EventPlanner.keyFor(event.id, next), at)));
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                eff.mode == ReminderMode.off || eff.mode == ReminderMode.none ? Icons.notifications_off_rounded : Icons.notifications_active_rounded,
+                size: 16,
+                color: eff.mode == ReminderMode.invalid ? scheme.error : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 92,
+                child: Text('Nhắc', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              ),
+              Expanded(
+                child: Text(
+                  eff.describe(TimeConfig.remindLabel),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: eff.mode == ReminderMode.invalid ? scheme.error : null),
+                ),
+              ),
+            ],
+          ),
+        ),
+        ...lines,
+      ],
+    );
+  }
+
+  Widget _note(BuildContext context, String text) => Padding(
+    padding: const EdgeInsets.only(top: 6, left: 24),
+    child: Text(text, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+  );
 }

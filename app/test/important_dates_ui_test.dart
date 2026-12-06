@@ -145,7 +145,8 @@ void main() {
     await t.pumpWidget(wrap(EventDetailPage(id: soonId)));
     await frames(t);
     expect(find.byType(ImportantCountdownBlock), findsOneWidget);
-    expect(find.textContaining('trước 1 ngày'), findsOneWidget);
+    expect(find.textContaining('Trước 1 ngày'), findsWidgets); // tóm tắt + dòng mốc kèm ngày giờ
+    expect(find.textContaining('30 phút'), findsNothing); // không lặp nhắc kiểu cũ ở card dưới
     expect(t.takeException(), isNull);
   });
 
