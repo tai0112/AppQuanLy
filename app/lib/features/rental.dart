@@ -197,20 +197,31 @@ class _CreatePropertySheetState extends ConsumerState<_CreatePropertySheet> {
   int floors = 3;
   bool meters = true;
   bool starter = true;
+  final price = TextEditingController(text: '4000');
+
+  @override
+  void dispose() {
+    name.dispose();
+    price.dispose();
+    super.dispose();
+  }
+
   int readingDay = 1;
   int dueDay = 10;
 
   @override
   Widget build(BuildContext context) => FormSheetBody(
     action: FilledButton(
-      onPressed: name.text.trim().isEmpty
+      onPressed: name.text.trim().isEmpty || parseDec(price.text).milli == null
           ? null
           : () {
               final id = RentalActions(ref.read(storeProvider)).createProperty(
                 name: name.text.trim(),
                 floorNames: [for (var i = 1; i <= floors; i++) 'Tầng $i'],
                 electricMeters: meters,
-                fees: starter ? RentalActions.starterFees() : const [],
+                fees: starter
+                    ? RentalActions.starterFees(milliToJson(parseDec(price.text).milli ?? 4000000))
+                    : [if (meters) RentalActions.electricFee(milliToJson(parseDec(price.text).milli ?? 4000000))],
                 readingDay: readingDay,
                 dueDay: dueDay,
               );
@@ -237,12 +248,23 @@ class _CreatePropertySheetState extends ConsumerState<_CreatePropertySheet> {
         title: const Text('Mỗi tầng một công tơ điện'),
         subtitle: const Text('Số đọc có phần thập phân (vd 807,8 kWh)'),
       ),
+      TextField(
+        controller: price,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          labelText: 'Giá điện mặc định (1 số điện)',
+          suffixText: 'đ/kWh',
+          helperText: 'Áp dụng cho mọi tầng; đặt giá riêng từng tầng sau ở tab Công tơ',
+          errorText: parseDec(price.text).error,
+        ),
+      ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         value: starter,
         onChanged: (v) => setState(() => starter = v),
         title: const Text('Thêm mẫu phí gợi ý'),
-        subtitle: const Text('Điện 4.000 đ/kWh, nước, mạng, thang máy, bảo dưỡng — sửa / xoá được trong Cài đặt nhà'),
+        subtitle: const Text('Nước, mạng, thang máy, bảo dưỡng — sửa / xoá được trong Cài đặt nhà'),
       ),
     ],
   );
@@ -1693,9 +1715,38 @@ class _MetersTab extends ConsumerWidget {
     final store = ref.read(storeProvider);
     final legacy = store.all(E.meters).map(Meter.new).where((m) => !m.isArchived && !d.meters.any((x) => x.legacyMeterId == m.id)).toList();
     final scheme = Theme.of(context).colorScheme;
+    final elec = d.fees.where((f) => !f.archived && f.method == RFee.meter && (f.meterType ?? RMeter.electric) == RMeter.electric).firstOrNull;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: AppCard(
+            onTap: () => _sheet<void>(context, _FeeSheet(d: d, fee: elec, presetElectric: elec == null)),
+            child: Row(
+              children: [
+                Icon(Icons.price_change_rounded, color: scheme.primary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Giá điện chung (1 số)', style: TextStyle(fontWeight: FontWeight.w700)),
+                      Text(
+                        elec == null ? 'Chưa đặt — bấm để thêm' : 'Tầng không đặt giá riêng dùng giá này · bấm để sửa',
+                        style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  elec == null ? '—' : '${fmtMilli(elec.amountMilliFor(DateTime.now()), group: true)} đ/kWh',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: scheme.primary),
+                ),
+              ],
+            ),
+          ),
+        ),
         for (final (i, m) in d.meters.indexed)
           Builder(
             builder: (_) {
@@ -2614,9 +2665,12 @@ class RentalSettingsPage extends ConsumerWidget {
 }
 
 class _FeeSheet extends ConsumerStatefulWidget {
-  const _FeeSheet({required this.d, this.fee});
+  const _FeeSheet({required this.d, this.fee, this.presetElectric = false});
   final RentalData d;
   final RFee? fee;
+
+  /// Mẫu mới điền sẵn "Tiền điện — theo công tơ điện".
+  final bool presetElectric;
 
   @override
   ConsumerState<_FeeSheet> createState() => _FeeSheetState();
@@ -2624,9 +2678,9 @@ class _FeeSheet extends ConsumerStatefulWidget {
 
 class _FeeSheetState extends ConsumerState<_FeeSheet> {
   late final f = widget.fee;
-  late final name = TextEditingController(text: f?.name ?? '');
-  late int group = f?.group ?? 9;
-  late int method = f?.method ?? RFee.fixed;
+  late final name = TextEditingController(text: f?.name ?? (widget.presetElectric ? 'Tiền điện' : ''));
+  late int group = f?.group ?? (widget.presetElectric ? 1 : 9);
+  late int method = f?.method ?? (widget.presetElectric ? RFee.meter : RFee.fixed);
   late int allocation = f?.allocation ?? RFee.perTenant;
   late int meterType = f?.meterType ?? RMeter.electric;
   late int cycle = f?.cycleMonths ?? 1;

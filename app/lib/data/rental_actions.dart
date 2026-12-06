@@ -57,8 +57,17 @@ class RentalActions {
   }
 
   /// Mẫu phí khởi đầu (theo sổ phổ biến) — chỉ là gợi ý, sửa / xoá được.
-  static List<Map<String, dynamic>> starterFees() => [
-    {'name': 'Tiền điện', 'feeGroup': 1, 'method': RFee.meter, 'meterType': RMeter.electric, 'amount': 4000, 'allocation': RFee.perTenant},
+  static Map<String, dynamic> electricFee([num price = 4000]) => {
+    'name': 'Tiền điện',
+    'feeGroup': 1,
+    'method': RFee.meter,
+    'meterType': RMeter.electric,
+    'amount': price,
+    'allocation': RFee.perTenant,
+  };
+
+  static List<Map<String, dynamic>> starterFees([num electricPrice = 4000]) => [
+    electricFee(electricPrice),
     {'name': 'Tiền nước', 'feeGroup': 2, 'method': RFee.fixed, 'amount': 400000, 'allocation': RFee.perTenant},
     {'name': 'Mạng internet', 'feeGroup': 3, 'method': RFee.fixed, 'amount': 231000, 'allocation': RFee.equal},
     {'name': 'Thang máy', 'feeGroup': 4, 'method': RFee.fixed, 'amount': 400000, 'allocation': RFee.perTenant},
