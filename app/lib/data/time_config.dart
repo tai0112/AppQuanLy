@@ -14,6 +14,7 @@ class TimeConfig {
     required this.snapMinutes,
     required this.defaultActivityMinutes,
     required this.firstDayOfWeek,
+    this.rangeMode = ScheduleRangeMode.priority,
   });
 
   /// Các mốc "nhắc trước" (phút) hiện khi chọn nhắc nhở.
@@ -25,9 +26,22 @@ class TimeConfig {
   /// Nhắc trước bao nhiêu phút cho từng hoạt động theo giờ (null = không nhắc).
   final int? itemRemindMinutes;
 
-  /// Khung giờ luôn hiển thị trên timeline trong ngày.
+  /// "Giờ ưu tiên": khung giờ hiển thị gọn trên timeline (KHÔNG giới hạn giờ được tạo/sửa lịch — mọi ngày hợp lệ 00:00–23:59).
+  /// Giữ nguyên giá trị đã lưu (kể cả khi hỏng); giao diện dùng [priorityStartHour]/[priorityEndHour] đã kiểm tra.
   final int dayStartHour;
   final int dayEndHour;
+
+  /// Chế độ trục giờ: [ScheduleRangeMode.priority] (gọn theo giờ ưu tiên) hoặc [ScheduleRangeMode.full] (00–24).
+  final String rangeMode;
+
+  bool get fullDay => rangeMode == ScheduleRangeMode.full;
+
+  /// Giờ ưu tiên hợp lệ khi 0 ≤ bắt đầu < kết thúc ≤ 24.
+  bool get priorityValid => dayStartHour >= 0 && dayStartHour < dayEndHour && dayEndHour <= 24;
+
+  /// Giờ ưu tiên dùng để vẽ: cấu hình hỏng → khung mặc định (không ghi đè dữ liệu đã lưu).
+  int get priorityStartHour => priorityValid ? dayStartHour : defaults().dayStartHour;
+  int get priorityEndHour => priorityValid ? dayEndHour : defaults().dayEndHour;
 
   /// Chạm vào trục giờ sẽ làm tròn theo bước này (phút).
   final int snapMinutes;
@@ -61,23 +75,30 @@ class TimeConfig {
   factory TimeConfig.of(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull;
     final d = defaults();
-    final raw = s?['timeConfigJson'] as String?;
+    final raw = s?['timeConfigJson'];
     Map<String, dynamic> m = {};
-    if (raw != null) {
+    if (raw is String) {
       try {
-        m = jsonDecode(raw) as Map<String, dynamic>;
+        final j = jsonDecode(raw);
+        if (j is Map<String, dynamic>) m = j;
       } catch (_) {}
     }
-    int? optInt(String k, int? def) => m.containsKey(k) ? (m[k] as num?)?.toInt() : def;
+    // Đọc an toàn: sai kiểu / thiếu → mặc định (cấu hình hỏng không làm sập màn lịch).
+    int? asInt(Object? v) => v is num && v.isFinite ? v.toInt() : null;
+    int? optInt(String k, int? def) => m.containsKey(k) ? (m[k] == null ? null : asInt(m[k]) ?? def) : def;
+    int reqInt(String k, int def) => asInt(m[k]) ?? def;
+    final opts = m['remindOptions'] is List ? [for (final e in m['remindOptions'] as List) ?asInt(e)] : null;
+    final snap = reqInt('snapMinutes', d.snapMinutes);
     return TimeConfig(
-      remindOptions: ((m['remindOptions'] as List?)?.map((e) => (e as num).toInt()).toList() ?? d.remindOptions)..sort(),
+      remindOptions: ((opts == null || opts.isEmpty) ? [...d.remindOptions] : opts)..sort(),
       defaultRemind: optInt('defaultRemind', d.defaultRemind),
       itemRemindMinutes: optInt('itemRemindMinutes', d.itemRemindMinutes),
-      dayStartHour: optInt('dayStartHour', d.dayStartHour)!,
-      dayEndHour: optInt('dayEndHour', d.dayEndHour)!,
-      snapMinutes: optInt('snapMinutes', d.snapMinutes)!,
-      defaultActivityMinutes: optInt('defaultActivityMinutes', d.defaultActivityMinutes)!,
-      firstDayOfWeek: ((s?['firstDayOfWeek'] as num?)?.toInt() ?? d.firstDayOfWeek).clamp(1, 7),
+      dayStartHour: reqInt('dayStartHour', d.dayStartHour),
+      dayEndHour: reqInt('dayEndHour', d.dayEndHour),
+      snapMinutes: snap >= 1 && snap <= 120 ? snap : d.snapMinutes,
+      defaultActivityMinutes: reqInt('defaultActivityMinutes', d.defaultActivityMinutes).clamp(0, 24 * 60),
+      firstDayOfWeek: (asInt(s?['firstDayOfWeek']) ?? d.firstDayOfWeek).clamp(1, 7),
+      rangeMode: m['scheduleRangeMode'] == ScheduleRangeMode.full ? ScheduleRangeMode.full : ScheduleRangeMode.priority,
     );
   }
 
@@ -90,6 +111,7 @@ class TimeConfig {
     int? snapMinutes,
     int? defaultActivityMinutes,
     int? firstDayOfWeek,
+    String? rangeMode,
   }) => TimeConfig(
     remindOptions: remindOptions ?? this.remindOptions,
     defaultRemind: defaultRemind == _keep ? this.defaultRemind : defaultRemind as int?,
@@ -99,13 +121,15 @@ class TimeConfig {
     snapMinutes: snapMinutes ?? this.snapMinutes,
     defaultActivityMinutes: defaultActivityMinutes ?? this.defaultActivityMinutes,
     firstDayOfWeek: firstDayOfWeek ?? this.firstDayOfWeek,
+    rangeMode: rangeMode ?? this.rangeMode,
   );
 
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};
     Map<String, dynamic> old = {};
     try {
-      old = jsonDecode(s['timeConfigJson'] as String? ?? '{}') as Map<String, dynamic>;
+      final j = jsonDecode(s['timeConfigJson'] as String? ?? '{}');
+      if (j is Map<String, dynamic>) old = j;
     } catch (_) {}
     store.put(E.appSettings, {
       ...s,
@@ -119,7 +143,23 @@ class TimeConfig {
         'dayEndHour': dayEndHour,
         'snapMinutes': snapMinutes,
         'defaultActivityMinutes': defaultActivityMinutes,
+        'scheduleRangeMode': rangeMode,
       }),
+    });
+  }
+
+  /// Chỉ ghi chế độ trục giờ (giữ nguyên mọi khoá khác, kể cả giá trị hỏng của người dùng).
+  static void saveRangeMode(LocalStore store, String mode) {
+    final s = store.all(E.appSettings).firstOrNull ?? {};
+    Map<String, dynamic> old = {};
+    try {
+      final j = jsonDecode(s['timeConfigJson'] as String? ?? '{}');
+      if (j is Map<String, dynamic>) old = j;
+    } catch (_) {}
+    if (old['scheduleRangeMode'] == mode) return;
+    store.put(E.appSettings, {
+      ...s,
+      'timeConfigJson': jsonEncode({...old, 'scheduleRangeMode': mode}),
     });
   }
 
@@ -134,3 +174,10 @@ class TimeConfig {
 }
 
 const _keep = Object();
+
+/// Chế độ trục giờ của lịch ngày/tuần.
+class ScheduleRangeMode {
+  ScheduleRangeMode._();
+  static const priority = 'priority';
+  static const full = 'full';
+}

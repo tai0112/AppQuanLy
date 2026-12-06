@@ -25,6 +25,7 @@ import '../data/logic.dart';
 import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/schedule_index.dart';
+import '../data/schedule_time.dart';
 import '../data/time_config.dart';
 import '../providers.dart';
 import 'categories.dart';
@@ -45,13 +46,12 @@ List<(DateTime, EventRec)> occurrencesIn(LocalStore store, DateTime from, DateTi
   ]..sort((a, b) => a.$1.compareTo(b.$1));
 }
 
-/// Các ngày của một lịch trình: lịch lặp → chỉ ngày của lần đó; nhiều ngày → từng ngày từ bắt đầu đến kết thúc.
+/// Các ngày của một lần diễn ra: từ ngày bắt đầu tới ngày kết thúc (lịch có giờ: kết thúc là biên mở → 23:00–00:00 chỉ 1 ngày;
+/// lịch lặp qua đêm → ngày của lần đó và hôm sau). Tối đa 31 ngày.
 List<DateTime> eventDays(EventRec e, DateTime occurrence) {
-  if (e.rrule != null) return [dateOnly(occurrence)];
-  final start = dateOnly(e.startAt);
-  final end = dateOnly(e.endAt ?? e.startAt);
-  final n = end.difference(start).inDays.clamp(0, 30);
-  return [for (var i = 0; i <= n; i++) start.add(Duration(days: i))];
+  final start = e.rrule != null ? occurrence : e.startAt;
+  final dur = e.endAt?.difference(e.startAt);
+  return ScheduleTime.spanDays(start, dur == null ? null : start.add(dur), allDay: e.isAllDay);
 }
 
 /// Hoạt động theo giờ của lịch trình trong một ngày, sắp theo giờ.
@@ -93,18 +93,31 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
     context: context,
     showDragHandle: true,
     sheetAnimationStyle: kSheetAnim,
-    builder: (c) => const SafeArea(
+    builder: (c) => SafeArea(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 24),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Ngày đầu tuần', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            SizedBox(height: 4),
-            Text('Áp dụng cho mọi lịch trong ứng dụng', style: TextStyle(fontSize: 12)),
-            SizedBox(height: 16),
-            FirstDayPicker(),
+            const Text('Ngày đầu tuần', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            const Text('Áp dụng cho mọi lịch trong ứng dụng', style: TextStyle(fontSize: 12)),
+            const SizedBox(height: 16),
+            const FirstDayPicker(),
+            const SizedBox(height: 18),
+            const Text('Trục giờ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            const ScheduleRangeToggle(),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(c);
+                context.push('/settings/time');
+              },
+              icon: const Icon(Icons.schedule_rounded, size: 18),
+              label: const Text('Thời gian & lịch (giờ ưu tiên, bước làm tròn, nhắc)'),
+            ),
           ],
         ),
       ),
@@ -671,6 +684,11 @@ class _TimelineItem extends ConsumerWidget {
     final subItems = eventItemsOn(store, event.id, day);
     final done = subItems.where((x) => x.isDone).length;
     final duration = event.endAt?.difference(event.startAt);
+    // Lịch qua đêm / nhiều ngày: ngày này là phần tiếp diễn từ hôm trước hoặc còn kéo sang hôm sau.
+    final fromBefore = !event.isAllDay && dateOnly(occurrence).isBefore(dateOnly(day));
+    final occEnd = duration == null ? null : occurrence.add(duration);
+    final toAfter = !event.isAllDay && occEnd != null && occEnd.isAfter(DateTime(day.year, day.month, day.day + 1));
+    final small = TextStyle(fontSize: 11, color: scheme.onSurfaceVariant);
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -679,13 +697,14 @@ class _TimelineItem extends ConsumerWidget {
             width: 52,
             child: Column(
               children: [
+                if (fromBefore) Text('từ hôm trước', textAlign: TextAlign.center, style: small.copyWith(fontSize: 9.5)),
                 Text(
                   event.isAllDay ? 'Cả\nngày' : Fmt.time(occurrence),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
-                if (duration != null && !event.isAllDay && duration.inHours < 24)
-                  Text(Fmt.time(occurrence.add(duration)), style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                if (duration != null && !event.isAllDay && duration.inHours < 24) Text(Fmt.time(occEnd!), style: small),
+                if (toAfter) Text('sang hôm sau', textAlign: TextAlign.center, style: small.copyWith(fontSize: 9.5)),
               ],
             ),
           ),
@@ -1003,9 +1022,20 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
 
   List<Category> _eventCategories() => ref.read(financeProvider).categories.where((c) => c.type == 3).toList();
 
+  bool _saving = false;
+
   void _save() {
+    if (_saving) return; // chặn bấm lưu 2 lần (tạo trùng lịch khi đang chuyển màn)
     if (title.text.trim().isEmpty) return showToast(context, 'Nhập tên lịch trình', error: true);
-    if (end != null && end!.isBefore(start)) return showToast(context, 'Kết thúc phải sau bắt đầu', error: true);
+    if (end != null && (allDay ? end!.isBefore(start) : !end!.isAfter(start))) {
+      return showToast(
+        context,
+        ScheduleTime.overnightSuggestion(start, end) != null
+            ? 'Kết thúc sớm hơn bắt đầu — chọn "Chuyển sang hôm sau" nếu lịch qua đêm'
+            : 'Kết thúc phải sau bắt đầu',
+        error: true,
+      );
+    }
     final lunarOn = important && calType == CalendarKind.lunar;
     if (lunarOn && (lunar == null || LunarCalendar.toSolar(lunar!) == null)) return showToast(context, 'Ngày âm lịch không hợp lệ', error: true);
     if (important && freq != 'NONE' && freq != 'YEARLY' && (lunarOn || freq != 'MONTHLY')) {
@@ -1044,6 +1074,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         'calendarType': existing?['calendarType'] ?? CalendarKind.solar,
       },
     });
+    _saving = true;
     final prefs = ImportantPrefs.of(store);
     if (prefs.pinned.contains(saved['id']) != (pinned && important)) prefs.togglePin(saved['id'] as String).save(store);
     Haptic.lightImpact();
@@ -1080,7 +1111,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
-          height: 98,
+          constraints: const BoxConstraints(minHeight: 98), // co giãn theo cỡ chữ (text scale 2) — không tràn
           padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
           decoration: BoxDecoration(
             color: d == null ? scheme.surfaceContainerHigh : color.withValues(alpha: 0.13),
@@ -1088,6 +1119,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
             border: Border.all(color: d == null ? scheme.outlineVariant.withValues(alpha: 0.6) : color.withValues(alpha: 0.45)),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -1620,9 +1652,55 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                   if (d != null) setState(() => end = d);
                 },
                 onClear: () => setState(() => end = null),
-                duration: mins != null && mins > 0 ? (allDay ? '${(mins / 1440).ceil()} ngày' : durationText(mins)) : null,
+                duration: mins != null && mins > 0 ? (allDay ? '${(mins / 1440).ceil()} ngày' : ScheduleTime.durationLabel(mins)) : null,
               ),
             ],
+          ),
+          // Kết thúc sớm hơn bắt đầu cùng ngày: gợi ý chuyển sang hôm sau, người dùng tự xác nhận (không tự suy diễn).
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: switch (allDay ? null : ScheduleTime.overnightSuggestion(start, end)) {
+              final DateTime next => Padding(
+                key: const ValueKey('overnight'),
+                padding: const EdgeInsets.only(top: 10),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                  decoration: BoxDecoration(color: scheme.errorContainer.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(14)),
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.nightlight_round, size: 18, color: scheme.onErrorContainer),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              'Giờ kết thúc sớm hơn giờ bắt đầu. Kết thúc vào hôm sau (${_short(next)})? '
+                              'Thời lượng sẽ là ${ScheduleTime.durationLabel(next.difference(start).inMinutes)}.',
+                              style: TextStyle(fontSize: 12.5, color: scheme.onErrorContainer),
+                            ),
+                          ),
+                        ],
+                      ),
+                      FilledButton.tonal(
+                        style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+                        onPressed: () {
+                          Haptic.selectionClick();
+                          setState(() => end = next);
+                        },
+                        child: const Text('Chuyển sang hôm sau'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              _ => const SizedBox(width: double.infinity),
+            },
           ),
           const SizedBox(height: 10),
           SizedBox(
@@ -1645,6 +1723,9 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                             ('Nửa ngày', const Duration(hours: 4)),
                           ])
                   _chip(label, end != null && end!.difference(start) == d, () => setState(() => end = start.add(d))),
+                // Lịch qua đêm: dời giờ kết thúc sang hôm sau (giữ nguyên giờ, phút).
+                if (!allDay && end != null)
+                  _chip('+1 ngày', false, () => setState(() => end = DateTime(end!.year, end!.month, end!.day + 1, end!.hour, end!.minute))),
               ],
             ),
           ),
@@ -1856,21 +1937,32 @@ Future<void> editEventItem(
   required DateTime day,
   EventItemRec? item,
   (int, int)? suggestStart,
-  (int, int)? suggestEnd,
+
+  /// Giờ kết thúc gợi ý, tính bằng phút từ 00:00 của [day] (1440 = 00:00 hôm sau).
+  int? suggestEndMin,
 }) async {
   final title = TextEditingController(text: item?.title);
   final location = TextEditingController(text: item?.location);
   final note = TextEditingController(text: item?.note);
   final cost = TextEditingController(text: amountText(item?.cost));
   final cfg = TimeConfig.of(ref.read(storeProvider));
-  var start = item?.start ?? suggestStart ?? (cfg.dayStartHour, 0);
+  var start = item?.start ?? suggestStart ?? (cfg.priorityStartHour.clamp(0, 23), 0);
   (int, int)? end = item?.end;
-  if (item == null && suggestEnd != null) {
-    end = suggestEnd;
-  } else if (item == null && cfg.defaultActivityMinutes > 0) {
-    final m = (start.$1 * 60 + start.$2 + cfg.defaultActivityMinutes).clamp(0, 23 * 60 + 59);
-    end = (m ~/ 60, m % 60);
+  // Lệch ngày của giờ kết thúc (0 = cùng ngày, 1 = hôm sau): hoạt động qua đêm giữ đúng ngày, không modulo 24.
+  var endOff = item?.endDayOffset ?? 0;
+  void setEndAbs(int m) {
+    end = ((m % 1440) ~/ 60, m % 60);
+    endOff = m ~/ 1440;
   }
+
+  if (item == null && suggestEndMin != null) {
+    setEndAbs(suggestEndMin);
+  } else if (item == null && cfg.defaultActivityMinutes > 0) {
+    setEndAbs(start.$1 * 60 + start.$2 + cfg.defaultActivityMinutes);
+  }
+  int startAbs() => start.$1 * 60 + start.$2;
+  int? endAbs() => end == null ? null : end!.$1 * 60 + end!.$2 + endOff * 1440;
+  var saving = false;
   var icon = item?.icon ?? 'event';
   final color = hexColor(event.color, Theme.of(context).colorScheme.primary);
   // Ảnh của hoạt động: chỉ ghi vào kho khi bấm Lưu/Thêm.
@@ -1904,7 +1996,13 @@ Future<void> editEventItem(
             const Spacer(),
             FilledButton(
               onPressed: () {
+                if (saving) return;
                 if (title.text.trim().isEmpty) return showToast(ctx, 'Nhập tên hoạt động', error: true);
+                final ea = endAbs();
+                if (ea != null && ea <= startAbs()) {
+                  return showToast(ctx, 'Kết thúc phải sau bắt đầu — chọn "Kết thúc hôm sau" nếu hoạt động qua đêm', error: true);
+                }
+                saving = true;
                 final store = ref.read(storeProvider);
                 store.put(E.eventItems, {
                   ...?item?.m,
@@ -1913,6 +2011,7 @@ Future<void> editEventItem(
                   'occurrenceDate': Fmt.isoDate(day),
                   'startTime': timeIso(start),
                   'endTime': end == null ? null : timeIso(end!),
+                  'endDayOffset': end == null ? 0 : endOff,
                   'title': title.text.trim(),
                   'location': location.text.trim().isEmpty ? null : location.text.trim(),
                   'note': note.text.trim().isEmpty ? null : note.text.trim(),
@@ -1963,7 +2062,7 @@ Future<void> editEventItem(
               const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Icon(Icons.arrow_forward_rounded)),
               Expanded(
                 child: _TimeBox(
-                  label: 'Kết thúc',
+                  label: endOff > 0 ? 'Kết thúc · hôm sau' : 'Kết thúc',
                   value: end == null ? '--:--' : timeStr(end!),
                   color: color,
                   onTap: () async {
@@ -1974,6 +2073,43 @@ Future<void> editEventItem(
               ),
             ],
           ),
+          // Thời lượng + lựa chọn kết thúc hôm sau (qua đêm), cảnh báo khi kết thúc sớm hơn bắt đầu.
+          if (end != null) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                  avatar: const Icon(Icons.nightlight_round, size: 16),
+                  label: const Text('Kết thúc hôm sau'),
+                  selected: endOff > 0,
+                  onSelected: (v) => set(() => endOff = v ? 1 : 0),
+                ),
+                if (endAbs()! > startAbs())
+                  Text(
+                    'Thời lượng ${ScheduleTime.durationLabel(endAbs()! - startAbs())}',
+                    style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                  ),
+              ],
+            ),
+            if (endAbs()! <= startAbs())
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text('Giờ kết thúc sớm hơn bắt đầu.', style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.error)),
+                    TextButton(
+                      onPressed: () => set(() => endOff = 1),
+                      child: Text('Chuyển sang hôm sau (${ScheduleTime.durationLabel(end!.$1 * 60 + end!.$2 + 1440 - startAbs())})'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: title,
@@ -2088,7 +2224,8 @@ String durationText(int minutes) {
   return m == 0 ? '$h giờ' : '$h giờ $m phút';
 }
 
-int _endMin(EventItemRec it) => it.end == null ? it.startMinutes + 60 : (it.end!.$1 * 60 + it.end!.$2).clamp(it.startMinutes + 15, 24 * 60);
+/// Phút kết thúc của hoạt động tính từ 00:00 ngày của nó (qua đêm → > 1440; không modulo 24).
+int _endMin(EventItemRec it) => it.endAbsMinutes;
 
 /// Thẻ trạng thái: đang diễn ra / tiếp theo / đã xong, tự cập nhật theo phút.
 class DayStatusCard extends StatelessWidget {
@@ -2192,8 +2329,138 @@ class DayStatusCard extends StatelessWidget {
   }
 }
 
+/// Tự cuộn trang khi kéo tới mép trên / dưới vùng nhìn thấy (chỉ chạy trong lúc đang kéo, dừng ngay khi thả tay).
+/// [scrollDelta] = quãng trang đã cuộn kể từ lúc bắt đầu kéo → cộng vào toạ độ ngón tay để tính đúng giờ đích.
+mixin _EdgeAutoScroll<T extends StatefulWidget> on State<T> {
+  ScrollPosition? _asPos;
+  double _asStart = 0, _asVel = 0;
+  Timer? _asTimer;
+  VoidCallback? _asTick;
+
+  double get scrollDelta => (_asPos?.pixels ?? _asStart) - _asStart;
+
+  void autoScrollBegin() {
+    _asPos = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
+    _asStart = _asPos?.pixels ?? 0;
+  }
+
+  void autoScrollUpdate(Offset global, VoidCallback onTick) {
+    final pos = _asPos;
+    final box = pos?.context.notificationContext?.findRenderObject();
+    if (pos == null || box is! RenderBox || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy, bottom = top + box.size.height;
+    const edge = 56.0, maxStep = 14.0;
+    _asVel = global.dy < top + edge
+        ? -maxStep * ((top + edge - global.dy) / edge).clamp(0.0, 1.0)
+        : global.dy > bottom - edge
+        ? maxStep * ((global.dy - (bottom - edge)) / edge).clamp(0.0, 1.0)
+        : 0;
+    _asTick = onTick;
+    if (_asVel == 0) {
+      _asTimer?.cancel();
+      _asTimer = null;
+      return;
+    }
+    _asTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final p = _asPos;
+      if (p == null || _asVel == 0 || !mounted) return;
+      final to = (p.pixels + _asVel).clamp(p.minScrollExtent, p.maxScrollExtent);
+      if (to == p.pixels) return;
+      p.jumpTo(to);
+      _asTick?.call();
+    });
+  }
+
+  void autoScrollEnd() {
+    _asTimer?.cancel();
+    _asTimer = null;
+    _asPos = null;
+    _asVel = 0;
+    _asTick = null;
+  }
+
+  @override
+  void dispose() {
+    _asTimer?.cancel();
+    super.dispose();
+  }
+}
+
+/// Công tắc "Giờ ưu tiên / Cả ngày" — nhớ theo tài khoản (cấu hình thời gian đồng bộ), giữ mọi khoá cấu hình khác.
+class ScheduleRangeToggle extends ConsumerWidget {
+  const ScheduleRangeToggle({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.watchTables(const [E.appSettings]);
+    final cfg = TimeConfig.of(store);
+    final p = '${cfg.priorityStartHour.toString().padLeft(2, '0')}–${cfg.priorityEndHour.toString().padLeft(2, '0')}';
+    return Semantics(
+      label: 'Khung giờ hiển thị',
+      child: PillToggle<String>(
+        value: cfg.rangeMode,
+        values: const [ScheduleRangeMode.priority, ScheduleRangeMode.full],
+        icons: const [Icons.wb_twilight_rounded, Icons.schedule_rounded],
+        labels: ['Giờ ưu tiên $p', 'Cả ngày'],
+        tips: ['Chỉ hiện giờ ưu tiên $p (vẫn tạo được lịch mọi giờ)', 'Hiện đủ 00:00 – 24:00'],
+        itemWidth: 118,
+        onChanged: (v) => TimeConfig.saveRangeMode(ref.read(storeProvider), v),
+      ),
+    );
+  }
+}
+
+/// Chỉ báo lịch/hoạt động nằm ngoài giờ ưu tiên + nút mở rộng phía đó (không bao giờ để lịch "biến mất").
+class _OutsideBar extends StatelessWidget {
+  const _OutsideBar({super.key, required this.before, required this.hour, required this.count, required this.unit, required this.onTap});
+  final bool before;
+  final int hour;
+  final int count;
+  final String unit;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final h = '${hour.toString().padLeft(2, '0')}:00';
+    final text = count > 0 ? '$count $unit ${before ? 'trước' : 'sau'} $h · Hiện' : 'Mở rộng ${before ? 'trước' : 'sau'} $h';
+    final c = count > 0 ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      label: text,
+      child: Pressable(
+        onTap: () {
+          Haptic.selectionClick();
+          onTap();
+        },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: count > 0 ? scheme.primary.withValues(alpha: 0.10) : scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(before ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded, size: 18, color: c),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  text,
+                  style: TextStyle(fontSize: 12.5, fontWeight: count > 0 ? FontWeight.w700 : FontWeight.w500, color: c),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Timeline theo trục giờ của 1 ngày: hoạt động đặt đúng giờ, cao theo thời lượng; vạch đỏ "Bây giờ" chạy theo từng phút.
-/// Chạm vào chỗ trống để thêm hoạt động đúng giờ đó.
+/// Chạm vào chỗ trống để thêm hoạt động đúng giờ đó. Khung vẽ theo chế độ Giờ ưu tiên / Cả ngày, nhưng giờ được phép
+/// tạo/sửa/kéo luôn là cả ngày 00:00–24:00 (kết thúc có thể sang hôm sau).
 class DayTimeline extends ConsumerStatefulWidget {
   const DayTimeline({super.key, required this.event, required this.day});
   final EventRec event;
@@ -2203,7 +2470,7 @@ class DayTimeline extends ConsumerStatefulWidget {
   ConsumerState<DayTimeline> createState() => _DayTimelineState();
 }
 
-class _DayTimelineState extends ConsumerState<DayTimeline> {
+class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll {
   static const hourH = 88.0;
   static const labelW = 46.0;
   late Timer _tick;
@@ -2214,8 +2481,13 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
   // Kéo để dời / đổi thời lượng hoạt động
   String? _dragId;
   bool _resizing = false;
-  double _dragStartY = 0;
+  double _dragStartY = 0, _dragLastY = 0;
   int _dragDelta = 0;
+  // Chế độ Giờ ưu tiên: người dùng bấm mở rộng phía trước / sau (giữ trong phiên xem).
+  bool _expandBefore = false, _expandAfter = false;
+  // Tự cuộn tới giờ đích MỘT lần cho mỗi (chế độ, ngày) — không giật về đầu khi dựng lại.
+  final _targetKey = GlobalKey();
+  String? _scrolledFor;
 
   @override
   void initState() {
@@ -2224,46 +2496,85 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
   }
 
   @override
+  void didUpdateWidget(DayTimeline old) {
+    super.didUpdateWidget(old);
+    if (!isSameDay(old.day, widget.day)) {
+      _expandBefore = _expandAfter = false;
+      _cancelGestures();
+    }
+  }
+
+  @override
   void dispose() {
     _tick.cancel();
     super.dispose();
   }
 
-  late int _startH;
-  late int _endH;
+  late HourRange _range;
   late int _snap;
 
-  /// Vị trí dọc → phút trong ngày, làm tròn theo bước cấu hình.
+  /// Vị trí dọc → phút trong ngày (làm tròn theo bước cấu hình), kẹp theo MIỀN HỢP LỆ 0..1440 — không theo khung đang vẽ.
   int minuteAt(double dy, {bool floor = false}) {
-    final raw = _startH * 60 + dy / hourH * 60;
-    final m = floor ? (raw ~/ _snap) * _snap : (raw / _snap).round() * _snap;
-    return m.clamp(_startH * 60, _endH * 60);
+    final raw = _range.startMin + dy / hourH * 60;
+    final m = floor ? ScheduleTime.snapDown(raw, _snap) : ScheduleTime.snap(raw, _snap);
+    return m.clamp(0, ScheduleTime.dayMinutes);
   }
 
-  void _updateDrag(double globalY, int snap) {
-    final d = (((globalY - _dragStartY) / hourH * 60) / snap).round() * snap;
+  void _updateDrag(double globalY) {
+    _dragLastY = globalY;
+    final d = ScheduleTime.snap((globalY - _dragStartY + scrollDelta) / hourH * 60, _snap);
     if (d != _dragDelta) {
       Haptic.selectionClick();
       setState(() => _dragDelta = d);
     }
   }
 
+  void _beginDrag(String id, double globalY, {required bool resizing}) {
+    autoScrollBegin();
+    setState(() {
+      _dragId = id;
+      _resizing = resizing;
+      _dragStartY = _dragLastY = globalY;
+      _dragDelta = 0;
+    });
+  }
+
+  void _moveDrag(Offset global) {
+    _updateDrag(global.dy);
+    autoScrollUpdate(global, () => _updateDrag(_dragLastY));
+  }
+
+  /// Huỷ thao tác đang dở: khôi phục, KHÔNG lưu.
+  void _cancelGestures() {
+    autoScrollEnd();
+    _dragId = null;
+    _dragDelta = 0;
+    _selFrom = _selTo = null;
+  }
+
+  /// Kết quả kéo/giãn (phút bắt đầu, phút kết thúc tính từ 00:00 ngày của hoạt động) — kẹp theo miền hợp lệ, giữ thời lượng khi dời.
+  (int, int) _dragResult(EventItemRec it, int delta, bool resizing) {
+    final s = it.startMinutes, e = _endMin(it), dur = e - s;
+    if (resizing) {
+      final maxEnd = e > ScheduleTime.dayMinutes ? e : ScheduleTime.dayMinutes;
+      return (s, (e + delta).clamp(s + _snap, maxEnd));
+    }
+    final ns = ScheduleTime.clampStart(s + delta, minLen: _snap);
+    return (ns, ns + dur);
+  }
+
   void _finishDrag(LocalStore store, EventItemRec it) {
+    autoScrollEnd();
     final delta = _dragDelta, resizing = _resizing;
+    if (_dragId == null) return; // đã huỷ
     setState(() {
       _dragId = null;
       _dragDelta = 0;
     });
     if (delta == 0) return;
-    final dur = _endMin(it) - it.startMinutes;
-    if (resizing) {
-      final end = (_endMin(it) + delta).clamp(it.startMinutes + _snap, 24 * 60 - 1);
-      store.put(E.eventItems, {...it.m, 'endTime': timeIso((end ~/ 60, end % 60))});
-    } else {
-      final start = (it.startMinutes + delta).clamp(0, 24 * 60 - dur);
-      final end = (start + dur).clamp(0, 24 * 60 - 1);
-      store.put(E.eventItems, {...it.m, 'startTime': timeIso((start ~/ 60, start % 60)), if (it.end != null) 'endTime': timeIso((end ~/ 60, end % 60))});
-    }
+    final (s, e) = _dragResult(it, delta, resizing);
+    if (s == it.startMinutes && e == _endMin(it)) return;
+    store.put(E.eventItems, {...it.m, 'startTime': timeIso((s ~/ 60, s % 60)), if (it.end != null || resizing) ...ScheduleTime.itemEndFields(e)});
     Haptic.lightImpact();
   }
 
@@ -2271,7 +2582,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
     child: Text(
-      '${timeStr((from ~/ 60, from % 60))} – ${timeStr(((to ~/ 60).clamp(0, 24), to % 60))}',
+      '${ScheduleTime.hm(from)} – ${ScheduleTime.hm(to)}',
       style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800),
     ),
   );
@@ -2284,6 +2595,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
     final e = widget.event;
     final color = hexColor(e.color, scheme.primary);
     final items = eventItemsOn(store, e.id, widget.day);
+    final carry = ScheduleIndex.of(store).carryOn(e.id, widget.day);
     final itemPhotos = <String, List<String>>{};
     for (final p in store.all(E.eventPhotos).map(EventPhoto.new)) {
       final iid = p.eventItemId;
@@ -2292,54 +2604,99 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
     final isToday = isSameDay(now, widget.day);
     final nowMin = now.hour * 60 + now.minute;
 
-    // Khoảng giờ hiển thị: bao các hoạt động, giờ của lịch trình và giờ hiện tại (nếu là hôm nay).
-    final marks = <int>[
-      for (final i in items) ...[i.startMinutes, _endMin(i)],
-      if (!e.isAllDay && isSameDay(e.startAt, widget.day)) e.startAt.hour * 60 + e.startAt.minute,
-      if (isToday) nowMin,
-    ];
     final cfg = TimeConfig.of(store);
-    marks.addAll([cfg.dayStartHour * 60 + 60, cfg.dayEndHour * 60 - 60]); // khung giờ người dùng cấu hình
-    var startH = (marks.reduce((a, b) => a < b ? a : b) ~/ 60 - 1).clamp(0, 23);
-    var endH = ((marks.reduce((a, b) => a > b ? a : b) + 59) ~/ 60 + 1).clamp(1, 24);
-    if (endH - startH < 6) endH = (startH + 6).clamp(1, 24);
-    if (endH - startH < 6) startH = (endH - 6).clamp(0, 23);
-    _startH = startH;
-    _endH = endH;
+    final range = HourRange.visible(cfg, expandBefore: _expandBefore, expandAfter: _expandAfter);
+    _range = range;
     _snap = cfg.snapMinutes;
+    final startH = range.start, endH = range.end;
     double y(int min) => (min - startH * 60) / 60 * hourH;
     final height = (endH - startH) * hourH;
+    final dayMin = ScheduleTime.dayMinutes;
+    final (outBefore, outAfter) = countOutside([
+      for (final i in items) (i.startMinutes, _endMin(i).clamp(i.startMinutes, dayMin)),
+      for (final (_, _, end) in carry) (0, end),
+    ], range);
+
+    // Chế độ Cả ngày: tự cuộn một lần tới giờ hiện tại (hôm nay) / hoạt động đầu tiên / đầu giờ ưu tiên.
+    final targetMin = isToday ? nowMin : (items.isNotEmpty ? items.first.startMinutes : cfg.priorityStartHour * 60);
+    final scrollKey = '${cfg.rangeMode}|${Fmt.isoDate(widget.day)}';
+    if (cfg.fullDay && _scrolledFor != scrollKey) {
+      _scrolledFor = scrollKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _targetKey.currentContext;
+        if (c != null && mounted) Scrollable.ensureVisible(c, alignment: 0.3, duration: Motion.reduced ? Duration.zero : const Duration(milliseconds: 350));
+      });
+    } else if (!cfg.fullDay) {
+      _scrolledFor = null;
+    }
 
     // Xếp làn cho hoạt động trùng giờ.
     final laneOf = <String, int>{};
     final laneEnds = <int>[];
-    for (final it in items) {
-      var lane = laneEnds.indexWhere((end) => end <= it.startMinutes);
+    for (final (s0, e0, id) in [for (final (it, _, end) in carry) (0, end, 'carry:${it.id}'), for (final it in items) (it.startMinutes, _endMin(it), it.id)]) {
+      var lane = laneEnds.indexWhere((end) => end <= s0);
       if (lane == -1) {
-        laneEnds.add(_endMin(it));
+        laneEnds.add(e0);
         lane = laneEnds.length - 1;
       } else {
-        laneEnds[lane] = _endMin(it);
+        laneEnds[lane] = e0;
       }
-      laneOf[it.id] = lane;
+      laneOf[id] = lane;
     }
     final lanes = laneEnds.isEmpty ? 1 : laneEnds.length;
+
+    Widget cutMark(IconData icon) => IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.all(1),
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        child: Icon(icon, size: 11, color: Colors.white),
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DayStatusCard(items: items, day: widget.day, now: now, color: color),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
+        Align(alignment: Alignment.centerRight, child: const ScheduleRangeToggle()),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !cfg.fullDay && !_expandBefore && startH > 0
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _OutsideBar(
+                    key: const ValueKey('before'),
+                    before: true,
+                    hour: startH,
+                    count: outBefore,
+                    unit: 'hoạt động',
+                    onTap: () => setState(() => _expandBefore = true),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+        const SizedBox(height: 8),
         AppCard(
           padding: const EdgeInsets.fromLTRB(8, 12, 12, 12),
           child: LayoutBuilder(
             builder: (context, box) {
               final laneW = (box.maxWidth - labelW - 8) / lanes;
+              final markTop = y(targetMin.clamp(startH * 60, endH * 60));
               return SizedBox(
                 height: height + 8,
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
+                    // Mốc để tự cuộn tới (không vẽ gì)
+                    Positioned(
+                      top: markTop,
+                      left: 0,
+                      width: 1,
+                      height: 1,
+                      child: SizedBox(key: _targetKey),
+                    ),
                     // Vạch giờ
                     for (var h = startH; h <= endH; h++)
                       Positioned(
@@ -2375,16 +2732,16 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTapUp: (d) {
-                          final m = minuteAt(d.localPosition.dy, floor: true);
+                          final m = ScheduleTime.clampStart(minuteAt(d.localPosition.dy, floor: true), minLen: _snap);
                           Haptic.selectionClick();
                           editEventItem(context, ref, event: e, day: widget.day, suggestStart: (m ~/ 60, m % 60));
                         },
                         onLongPressStart: (d) {
                           Haptic.mediumImpact();
-                          final m = minuteAt(d.localPosition.dy, floor: true);
+                          final m = ScheduleTime.clampStart(minuteAt(d.localPosition.dy, floor: true), minLen: _snap);
                           setState(() {
                             _selFrom = m;
-                            _selTo = (m + cfg.snapMinutes).clamp(0, endH * 60);
+                            _selTo = (m + cfg.snapMinutes).clamp(0, dayMin);
                           });
                         },
                         onLongPressMoveUpdate: (d) {
@@ -2392,11 +2749,12 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                           if (m != _selTo) Haptic.selectionClick();
                           setState(() => _selTo = m);
                         },
+                        onLongPressCancel: () => setState(_cancelGestures),
                         onLongPressEnd: (_) {
                           final a = _selFrom, b = _selTo;
                           setState(() => _selFrom = _selTo = null);
                           if (a == null || b == null) return;
-                          final from = a < b ? a : b;
+                          final from = ScheduleTime.clampStart(a < b ? a : b, minLen: cfg.snapMinutes);
                           var to = a < b ? b : a;
                           if (to - from < cfg.snapMinutes) to = from + cfg.snapMinutes;
                           editEventItem(
@@ -2405,7 +2763,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                             event: e,
                             day: widget.day,
                             suggestStart: (from ~/ 60, from % 60),
-                            suggestEnd: ((to ~/ 60).clamp(0, 23), to >= 24 * 60 ? 59 : to % 60),
+                            suggestEndMin: to.clamp(from + 1, dayMin), // 24:00 → 00:00 hôm sau (lệch ngày), không lưu "24:00"
                           );
                         },
                       ),
@@ -2439,36 +2797,63 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                         height: y(nowMin.clamp(startH * 60, endH * 60)),
                         child: IgnorePointer(child: Container(color: scheme.onSurface.withValues(alpha: 0.03))),
                       ),
+                    // Phần tiếp diễn của hoạt động qua đêm từ hôm trước (chạm để sửa hoạt động gốc)
+                    for (final (it, from, end) in carry)
+                      if (end > startH * 60)
+                        Positioned(
+                          top: y(startH * 60) + 1,
+                          left: labelW + 6 + laneOf['carry:${it.id}']! * laneW,
+                          width: laneW - 6,
+                          height: ((y(end.clamp(startH * 60, endH * 60)) - y(startH * 60)) - 3).clamp(34.0, 5000.0),
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: _TimelineBlock(
+                                  item: it,
+                                  carry: true,
+                                  photos: itemPhotos[it.id] ?? const [],
+                                  color: color,
+                                  money: (v) => f.money(v),
+                                  past: dateOnly(widget.day).isBefore(dateOnly(now)),
+                                  current: false,
+                                  onTap: () => editEventItem(context, ref, event: e, day: from, item: it),
+                                  onToggle: () {
+                                    Haptic.selectionClick();
+                                    store.put(E.eventItems, {...it.m, 'isDone': !it.isDone});
+                                  },
+                                ),
+                              ),
+                              Positioned(top: 2, right: 4, child: cutMark(Icons.arrow_upward_rounded)),
+                            ],
+                          ),
+                        ),
                     // Các hoạt động: nhấn giữ rồi kéo để dời giờ; kéo thanh dưới cùng để đổi thời lượng
                     for (final (i, it) in items.indexed)
                       (() {
                         final dragging = _dragId == it.id;
-                        var s0 = it.startMinutes, e0 = _endMin(it);
-                        if (dragging && !_resizing) {
-                          s0 = (s0 + _dragDelta).clamp(0, 24 * 60 - (e0 - s0));
-                          e0 = s0 + (_endMin(it) - it.startMinutes);
-                        } else if (dragging && _resizing) {
-                          e0 = (e0 + _dragDelta).clamp(s0 + cfg.snapMinutes, 24 * 60);
-                        }
+                        var (s0, e0) = (it.startMinutes, _endMin(it));
+                        if (dragging) (s0, e0) = _dragResult(it, _dragDelta, _resizing);
+                        // Ngoài khung đang vẽ: chỉ đếm ở thanh chỉ báo (không vẽ lệch ra ngoài).
+                        if (!dragging && (e0 <= startH * 60 || s0 >= endH * 60))
+                          return const Positioned(left: 0, top: 0, width: 0, height: 0, child: SizedBox.shrink());
+                        final cutTop = s0 < startH * 60, cutBottom = e0 > endH * 60;
+                        final vs = s0.clamp(startH * 60, endH * 60), ve = e0.clamp(startH * 60, endH * 60);
                         return AnimatedPositioned(
+                          key: ValueKey('item:${it.id}'),
                           duration: Duration(milliseconds: dragging ? 0 : 250),
                           curve: Curves.easeOutCubic,
-                          top: y(s0) + 1,
+                          top: y(vs) + 1,
                           left: labelW + 6 + laneOf[it.id]! * laneW,
                           width: laneW - 6,
-                          height: ((e0 - s0) / 60 * hourH - 3).clamp(34, 5000),
+                          height: ((ve - vs) / 60 * hourH - 3).clamp(34, 5000),
                           child: GestureDetector(
                             onLongPressStart: (d) {
                               Haptic.mediumImpact();
-                              setState(() {
-                                _dragId = it.id;
-                                _resizing = false;
-                                _dragStartY = d.globalPosition.dy;
-                                _dragDelta = 0;
-                              });
+                              _beginDrag(it.id, d.globalPosition.dy, resizing: false);
                             },
-                            onLongPressMoveUpdate: (d) => _updateDrag(d.globalPosition.dy, cfg.snapMinutes),
+                            onLongPressMoveUpdate: (d) => _moveDrag(d.globalPosition),
                             onLongPressEnd: (_) => _finishDrag(store, it),
+                            onLongPressCancel: () => setState(_cancelGestures),
                             child: AnimatedScale(
                               scale: dragging && !_resizing ? 1.03 : 1,
                               duration: const Duration(milliseconds: 150),
@@ -2499,6 +2884,8 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                                             .fadeIn(delay: (50 * i).ms, duration: 350.ms)
                                             .slideX(begin: 0.08, end: 0, delay: (50 * i).ms, curve: Curves.easeOutCubic),
                                   ),
+                                  if (cutTop) Positioned(top: 2, right: 4, child: cutMark(Icons.arrow_upward_rounded)),
+                                  if (cutBottom) Positioned(bottom: 16, right: 4, child: cutMark(Icons.arrow_downward_rounded)),
                                   // Thanh kéo đổi thời lượng
                                   Positioned(
                                     left: 0,
@@ -2509,15 +2896,11 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
                                       behavior: HitTestBehavior.opaque,
                                       onVerticalDragStart: (d) {
                                         Haptic.selectionClick();
-                                        setState(() {
-                                          _dragId = it.id;
-                                          _resizing = true;
-                                          _dragStartY = d.globalPosition.dy;
-                                          _dragDelta = 0;
-                                        });
+                                        _beginDrag(it.id, d.globalPosition.dy, resizing: true);
                                       },
-                                      onVerticalDragUpdate: (d) => _updateDrag(d.globalPosition.dy, cfg.snapMinutes),
+                                      onVerticalDragUpdate: (d) => _moveDrag(d.globalPosition),
                                       onVerticalDragEnd: (_) => _finishDrag(store, it),
+                                      onVerticalDragCancel: () => setState(_cancelGestures),
                                       child: MouseRegion(
                                         cursor: SystemMouseCursors.resizeUpDown,
                                         child: Center(
@@ -2577,6 +2960,24 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
             },
           ),
         ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !cfg.fullDay && !_expandAfter && endH < 24
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _OutsideBar(
+                    key: const ValueKey('after'),
+                    before: false,
+                    hour: endH,
+                    count: outAfter,
+                    unit: 'hoạt động',
+                    onTap: () => setState(() => _expandAfter = true),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
         const SizedBox(height: 10),
         if (items.isEmpty)
           Padding(
@@ -2596,8 +2997,11 @@ class _DayTimelineState extends ConsumerState<DayTimeline> {
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
           onPressed: () {
             final last = items.lastOrNull;
-            final m = last == null ? (isToday ? ((nowMin ~/ cfg.snapMinutes) + 1) * cfg.snapMinutes : cfg.dayStartHour * 60) : _endMin(last);
-            editEventItem(context, ref, event: e, day: widget.day, suggestStart: ((m ~/ 60).clamp(0, 23), m % 60));
+            final m = ScheduleTime.clampStart(
+              last == null ? (isToday ? ((nowMin ~/ cfg.snapMinutes) + 1) * cfg.snapMinutes : cfg.priorityStartHour * 60) : _endMin(last),
+              minLen: cfg.snapMinutes,
+            );
+            editEventItem(context, ref, event: e, day: widget.day, suggestStart: (m ~/ 60, m % 60));
           },
           icon: const Icon(Icons.add_rounded),
           label: const Text('Thêm hoạt động'),
@@ -2618,8 +3022,12 @@ class _TimelineBlock extends StatelessWidget {
     required this.onTap,
     required this.onToggle,
     this.onExpense,
+    this.carry = false,
   });
   final EventItemRec item;
+
+  /// Phần tiếp diễn (hôm sau) của hoạt động qua đêm.
+  final bool carry;
   final List<String> photos;
   final Color color;
   final String Function(num) money;
@@ -2634,7 +3042,7 @@ class _TimelineBlock extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final done = item.isDone;
     final dim = (past || done) && !current;
-    final minutes = (item.end == null ? 60 : (item.end!.$1 * 60 + item.end!.$2) - item.startMinutes).clamp(0, 24 * 60);
+    final minutes = item.endAbsMinutes - item.startMinutes;
     return Pressable(
       scale: 0.97,
       onTap: onTap,
@@ -2660,7 +3068,8 @@ class _TimelineBlock extends StatelessWidget {
             final tall = box.maxHeight >= 110;
             // Đủ chỗ thì hiện dải ảnh; khối thấp chỉ hiện chồng ảnh nhỏ cạnh nút hoàn thành.
             final strip = photos.isNotEmpty && box.maxHeight >= 150;
-            final time = '${timeStr(item.start)}${item.end != null ? ' – ${timeStr(item.end!)}' : ''}';
+            final time =
+                '${carry ? '← ' : ''}${timeStr(item.start)}${item.end != null ? ' – ${timeStr(item.end!)}${item.endDayOffset > 0 && !carry ? ' (+1)' : ''}' : ''}';
             final titleStyle = TextStyle(
               fontWeight: FontWeight.w800,
               decoration: done ? TextDecoration.lineThrough : null,
@@ -2707,13 +3116,17 @@ class _TimelineBlock extends StatelessWidget {
                   const SizedBox(height: 3),
                   Row(
                     children: [
-                      Text(
-                        time,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      Flexible(
+                        child: Text(
+                          time,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                       if (item.location != null) ...[
@@ -3898,14 +4311,23 @@ class _EventDayCell extends StatelessWidget {
 
 // ============================================================================ Xem cả tuần (lưới giờ kiểu Google Calendar)
 
-/// Một khối lịch trình trên lưới tuần (đã cắt theo ngày).
+/// Một khối lịch trình trên lưới tuần (đã cắt theo ngày). Lịch qua đêm / nhiều ngày → nhiều khối cùng ID và cùng lần gốc.
 class _Blk {
-  _Blk(this.e, this.occurrence, this.col, this.start, this.end);
+  _Blk(this.e, this.occurrence, this.col, this.absStart, this.absEnd);
   final EventRec e;
   final DateTime occurrence;
   final int col; // cột ngày 0..6
-  final int start, end; // phút trong ngày
+  /// Bắt đầu / kết thúc THẬT của lần diễn ra, tính bằng phút từ 00:00 của cột (có thể âm hoặc > 1440).
+  final int absStart, absEnd;
   int lane = 0, lanes = 1; // xếp cạnh nhau khi trùng giờ
+
+  int get start => absStart.clamp(0, ScheduleTime.dayMinutes);
+  int get end => absEnd.clamp(start, ScheduleTime.dayMinutes);
+  bool get fromBefore => absStart < 0;
+  bool get toAfter => absEnd > ScheduleTime.dayMinutes;
+
+  /// Giờ bắt đầu trong ngày của chính lần diễn ra (để kẹp kéo dời không đổi ngày ngầm).
+  int get startOfDay => occurrence.hour * 60 + occurrence.minute;
 
   /// Nhận diện ổn định qua các lần dựng lại (để kéo không bị mất).
   String get key => '${e.id}|${occurrence.toIso8601String()}|$col';
@@ -3913,6 +4335,7 @@ class _Blk {
 
 /// Lưới tuần: 7 cột ngày × trục giờ. Chạm ô trống → khung "+ giờ" (chạm lần nữa để thêm); chạm lịch → xem;
 /// giữ rồi kéo lịch → dời ngày/giờ (bước theo cài đặt "làm tròn"). Lịch cả ngày nằm ở hàng trên cùng.
+/// Trục giờ vẽ theo Giờ ưu tiên / Cả ngày; mọi thao tác chỉ kẹp theo miền hợp lệ 00:00–24:00.
 class _WeekGrid extends ConsumerStatefulWidget {
   const _WeekGrid({super.key, required this.start, required this.selected, required this.onOpenDay});
   final DateTime start;
@@ -3923,7 +4346,7 @@ class _WeekGrid extends ConsumerStatefulWidget {
   ConsumerState<_WeekGrid> createState() => _WeekGridState();
 }
 
-class _WeekGridState extends ConsumerState<_WeekGrid> {
+class _WeekGridState extends ConsumerState<_WeekGrid> with _EdgeAutoScroll {
   static const _hourH = 46.0, _gutter = 30.0;
 
   /// Khung "thêm mới": (cột, phút bắt đầu, phút kết thúc).
@@ -3931,10 +4354,18 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
   int? _anchor; // phút bắt đầu khi đang giữ-kéo ô trống để quét khoảng giờ
   String? _drag; // khoá của khối đang kéo dời
   (int, int) _dragSnap = (0, 0); // (lệch ngày, lệch phút) đang xem trước
+  Offset _dragOrigin = Offset.zero, _lastGlobal = Offset.zero;
   String? _sel; // lịch đang chọn (id|cột) → hiện núm kéo giãn thời lượng
   int? _resizeEnd; // phút kết thúc đang xem trước khi kéo núm
   double _resizeDy = 0;
   Timer? _tick;
+  bool _expandBefore = false, _expandAfter = false;
+  final _bodyKey = GlobalKey(), _targetKey = GlobalKey();
+  String? _scrolledFor;
+  // Hình học hiện tại (cập nhật mỗi lần dựng) — dùng khi tự cuộn lúc ngón tay đứng yên ở mép.
+  HourRange _range = const HourRange(0, 24);
+  double _colW = 1;
+  int _step = 15;
 
   @override
   void initState() {
@@ -3956,12 +4387,11 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
 
   void _open(_Blk b) => context.push('/schedule/detail', extra: {'id': b.e.id, 'occurrence': b.occurrence});
 
-  /// Mở màn thêm lịch với đúng ngày, giờ bắt đầu và giờ kết thúc của khung.
+  /// Mở màn thêm lịch với đúng ngày, giờ bắt đầu và giờ kết thúc của khung (1440 → 00:00 hôm sau, không "24:00").
   void _add((int, int, int) g) {
     final d = _day(g.$1);
-    DateTime at(int m) => DateTime(d.year, d.month, d.day, m ~/ 60, m % 60);
     setState(() => _ghost = null);
-    context.push('/schedule/edit', extra: {'date': at(g.$2), 'end': at(g.$3), 'timed': true});
+    context.push('/schedule/edit', extra: {'date': ScheduleTime.at(d, g.$2), 'end': ScheduleTime.at(d, g.$3), 'timed': true});
   }
 
   /// Dời lịch theo (lệch ngày, lệch phút); hoạt động theo giờ của các ngày bị dời cũng đi theo.
@@ -3969,17 +4399,13 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
     final store = ref.read(storeProvider);
     final rec = store.get(E.events, b.e.id);
     if (rec == null) return;
-    final shift = Duration(days: dDays, minutes: dMin);
     final e = EventRec(rec);
-    store.put(E.events, {
-      ...rec,
-      'startAt': toIso8601WithOffset(e.startAt.add(shift)),
-      'endAt': e.endAt != null ? toIso8601WithOffset(e.endAt!.add(shift)) : null,
-    });
+    DateTime shift(DateTime t) => DateTime(t.year, t.month, t.day + dDays, t.hour, t.minute + dMin, t.second);
+    store.put(E.events, {...rec, 'startAt': toIso8601WithOffset(shift(e.startAt)), 'endAt': e.endAt != null ? toIso8601WithOffset(shift(e.endAt!)) : null});
     if (dDays != 0) {
       for (final it in store.all(E.eventItems).map(EventItemRec.new).where((i) => i.eventId == e.id && i.occurrenceDate != null).toList()) {
         final od = DateTime.tryParse(it.occurrenceDate!);
-        if (od != null) store.put(E.eventItems, {...it.m, 'occurrenceDate': Fmt.isoDate(od.add(Duration(days: dDays)))});
+        if (od != null) store.put(E.eventItems, {...it.m, 'occurrenceDate': Fmt.isoDate(DateTime(od.year, od.month, od.day + dDays))});
       }
     }
     Haptic.mediumImpact();
@@ -3992,11 +4418,60 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
     if (rec == null || dMin == 0) return;
     final e = EventRec(rec);
     final end = (e.endAt ?? e.startAt.add(const Duration(hours: 1))).add(Duration(minutes: dMin));
+    if (!end.isAfter(e.startAt)) return;
     store.put(E.events, {...rec, 'endAt': toIso8601WithOffset(end)});
     Haptic.mediumImpact();
   }
 
   String _selKey(_Blk b) => '${b.e.id}|${b.col}';
+
+  Offset? _toLocal(Offset global) {
+    final box = _bodyKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.hasSize ? box.globalToLocal(global) : null;
+  }
+
+  /// Phút tại toạ độ dọc của thân lưới (đã gồm cuộn trang), kẹp theo miền hợp lệ 0..1440.
+  int _minuteAt(double y, {bool up = false}) {
+    final raw = _range.startMin + y / _hourH * 60;
+    return (up ? ScheduleTime.snap(raw, _step) : ScheduleTime.snapDown(raw, _step)).clamp(0, ScheduleTime.dayMinutes);
+  }
+
+  /// Tính (lệch ngày, lệch phút) từ vị trí ngón tay hiện tại — lệch phút kẹp để giờ bắt đầu mới vẫn trong ngày đích.
+  void _updateBlockDrag(_Blk b) {
+    if (_drag != b.key) return;
+    final p = _toLocal(_lastGlobal);
+    if (p == null) return;
+    final dx = p.dx - _dragOrigin.dx, dy = p.dy - _dragOrigin.dy;
+    final dDays = (b.col + (dx / _colW).round()).clamp(0, 6) - b.col;
+    final dMin = ScheduleTime.clampMoveDelta(b.startOfDay, ScheduleTime.snap(dy / _hourH * 60, _step), _step);
+    if ((dDays, dMin) != _dragSnap) {
+      Haptic.selectionClick();
+      setState(() => _dragSnap = (dDays, dMin));
+    }
+  }
+
+  void _updateSweep() {
+    final a = _anchor, cur = _ghost;
+    final p = _toLocal(_lastGlobal);
+    if (a == null || cur == null || p == null) return;
+    final m = _minuteAt(p.dy, up: true);
+    final next = m > a ? (cur.$1, a, m.clamp(a + _step, ScheduleTime.dayMinutes)) : (cur.$1, (m - _step).clamp(0, a), a + _step);
+    if (next != cur) {
+      Haptic.selectionClick();
+      setState(() => _ghost = next);
+    }
+  }
+
+  /// Huỷ thao tác đang dở: khôi phục vị trí cũ, không lưu gì.
+  void _cancel() {
+    autoScrollEnd();
+    setState(() {
+      _drag = null;
+      _dragSnap = (0, 0);
+      _anchor = null;
+      _resizeEnd = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -4007,11 +4482,14 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
     final step = cfg.snapMinutes;
     final today = dateOnly(DateTime.now());
     final now = DateTime.now();
+    final range = HourRange.visible(cfg, expandBefore: _expandBefore, expandAfter: _expandAfter);
+    _range = range;
+    _step = step;
+    final minH = range.start, maxH = range.end;
 
-    // Gom lịch của 7 ngày: cả ngày → hàng trên; có giờ → khối trên lưới (cắt theo ngày).
+    // Gom lịch của 7 ngày: cả ngày → hàng trên; có giờ → khối trên lưới (cắt theo ngày, lịch qua đêm thành nhiều đoạn).
     final allDay = List.generate(7, (_) => <(DateTime, EventRec)>[]);
     final blocks = <_Blk>[];
-    var minH = cfg.dayStartHour, maxH = cfg.dayEndHour;
     for (var c = 0; c < 7; c++) {
       final d = _day(c);
       for (final (o, e) in occurrencesIn(store, d, d.add(const Duration(days: 1)))) {
@@ -4020,15 +4498,12 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
           allDay[c].add((o, e));
           continue;
         }
-        final s = o.isBefore(d) ? 0 : o.difference(d).inMinutes;
-        final en = (o.add(dur).difference(d).inMinutes).clamp(s + 15, 24 * 60);
-        blocks.add(_Blk(e, o, c, s, en));
-        if (s ~/ 60 < minH) minH = s ~/ 60;
-        if ((en + 59) ~/ 60 > maxH) maxH = (en + 59) ~/ 60;
+        final s = ScheduleTime.minuteFrom(d, o);
+        final en = ScheduleTime.minuteFrom(d, o.add(dur));
+        blocks.add(_Blk(e, o, c, s, en > s + 15 ? en : s + 15));
       }
     }
-    minH = minH.clamp(0, 23);
-    maxH = maxH.clamp(minH + 1, 24);
+    final (outBefore, outAfter) = countOutside([for (final b in blocks) (b.start, b.end)], range);
     // Xếp làn: các lịch chồng giờ trong cùng ngày chia đều bề ngang cột.
     for (var c = 0; c < 7; c++) {
       final day = blocks.where((b) => b.col == c).toList()..sort((a, b) => a.start != b.start ? a.start.compareTo(b.start) : b.end.compareTo(a.end));
@@ -4060,17 +4535,33 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
     }
 
     final hasAllDay = allDay.any((l) => l.isNotEmpty);
-    final bodyH = (maxH - minH) * _hourH;
+    final bodyH = range.hours * _hourH;
     double yOf(int minute) => (minute - minH * 60) / 60 * _hourH;
-    int minuteAt(double y, {bool up = false}) {
-      final raw = minH * 60 + y / _hourH * 60;
-      final m = (up ? (raw / step).round() : (raw / step).floor()) * step; // kéo: làm tròn gần nhất
-      return m.clamp(minH * 60, maxH * 60);
+    double yIn(int minute) => yOf(minute.clamp(minH * 60, maxH * 60));
+
+    // Chế độ Cả ngày: tự cuộn MỘT lần (mỗi tuần / mỗi lần đổi chế độ) tới giờ hiện tại hoặc lịch sớm nhất.
+    final todayCol = today.difference(widget.start).inDays;
+    final nowMin = now.hour * 60 + now.minute;
+    final targetMin = todayCol >= 0 && todayCol < 7
+        ? nowMin
+        : blocks.isEmpty
+        ? cfg.priorityStartHour * 60
+        : blocks.map((b) => b.start).reduce((a, b) => a < b ? a : b);
+    final scrollKey = '${cfg.rangeMode}|${widget.start}';
+    if (cfg.fullDay && _scrolledFor != scrollKey) {
+      _scrolledFor = scrollKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _targetKey.currentContext;
+        if (c != null && mounted) Scrollable.ensureVisible(c, alignment: 0.3, duration: Motion.reduced ? Duration.zero : const Duration(milliseconds: 350));
+      });
+    } else if (!cfg.fullDay) {
+      _scrolledFor = null;
     }
 
     return LayoutBuilder(
       builder: (context, cons) {
         final colW = (cons.maxWidth - _gutter) / 7;
+        _colW = colW;
         int colAt(double x) => ((x - _gutter) / colW).floor().clamp(0, 6);
 
         Widget header() => Row(
@@ -4182,7 +4673,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
             onVerticalDragStart: (_) => onStart(),
             onVerticalDragUpdate: (u) => onDy(u.delta.dy),
             onVerticalDragEnd: (_) => onEnd(),
-            onVerticalDragCancel: onEnd,
+            onVerticalDragCancel: _cancel,
             child: Center(
               child: Container(
                 width: 14,
@@ -4205,85 +4696,107 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
           final w = colW / b.lanes;
           final (dd, dm) = dragging ? _dragSnap : (0, 0);
           final col = (b.col + dd).clamp(0, 6);
-          final s = b.start + dm;
-          final e = selected && _resizeEnd != null ? _resizeEnd! : b.end + dm;
-          final h = (yOf(e) - yOf(s)).clamp(18.0, double.infinity);
+          // Đoạn hiển thị trong cột (đã dời khi đang kéo), kẹp theo ngày 0..1440 rồi theo khung đang vẽ.
+          final s = (b.absStart + dm).clamp(0, ScheduleTime.dayMinutes);
+          final e = selected && _resizeEnd != null ? _resizeEnd! : (b.absEnd + dm).clamp(s, ScheduleTime.dayMinutes);
+          if (!dragging && !selected && (e <= minH * 60 || s >= maxH * 60))
+            return const Positioned(left: 0, top: 0, width: 0, height: 0, child: SizedBox.shrink());
+          final h = (yIn(e) - yIn(s)).clamp(18.0, double.infinity);
           final wide = dragging || selected;
-          final timeText = wide ? '${timeStr((s ~/ 60, s % 60))}–${timeStr((e ~/ 60, e % 60))}' : timeStr((s ~/ 60, s % 60));
+          final cont = b.fromBefore || b.toAfter;
+          final timeText = wide
+              ? '${ScheduleTime.hm(b.startOfDay + dm)}–${ScheduleTime.hm(b.startOfDay + (selected && _resizeEnd != null ? _resizeEnd! - b.absStart : b.absEnd - b.absStart + dm))}'
+              : (b.fromBefore ? '↑ ${ScheduleTime.hm(b.startOfDay)}' : '${ScheduleTime.hm(s)}${b.toAfter ? ' ↓' : ''}');
           return AnimatedPositioned(
             key: ValueKey(b.key),
             duration: Duration(milliseconds: dragging || _resizeEnd != null ? 90 : 220),
             curve: Curves.easeOutCubic,
             left: _gutter + col * colW + (wide ? 1 : b.lane * w + 1),
-            top: yOf(s) + 1,
+            top: yIn(s) + 1,
             width: (wide ? colW : w) - 2,
             height: h - 2,
-            child: GestureDetector(
-              onTap: () => _open(b),
-              onLongPressStart: (_) {
-                if (b.e.rrule != null) {
-                  showToast(context, 'Lịch lặp lại: mở lịch để đổi giờ');
-                  return;
-                }
-                Haptic.mediumImpact();
-                setState(() {
-                  _ghost = null;
-                  _sel = _selKey(b);
-                  _drag = b.key;
-                  _dragSnap = (0, 0);
-                });
-              },
-              onLongPressMoveUpdate: (m) {
-                if (_drag != b.key) return;
-                final dDays = ((b.col + (m.offsetFromOrigin.dx / colW).round()).clamp(0, 6)) - b.col;
-                final dur = b.end - b.start;
-                var dMin = ((m.offsetFromOrigin.dy / _hourH * 60) / step).round() * step;
-                dMin = dMin.clamp(minH * 60 - b.start, maxH * 60 - dur - b.start);
-                if ((dDays, dMin) != _dragSnap) {
-                  Haptic.selectionClick();
-                  setState(() => _dragSnap = (dDays, dMin));
-                }
-              },
-              onLongPressEnd: (_) {
-                if (_drag != b.key) return;
-                final (dDays, dMin) = _dragSnap;
-                // Giữ lịch ở trạng thái chọn (ở cột mới) để kéo núm giãn giờ ngay sau đó.
-                setState(() {
-                  _drag = null;
-                  _sel = '${b.e.id}|${(b.col + dDays).clamp(0, 6)}';
-                });
-                if (dDays != 0 || dMin != 0) _move(b, dDays, dMin);
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.fromLTRB(3, 2, 2, 2),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: wide ? 1 : 0.9),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: wide ? Colors.white : scheme.surface.withValues(alpha: 0.7), width: wide ? 1.5 : 0.8),
-                  boxShadow: wide ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 12, offset: const Offset(0, 4))] : null,
-                ),
-                child: ClipRect(
-                  child: OverflowBox(
-                    alignment: Alignment.topLeft,
-                    maxHeight: double.infinity, // khung co giãn khi kéo: chữ thừa bị cắt, không báo tràn
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          b.e.title,
-                          maxLines: ((h - 8 - (h > 30 || wide ? 11 : 0)) / 11.5).floor().clamp(1, 6),
-                          overflow: TextOverflow.clip,
-                          style: TextStyle(fontSize: 10, height: 1.15, fontWeight: FontWeight.w700, color: onColor(color)),
+            child: Semantics(
+              button: true,
+              label: '${b.e.title}, ${Fmt.time(b.occurrence)}${cont ? ', lịch qua nhiều ngày' : ''}',
+              // Gesture bị huỷ (cuộc gọi đến, hệ thống chiếm cảm ứng…) sau khi đã nhận giữ-kéo: khôi phục, không lưu.
+              child: Listener(
+                onPointerCancel: (_) {
+                  if (_drag == b.key) _cancel();
+                },
+                child: GestureDetector(
+                  onTap: () => _open(b),
+                  onLongPressStart: (d) {
+                    if (b.e.rrule != null) {
+                      showToast(context, 'Lịch lặp lại: mở lịch để đổi giờ');
+                      return;
+                    }
+                    Haptic.mediumImpact();
+                    autoScrollBegin();
+                    _dragOrigin = _toLocal(d.globalPosition) ?? Offset.zero;
+                    _lastGlobal = d.globalPosition;
+                    setState(() {
+                      _ghost = null;
+                      _sel = _selKey(b);
+                      _drag = b.key;
+                      _dragSnap = (0, 0);
+                    });
+                  },
+                  onLongPressMoveUpdate: (m) {
+                    if (_drag != b.key) return;
+                    _lastGlobal = m.globalPosition;
+                    _updateBlockDrag(b);
+                    autoScrollUpdate(m.globalPosition, () => _updateBlockDrag(b));
+                  },
+                  onLongPressCancel: () {
+                    if (_drag == b.key) _cancel();
+                  },
+                  onLongPressEnd: (_) {
+                    autoScrollEnd();
+                    if (_drag != b.key) return;
+                    final (dDays, dMin) = _dragSnap;
+                    // Giữ lịch ở trạng thái chọn (ở cột mới) để kéo núm giãn giờ ngay sau đó.
+                    setState(() {
+                      _drag = null;
+                      _dragSnap = (0, 0);
+                      _sel = '${b.e.id}|${(b.col + dDays).clamp(0, 6)}';
+                    });
+                    if (dDays != 0 || dMin != 0) _move(b, dDays, dMin);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.fromLTRB(3, 2, 2, 2),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: wide ? 1 : 0.9),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(b.fromBefore && !dragging ? 1 : 6),
+                        bottom: Radius.circular(b.toAfter && !dragging ? 1 : 6),
+                      ),
+                      border: Border.all(color: wide ? Colors.white : scheme.surface.withValues(alpha: 0.7), width: wide ? 1.5 : 0.8),
+                      boxShadow: wide ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 12, offset: const Offset(0, 4))] : null,
+                    ),
+                    child: ClipRect(
+                      child: OverflowBox(
+                        alignment: Alignment.topLeft,
+                        maxHeight: double.infinity, // khung co giãn khi kéo: chữ thừa bị cắt, không báo tràn
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              b.e.title,
+                              maxLines: ((h - 8 - (h > 30 || wide ? 11 : 0)) / 11.5).floor().clamp(1, 6),
+                              overflow: TextOverflow.clip,
+                              style: TextStyle(fontSize: 10, height: 1.15, fontWeight: FontWeight.w700, color: onColor(color)),
+                            ),
+                            if (h > 30 || wide)
+                              Text(
+                                timeText,
+                                maxLines: 1,
+                                overflow: TextOverflow.clip,
+                                style: TextStyle(fontSize: 9, color: onColor(color)),
+                              ),
+                          ],
                         ),
-                        if (h > 30 || wide)
-                          Text(
-                            timeText,
-                            maxLines: 1,
-                            overflow: TextOverflow.clip,
-                            style: TextStyle(fontSize: 9, color: onColor(color)),
-                          ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -4292,16 +4805,56 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
           );
         }
 
+        /// Xem trước khi kéo: ngày đích + giờ bắt đầu/kết thúc (kể cả sang hôm sau) trước khi thả tay.
+        Widget? dragPreview() {
+          final b = blocks.where((x) => x.key == _drag).firstOrNull;
+          if (b == null) return null;
+          final (dd, dm) = _dragSnap;
+          final st = DateTime(b.occurrence.year, b.occurrence.month, b.occurrence.day + dd, b.occurrence.hour, b.occurrence.minute + dm);
+          final en = st.add(Duration(minutes: b.absEnd - b.absStart));
+          final label = '${Fmt.weekdaysShort[st.weekday - 1]} ${Fmt.dateShort(st)} · ${Fmt.time(st)}–${Fmt.time(en)}${isSameDay(st, en) ? '' : ' (+1)'}';
+          final col = (b.col + dd).clamp(0, 6);
+          final top = yIn((b.absStart + dm).clamp(0, ScheduleTime.dayMinutes)) - 24;
+          return Positioned(
+            left: (_gutter + col * colW + colW / 2 - 80).clamp(0.0, cons.maxWidth - 160),
+            width: 160,
+            top: top < 0 ? 0 : top,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: scheme.inverseSurface, borderRadius: BorderRadius.circular(10)),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.visible,
+                    softWrap: false,
+                    style: TextStyle(color: scheme.onInverseSurface, fontSize: 10.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
         final selBlk = blocks.where((b) => _sel == _selKey(b) && b.key != _drag).firstOrNull;
-        final todayCol = today.difference(widget.start).inDays;
-        final nowMin = now.hour * 60 + now.minute;
         final g = _ghost;
+        final preview = dragPreview();
         return Column(
           children: [
             header(),
             if (hasAllDay) allDayRow(),
             const SizedBox(height: 8),
+            Align(alignment: Alignment.centerRight, child: const ScheduleRangeToggle()),
+            if (!cfg.fullDay && !_expandBefore && minH > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: _OutsideBar(before: true, hour: minH, count: outBefore, unit: 'lịch', onTap: () => setState(() => _expandBefore = true)),
+              ),
+            const SizedBox(height: 8),
             SizedBox(
+              key: _bodyKey,
+              width: double.infinity,
               height: bodyH,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -4311,33 +4864,37 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   if (p.dx < _gutter) return;
                   if (_sel != null) return setState(() => _sel = null);
                   final col = colAt(p.dx);
-                  final s = (minuteAt(p.dy) ~/ 30 * 30).clamp(minH * 60, maxH * 60 - 30);
+                  final s = ScheduleTime.clampStart(_minuteAt(p.dy) ~/ 30 * 30, minLen: 30);
                   Haptic.selectionClick();
-                  setState(() => _ghost = (col, s, (s + 60).clamp(s + 30, 24 * 60)));
+                  setState(() => _ghost = (col, s, (s + 60).clamp(s + 30, ScheduleTime.dayMinutes)));
                 },
                 // Giữ ô trống rồi kéo lên/xuống: quét khoảng giờ cho lịch mới, thả tay là mở màn thêm.
                 onLongPressStart: (d) {
                   final p = d.localPosition;
                   if (p.dx < _gutter) return;
-                  final s = minuteAt(p.dy);
+                  final s = ScheduleTime.clampStart(_minuteAt(p.dy), minLen: step);
                   Haptic.mediumImpact();
+                  autoScrollBegin();
+                  _lastGlobal = d.globalPosition;
                   setState(() {
                     _sel = null;
                     _anchor = s;
-                    _ghost = (colAt(p.dx), s, (s + (step < 30 ? 30 : step)).clamp(s + step, 24 * 60));
+                    _ghost = (colAt(p.dx), s, (s + (step < 30 ? 30 : step)).clamp(s + step, ScheduleTime.dayMinutes));
                   });
                 },
                 onLongPressMoveUpdate: (d) {
-                  final a = _anchor, cur = _ghost;
-                  if (a == null || cur == null) return;
-                  final m = minuteAt(d.localPosition.dy, up: true);
-                  final next = m > a ? (cur.$1, a, m.clamp(a + step, 24 * 60)) : (cur.$1, (m - step).clamp(minH * 60, a), a + step);
-                  if (next != cur) {
-                    Haptic.selectionClick();
-                    setState(() => _ghost = next);
+                  _lastGlobal = d.globalPosition;
+                  _updateSweep();
+                  autoScrollUpdate(d.globalPosition, _updateSweep);
+                },
+                onLongPressCancel: () {
+                  if (_anchor != null) {
+                    _cancel();
+                    setState(() => _ghost = null);
                   }
                 },
                 onLongPressEnd: (_) {
+                  autoScrollEnd();
                   final cur = _ghost;
                   if (_anchor == null || cur == null) return;
                   _anchor = null;
@@ -4349,7 +4906,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                     Positioned.fill(
                       child: CustomPaint(
                         painter: _WeekLinesPainter(
-                          hours: maxH - minH,
+                          hours: range.hours,
                           hourH: _hourH,
                           gutter: _gutter,
                           line: scheme.outlineVariant.withValues(alpha: 0.45),
@@ -4357,6 +4914,14 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                           todayTint: scheme.primary.withValues(alpha: 0.05),
                         ),
                       ),
+                    ),
+                    // Mốc tự cuộn (không vẽ gì)
+                    Positioned(
+                      top: yIn(targetMin),
+                      left: 0,
+                      width: 1,
+                      height: 1,
+                      child: SizedBox(key: _targetKey),
                     ),
                     for (var h = minH + 1; h < maxH; h++)
                       Positioned(
@@ -4396,9 +4961,9 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                         key: const ValueKey('ghost'),
                         duration: const Duration(milliseconds: 90),
                         left: _gutter + g.$1 * colW + 1,
-                        top: yOf(g.$2) + 1,
+                        top: yIn(g.$2) + 1,
                         width: colW - 2,
-                        height: yOf(g.$3) - yOf(g.$2) - 2,
+                        height: (yIn(g.$3) - yIn(g.$2) - 2).clamp(16.0, double.infinity),
                         child: GestureDetector(
                           onTap: () => _add(g),
                           child: TweenAnimationBuilder<double>(
@@ -4424,7 +4989,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                                   children: [
                                     Icon(Icons.add_rounded, size: 16, color: scheme.primary),
                                     Text(
-                                      '${timeStr((g.$2 ~/ 60, g.$2 % 60))}\n${timeStr((g.$3 ~/ 60, g.$3 % 60))}',
+                                      '${ScheduleTime.hm(g.$2)}\n${ScheduleTime.hm(g.$3)}',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(fontSize: 10, height: 1.2, fontWeight: FontWeight.w700, color: scheme.primary),
                                     ),
@@ -4439,11 +5004,11 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                       handle(
                         color: scheme.primary,
                         left: _gutter + (g.$1 + 1) * colW - 8,
-                        top: yOf(g.$3),
+                        top: yIn(g.$3),
                         onStart: () => _resizeDy = 0,
                         onDy: (dy) {
                           _resizeDy += dy;
-                          final m = (g.$3 + ((_resizeDy / _hourH * 60) / step).round() * step).clamp(g.$2 + step, maxH * 60);
+                          final m = ScheduleTime.clampEnd(g.$3 + ScheduleTime.snap(_resizeDy / _hourH * 60, step), g.$2, minLen: step);
                           if (m != _ghost!.$3) {
                             Haptic.selectionClick();
                             setState(() => _ghost = (g.$1, g.$2, m));
@@ -4455,18 +5020,20 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                     // Khối đang kéo vẽ sau cùng để nổi lên trên
                     for (final b in blocks)
                       if (b.key == _drag) block(b),
+                    ?preview,
                     if (selBlk != null)
                       handle(
                         color: hexColor(selBlk.e.color, scheme.primary),
                         left: _gutter + (selBlk.col + 1) * colW - 8,
-                        top: yOf(_resizeEnd ?? selBlk.end),
+                        top: yIn(_resizeEnd ?? selBlk.end),
                         onStart: () {
                           _resizeDy = 0;
                           setState(() => _resizeEnd = selBlk.end);
                         },
                         onDy: (dy) {
                           _resizeDy += dy;
-                          final m = (selBlk.end + ((_resizeDy / _hourH * 60) / step).round() * step).clamp(selBlk.start + step, maxH * 60);
+                          // Kẹp theo miền hợp lệ của ngày (tối đa 00:00 hôm sau), không theo khung đang vẽ.
+                          final m = ScheduleTime.clampEnd(selBlk.end + ScheduleTime.snap(_resizeDy / _hourH * 60, step), selBlk.start, minLen: step);
                           if (m != _resizeEnd) {
                             Haptic.selectionClick();
                             setState(() => _resizeEnd = m);
@@ -4482,6 +5049,11 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                 ),
               ),
             ),
+            if (!cfg.fullDay && !_expandAfter && maxH < 24)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: _OutsideBar(before: false, hour: maxH, count: outAfter, unit: 'lịch', onTap: () => setState(() => _expandAfter = true)),
+              ),
           ],
         );
       },

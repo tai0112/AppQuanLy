@@ -370,6 +370,21 @@ extension type EventItemRec(Map<String, dynamic> m) {
   (int, int) get start => parseTime(m['startTime'] as String?) ?? (0, 0);
   (int, int)? get end => parseTime(m['endTime'] as String?);
   int get startMinutes => start.$1 * 60 + start.$2;
+
+  /// Số ngày giờ kết thúc lệch so với ngày của hoạt động (0 = cùng ngày, 1 = hôm sau…). Dữ liệu cũ thiếu → 0.
+  int get endDayOffset {
+    final v = m['endDayOffset'];
+    return v is num && v.isFinite ? v.toInt().clamp(0, 7) : 0;
+  }
+
+  /// Phút kết thúc tính từ 00:00 ngày của hoạt động (> 1440 khi qua đêm). Không có giờ kết thúc → +60 phút.
+  /// Dữ liệu cũ có kết thúc ≤ bắt đầu mà không có lệch ngày: KHÔNG tự suy thành qua đêm, chỉ vẽ tối thiểu 15 phút.
+  int get endAbsMinutes {
+    final e = end;
+    if (e == null) return startMinutes + 60;
+    final abs = e.$1 * 60 + e.$2 + endDayOffset * 24 * 60;
+    return abs > startMinutes ? abs : startMinutes + 15;
+  }
 }
 
 (int, int)? parseTime(String? s) {
