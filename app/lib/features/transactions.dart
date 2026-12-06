@@ -513,7 +513,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                       },
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'Tìm giao dịch, số tiền...',
+                        hintText: 'Tìm giao dịch',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 200),
@@ -3846,7 +3846,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                               physics: const NeverScrollableScrollPhysics(),
                               mainAxisSpacing: 7,
                               crossAxisSpacing: 7,
-                              childAspectRatio: 1.15,
+                              // Chữ lớn → ô cao hơn để tên danh mục không bị tràn đáy
+                              childAspectRatio: 1.15 / (1 + (MediaQuery.textScalerOf(context).scale(12) / 12 - 1).clamp(0.0, 2.0) * 0.4),
                               children: [
                                 for (final (i, c) in cats.indexed)
                                   Builder(

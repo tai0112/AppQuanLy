@@ -282,7 +282,7 @@ class BudgetsPage extends ConsumerWidget {
                               controller: scopeSearch,
                               onChanged: (v) => set(() => scopeQuery = v.trim()),
                               decoration: InputDecoration(
-                                hintText: 'Tìm danh mục...',
+                                hintText: 'Tìm danh mục',
                                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                                 suffixIcon: scopeQuery.isEmpty
                                     ? null
@@ -490,7 +490,7 @@ class BudgetsPage extends ConsumerWidget {
                               controller: scopeSearch,
                               onChanged: (v) => set(() => scopeQuery = v.trim()),
                               decoration: InputDecoration(
-                                hintText: 'Tìm tài khoản...',
+                                hintText: 'Tìm tài khoản',
                                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                                 suffixIcon: scopeQuery.isEmpty
                                     ? null

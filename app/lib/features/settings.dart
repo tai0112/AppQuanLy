@@ -454,7 +454,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             controller: search,
             onChanged: (v) => setState(() => q = v),
             decoration: InputDecoration(
-              hintText: 'Tìm cài đặt...',
+              hintText: 'Tìm cài đặt',
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
               suffixIcon: q.isEmpty
                   ? null
@@ -1226,9 +1226,12 @@ class _ThemeOption extends StatelessWidget {
                 color: selected ? scheme.primary : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? scheme.primary : null),
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? scheme.primary : null),
+                ),
               ),
             ],
           ),

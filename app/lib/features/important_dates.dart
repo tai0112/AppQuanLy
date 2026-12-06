@@ -99,7 +99,7 @@ class _ImportantDatesViewState extends ConsumerState<ImportantDatesView> {
                 controller: search,
                 onChanged: (v) => setState(() => query = v),
                 decoration: InputDecoration(
-                  hintText: 'Tìm ngày quan trọng…',
+                  hintText: 'Tìm ngày quan trọng',
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,

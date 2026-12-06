@@ -219,7 +219,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
               controller: _search,
               onChanged: (v) => setState(() => _query = v.trim()),
               decoration: InputDecoration(
-                hintText: 'Tìm theo tên người hoặc ghi chú...',
+                hintText: 'Tìm công nợ',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _query.isEmpty
                     ? null

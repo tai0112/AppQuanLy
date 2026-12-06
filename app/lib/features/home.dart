@@ -713,7 +713,7 @@ class _AllFeaturesSheetState extends State<_AllFeaturesSheet> {
           const SizedBox(height: 8),
           TextField(
             onChanged: (v) => setState(() => q = v),
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Tìm chức năng...', isDense: true),
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Tìm chức năng', isDense: true),
           ),
           const SizedBox(height: 16),
           AnimatedSize(

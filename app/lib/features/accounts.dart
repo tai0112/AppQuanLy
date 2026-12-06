@@ -21,6 +21,7 @@ class AccountsPage extends ConsumerWidget {
     final f = ref.watch(financeProvider);
     final accounts = f.accounts.where((a) => !a.isArchived).toList();
     final archived = f.accounts.where((a) => a.isArchived).toList();
+    final bigText = MediaQuery.textScalerOf(context).scale(10) >= 15;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Tài khoản'),
@@ -70,14 +71,22 @@ class AccountsPage extends ConsumerWidget {
                             '${AccType.names[a.type] ?? ''}${a.includeInTotal ? '' : ' · không tính vào tổng'}',
                             style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
                           ),
+                          // Chữ lớn: số dư xuống dòng riêng, hiện đủ, không bị cắt
+                          if (bigText)
+                            CountText(
+                              values: [f.balance(a)],
+                              text: (cv) => f.money(cv[0], a.currencyCode),
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
                         ],
                       ),
                     ),
-                    CountText(
-                      values: [f.balance(a)],
-                      text: (cv) => f.money(cv[0], a.currencyCode),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
+                    if (!bigText)
+                      CountText(
+                        values: [f.balance(a)],
+                        text: (cv) => f.money(cv[0], a.currencyCode),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                   ],
                 ),
               ).stagger(i),
