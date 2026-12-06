@@ -639,14 +639,20 @@ void main() {
     );
     await frames(t, 30);
     expect(find.byType(StyleBackdrop), findsOneWidget, reason: 'phong cách đã lưu được áp dụng');
-    // Thanh tiêu đề: trong suốt ở đầu trang, có nền khi nổi trên nội dung
-    final c = t.widget<SliverAppBar>(find.byType(SliverAppBar)).backgroundColor! as WidgetStateColor;
-    expect(c.resolve({}).a, 0);
-    expect(c.resolve({WidgetState.scrolledUnder}).a, greaterThan(0.9));
+    // Thanh tiêu đề: trong suốt ở đầu trang; nổi trên nội dung khi cuộn → kính mờ (vẫn thấy nền), không nền đặc
+    final bar = t.widget<SliverAppBar>(find.byType(SliverAppBar));
+    expect(bar.backgroundColor!.a, 0);
+    expect(bar.flexibleSpace, isA<ScrolledGlass>());
+    double glass() => t.widget<AnimatedOpacity>(find.descendant(of: find.byType(ScrolledGlass), matching: find.byType(AnimatedOpacity))).opacity;
+    expect(glass(), 0, reason: 'đầu trang: không có lớp kính');
     final scroll = find.byType(Scrollable).first;
     await t.drag(scroll, const Offset(0, -300));
     await frames(t, 20);
     expect(t.state<ScrollableState>(scroll).position.pixels, greaterThan(0));
+    // Kéo về gần đầu (còn nội dung phía trên) → thanh hiện lại, nổi trên nội dung
+    await t.drag(scroll, const Offset(0, 250));
+    await frames(t, 20);
+    expect(glass(), 1, reason: 'thanh nổi trên nội dung → kính mờ');
     await t.drag(scroll, const Offset(0, 600));
     await frames(t, 60);
     await t.tap(find.text('Tổng số dư'));

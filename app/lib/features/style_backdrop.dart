@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -139,12 +140,11 @@ class _AppRouteFrameState extends State<AppRouteFrame> {
     final style = AppStyleTokens.of(context)?.style;
     if (!widget.decorate || style == null || !style.decoratesApp) return child;
     final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
+    // AppBar luôn trong suốt (kể cả khi cuộn): thân Scaffold đã cắt nội dung ở mép dưới AppBar nên chữ không chồng nhau —
+    // trước đây nền gần đặc khi cuộn làm đầu trang đen đi, che mất nền trang trí.
     final local = theme.copyWith(
       scaffoldBackgroundColor: Colors.transparent,
-      appBarTheme: theme.appBarTheme.copyWith(
-        backgroundColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.scrolledUnder) ? surface.withValues(alpha: 0.94) : Colors.transparent),
-      ),
+      appBarTheme: theme.appBarTheme.copyWith(backgroundColor: Colors.transparent),
     );
     return StyleBackdrop(
       style: style,
@@ -180,4 +180,56 @@ class _Wallpaper extends StatelessWidget {
       );
     },
   );
+}
+
+/// Lớp kính mờ cho AppBar NỔI trên nội dung (SliverAppBar): chỉ hiện khi có nội dung cuộn bên dưới, nền trang trí vẫn thấy
+/// qua lớp mờ (thay cho nền gần đặc). Không cuộn → độ mờ 0 → không vẽ BackdropFilter (không tốn GPU).
+class ScrolledGlass extends StatefulWidget {
+  const ScrolledGlass({super.key});
+
+  @override
+  State<ScrolledGlass> createState() => _ScrolledGlassState();
+}
+
+class _ScrolledGlassState extends State<ScrolledGlass> {
+  ScrollNotificationObserverState? _obs;
+  bool under = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _obs?.removeListener(_on);
+    _obs = ScrollNotificationObserver.maybeOf(context);
+    _obs?.addListener(_on);
+  }
+
+  @override
+  void dispose() {
+    _obs?.removeListener(_on);
+    super.dispose();
+  }
+
+  void _on(ScrollNotification n) {
+    if (n is! ScrollUpdateNotification || !defaultScrollNotificationPredicate(n)) return;
+    final u = n.metrics.extentBefore > 0;
+    if (u != under && mounted) setState(() => under = u);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: under ? 1 : 0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: ColoredBox(color: scheme.surface.withValues(alpha: 0.45)),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -372,10 +372,9 @@ SectionTitle(
           slivers: [
             SliverAppBar(
               floating: true,
-              // Có nền riêng: trong suốt ở đầu trang (thấy nền), có nền mờ khi nổi trên nội dung lúc cuộn → chữ không chồng nhau.
-              backgroundColor: styled
-                  ? WidgetStateColor.resolveWith((s) => s.contains(WidgetState.scrolledUnder) ? scheme.surface.withValues(alpha: 0.94) : Colors.transparent)
-                  : null,
+              // Có nền riêng: trong suốt ở đầu trang; nổi trên nội dung khi cuộn → kính mờ (vẫn thấy nền), không đen đặc.
+              backgroundColor: styled ? Colors.transparent : null,
+              flexibleSpace: styled ? const ScrolledGlass() : null,
               systemOverlayStyle: styled ? overlayStyleFor(theme.brightness) : null,
               automaticallyImplyLeading: previewLayout == null,
               title: Row(children: [

@@ -436,12 +436,33 @@ Future<List<String>> _audit(WidgetTester t, LocalStore store, String location, M
     if (ex != null) errors.add('$ex'.split('\n').first);
     issues.addAll(errors.map((e) => 'lỗi: $e'));
     issues.addAll(_inspect(t, style, decorate: decorate));
+    if (style.preset == HomeStyle.midnight && decorate) issues.addAll(await _scrolledHeader(t));
     // Dọn: tháo cây, chạy hết bộ hẹn giờ còn chờ (thông báo, hiệu ứng)
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 3));
     r.dispose();
   } finally {
     FlutterError.onError = prevOnError;
+  }
+  return issues;
+}
+
+/// Cuộn nội dung lên: đầu trang (AppBar) không được thành nền đặc che nền trang trí (trước đây ~94% → đen đi ở Midnight).
+/// AppBar tự đặt màu riêng (vd hero chi tiết lịch) là thiết kế → bỏ qua.
+Future<List<String>> _scrolledHeader(WidgetTester t) async {
+  final scroll = find.byWidgetPredicate((w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.vertical);
+  if (scroll.evaluate().isEmpty) return const [];
+  await t.drag(scroll.first, const Offset(0, -400), warnIfMissed: false);
+  for (var i = 0; i < 20; i++) {
+    await t.pump(const Duration(milliseconds: 16));
+  }
+  final issues = <String>[];
+  for (final e in find.byType(AppBar).evaluate()) {
+    final bar = e.widget as AppBar;
+    if (bar.backgroundColor != null && bar.backgroundColor is! WidgetStateColor && bar.backgroundColor!.a > 0.5) continue;
+    final mat = find.descendant(of: find.byWidget(bar), matching: find.byType(Material)).evaluate().firstOrNull?.widget as Material?;
+    final c = mat?.color;
+    if (c != null && c.a > 0.5) issues.add('AppBar đặc khi cuộn (${(c.a * 100).round()}%)');
   }
   return issues;
 }
