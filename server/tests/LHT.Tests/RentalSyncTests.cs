@@ -182,4 +182,20 @@ public sealed class RentalSyncTests : IAsyncLifetime
         var r = await Sync(db).PushAsync(f.User, Req(("rentalFeeTemplates", new { id = Guid.CreateVersion7(), propertyId = f.Property, name = "Vòng", feeGroup = 9, method = 5, amount = 5m, allocation = 1, cycleMonths = 1, startPeriod = Nov, percentBaseJson = $"[\"{pct}\"]" })), CancellationToken.None);
         Assert.Equal("rental_cycle", r.Rejected.Single().Reason);
     }
+
+    [Fact]
+    public async Task FEE_DeleteTemplate_BlockedWhenInIssuedStatement_AllowedWhenUnused()
+    {
+        await using var db = CreateDb();
+        var f = await SetupAsync(db, "rt_feedel");
+        Guid used = Guid.CreateVersion7(), unused = Guid.CreateVersion7();
+        object Fee(Guid id, string name, DateTimeOffset? del = null) => new { id, propertyId = f.Property, name, feeGroup = 2, method = 1, amount = 400_000m, allocation = 1, cycleMonths = 1, startPeriod = Nov, deletedAt = del };
+        Assert.Empty((await Sync(db).PushAsync(f.User, Req(("rentalFeeTemplates", Fee(used, "Nước")), ("rentalFeeTemplates", Fee(unused, "Rác"))), CancellationToken.None)).Rejected);
+        var lines = $"[{{\"key\":\"fee:{used}\",\"name\":\"Nước\",\"group\":2,\"amount\":400000,\"templateId\":\"{used}\"}}]";
+        Assert.Empty((await Sync(db).PushAsync(f.User, Req(("rentalStatements", new { id = Guid.CreateVersion7(), periodId = f.Period, tenantId = f.Tenant, status = 2, revision = 1, total = 400_000m, linesJson = lines })), CancellationToken.None)).Rejected);
+        var now = DateTimeOffset.UtcNow;
+        var r = await Sync(db).PushAsync(f.User, Req(("rentalFeeTemplates", Fee(used, "Nước", now)), ("rentalFeeTemplates", Fee(unused, "Rác", now))), CancellationToken.None);
+        Assert.Equal("rental_locked", r.Rejected.Single().Reason);
+        Assert.Equal(used, r.Rejected.Single().Id);
+    }
 }

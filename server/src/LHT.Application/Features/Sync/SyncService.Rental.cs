@@ -67,6 +67,16 @@ public partial class SyncService
                 case RentalBill when existing is RentalBill eb && eb.DeletedAt is null
                         && await db.Set<RentalAllocation>().AnyAsync(a => a.TargetId == eb.Id && a.UserId == me, ct):
                     return "rental_locked"; // hoá đơn đã trả: gỡ liên kết trước
+                case RentalFeeTemplate when existing is RentalFeeTemplate ef && ef.DeletedAt is null:
+                {
+                    // Khoản phí đã vào phiếu phát hành / huỷ (lịch sử) hoặc còn gắn hoá đơn: ngừng áp dụng, không xoá
+                    var idText = ef.Id.ToString();
+                    if (await db.Set<RentalStatement>().AnyAsync(s => s.UserId == me && s.DeletedAt == null && s.Status != 1
+                            && s.LinesJson != null && s.LinesJson.Contains(idText), ct)
+                        || await db.Set<RentalBill>().AnyAsync(b => b.UserId == me && b.DeletedAt == null && b.FeeTemplateId == ef.Id, ct))
+                        return "rental_locked";
+                    break;
+                }
             }
             return null;
         }

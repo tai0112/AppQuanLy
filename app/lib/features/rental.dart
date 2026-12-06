@@ -2600,22 +2600,23 @@ class RentalSettingsPage extends ConsumerWidget {
                 icon: const Icon(Icons.add_rounded),
               ),
             ),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  for (final f in d.fees)
-                    ListTile(
-                      title: Text(f.name, style: TextStyle(decoration: f.archived ? TextDecoration.lineThrough : null)),
-                      subtitle: Text(
-                        '${RFee.methods[f.method]} · ${f.method == RFee.meter && f.meterType != RMeter.water ? _electricPriceLabel(f, DateTime.now()) : _feeAmount(f)}${f.method == RFee.meter && f.meterPricesFor(DateTime.now()).isNotEmpty ? ' (${f.meterPricesFor(DateTime.now()).length} công tơ giá riêng)' : ''} · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
-                      ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => _sheet<void>(context, _FeeSheet(d: d, fee: f)),
-                    ),
-                ],
+            if (d.fees.any((f) => !f.archived))
+              AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [for (final f in d.fees.where((f) => !f.archived)) _FeeTile(d: d, fee: f)],
+                ),
               ),
-            ),
+            // Khoản đã ngừng: tách riêng, mờ đi — không lẫn với khoản đang áp dụng
+            if (d.fees.any((f) => f.archived)) ...[
+              const SectionTitle('Đã ngừng áp dụng'),
+              AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [for (final f in d.fees.where((f) => f.archived)) _FeeTile(d: d, fee: f)],
+                ),
+              ),
+            ],
           ],
           if (house) ...[
             const SizedBox(height: 16),
@@ -2689,6 +2690,91 @@ class RentalSettingsPage extends ConsumerWidget {
   }
 }
 
+/// Một dòng khoản phí: chạm để sửa, menu ⋯ để ngừng / dùng lại / xoá.
+class _FeeTile extends ConsumerWidget {
+  const _FeeTile({required this.d, required this.fee});
+  final RentalData d;
+  final RFee fee;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = fee;
+    final now = DateTime.now();
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return ListTile(
+      title: Text(
+        f.name,
+        style: TextStyle(decoration: f.archived ? TextDecoration.lineThrough : null, color: f.archived ? muted : null),
+      ),
+      subtitle: Text(
+        '${RFee.methods[f.method]} · ${f.method == RFee.meter && f.meterType != RMeter.water ? _electricPriceLabel(f, now) : RentalSettingsPage._feeAmount(f)}'
+        '${f.method == RFee.meter && f.meterPricesFor(now).isNotEmpty ? ' (${f.meterPricesFor(now).length} công tơ giá riêng)' : ''}'
+        ' · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
+      ),
+      trailing: PopupMenuButton<String>(
+        tooltip: 'Thao tác',
+        onSelected: (v) async {
+          final a = RentalActions(ref.read(storeProvider));
+          if (v == 'edit') {
+            _sheet<void>(context, _FeeSheet(d: d, fee: f));
+          } else if (v == 'archive') {
+            a.archive(E.rentalFeeTemplates, f.id, archived: !f.archived);
+          } else if (v == 'delete') {
+            await _deleteFee(context, a, f);
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'edit', child: Text('Sửa')),
+          PopupMenuItem(value: 'archive', child: Text(f.archived ? 'Dùng lại' : 'Ngừng áp dụng')),
+          const PopupMenuItem(
+            value: 'delete',
+            child: Text('Xoá', style: TextStyle(color: AppColors.expense)),
+          ),
+        ],
+      ),
+      onTap: () => _sheet<void>(context, _FeeSheet(d: d, fee: f)),
+    );
+  }
+}
+
+/// Xoá khoản phí: chưa từng vào phiếu phát hành / hoá đơn → xoá hẳn (có xác nhận);
+/// đã có lịch sử → giải thích vì sao và đề nghị "Ngừng áp dụng" (giữ phiếu cũ đúng). Trả về true nếu đã xoá / ngừng.
+Future<bool> _deleteFee(BuildContext context, RentalActions a, RFee f) async {
+  final u = a.feeUsage(f);
+  final reasons = [
+    if (u.issuedMonths.isNotEmpty)
+      'Đã nằm trong phiếu phát hành của ${u.issuedMonths.length} kỳ (${u.issuedMonths.map((m) => '${m.month}/${m.year}').join(', ')})',
+    if (u.bills > 0) 'Đang gắn với ${u.bills} hoá đơn',
+    if (u.percentOf.isNotEmpty) 'Khoản "${u.percentOf.join(', ')}" đang tính phần trăm trên khoản này',
+  ];
+  if (reasons.isEmpty) {
+    if (!await confirm(
+      context,
+      'Xoá khoản "${f.name}"?',
+      message: 'Khoản chưa vào phiếu phát hành nào nên xoá hẳn được. Phiếu nháp sẽ tự tính lại không còn khoản này.',
+      ok: 'Xoá',
+      danger: true,
+    )) {
+      return false;
+    }
+    a.deleteFee(f);
+    return true;
+  }
+  if (!context.mounted) return false;
+  final stop = await confirm(
+    context,
+    'Không xoá được "${f.name}"',
+    message:
+        '${reasons.map((r) => '• $r').join('\n')}\n\nXoá sẽ làm sai lịch sử phiếu. ${f.archived ? 'Khoản đã ngừng áp dụng, chỉ còn giữ để đối chiếu.' : 'Có thể "Ngừng áp dụng": kỳ sau không tính nữa, phiếu cũ giữ nguyên.'}',
+    ok: f.archived ? 'Đóng' : 'Ngừng áp dụng',
+  );
+  if (stop && !f.archived) {
+    a.archive(E.rentalFeeTemplates, f.id);
+    return true;
+  }
+  return false;
+}
+
 class _FeeSheet extends ConsumerStatefulWidget {
   const _FeeSheet({required this.d, this.fee, this.presetElectric = false});
   final RentalData d;
@@ -2702,7 +2788,23 @@ class _FeeSheet extends ConsumerStatefulWidget {
 }
 
 class _FeeSheetState extends ConsumerState<_FeeSheet> {
-  late final f = widget.fee;
+  /// Bản đang sửa — đọc lại sau khi dời / bỏ mốc giá (áp ngay, không chờ "Lưu").
+  late RFee? f = widget.fee;
+
+  void _reload() {
+    final r = widget.fee == null ? null : ref.read(storeProvider).get(E.rentalFeeTemplates, widget.fee!.id);
+    if (r != null) setState(() => f = RFee(r));
+  }
+
+  /// Lỗi khi đổi tháng bắt đầu muộn hơn kỳ đã phát hành phiếu có khoản này.
+  String? get _startError {
+    final fee = f;
+    if (fee == null || !start.isAfter(fee.start)) return null;
+    final u = RentalActions(ref.read(storeProvider)).feeUsage(fee);
+    if (u.issuedMonths.isEmpty || !start.isAfter(u.issuedMonths.first)) return null;
+    return 'Đã phát hành phiếu ${_month(u.issuedMonths.first).toLowerCase()} có khoản này — chỉ chọn được từ tháng đó trở về trước';
+  }
+
   late final name = TextEditingController(text: f?.name ?? (widget.presetElectric ? 'Tiền điện' : ''));
   late int group = f?.group ?? (widget.presetElectric ? 1 : 9);
   late int method = f?.method ?? (widget.presetElectric ? RFee.meter : RFee.fixed);
@@ -2766,7 +2868,8 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
   late final String _name0 = name.text;
   late final String _amount0 = amount.text;
   late final Map<TextEditingController, String> _mp0 = {for (final c in meterPrices.values) c: c.text};
-  bool get _dirty => name.text != _name0 || amount.text != _amount0 || meterPrices.values.any((c) => c.text != _mp0[c]);
+  late final DateTime _start0 = start;
+  bool get _dirty => name.text != _name0 || amount.text != _amount0 || start != _start0 || meterPrices.values.any((c) => c.text != _mp0[c]);
 
   @override
   Widget build(BuildContext context) => _DraftGuard(dirty: _dirty, child: _form(context));
@@ -2783,7 +2886,9 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
     final amountErr = method == RFee.meter ? parsePrice(amount.text).error : null;
     return FormSheetBody(
       action: FilledButton(
-        onPressed: name.text.trim().isEmpty || am == null || mp == null || (method == RFee.percent && base.isEmpty) ? null : () => _save(am, mp),
+        onPressed: name.text.trim().isEmpty || am == null || mp == null || (method == RFee.percent && base.isEmpty) || _startError != null
+            ? null
+            : () => _save(am, mp),
         child: const Text('Lưu mẫu phí'),
       ),
       children: [
@@ -2907,26 +3012,106 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
           ),
         ],
         _Stepper(label: 'Chu kỳ (tháng / lần)', value: cycle, min: 1, max: 12, onChanged: (v) => setState(() => cycle = v)),
-        if (f == null)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.event_rounded),
-            title: Text('Bắt đầu từ ${_month(start).toLowerCase()}'),
-            onTap: () async {
-              final r = await pickDateTime(context, start, withTime: false);
-              if (r != null) setState(() => start = monthStart(r));
-            },
+        // Tháng bắt đầu áp dụng — sửa được cả khi đã tạo (không muộn hơn kỳ đã phát hành phiếu có khoản này)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.event_rounded),
+          title: Text('Áp dụng từ ${_month(start).toLowerCase()}'),
+          subtitle: _startError != null
+              ? Text(_startError!, style: const TextStyle(color: AppColors.expense))
+              : (f != null ? const Text('Chạm để đổi tháng bắt đầu') : null),
+          trailing: const Icon(Icons.edit_calendar_rounded, size: 20),
+          onTap: () async {
+            final r = await pickDateTime(context, start, withTime: false, title: 'Áp dụng từ tháng');
+            if (r != null) setState(() => start = monthStart(r));
+          },
+        ),
+        if (f != null && f!.rateHistoryRaw.length > 1) ...[
+          const SizedBox(height: 4),
+          const Text('Các mốc đổi giá', style: TextStyle(fontWeight: FontWeight.w600)),
+          for (final (i, h) in f!.rateHistoryRaw.indexed)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(i == 0 ? Icons.flag_rounded : Icons.trending_up_rounded, size: 20),
+              title: Text('Từ ${_month(DateTime.parse('${h['from']}-01')).toLowerCase()}'),
+              subtitle: Text(
+                '${_amountText(milliOf(h['amount']))} ${method == RFee.meter ? 'đ/$unit' : (method == RFee.percent ? '%' : 'đ')}'
+                '${i == 0 ? ' · giá ban đầu (đổi bằng tháng bắt đầu)' : ''}',
+              ),
+              trailing: i == 0
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Đổi tháng áp dụng',
+                          icon: const Icon(Icons.edit_calendar_rounded, size: 20),
+                          onPressed: () => _moveRate('${h['from']}'),
+                        ),
+                        IconButton(
+                          tooltip: 'Bỏ mốc giá này',
+                          icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.expense),
+                          onPressed: () => _removeRate('${h['from']}'),
+                        ),
+                      ],
+                    ),
+            ),
+        ],
+        if (f != null) ...[
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton.icon(
+                onPressed: () {
+                  RentalActions(ref.read(storeProvider)).archive(E.rentalFeeTemplates, f!.id, archived: !f!.archived);
+                  Navigator.pop(context);
+                },
+                icon: Icon(f!.archived ? Icons.restart_alt_rounded : Icons.pause_circle_outline_rounded),
+                label: Text(f!.archived ? 'Dùng lại khoản phí' : 'Ngừng áp dụng (giữ lịch sử)'),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+                onPressed: () async {
+                  final done = await _deleteFee(context, RentalActions(ref.read(storeProvider)), f!);
+                  if (done && mounted) Navigator.pop(context);
+                },
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: const Text('Xoá khoản phí'),
+              ),
+            ],
           ),
-        if (f != null)
-          TextButton(
-            onPressed: () {
-              RentalActions(ref.read(storeProvider)).archive(E.rentalFeeTemplates, f!.id, archived: !f!.archived);
-              Navigator.pop(context);
-            },
-            child: Text(f!.archived ? 'Dùng lại mẫu phí' : 'Ngừng áp dụng (giữ lịch sử)'),
-          ),
+        ],
       ],
     );
+  }
+
+  Future<void> _moveRate(String fromKey) async {
+    final r = await pickDateTime(context, DateTime.parse('$fromKey-01'), withTime: false, title: 'Áp dụng giá này từ tháng');
+    if (r == null || !mounted) return;
+    try {
+      RentalActions(ref.read(storeProvider)).moveRate(f!, fromKey, monthStart(r));
+      _reload();
+    } on StateError catch (e) {
+      showToast(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _removeRate(String fromKey) async {
+    if (!await confirm(
+      context,
+      'Bỏ mốc giá ${_month(DateTime.parse('$fromKey-01')).toLowerCase()}?',
+      message: 'Từ tháng đó dùng lại giá của mốc trước. Phiếu đã phát hành không đổi.',
+      ok: 'Bỏ mốc',
+      danger: true,
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    RentalActions(ref.read(storeProvider)).removeRate(f!, fromKey);
+    _reload();
   }
 
   Future<void> _save(int am, Map<String, int> mp) async {
@@ -2946,6 +3131,16 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
       for (final e in ratios.entries)
         if (parseDec(e.value.text).milli case final v?) e.key: milliToJson(v),
     };
+    // Đổi tháng bắt đầu trước (dời cả mốc giá đầu), rồi ghi phần còn lại lên bản mới nhất
+    if (f != null && start != f!.start) {
+      try {
+        RentalActions(store).setFeeStart(f!, start);
+      } on StateError catch (e) {
+        showToast(context, e.message, error: true);
+        return;
+      }
+      f = RFee(store.get(E.rentalFeeTemplates, f!.id)!);
+    }
     final rec = {
       ...?f?.m,
       'id': f?.id ?? newId(),
@@ -2956,7 +3151,7 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
       'meterType': method == RFee.meter || allocation == RFee.byConsumption ? meterType : null,
       'allocation': allocation,
       'cycleMonths': cycle,
-      'startPeriod': isoDay(f?.start ?? start),
+      'startPeriod': isoDay(start),
       'percentBaseJson': method == RFee.percent ? jsonEncode(base.toList()) : null,
       'ratiosJson': allocation == RFee.byRatio ? jsonEncode(ratioMap) : null,
       'sortOrder': f?.sortOrder ?? widget.d.fees.length,

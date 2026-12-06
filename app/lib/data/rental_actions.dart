@@ -87,6 +87,83 @@ class RentalActions {
     if (r != null) store.put(entity, {...r, 'isArchived': archived});
   }
 
+  /// Nơi khoản phí đang được dùng: tháng của các phiếu đã phát hành / đã huỷ có dòng của khoản này (lịch sử),
+  /// số hoá đơn còn gắn và các khoản phần trăm tính trên nó.
+  ({List<DateTime> issuedMonths, int bills, List<String> percentOf}) feeUsage(RFee fee) {
+    final months = <DateTime>{};
+    for (final s in store.all(E.rentalStatements).map(RStatement.new)) {
+      if (s.status == RStatement.draft || !s.lines.any((l) => l.templateId == fee.id)) continue;
+      final p = store.get(E.rentalPeriods, s.periodId);
+      if (p != null) months.add(monthStart(RPeriod(p).period));
+    }
+    final bills = store.all(E.rentalBills).where((b) => b['feeTemplateId'] == fee.id).length;
+    final percentOf = [
+      for (final o in store.all(E.rentalFeeTemplates).map(RFee.new))
+        if (o.id != fee.id && o.propertyId == fee.propertyId && o.percentBase.contains(fee.id)) o.name,
+    ];
+    return (issuedMonths: months.toList()..sort(), bills: bills, percentOf: percentOf);
+  }
+
+  /// Xoá hẳn khoản phí chưa từng vào phiếu phát hành / hoá đơn. Đã có lịch sử → [StateError] (dùng "Ngừng áp dụng").
+  void deleteFee(RFee fee) {
+    final u = feeUsage(fee);
+    if (u.issuedMonths.isNotEmpty) throw StateError('Đã có ${u.issuedMonths.length} kỳ phát hành phiếu có khoản này');
+    if (u.bills > 0) throw StateError('Đang gắn với ${u.bills} hoá đơn');
+    if (u.percentOf.isNotEmpty) throw StateError('Khoản "${u.percentOf.join(', ')}" đang tính phần trăm trên khoản này');
+    store.remove(E.rentalFeeTemplates, fee.id);
+  }
+
+  /// Đổi tháng bắt đầu áp dụng. Không được muộn hơn kỳ đầu tiên đã phát hành phiếu có khoản này (lịch sử giữ nguyên).
+  /// Mốc giá đầu tiên đi theo tháng bắt đầu; mốc giá rơi trước tháng bắt đầu mới được gộp vào mốc đầu.
+  void setFeeStart(RFee fee, DateTime newStart) {
+    final start = monthStart(newStart);
+    final u = feeUsage(fee);
+    if (u.issuedMonths.isNotEmpty && start.isAfter(u.issuedMonths.first)) {
+      throw StateError('Đã phát hành phiếu kỳ ${monthKey(u.issuedMonths.first)} có khoản này — chỉ được bắt đầu từ kỳ đó trở về trước');
+    }
+    final key = monthKey(start);
+    final hist = fee.rateHistoryRaw;
+    final rec = {...fee.m, 'startPeriod': isoDay(start)};
+    if (hist.isNotEmpty) {
+      // Mốc có hiệu lực tại tháng bắt đầu mới = mốc cuối cùng ≤ tháng đó (hoặc mốc đầu) → đặt lại thành tháng bắt đầu
+      final before = hist.where((h) => '${h['from']}'.compareTo(key) <= 0).toList();
+      final head = before.isEmpty ? hist.first : before.last;
+      rec['rateHistoryJson'] = jsonEncode([
+        {...head, 'from': key},
+        for (final h in hist)
+          if ('${h['from']}'.compareTo(key) > 0) h,
+      ]);
+      rec['amount'] = head['amount'];
+    }
+    store.put(E.rentalFeeTemplates, rec);
+  }
+
+  /// Dời một mốc đổi giá sang tháng khác (không trùng mốc khác, không trước tháng bắt đầu).
+  void moveRate(RFee fee, String fromKey, DateTime month) {
+    final key = monthKey(month);
+    if (key == fromKey) return;
+    final hist = fee.rateHistoryRaw;
+    if (key.compareTo(monthKey(fee.start)) < 0) throw StateError('Không được trước tháng bắt đầu ${monthKey(fee.start)}');
+    if (hist.any((h) => h['from'] == key)) throw StateError('Đã có mốc giá tháng $key');
+    final next = [
+      for (final h in hist) h['from'] == fromKey ? {...h, 'from': key} : h,
+    ]..sort((a, b) => '${a['from']}'.compareTo('${b['from']}'));
+    store.put(E.rentalFeeTemplates, {...fee.m, 'rateHistoryJson': jsonEncode(next)});
+  }
+
+  /// Bỏ một mốc đổi giá (kỳ đó trở đi dùng lại giá của mốc trước). Không bỏ được mốc đầu tiên.
+  void removeRate(RFee fee, String fromKey) {
+    final hist = fee.rateHistoryRaw;
+    if (hist.isEmpty || hist.first['from'] == fromKey) throw StateError('Không bỏ được giá ban đầu');
+    store.put(E.rentalFeeTemplates, {
+      ...fee.m,
+      'rateHistoryJson': jsonEncode([
+        for (final h in hist)
+          if (h['from'] != fromKey) h,
+      ]),
+    });
+  }
+
   /// Đổi đơn giá từ kỳ [from]: thêm mốc vào lịch sử, không sửa hồi tố kỳ trước / phiếu đã chốt.
   void changeRate(RFee fee, DateTime from, int amountMilli, {Map<String, int>? meterPrices}) {
     final key = monthKey(from);
