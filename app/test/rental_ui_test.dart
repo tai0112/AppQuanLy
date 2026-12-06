@@ -69,7 +69,7 @@ void main() {
     return (p, period, meter, tid);
   }
 
-  test('RS-T001/T002/T011: tạo nhà nhanh + mẫu phí sửa được; kỳ tất định không trùng', () {
+  test('RS-T001/T040: tạo nhà nhanh + mẫu phí sửa được; kỳ tất định không trùng', () {
     final pid = a.createProperty(name: 'Nhà B', floorNames: ['Tầng 1', 'Tầng 2', 'Tầng 3'], fees: RentalActions.starterFees());
     expect(store.all(E.rentalFloors).length, 3);
     expect(store.all(E.rentalMeters).length, 3);
@@ -81,7 +81,7 @@ void main() {
     expect(store.all(E.rentalPeriods).length, 1);
   });
 
-  test('RS-T045/T047/T050: phát hành → thu tiền idempotent (cùng Id) → giao dịch thu thật + phân bổ', () {
+  test('RS-T066/T067/T069/T071/T072/T078: phát hành → thu tiền idempotent (cùng Id) → giao dịch thu thật + phân bổ', () {
     final (p, period, _, tid) = seed();
     final d = RentalData.of(store, p.id);
     final pv = previewPeriod(d, month);
@@ -142,7 +142,7 @@ void main() {
     expect(tid, isNotEmpty);
   });
 
-  test('RS-T046/T048: sửa phiếu cần lý do + tăng phiên bản + lịch sử; huỷ giữ tiền đã nhận (thu thừa)', () {
+  test('RS-T046/T056/T075: sửa phiếu cần lý do + tăng phiên bản + lịch sử; huỷ giữ tiền đã nhận (thu thừa)', () {
     final (p, period, meter, _) = seed();
     var d = RentalData.of(store, p.id);
     final s = a.issue(period, previewPeriod(d, month).statements.single);
@@ -177,7 +177,7 @@ void main() {
     expect(f.overpaid, 1000000);
   });
 
-  test('RS-T060/T061/T064: hoá đơn nhiều kỳ chia đều không trùng; xác nhận 0 đ; quyết toán + mở lại', () {
+  test('RS-T049/T050/T065: hoá đơn nhiều kỳ chia đều không trùng; xác nhận 0 đ; quyết toán + mở lại', () {
     final (p, period, _, _) = seed();
     final ids = a.addBill(property: p, period: period, group: 1, amount: 1000001, months: 3);
     expect(ids.length, 3);
@@ -204,7 +204,7 @@ void main() {
     expect(cumulativeDiff(d).total, 0, reason: 'kỳ mở lại không còn cộng lũy kế');
   });
 
-  test('RS-T038/T039: đổi đơn giá từ kỳ sau không hồi tố', () {
+  test('RS-T023/T039: đổi đơn giá từ kỳ sau không hồi tố', () {
     final (p, _, _, _) = seed();
     final fee = RFee(store.all(E.rentalFeeTemplates).first);
     final next = DateTime(month.year, month.month + 1);
@@ -215,7 +215,7 @@ void main() {
     expect(p.id, isNotEmpty);
   });
 
-  test('RS-T091: chuyển công tơ Tiền điện cũ — chạy lại không nhân bản, chỉ số nguyên → thập phân, ngừng công tơ cũ', () {
+  test('RS-T025/T073/T086: chuyển công tơ Tiền điện cũ — chạy lại không nhân bản, chỉ số nguyên → thập phân, ngừng công tơ cũ', () {
     final pid = a.createProperty(name: 'Nhà C', floorNames: ['Tầng 1'], electricMeters: false);
     final legacy = store.put(E.meters, {'name': 'Công tơ cũ', 'kind': 2, 'priceTableId': 't', 'initialIndex': 500});
     final id1 = a.importLegacyMeter(legacy: Meter(legacy), propertyId: pid, floorId: null, lastIndex: 1234, lastDate: month);
@@ -257,7 +257,7 @@ void main() {
     }
   }
 
-  testWidgets('RS-T097: trang trống → nút tạo nhà; có dữ liệu → 4 tab, không tràn 360 dp', (t) async {
+  testWidgets('RS-T088/T089: trang trống → nút tạo nhà; có dữ liệu → 4 tab, không tràn 360 dp', (t) async {
     t.view.physicalSize = const Size(360 * 3, 780 * 3);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
@@ -274,7 +274,7 @@ void main() {
     }
   });
 
-  testWidgets('RS-T025/T097: trang kỳ — nhập "1810,5" (dấu phẩy) → tính lại ngay, nút lưu hiện, lưu ghi đúng phần nghìn', (t) async {
+  testWidgets('RS-T015/T093: trang kỳ — nhập "1810,5" (dấu phẩy) → tính lại ngay, nút lưu hiện, lưu ghi đúng phần nghìn', (t) async {
     t.view.physicalSize = const Size(360 * 3, 780 * 3);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
