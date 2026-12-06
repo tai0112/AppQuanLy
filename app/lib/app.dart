@@ -36,6 +36,7 @@ import 'features/schedule.dart';
 import 'features/settings.dart';
 import 'features/home_settings.dart';
 import 'features/app_style_settings.dart';
+import 'features/banner_settings.dart';
 import 'features/shell.dart';
 import 'features/social.dart';
 import 'features/stats.dart';
@@ -224,6 +225,7 @@ final router = GoRouter(
     GoRoute(path: '/settings', pageBuilder: (c, s) => _page(s, const SettingsPage())),
     GoRoute(path: '/settings/home', pageBuilder: (c, s) => _page(s, const HomeSettingsPage())),
     GoRoute(path: '/settings/style', pageBuilder: (c, s) => _page(s, const AppStyleSettingsPage())),
+    GoRoute(path: '/settings/banner', pageBuilder: (c, s) => _page(s, const GlobalBannerPage())),
     GoRoute(path: '/settings/menu', pageBuilder: (c, s) => _page(s, const MenuConfigPage())),
     GoRoute(path: '/settings/sync', pageBuilder: (c, s) => _page(s, const SyncStatusPage())),
     GoRoute(path: '/settings/import-mm', pageBuilder: (c, s) => _page(s, const MoneyManagerImportPage())),

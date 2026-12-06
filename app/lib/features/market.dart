@@ -865,10 +865,14 @@ class _FuelCostCalculatorState extends State<FuelCostCalculator> {
 
 /// Khối thị trường trên trang chủ: bật/tắt, thứ tự, số dòng theo cấu hình MÁY CHỦ (không có công tắc trong Cấu hình trang chủ).
 /// [exclude]: mã ngoại tệ khối "Tỷ giá" (hạch toán) đang hiện → không nhân đôi.
+/// [kind]: chỉ dựng một loại (fx / gold / fuel) — mỗi loại là một khối riêng trong Cấu hình trang chủ; null = mọi loại.
+/// [gap]: khoảng cách phía trên, CHỈ thêm khi có nội dung (ẩn / máy chủ tắt → không để lại khoảng trống).
 class MarketHomeBlocks extends ConsumerStatefulWidget {
-  const MarketHomeBlocks({super.key, required this.exclude, required this.interactive});
+  const MarketHomeBlocks({super.key, required this.exclude, required this.interactive, this.kind, this.gap = 0});
   final Set<String> exclude;
   final bool interactive;
+  final String? kind;
+  final double gap;
 
   @override
   ConsumerState<MarketHomeBlocks> createState() => _MarketHomeBlocksState();
@@ -893,7 +897,7 @@ class _MarketHomeBlocksState extends ConsumerState<MarketHomeBlocks> {
     if (cfg == null || !cfg.enabled) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final out = <Widget>[];
-    for (final b in cfg.home.where((b) => b.enabled && b.limit > 0)) {
+    for (final b in cfg.home.where((b) => b.enabled && b.limit > 0 && (widget.kind == null || b.kind == widget.kind))) {
       final g = cfg.group(b.kind);
       if (g == null || !g.available) continue;
       final items = g.instruments.where((i) => !(b.kind == MarketKinds.fx && widget.exclude.contains(i.code))).take(b.limit).toList();
@@ -983,6 +987,13 @@ class _MarketHomeBlocksState extends ConsumerState<MarketHomeBlocks> {
       );
     }
     if (out.isEmpty) return const SizedBox.shrink();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: out);
+    return Padding(
+      padding: EdgeInsets.only(top: widget.gap),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: out),
+    );
   }
 }
+
+/// Máy chủ có bật khối thị trường [kind] trên trang chủ không (máy chủ tắt luôn thắng công tắc người dùng).
+bool marketHomeAvailable(MarketConfig? cfg, String kind) =>
+    cfg != null && cfg.enabled && cfg.home.any((b) => b.kind == kind && b.enabled && b.limit > 0) && (cfg.group(kind)?.available ?? false);

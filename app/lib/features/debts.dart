@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'banner_settings.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
@@ -102,12 +103,8 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
           children: [
             // Thẻ tổng hợp Phải thu / Phải trả / Chênh lệch
-            AppCard(
-              gradient: LinearGradient(
-                colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+            BannerBuilder(builder: (context, t) => AppCard(
+              gradient: t.gradient,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -119,17 +116,17 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
                     children: [
                       Text(
                         'Chênh lệch công nợ (${f.baseCurrency})',
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.82), fontSize: 13),
+                        style: TextStyle(color: t.mutedForeground, fontSize: 13),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.18),
+                          color: t.insetSurface,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           '${summary.openCount} khoản mở${summary.overdueCount > 0 ? ' · ${summary.overdueCount} quá hạn' : ''}',
-                          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                          style: TextStyle(color: t.foreground, fontSize: 11.5, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
@@ -137,7 +134,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
                   const SizedBox(height: 6),
                   Text(
                     '${summary.net >= 0 ? '+' : ''}${f.money(summary.net)}',
-                    style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800),
+                    style: TextStyle(color: t.foreground, fontSize: 26, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 14),
                   Row(
@@ -161,7 +158,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
                   ),
                 ],
               ),
-            ),
+            )),
 
             // Cảnh báo nếu có tiền tệ thiếu tỷ giá (không giả định 1:1)
             if (summary.missingRateCurrencies.isNotEmpty) ...[
@@ -296,10 +293,10 @@ class _DebtStatBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return BannerBuilder(builder: (context, t) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.14),
+        color: t.insetSurface,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -307,14 +304,14 @@ class _DebtStatBox extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(icon, size: 14, color: Colors.white.withValues(alpha: 0.85)),
+              Icon(icon, size: 14, color: t.mutedForeground),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 11.5),
+                  style: TextStyle(color: t.mutedForeground, fontSize: 11.5),
                 ),
               ),
             ],
@@ -324,11 +321,11 @@ class _DebtStatBox extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5),
+            style: TextStyle(color: t.foreground, fontWeight: FontWeight.w800, fontSize: 14.5),
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

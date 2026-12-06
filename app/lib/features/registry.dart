@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
-import '../core/theme.dart';
 import '../data/local_store.dart';
 import '../data/session.dart';
 
@@ -343,6 +342,19 @@ Map<String, dynamic> menuLayoutData(LocalStore store) {
   }
 }
 
+/// Khối cấu hình được của trang chủ (PC11): mã ổn định, nhãn, nhóm, hiện mặc định. Không khối cấu hình nào được dựng ngoài danh sách này.
+/// Renderer: [HomePage] (dùng chung cho trang chủ và bản xem trước). Khối thị trường còn phụ thuộc máy chủ (marketHomeAvailable).
+class HomeBlockSpec {
+  const HomeBlockSpec(this.id, this.label, this.group, {this.defaultVisible = true, this.marketKind});
+  final String id;
+  final String label;
+  final String group;
+  final bool defaultVisible;
+
+  /// Loại thị trường gắn với khối (rates → fx, gold, fuel); null = khối thường.
+  final String? marketKind;
+}
+
 /// Cấu hình trang chủ dùng chung JSON với menu, giữ nguyên các khóa khác.
 class HomeLayout {
   HomeLayout({
@@ -353,6 +365,8 @@ class HomeLayout {
     this.detailed = false,
     this.hideMoney = false,
     this.heroColor,
+    this.unknownAfter = const {},
+    this.unknownHidden = const [],
   });
   final List<String> order;
   final Set<String> hidden;
@@ -361,8 +375,12 @@ class HomeLayout {
   final bool hideMoney;
   final int recentCount;
 
-  /// Màu thẻ "Tổng số dư" (#RRGGBB) do người dùng chọn; null = theo màu chủ đạo. Luôn được làm đậm để chữ trắng đọc rõ.
+  /// Màu thẻ số dư cũ (#RRGGBB) — chỉ còn dùng để chuyển sang "Màu banner toàn ứng dụng" (GlobalBannerRepo); vẫn giữ khi lưu.
   final String? heroColor;
+
+  /// Mã khối lạ (bản mới hơn ghi) → giữ đúng vị trí: neo sau mã đứng trước nó ('' = đầu danh sách).
+  final Map<String, List<String>> unknownAfter;
+  final List<String> unknownHidden;
 
   HomeLayout copyWith({
     List<String>? order,
@@ -380,59 +398,98 @@ class HomeLayout {
     hideMoney: hideMoney ?? this.hideMoney,
     recentCount: recentCount ?? this.recentCount,
     heroColor: heroColor == null ? this.heroColor : heroColor(),
+    unknownAfter: unknownAfter,
+    unknownHidden: unknownHidden,
   );
 
-  /// Gradient thẻ số dư: màu đã chọn (hoặc màu chủ đạo [primary]) → bản đậm + màu đồng hành.
-  LinearGradient heroGradient(Color primary) {
-    final base = _whiteReadable(heroOf(heroColor == null ? primary : hexColor(heroColor, primary)));
-    return LinearGradient(colors: [base, _whiteReadable(accentOf(base, light: -0.08))], begin: Alignment.topLeft, end: Alignment.bottomRight);
-  }
+  static const groups = ['Tổng quan', 'Thị trường', 'Tài chính', 'Tiện ích'];
 
-  /// Chữ trắng (cả chữ nhỏ "Thu tháng này") đạt ≥ 4.5:1 — màu sáng như vàng / cam được làm đậm.
-  static Color _whiteReadable(Color c) => whiteReadable(c);
+  static const specs = <HomeBlockSpec>[
+    HomeBlockSpec('balance', 'Tổng quan tài chính', 'Tổng quan'),
+    HomeBlockSpec('quick', 'Thao tác nhanh', 'Tổng quan'),
+    HomeBlockSpec('utilities', 'Tiện ích', 'Tiện ích'),
+    HomeBlockSpec('budgets', 'Định mức chi tiêu', 'Tài chính'),
+    HomeBlockSpec('chart', 'Biểu đồ thu chi', 'Tài chính'),
+    HomeBlockSpec('jars', 'Hũ tiết kiệm', 'Tài chính', defaultVisible: false),
+    HomeBlockSpec('debts', 'Công nợ', 'Tài chính', defaultVisible: false),
+    HomeBlockSpec('rates', 'Tỷ giá', 'Thị trường', defaultVisible: false, marketKind: 'fx'),
+    HomeBlockSpec('gold', 'Giá vàng', 'Thị trường', marketKind: 'gold'),
+    HomeBlockSpec('fuel', 'Giá xăng dầu', 'Thị trường', marketKind: 'fuel'),
+    HomeBlockSpec('networth', 'Tài sản ròng', 'Tài chính', defaultVisible: false),
+    HomeBlockSpec('love', 'Ngày yêu', 'Tiện ích'),
+    HomeBlockSpec('important', 'Ngày quan trọng', 'Tiện ích', defaultVisible: false),
+    HomeBlockSpec('today', 'Lịch trình hôm nay', 'Tổng quan'),
+    HomeBlockSpec('recent', 'Giao dịch gần đây', 'Tổng quan'),
+  ];
+  static final Map<String, HomeBlockSpec> byId = {for (final s in specs) s.id: s};
+  static final Map<String, String> labels = {for (final s in specs) s.id: s.label};
 
-  static const labels = <String, String>{
-    'balance': 'Tổng quan tài chính',
-    'quick': 'Thao tác nhanh',
-    'utilities': 'Tiện ích',
-    'budgets': 'Định mức chi tiêu',
-    'chart': 'Biểu đồ thu chi',
-    'jars': 'Hũ tiết kiệm',
-    'debts': 'Công nợ',
-    'rates': 'Tỷ giá',
-    'networth': 'Tài sản ròng',
-    'love': 'Ngày yêu',
-    'important': 'Ngày quan trọng',
-    'today': 'Lịch trình hôm nay',
-    'recent': 'Giao dịch gần đây',
-  };
-  factory HomeLayout.defaults() => HomeLayout(order: labels.keys.toList(), hidden: {'jars', 'debts', 'rates', 'networth', 'important'});
+  /// Khối mới thêm sau này: chèn ngay sau khối anh em (vàng / xăng sau Tỷ giá) thay vì cuối danh sách.
+  static const _insertAfter = {'gold': 'rates', 'fuel': 'gold'};
+
+  factory HomeLayout.defaults() =>
+      HomeLayout(order: [for (final s in specs) s.id], hidden: {for (final s in specs) if (!s.defaultVisible) s.id});
   factory HomeLayout.of(LocalStore store) {
     return HomeLayout.fromJson(menuLayoutData(store)['home']);
   }
   factory HomeLayout.fromJson(Object? raw) {
     if (raw is! Map) return HomeLayout.defaults();
-    final order = <String>{};
-    if (raw['order'] is List) {
-      order.addAll((raw['order'] as List).whereType<String>().where(labels.containsKey));
+    final rawOrder = raw['order'] is List ? (raw['order'] as List).whereType<String>().toList() : <String>[];
+    final order = <String>[];
+    final unknownAfter = <String, List<String>>{};
+    var anchor = '';
+    for (final id in rawOrder) {
+      if (labels.containsKey(id)) {
+        if (!order.contains(id)) order.add(id);
+        anchor = id;
+      } else if (id.isNotEmpty) {
+        (unknownAfter[anchor] ??= []).add(id);
+      }
     }
-    final newIds = labels.keys.where((id) => !order.contains(id)).toList();
-    order.addAll(labels.keys);
-    final hidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().where(labels.containsKey).toSet() : <String>{};
-    hidden.addAll(newIds.where((id) => id == 'jars' || id == 'debts' || id == 'rates' || id == 'networth' || id == 'important'));
+    final newIds = [for (final s in specs) if (!order.contains(s.id)) s.id];
+    if (order.isEmpty) {
+      order.addAll(newIds);
+    } else {
+      for (final id in newIds) {
+        final after = _insertAfter[id];
+        final i = after == null ? -1 : order.indexOf(after);
+        i < 0 ? order.add(id) : order.insert(i + 1, id);
+      }
+    }
+    final rawHidden = raw['hidden'] is List ? (raw['hidden'] as List).whereType<String>().toList() : <String>[];
+    final hidden = rawHidden.where(labels.containsKey).toSet();
+    // Khối mới với bản cũ: theo mặc định của khối (chưa từng có lựa chọn của người dùng).
+    hidden.addAll(newIds.where((id) => !byId[id]!.defaultVisible));
     return HomeLayout(
-      order: order.toList(),
+      order: order,
       hidden: hidden,
       compact: raw['compact'] != false,
       detailed: raw['detailed'] == true,
       hideMoney: raw['hideMoney'] == true,
       recentCount: raw['recentCount'] is int && [3, 6, 10].contains(raw['recentCount']) ? raw['recentCount'] as int : 6,
       heroColor: raw['heroColor'] is String && RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(raw['heroColor'] as String) ? raw['heroColor'] as String : null,
+      unknownAfter: unknownAfter,
+      unknownHidden: rawHidden.where((id) => !labels.containsKey(id)).toList(),
     );
   }
+
+  /// Thứ tự ghi ra: mã biết + mã lạ đúng chỗ neo cũ.
+  List<String> get _fullOrder => [
+    ...?unknownAfter[''],
+    for (final id in order) ...[id, ...?unknownAfter[id]],
+    // Neo đã biến mất (không thể xảy ra với mã biết) → vẫn giữ ở cuối
+    for (final e in unknownAfter.entries) if (e.key.isNotEmpty && !order.contains(e.key)) ...e.value,
+  ];
+
+  /// Số khối đang bật / tổng theo nhóm (PC13).
+  Map<String, (int, int)> get groupCounts => {
+    for (final g in groups)
+      g: (specs.where((s) => s.group == g && !hidden.contains(s.id)).length, specs.where((s) => s.group == g).length),
+  };
+
   Map<String, dynamic> toJson() => {
-    'order': order.toList(),
-    'hidden': hidden.toList(),
+    'order': _fullOrder,
+    'hidden': [...hidden, ...unknownHidden],
     'compact': compact,
     'recentCount': recentCount,
     'detailed': detailed,

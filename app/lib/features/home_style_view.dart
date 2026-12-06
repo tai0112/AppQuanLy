@@ -9,6 +9,7 @@ import '../core/ui.dart';
 import '../data/home_style.dart';
 import '../data/local_store.dart';
 import 'registry.dart';
+import 'banner_settings.dart';
 import '../providers.dart';
 import 'nav_bar.dart';
 import 'style_backdrop.dart';
@@ -214,10 +215,13 @@ class _PreviewContent extends StatelessWidget {
         ],
       ),
     );
-    final hero = AppCard(
-      padding: const EdgeInsets.all(14),
-      gradient: layout.heroGradient(scheme.primary),
-      child: masked('Tổng số dư', color: Colors.white, size: 20),
+    // Banner toàn ứng dụng (cùng token với trang chủ), theo bảng màu đang xem trước
+    final hero = BannerBuilder(
+      builder: (context, t) => AppCard(
+        padding: const EdgeInsets.all(14),
+        gradient: t.gradient,
+        child: masked('Tổng số dư', color: t.foreground, size: 20),
+      ),
     );
     final List<Widget> children = switch (screen) {
       PreviewScreen.home => [

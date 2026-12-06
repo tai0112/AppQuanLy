@@ -10,6 +10,7 @@ import '../data/models.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'transactions.dart';
+import 'banner_settings.dart';
 
 /// Danh sách tài khoản / ví với số dư.
 class AccountsPage extends ConsumerWidget {
@@ -33,19 +34,21 @@ class AccountsPage extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
         children: [
-          AppCard(
-            gradient: LinearGradient(colors: [AppColors.income, AppColors.income.withValues(alpha: 0.7)]),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Tổng tài sản', style: TextStyle(color: Colors.white70)),
-                AnimatedAmount(
-                  value: f.totalBalance,
-                  format: (v) => f.money(v),
-                  style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800),
-                ),
-                Text('Quy đổi về ${f.baseCurrency}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              ],
+          BannerBuilder(
+            builder: (context, t) => AppCard(
+              gradient: t.gradient,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Tổng tài sản', style: TextStyle(color: t.mutedForeground)),
+                  AnimatedAmount(
+                    value: f.totalBalance,
+                    format: (v) => f.money(v),
+                    style: TextStyle(color: t.foreground, fontSize: 28, fontWeight: FontWeight.w800),
+                  ),
+                  Text('Quy đổi về ${f.baseCurrency}', style: TextStyle(color: t.mutedForeground, fontSize: 12)),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 12),

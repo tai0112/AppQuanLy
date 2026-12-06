@@ -23,6 +23,10 @@ import 'registry.dart';
 import 'shell.dart';
 import 'social.dart';
 import '../core/motion.dart';
+import 'banner_settings.dart';
+import 'color_picker.dart';
+import '../data/banner_style.dart' show parseHex;
+import '../core/app_style.dart' show presetAccent;
 
 /// Một dòng cài đặt (dữ liệu) — để lọc theo ô tìm kiếm.
 class _S {
@@ -77,6 +81,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final settings = AppSettingsRec(store.all(E.appSettings).firstOrNull ?? {});
     void update(Map<String, dynamic> v) => store.put(E.appSettings, {...settings.m, ...v});
     final seed = hexColor(settings.primaryColor, AppColors.seeds.first);
+    final homeStyle = ref.watch(homeStyleProvider);
+    final styleAccentColor = homeStyle.isClassic ? null : presetAccent(homeStyle.preset, Theme.of(context).brightness == Brightness.dark);
     final scheme = Theme.of(context).colorScheme;
     final host = Uri.tryParse(ref.read(apiProvider).baseUrl)?.authority ?? ref.read(apiProvider).baseUrl;
 
@@ -487,11 +493,43 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           'Màu chủ đạo',
                           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                         ),
+                        // Màu nhấn: theo phong cách (preset) hoặc màu riêng — một nguồn với "Giao diện & phong cách"
+                        if (styleAccentColor != null) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              ChoiceChip(
+                                avatar: CircleAvatar(backgroundColor: styleAccentColor, radius: 8),
+                                label: const Text('Theo phong cách'),
+                                selected: homeStyle.styleAccent,
+                                onSelected: (_) => ref.read(homeStyleProvider.notifier).apply(homeStyle.copyWith(styleAccent: true)),
+                              ),
+                              ChoiceChip(
+                                avatar: CircleAvatar(backgroundColor: seed, radius: 8),
+                                label: const Text('Màu riêng'),
+                                selected: !homeStyle.styleAccent,
+                                onSelected: (_) => ref.read(homeStyleProvider.notifier).apply(homeStyle.copyWith(styleAccent: false)),
+                              ),
+                            ],
+                          ),
+                        ],
                         const SizedBox(height: 8),
-                        ColorPickerRow(value: seed, onChanged: (c) => update({'primaryColor': colorHex(c)})),
+                        ColorPickerRow(
+                          value: seed,
+                          onChanged: (c) {
+                            update({'primaryColor': colorHex(c)});
+                            // Chọn màu riêng khi đang theo phong cách → chuyển sang màu riêng (nếu không, màu chọn không có tác dụng)
+                            if (styleAccentColor != null && homeStyle.styleAccent) {
+                              ref.read(homeStyleProvider.notifier).apply(homeStyle.copyWith(styleAccent: false));
+                            }
+                          },
+                        ),
                       ],
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  BannerLinkCard(onTap: () => context.push('/settings/banner')),
                 ],
                 for (final (title, items) in visible) ...[
                   _GroupTitle(title),
@@ -846,9 +884,10 @@ class _ProfileCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
-    final scheme = Theme.of(context).colorScheme;
-    final hero = heroOf(scheme.primary);
-    final gradient = LinearGradient(colors: [hero, accentOf(hero, light: -0.08)], begin: Alignment.topLeft, end: Alignment.bottomRight);
+    // Màu banner toàn ứng dụng (một nguồn); chữ sáng / tối theo tương phản
+    final t = bannerTokensOf(ref, context);
+    final hero = t.fill;
+    final gradient = t.gradient;
     if (!session.isLoggedIn) {
       return AppCard(
         gradient: gradient,
@@ -860,19 +899,19 @@ class _ProfileCard extends ConsumerWidget {
                 Container(
                   width: 48,
                   height: 48,
-                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(10)),
-                  child: const Icon(Icons.cloud_off_rounded, color: Colors.white),
+                  decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(10)),
+                  child: Icon(Icons.cloud_off_rounded, color: t.foreground),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         'Đang dùng offline',
-                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+                        style: TextStyle(color: t.foreground, fontSize: 16, fontWeight: FontWeight.w800),
                       ),
-                      Text('Đăng nhập để sao lưu, đồng bộ nhiều máy và kết nối bạn bè', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      Text('Đăng nhập để sao lưu, đồng bộ nhiều máy và kết nối bạn bè', style: TextStyle(color: t.mutedForeground, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -884,8 +923,8 @@ class _ProfileCard extends ConsumerWidget {
                 Expanded(
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white70),
+                      foregroundColor: t.foreground,
+                      side: BorderSide(color: t.mutedForeground),
                       minimumSize: const Size(64, 42),
                     ),
                     onPressed: () => context.push('/register'),
@@ -895,7 +934,7 @@ class _ProfileCard extends ConsumerWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: hero, minimumSize: const Size(64, 42)),
+                    style: FilledButton.styleFrom(backgroundColor: t.foreground, foregroundColor: hero, minimumSize: const Size(64, 42)),
                     onPressed: () => context.push('/login'),
                     child: const Text('Đăng nhập', style: TextStyle(fontWeight: FontWeight.w800)),
                   ),
@@ -915,7 +954,7 @@ class _ProfileCard extends ConsumerWidget {
         children: [
           Container(
             padding: const EdgeInsets.all(2),
-            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+            decoration: BoxDecoration(color: t.foreground, shape: BoxShape.circle),
             child: UserAvatar(u, radius: 26),
           ),
           const SizedBox(width: 14),
@@ -927,13 +966,13 @@ class _ProfileCard extends ConsumerWidget {
                   u['displayName'] as String? ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                  style: TextStyle(color: t.foreground, fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 Text(
                   '@${u['username']} · ${u['email']}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  style: TextStyle(color: t.mutedForeground, fontSize: 12),
                 ),
                 if (session.roles.isNotEmpty) ...[
                   const SizedBox(height: 6),
@@ -943,10 +982,10 @@ class _ProfileCard extends ConsumerWidget {
                       for (final r in session.roles)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(6)),
+                          decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(6)),
                           child: Text(
                             r,
-                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                            style: TextStyle(color: t.foreground, fontSize: 11, fontWeight: FontWeight.w700),
                           ),
                         ),
                     ],
@@ -958,8 +997,8 @@ class _ProfileCard extends ConsumerWidget {
           Container(
             width: 36,
             height: 36,
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.edit_rounded, color: Colors.white, size: 18),
+            decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(10)),
+            child: Icon(Icons.edit_rounded, color: t.foreground, size: 18),
           ),
         ],
       ),
@@ -2098,6 +2137,16 @@ class CalendarLookSection extends ConsumerWidget {
                     ),
                   for (final c in AppColors.palette) dot(selected: value.toUpperCase() == colorHex(c), color: c, onTap: () => onChanged(colorHex(c))),
                   dot(selected: value.toUpperCase() == '#FFFFFF', color: Colors.white, onTap: () => onChanged('#FFFFFF')),
+                  // Màu tuỳ chỉnh (bộ chọn nâng cao)
+                  Center(
+                    child: CustomColorButton(
+                      value: parseHex(value) ?? scheme.primary,
+                      size: 28,
+                      selected:
+                          parseHex(value) != null && value.toUpperCase() != '#FFFFFF' && !AppColors.palette.any((c) => colorHex(c) == value.toUpperCase()),
+                      onChanged: (c) => onChanged(colorHex(c)),
+                    ),
+                  ),
                 ],
               ),
             ),

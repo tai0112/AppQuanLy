@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'banner_settings.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
@@ -260,86 +261,83 @@ class _HeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final r = result;
-    return AppCard(
-      padding: const EdgeInsets.all(20),
-      gradient: LinearGradient(
-        colors: [heroOf(scheme.primary), accentOf(heroOf(scheme.primary), light: -0.08)],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Tài sản ròng',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontWeight: FontWeight.w600),
+    return BannerBuilder(
+      builder: (context, t) => AppCard(
+        padding: const EdgeInsets.all(20),
+        gradient: t.gradient,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Tài sản ròng',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: t.mutedForeground, fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              if (!r.isComplete)
-                Flexible(
-                  flex: 2,
-                  child: InkWell(
-                    onTap: onMissingTap,
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(999)),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.warning_amber_rounded, size: 14, color: Colors.white),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              'Thiếu tỷ giá ${r.missingRateCurrencies.join(', ')}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                if (!r.isComplete)
+                  Flexible(
+                    flex: 2,
+                    child: InkWell(
+                      onTap: onMissingTap,
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(999)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.warning_amber_rounded, size: 14, color: t.foreground),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Thiếu tỷ giá ${r.missingRateCurrencies.join(', ')}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: t.foreground, fontSize: 11.5, fontWeight: FontWeight.w700),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: AnimatedAmount(
+                value: r.netWorth,
+                format: money,
+                style: TextStyle(color: t.foreground, fontSize: 32, fontWeight: FontWeight.w800),
+              ),
+            ),
+            if (growth != null) _GrowthLine(growth: growth!, hide: hide, money: money),
+            if (!r.isComplete)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('Tổng chưa đầy đủ — chưa tính các khoản thiếu tỷ giá', style: TextStyle(color: t.mutedForeground, fontSize: 12)),
+              ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: _HeroStat(label: 'Tổng tài sản', value: money(r.assets), icon: Icons.trending_up_rounded),
                 ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: AnimatedAmount(
-              value: r.netWorth,
-              format: money,
-              style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w800),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _HeroStat(label: 'Nợ phải trả', value: money(r.liabilities), icon: Icons.trending_down_rounded),
+                ),
+              ],
             ),
-          ),
-          if (growth != null) _GrowthLine(growth: growth!, hide: hide, money: money),
-          if (!r.isComplete)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text('Tổng chưa đầy đủ — chưa tính các khoản thiếu tỷ giá', style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12)),
-            ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _HeroStat(label: 'Tổng tài sản', value: money(r.assets), icon: Icons.trending_up_rounded),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _HeroStat(label: 'Nợ phải trả', value: money(r.liabilities), icon: Icons.trending_down_rounded),
-              ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -361,22 +359,24 @@ class _GrowthLine extends StatelessWidget {
       if (pct != null && !hide) '(${up ? '+' : '−'}${pct.abs().toStringAsFixed(1).replaceAll('.', ',')}%)',
       'so với ${Fmt.date(growth.from.date)}',
     ].join(' ');
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Tooltip(
-        message: growth.reason ?? '',
-        child: Row(
-          children: [
-            Icon(up ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded, color: Colors.white, size: 22),
-            Flexible(
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.92), fontWeight: FontWeight.w600, fontSize: 13),
+    return BannerBuilder(
+      builder: (context, t) => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Tooltip(
+          message: growth.reason ?? '',
+          child: Row(
+            children: [
+              Icon(up ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded, color: t.foreground, size: 22),
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: t.mutedForeground, fontWeight: FontWeight.w600, fontSize: 13),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -505,30 +505,32 @@ class _HeroStat extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(AppRadius.sm)),
-    child: Row(
-      children: [
-        Icon(icon, size: 18, color: Colors.white),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11.5)),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  value,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
+  Widget build(BuildContext context) => BannerBuilder(
+    builder: (context, t) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(AppRadius.sm)),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: t.foreground),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(color: t.mutedForeground, fontSize: 11.5)),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    style: TextStyle(color: t.foreground, fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

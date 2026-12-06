@@ -11,6 +11,7 @@ import 'icons.dart';
 import 'app_style.dart';
 import 'theme.dart';
 import 'motion.dart';
+import '../features/color_picker.dart' show CustomColorButton;
 
 /// Khung bấm có hiệu ứng thu nhỏ + rung nhẹ, dùng cho mọi nút/thẻ để bấm "mượt".
 class Pressable extends StatefulWidget {
@@ -660,6 +661,13 @@ class ColorPickerRow extends StatelessWidget {
               ),
             ),
           ),
+        // Màu tuỳ chỉnh (bộ chọn nâng cao): đang chọn màu ngoài bảng → hiện ngay trong nút
+        Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: Center(
+            child: CustomColorButton(value: value, onChanged: onChanged, size: size, selected: !AppColors.palette.any((c) => c.toARGB32() == value.toARGB32())),
+          ),
+        ),
       ],
     ),
   );

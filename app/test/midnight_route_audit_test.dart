@@ -182,6 +182,7 @@ final _cases = <(String path, String location, Map<String, dynamic>? Function() 
   ('/settings', '/settings', () => null, ''),
   ('/settings/home', '/settings/home', () => null, ''),
   ('/settings/style', '/settings/style', () => null, ''),
+  ('/settings/banner', '/settings/banner', () => null, ''),
   ('/settings/menu', '/settings/menu', () => null, ''),
   ('/settings/sync', '/settings/sync', () => null, ''),
   ('/settings/import-mm', '/settings/import-mm', () => null, ''),

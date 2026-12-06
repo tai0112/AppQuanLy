@@ -25,6 +25,7 @@ import 'schedule.dart';
 import 'shell.dart';
 import 'social.dart';
 import 'transactions.dart';
+import 'banner_settings.dart';
 import '../core/motion.dart';
 
 class HomePage extends ConsumerWidget {
@@ -74,6 +75,9 @@ class HomePage extends ConsumerWidget {
     ];
     ref.watchTables(const [E.appSettings]);
     final homeLayout = previewLayout ?? HomeLayout.of(store);
+    // Màu banner toàn ứng dụng (một nguồn cho mọi thẻ tổng quan)
+    final banner = bannerTokensOf(ref, context);
+    final gap = homeLayout.compact ? 6.0 : homeLayout.detailed ? 20.0 : 14.0;
     String money(double value) => homeLayout.hideMoney ? '••••••' : f.money(value);
     final recent = f.transactions.take(homeLayout.recentCount).toList();
     final love = store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
@@ -89,23 +93,23 @@ class HomePage extends ConsumerWidget {
                     AppCard(
                       onTap: () => context.push('/accounts'),
                       padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
-                      gradient: homeLayout.heroGradient(scheme.primary),
+                      gradient: banner.gradient,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Tổng số dư', style: TextStyle(color: Colors.white.withValues(alpha: 0.8))),
+                          Text('Tổng số dư', style: TextStyle(color: banner.mutedForeground)),
                           const SizedBox(height: 4),
                           AnimatedAmount(
                             value: f.totalBalance,
                             format: (v) => money(v),
-                            style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800),
+                            style: TextStyle(color: banner.foreground, fontSize: 30, fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 16),
                           Row(
                             children: [
-                              _MiniStat(label: 'Thu tháng này', value: month.income, format: money, icon: Icons.south_west_rounded, color: Colors.white),
+                              _MiniStat(label: 'Thu tháng này', value: month.income, format: money, icon: Icons.south_west_rounded, color: banner.foreground, surface: banner.insetSurface),
                               const SizedBox(width: 12),
-                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: money, icon: Icons.north_east_rounded, color: Colors.white),
+                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: money, icon: Icons.north_east_rounded, color: banner.foreground, surface: banner.insetSurface),
                             ],
                           ),
                         ],
@@ -411,19 +415,25 @@ SectionTitle(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (previewLayout == null) const LiveSyncBanner(),
-                    for (final id in homeLayout.order) ...[
-                      if (!homeLayout.hidden.contains(id) && (blocks[id]?.isNotEmpty ?? false)) ...[
-                        SizedBox(height: homeLayout.compact ? 6 : homeLayout.detailed ? 20 : 14),
-                        for (final widget in blocks[id]!)
-                          IgnorePointer(ignoring: previewLayout != null, child: widget),
+                    // Chỉ dựng khối có trong danh sách khối (HomeLayout.specs); khối ẩn → không tiêu đề, không khoảng trống.
+                    for (final id in homeLayout.order)
+                      if (!homeLayout.hidden.contains(id)) ...[
+                        if (blocks[id]?.isNotEmpty ?? false) ...[
+                          SizedBox(height: gap),
+                          for (final widget in blocks[id]!)
+                            IgnorePointer(ignoring: previewLayout != null, child: widget),
+                        ],
+                        // Giá thị trường của khối (Tỷ giá → ngoại tệ thị trường, Giá vàng, Giá xăng dầu). Máy chủ tắt → không hiện gì.
+                        // Khối "Tỷ giá" tắt thì ngoại tệ thị trường cũng tắt (một công tắc duy nhất).
+                        if (HomeLayout.byId[id]?.marketKind case final kind?)
+                          MarketHomeBlocks(
+                            key: ValueKey('market-$kind'),
+                            kind: kind,
+                            gap: blocks[id]?.isNotEmpty ?? false ? 0 : gap,
+                            exclude: id == 'rates' ? _RatesCard.shownCodes(f, homeLayout.detailed ? 8 : 4) : const {},
+                            interactive: previewLayout == null,
+                          ),
                       ],
-                      // Khối Thị trường (bật/tắt, số dòng do máy chủ cấu hình) nằm ngay sau vị trí khối "Tỷ giá"; bỏ mã khối Tỷ giá đang hiện
-                      if (id == 'rates')
-                        MarketHomeBlocks(
-                          exclude: homeLayout.hidden.contains('rates') ? const {} : _RatesCard.shownCodes(f, homeLayout.detailed ? 8 : 4),
-                          interactive: previewLayout == null,
-                        ),
-                    ],
                   ].map((w) => w is SizedBox || w is SectionTitle ? w : RepaintBoundary(child: w)).toList(),
                 ),
               ),
@@ -442,7 +452,8 @@ SectionTitle(
 }
 
 class _MiniStat extends StatelessWidget {
-  const _MiniStat({required this.label, required this.value, required this.format, required this.icon, required this.color});
+  const _MiniStat({required this.label, required this.value, required this.format, required this.icon, required this.color, required this.surface});
+  final Color surface;
   final String label;
   final double value;
   final String Function(double) format;
@@ -453,7 +464,7 @@ class _MiniStat extends StatelessWidget {
   Widget build(BuildContext context) => Expanded(
     child: Container(
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(16)),
       child: Row(
         children: [
           Icon(icon, color: color, size: 18),

@@ -48,6 +48,7 @@ class AppColors {
   static const palette = <Color>[
     ...autoPalette,
     Color(0xFFF4A6C6), // hồng nhạt
+    Color(0xFFF5C2D7), // hồng pastel
   ];
 }
 

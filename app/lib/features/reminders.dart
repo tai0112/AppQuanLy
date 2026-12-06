@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+import 'banner_settings.dart';
+import 'color_picker.dart';
 import '../core/format.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
@@ -97,17 +99,16 @@ class _TodayCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final base = heroOf(_accent);
-    return AppCard(
-      gradient: LinearGradient(colors: [base, accentOf(base)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+    return BannerBuilder(builder: (context, t) => AppCard(
+      gradient: t.gradient,
       child: DefaultTextStyle.merge(
-        style: const TextStyle(color: Colors.white),
+        style: TextStyle(color: t.foreground),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(Icons.today_rounded, color: Colors.white),
+                Icon(Icons.today_rounded, color: t.foreground),
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text('Hôm nay', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
@@ -124,18 +125,18 @@ class _TodayCard extends StatelessWidget {
                   itemCount: items.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (_, i) {
-                    final (t, r) = items[i];
+                    final (at, r) = items[i];
                     return Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: i == 0 ? 0.28 : 0.16),
+                        color: i == 0 ? t.border : t.insetSurface,
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(Fmt.time(t), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                          Text(Fmt.time(at), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 120),
                             child: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
@@ -150,7 +151,7 @@ class _TodayCard extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -437,6 +438,13 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
                         child: c.toARGB32() == _color.toARGB32() ? const Icon(Icons.check_rounded, color: Colors.white, size: 17) : null,
                       ),
                     ),
+                  // Màu tuỳ chỉnh (bộ chọn nâng cao)
+                  CustomColorButton(
+                    value: _color,
+                    size: 28,
+                    selected: !AppColors.palette.any((c) => c.toARGB32() == _color.toARGB32()),
+                    onChanged: (c) => setState(() => _color = c),
+                  ),
                 ],
               ),
             ],

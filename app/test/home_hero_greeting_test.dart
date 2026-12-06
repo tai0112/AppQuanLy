@@ -4,25 +4,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lht_money/data/home_style.dart';
 import 'package:lht_money/core/theme.dart';
 import 'package:lht_money/features/home.dart';
-import 'package:lht_money/features/home_settings.dart';
+import 'package:lht_money/data/banner_style.dart';
+import 'package:lht_money/features/banner_settings.dart';
 import 'package:lht_money/features/registry.dart';
 
 void main() {
-  group('Màu thẻ số dư', () {
-    test('mặc định theo màu chủ đạo; chọn màu → lưu #RRGGBB; giá trị hỏng → bỏ', () {
+  // Màu thẻ số dư cũ (heroColor) nay chuyển sang "Màu banner toàn ứng dụng" (GlobalBannerStyle) — giữ hành vi cũ.
+  group('Màu thẻ số dư (chuyển sang banner toàn app)', () {
+    test('mặc định theo màu chủ đạo; heroColor #RRGGBB giữ qua lưu; giá trị hỏng → bỏ', () {
       final d = HomeLayout.defaults();
       expect(d.heroColor, isNull);
       final primary = AppColors.seeds.first;
-      expect(d.heroGradient(primary).colors.first, HomeLayout.defaults().copyWith(heroColor: () => colorHex(primary)).heroGradient(Colors.red).colors.first);
+      final themeTokens = GlobalBannerResolver.resolve(GlobalBannerStyle.fromLegacyHero(null), primary);
+      expect(
+        themeTokens.gradient.colors.first,
+        GlobalBannerResolver.resolve(GlobalBannerStyle.fromLegacyHero(colorHex(primary)), Colors.red).gradient.colors.first,
+      );
 
       final red = d.copyWith(heroColor: () => '#E5484D');
       final back = HomeLayout.fromJson(red.toJson());
       expect(back.heroColor, '#E5484D');
-      expect(back.heroGradient(primary).colors.first, isNot(d.heroGradient(primary).colors.first));
+      expect(GlobalBannerStyle.fromLegacyHero(back.heroColor).startHex, isNot(colorHex(themeTokens.gradient.colors.first)));
 
       expect(HomeLayout.fromJson({...red.toJson(), 'heroColor': 'đỏ'}).heroColor, isNull);
       expect(HomeLayout.fromJson({...red.toJson(), 'heroColor': 123}).heroColor, isNull);
-      // Về "theo màu chủ đạo"
       expect(red.copyWith(heroColor: () => null).heroColor, isNull);
     });
 
@@ -33,27 +38,23 @@ void main() {
       expect(toggled.hideMoney, isTrue);
     });
 
-    test('màu nhạt vẫn được làm đậm → chữ trắng đọc rõ', () {
+    test('màu cũ nhạt được chuyển thành gradient đậm → chữ trắng đọc rõ như trước', () {
       for (final c in AppColors.palette) {
-        final g = HomeLayout.defaults().copyWith(heroColor: () => colorHex(c)).heroGradient(Colors.teal);
-        for (final stop in g.colors) {
+        final t = GlobalBannerResolver.resolve(GlobalBannerStyle.fromLegacyHero(colorHex(c)), Colors.teal);
+        expect(t.foreground, Colors.white, reason: colorHex(c));
+        for (final stop in t.gradient.colors) {
           expect(contrastRatio(Colors.white, stop), greaterThanOrEqualTo(4.5), reason: colorHex(c));
         }
       }
     });
 
-    testWidgets('bảng chọn: bấm màu → báo #RRGGBB; bấm "Theo màu chủ đạo" → null', (t) async {
-      String? picked = 'x';
+    testWidgets('mẫu banner hiện chữ "Tổng số dư"', (t) async {
       await t.pumpWidget(
         MaterialApp(
           theme: buildTheme(Brightness.dark, AppColors.seeds.first),
-          home: Scaffold(body: HeroColorPicker(value: null, onChanged: (v) => picked = v)),
+          home: Scaffold(body: BannerPreview(tokens: GlobalBannerResolver.resolve(GlobalBannerStyle.defaults, AppColors.seeds.first))),
         ),
       );
-      await t.tap(find.bySemanticsLabel('Màu ${colorHex(AppColors.palette[2])}'));
-      expect(picked, colorHex(AppColors.palette[2]));
-      await t.tap(find.bySemanticsLabel('Theo màu chủ đạo'));
-      expect(picked, isNull);
       expect(find.text('Tổng số dư'), findsOneWidget);
     });
   });

@@ -8,6 +8,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'banner_settings.dart';
 import '../core/format.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
@@ -279,41 +280,43 @@ class _JarsPageState extends ConsumerState<JarsPage> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
               children: [
-                AppCard(
-                  gradient: LinearGradient(colors: [AppColors.warning, AppColors.warning.withValues(alpha: 0.7)]),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.savings_rounded, color: Colors.white, size: 40),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Đang có trong hũ', style: TextStyle(color: Colors.white70)),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: AnimatedAmount(
-                                value: total,
-                                format: (v) => f.money(v),
-                                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+                BannerBuilder(
+                  builder: (context, t) => AppCard(
+                    gradient: t.gradient,
+                    child: Row(
+                      children: [
+                        Icon(Icons.savings_rounded, color: t.foreground, size: 40),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Đang có trong hũ', style: TextStyle(color: t.mutedForeground)),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: AnimatedAmount(
+                                  value: total,
+                                  format: (v) => f.money(v),
+                                  style: TextStyle(color: t.foreground, fontSize: 24, fontWeight: FontWeight.w800),
+                                ),
                               ),
-                            ),
-                            Text(
-                              '$active đang tích luỹ · $reached đã đạt · $completed hoàn thành',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 12),
-                            ),
-                            if (missing.isNotEmpty)
                               Text(
-                                'Chưa quy đổi: ${missing.join(', ')} (thiếu tỷ giá)',
-                                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                '$active đang tích luỹ · $reached đã đạt · $completed hoàn thành',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: t.foreground, fontSize: 12),
                               ),
-                          ],
+                              if (missing.isNotEmpty)
+                                Text(
+                                  'Chưa quy đổi: ${missing.join(', ')} (thiếu tỷ giá)',
+                                  style: TextStyle(color: t.foreground, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
