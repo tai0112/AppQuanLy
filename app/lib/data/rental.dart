@@ -219,6 +219,11 @@ String monthKey(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}'
 String rentalPeriodId(String propertyId, DateTime period) => const Uuid().v5(Namespace.oid.value, 'rental-period:$propertyId:${monthKey(period)}');
 String rentalStatementId(String periodId, String tenantId) => const Uuid().v5(Namespace.oid.value, 'rental-statement:$periodId:$tenantId');
 
+/// Id phiếu theo "thế hệ" của kỳ: kỳ bị xoá rồi tạo lại / huỷ rồi mở lại có thế hệ mới → phiếu mới có Id mới,
+/// không vô tình ghi đè / hồi sinh phiếu cũ (thế hệ 0 giữ Id cũ để tương thích dữ liệu đã có).
+String rentalStatementIdFor(RPeriod p, String tenantId) =>
+    p.generation == 0 ? rentalStatementId(p.id, tenantId) : const Uuid().v5(Namespace.oid.value, 'rental-statement:${p.id}:$tenantId:g${p.generation}');
+
 // ───────────────────────────── Bản ghi ─────────────────────────────
 
 class RProperty {
@@ -397,7 +402,7 @@ class RFee {
 class RPeriod {
   RPeriod(this.m);
   final Map<String, dynamic> m;
-  static const open = 1, settled = 2;
+  static const open = 1, settled = 2, cancelled = 3;
   static const resolutions = {1: 'Giữ lại', 2: 'Hoàn lại người thuê', 3: 'Chuyển sang kỳ sau', 4: 'Chủ nhà bù thiếu', 5: 'Thu bổ sung kỳ sau'};
   String get id => m['id'] as String;
   String get propertyId => m['propertyId'] as String;
@@ -406,6 +411,15 @@ class RPeriod {
   DateTime get endDate => _d(m['endDate'] as String?);
   int get status => (m['status'] as num?)?.toInt() ?? open;
   bool get isSettled => status == settled;
+
+  /// Kỳ đã huỷ (phiếu phát hành đã huỷ, giữ lịch sử) — không sửa, không tính vào báo cáo.
+  bool get isCancelled => status == cancelled;
+
+  /// Không cho sửa số liệu: đã quyết toán hoặc đã huỷ.
+  bool get isLocked => isSettled || isCancelled;
+
+  /// Thế hệ: số lần kỳ bị xoá (rồi tạo lại) hoặc bị huỷ — đổi Id phiếu của thế hệ mới.
+  int get generation => history.where((h) => h['action'] == 'delete' || h['action'] == 'cancel').length;
   int get revision => (m['revision'] as num?)?.toInt() ?? 0;
   int? get resolution => (m['resolution'] as num?)?.toInt();
   Map<String, dynamic>? get settlement {
@@ -570,12 +584,15 @@ class MeterSegment {
 }
 
 class MeterUsage {
-  MeterUsage(this.meter, {this.segments = const [], this.error, this.warning, this.opening, this.closing});
+  MeterUsage(this.meter, {this.segments = const [], this.error, this.errorCode, this.warning, this.opening, this.closing});
   final RMeter meter;
   final List<MeterSegment> segments;
 
   /// Chặn tính tiền: thiếu chỉ số / chỉ số giảm chưa xử lý.
   final String? error;
+
+  /// Mã lỗi ổn định (điều hướng, không đọc chữ): no_opening | no_closing | new_meter_no_final | rollover_unset | rollover_invalid | decreased.
+  final String? errorCode;
 
   /// Cảnh báo (vd bỏ trống nhiều kỳ).
   final String? warning;
@@ -602,11 +619,11 @@ MeterUsage meterUsage(RMeter meter, List<RReading> all, DateTime start, DateTime
   final before = list.where((r) => r.readOn.isBefore(start)).toList();
   final inside = list.where((r) => !r.readOn.isBefore(start) && !r.readOn.isAfter(end)).toList();
   if (before.isEmpty) {
-    return MeterUsage(meter, error: 'Chưa có chỉ số đầu (trước ${_vnDate(start)})', closing: inside.lastOrNull);
+    return MeterUsage(meter, error: 'Chưa có chỉ số đầu (trước ${_vnDate(start)})', errorCode: 'no_opening', closing: inside.lastOrNull);
   }
   var opening = before.last;
   // Thay công tơ ngay trước kỳ: số cuối cũ rồi số đầu mới cùng ngày → mốc là số đầu mới
-  if (inside.isEmpty) return MeterUsage(meter, error: 'Chưa nhập chỉ số mới', opening: opening);
+  if (inside.isEmpty) return MeterUsage(meter, error: 'Chưa nhập chỉ số mới', errorCode: 'no_closing', opening: opening);
   final closing = inside.last;
   String? warning;
   final gapDays = start.difference(opening.readOn).inDays;
@@ -625,6 +642,7 @@ MeterUsage meterUsage(RMeter meter, List<RReading> all, DateTime start, DateTime
         return MeterUsage(
           meter,
           error: 'Số đầu công tơ mới ngày ${_vnDate(cur.readOn)} cần có số cuối công tơ cũ ngay trước',
+          errorCode: 'new_meter_no_final',
           opening: opening,
           closing: closing,
         );
@@ -633,16 +651,19 @@ MeterUsage meterUsage(RMeter meter, List<RReading> all, DateTime start, DateTime
       continue;
     } else if (cur.kind == RReading.afterRollover) {
       final lim = meter.rolloverMilli;
-      if (lim == null) return MeterUsage(meter, error: 'Công tơ chưa cấu hình giới hạn quay vòng', opening: opening, closing: closing);
+      if (lim == null) {
+        return MeterUsage(meter, error: 'Công tơ chưa cấu hình giới hạn quay vòng', errorCode: 'rollover_unset', opening: opening, closing: closing);
+      }
       cons = lim - prev.valueMilli + cur.valueMilli;
       note = 'Quay vòng qua ${fmtMilli(lim)}';
-      if (cons < 0) return MeterUsage(meter, error: 'Số sau quay vòng không hợp lệ', opening: opening, closing: closing);
+      if (cons < 0) return MeterUsage(meter, error: 'Số sau quay vòng không hợp lệ', errorCode: 'rollover_invalid', opening: opening, closing: closing);
     } else {
       cons = cur.valueMilli - prev.valueMilli;
       if (cons < 0) {
         return MeterUsage(
           meter,
           error: 'Chỉ số giảm (${fmtMilli(prev.valueMilli)} → ${fmtMilli(cur.valueMilli)}): khai báo thay công tơ hoặc quay vòng',
+          errorCode: 'decreased',
           opening: opening,
           closing: closing,
         );
@@ -783,6 +804,111 @@ String? occupancyConflict(
   return null;
 }
 
+// ───────────────────────────── Cảnh báo có hành động ─────────────────────────────
+
+enum RentalIssueSeverity { blocker, warning }
+
+/// Hành động sửa của một cảnh báo — UI điều hướng theo giá trị này (KHÔNG đọc chữ tiếng Việt để đoán).
+enum RentalIssueAction {
+  /// Không có thao tác trực tiếp — [RentalIssue.hint] giải thích cách xử lý.
+  none,
+
+  /// Mở form mẫu phí "Tiền điện" điền sẵn theo công tơ điện, đúng nhà.
+  setElectricPrice,
+
+  /// Mở trang Đơn giá & khoản phí của nhà.
+  openFees,
+
+  /// Mở đúng mẫu phí [RentalIssue.feeId].
+  editFee,
+
+  /// Focus ô nhập chỉ số của công tơ [RentalIssue.meterId] trong kỳ.
+  enterReading,
+
+  /// Mở trang công tơ (bàn giao / thay công tơ / quay vòng / lịch sử).
+  openMeter,
+
+  /// Mở số vừa nhập của công tơ, giải thích ngưỡng, xác nhận "Số đúng".
+  confirmAnomaly,
+
+  /// Mở phiếu của người thuê [RentalIssue.tenantId] để nhập số tiền dòng thiếu.
+  editStatementLine,
+
+  /// Mở danh sách người thuê / phạm vi tầng (xung đột, ngày bàn giao).
+  resolveOccupancy,
+
+  /// Thêm người thuê (chọn nhiều tầng), không tự gán.
+  addTenant,
+
+  /// Mở form hoá đơn đúng nhóm phí [RentalIssue.group], đúng kỳ.
+  addBill,
+
+  /// Mở sheet thu tiền cho phiếu [RentalIssue.statementId].
+  collectPayment,
+
+  /// Mở sheet trả hoá đơn [RentalIssue.billId].
+  payBill,
+
+  /// Mở bộ xử lý xung đột đồng bộ của bản ghi [RentalIssue.entity]/[RentalIssue.recordId] (không tự ghi đè).
+  resolveSync,
+}
+
+/// Một cảnh báo / lỗi chặn có cấu trúc: mã ổn định + mức độ + đối tượng liên quan + hành động sửa.
+class RentalIssue {
+  const RentalIssue({
+    required this.code,
+    required this.severity,
+    required this.message,
+    this.action = RentalIssueAction.none,
+    this.hint,
+    this.propertyId,
+    this.periodId,
+    this.tenantId,
+    this.floorId,
+    this.meterId,
+    this.feeId,
+    this.billId,
+    this.statementId,
+    this.group,
+    this.entity,
+    this.recordId,
+  });
+
+  /// Mã ổn định (không đổi theo ngôn ngữ): missing_electric_price, no_fees, reading_missing, reading_error, handover_missing,
+  /// meter_parent_child, duplicate_meter_fee, no_alloc_basis, ratio_over, ratio_landlord, manual_amount, reading_gap, no_tenants,
+  /// occupancy_conflict, usage_anomaly, missing_bill, unpaid_statement, unpaid_bill, sync_conflict.
+  final String code;
+  final RentalIssueSeverity severity;
+  final String message;
+  final RentalIssueAction action;
+
+  /// Cách xử lý khi không có thao tác trực tiếp.
+  final String? hint;
+  final String? propertyId, periodId, tenantId, floorId, meterId, feeId, billId, statementId;
+  final int? group;
+  final String? entity, recordId;
+
+  bool get isBlocker => severity == RentalIssueSeverity.blocker;
+
+  /// Khoá gộp trùng: cùng mã + cùng đối tượng.
+  String get key => [code, tenantId, floorId, meterId, feeId, billId, statementId, group, recordId].map((x) => x ?? '').join('|');
+}
+
+/// Gộp trùng (giữ bản đầu), lỗi chặn trước cảnh báo, giữ thứ tự ổn định.
+List<RentalIssue> dedupeIssues(Iterable<RentalIssue> list) {
+  final seen = <String>{};
+  final out = [
+    for (final i in list)
+      if (seen.add(i.key)) i,
+  ];
+  return [...out.where((i) => i.isBlocker), ...out.where((i) => !i.isBlocker)];
+}
+
+RentalIssueAction _readingAction(MeterUsage u) => switch (u.errorCode) {
+  'no_opening' || 'no_closing' => RentalIssueAction.enterReading,
+  _ => RentalIssueAction.openMeter,
+};
+
 // ───────────────────────────── Phiếu thu ─────────────────────────────
 
 class TenantShare {
@@ -797,17 +923,20 @@ class TenantShare {
 }
 
 class StatementPreview {
-  StatementPreview(this.tenant, this.lines, {this.blockers = const [], this.warnings = const []});
+  StatementPreview(this.tenant, this.lines, {this.blockers = const [], this.warnings = const [], this.issues = const []});
   final RTenant tenant;
   final List<RLine> lines;
   final List<String> blockers;
   final List<String> warnings;
+
+  /// Cùng nội dung [blockers] dạng có cấu trúc (mã + hành động).
+  final List<RentalIssue> issues;
   int get total => lines.fold(0, (a, l) => a + l.amount);
   int get serviceTotal => lines.where((l) => !l.isRent).fold(0, (a, l) => a + l.amount);
 }
 
 class PeriodPreview {
-  PeriodPreview(this.period, this.start, this.end, this.usages, this.statements, {this.blockers = const [], this.warnings = const []});
+  PeriodPreview(this.period, this.start, this.end, this.usages, this.statements, {this.blockers = const [], this.warnings = const [], this.issues = const []});
   final DateTime period;
   final DateTime start;
   final DateTime end;
@@ -815,6 +944,9 @@ class PeriodPreview {
   final List<StatementPreview> statements;
   final List<String> blockers;
   final List<String> warnings;
+
+  /// [blockers] + [warnings] cấp kỳ dạng có cấu trúc (phiếu từng người ở [StatementPreview.issues]).
+  final List<RentalIssue> issues;
   int get total => statements.fold(0, (a, s) => a + s.total);
 }
 
@@ -834,12 +966,39 @@ PeriodPreview previewPeriod(
   final readings = [...d.readings.where((r) => pendingReadings.every((p) => p.id != r.id)), ...pendingReadings];
   final blockers = <String>[];
   final warnings = <String>[];
+  final issues = <RentalIssue>[];
+  final pid = d.property.id;
+  void block(String msg, String code, {RentalIssueAction action = RentalIssueAction.none, String? meterId, String? feeId, String? floorId}) {
+    blockers.add(msg);
+    issues.add(
+      RentalIssue(
+        code: code,
+        severity: RentalIssueSeverity.blocker,
+        message: msg,
+        action: action,
+        propertyId: pid,
+        meterId: meterId,
+        feeId: feeId,
+        floorId: floorId,
+      ),
+    );
+  }
+
+  void warn(String msg, String code, {RentalIssueAction action = RentalIssueAction.none, String? meterId, String? feeId}) {
+    warnings.add(msg);
+    issues.add(RentalIssue(code: code, severity: RentalIssueSeverity.warning, message: msg, action: action, propertyId: pid, meterId: meterId, feeId: feeId));
+  }
 
   // Công tơ tổng và con cùng tính thu → chặn (không cộng hai lần)
   final billing = d.meters.where((m) => m.billing && !m.archived).toList();
   for (final m in billing) {
     if (billing.any((c) => c.parentId == m.id)) {
-      blockers.add('Công tơ tổng "${m.name}" và công tơ con cùng được tính thu — chọn một nguồn');
+      block(
+        'Công tơ tổng "${m.name}" và công tơ con cùng được tính thu — chọn một nguồn',
+        'meter_parent_child',
+        action: RentalIssueAction.openMeter,
+        meterId: m.id,
+      );
     }
   }
   final usages = [for (final m in billing) meterUsage(m, readings, s, e)];
@@ -867,7 +1026,13 @@ PeriodPreview previewPeriod(
           mine.add(seg);
         } else if (activeEnd.contains(t.id) || activeStart.contains(t.id)) {
           // Người thuê đổi giữa đoạn mà không có chỉ số bàn giao → không giả số đo
-          blockers.add('${d.floor(u.meter.floorId)?.name ?? u.meter.name}: đổi người thuê giữa kỳ nhưng thiếu chỉ số bàn giao');
+          block(
+            '${d.floor(u.meter.floorId)?.name ?? u.meter.name}: đổi người thuê giữa kỳ nhưng thiếu chỉ số bàn giao',
+            'handover_missing',
+            action: RentalIssueAction.openMeter,
+            meterId: u.meter.id,
+            floorId: u.meter.floorId,
+          );
         }
       }
       (byType[u.meter.type] ??= []).add((u, mine));
@@ -878,13 +1043,29 @@ PeriodPreview previewPeriod(
   final previews = <StatementPreview>[];
   final perTenantLines = {for (final t in tenants) t.id: <RLine>[]};
   final perTenantBlock = {for (final t in tenants) t.id: <String>[]};
+  final perTenantIssues = {for (final t in tenants) t.id: <RentalIssue>[]};
+  void tIssue(String tenantId, String msg, String code, RentalIssueAction action, {String? meterId, String? feeId}) => perTenantIssues[tenantId]!.add(
+    RentalIssue(
+      code: code,
+      severity: RentalIssueSeverity.blocker,
+      message: msg,
+      action: action,
+      propertyId: pid,
+      tenantId: tenantId,
+      meterId: meterId,
+      feeId: feeId,
+    ),
+  );
   final fees = d.fees.where((f) => f.appliesTo(period)).toList();
   // Nhiều mẫu phí theo công tơ cùng loại cùng hiệu lực → không tự chọn mẫu đầu tiên, yêu cầu xử lý
   for (final type in const [RMeter.electric, RMeter.water]) {
     final same = fees.where((f) => f.method == RFee.meter && (f.meterType ?? RMeter.electric) == type).toList();
     if (same.length > 1) {
-      blockers.add(
+      block(
         'Có ${same.length} mẫu phí theo công tơ ${type == RMeter.water ? 'nước' : 'điện'} cùng hiệu lực (${same.map((f) => f.name).join(', ')}) — ngừng bớt để không tính trùng',
+        'duplicate_meter_fee',
+        action: RentalIssueAction.openFees,
+        feeId: same.last.id,
       );
     }
   }
@@ -895,8 +1076,9 @@ PeriodPreview previewPeriod(
     if (weights == null) {
       for (final t in tenants) {
         perTenantLines[t.id]!.add(RLine(key: f.id, templateId: f.id, name: f.name, group: f.group, amount: 0, missing: 'Không có cơ sở phân bổ ($basis = 0)'));
+        tIssue(t.id, '${f.name}: không có cơ sở phân bổ ($basis = 0)', 'no_alloc_basis', RentalIssueAction.editFee, feeId: f.id);
       }
-      warnings.add('${f.name}: không có cơ sở phân bổ ($basis = 0) — chủ nhà chịu');
+      warn('${f.name}: không có cơ sở phân bổ ($basis = 0) — chủ nhà chịu', 'no_alloc_basis', action: RentalIssueAction.editFee, feeId: f.id);
       return;
     }
     final parts = splitByWeights(total, weights)!;
@@ -920,9 +1102,11 @@ PeriodPreview previewPeriod(
             if (u.error != null) {
               miss = '${d.floor(u.meter.floorId)?.name ?? ''} ${u.meter.name}: ${u.error}'.trim();
               perTenantBlock[sh.tenant.id]!.add(miss);
+              final act = _readingAction(u);
+              tIssue(sh.tenant.id, miss, act == RentalIssueAction.enterReading ? 'reading_missing' : 'reading_error', act, meterId: u.meter.id);
               continue;
             }
-            if (u.warning != null) warnings.add('${u.meter.name}: ${u.warning}');
+            if (u.warning != null) warn('${u.meter.name}: ${u.warning}', 'reading_gap', action: RentalIssueAction.openMeter, meterId: u.meter.id);
             final cons = segs.fold<int>(0, (a, s) => a + s.consumptionMilli);
             final price = f.meterPriceFor(period, u.meter.id);
             final money = moneyOf(cons, price);
@@ -985,7 +1169,7 @@ PeriodPreview previewPeriod(
             final r = f.ratios;
             final sum = r.values.fold<int>(0, (a, b) => a + b);
             if (sum > 100000) {
-              blockers.add('${f.name}: tổng tỷ lệ ${fmtMilli(sum)}% vượt 100%');
+              block('${f.name}: tổng tỷ lệ ${fmtMilli(sum)}% vượt 100%', 'ratio_over', action: RentalIssueAction.editFee, feeId: f.id);
               break;
             }
             // Tỷ lệ < 100%: phần còn lại chủ nhà chịu (ghi rõ)
@@ -1004,11 +1188,19 @@ PeriodPreview previewPeriod(
                 ),
               );
             }
-            if (sum < 100000) warnings.add('${f.name}: chủ nhà chịu ${fmtMilli(100000 - sum)}% (${fmtVnd(parts.last)} đ)');
+            if (sum < 100000) {
+              warn(
+                '${f.name}: chủ nhà chịu ${fmtMilli(100000 - sum)}% (${fmtVnd(parts.last)} đ)',
+                'ratio_landlord',
+                action: RentalIssueAction.editFee,
+                feeId: f.id,
+              );
+            }
           default:
             for (final t in tenants) {
               final key = rentalStatementKey(t.id);
               final v = manual[key]?[f.id];
+              if (v == null) tIssue(t.id, '${f.name}: chưa nhập số tiền', 'manual_amount', RentalIssueAction.editStatementLine, feeId: f.id);
               perTenantLines[t.id]!.add(
                 RLine(key: f.id, templateId: f.id, name: f.name, group: f.group, amount: v ?? 0, manual: true, missing: v == null ? 'Chưa nhập số tiền' : null),
               );
@@ -1034,6 +1226,7 @@ PeriodPreview previewPeriod(
       case RFee.manual:
         for (final t in tenants) {
           final v = manual[rentalStatementKey(t.id)]?[f.id];
+          if (v == null) tIssue(t.id, '${f.name}: chưa nhập số tiền', 'manual_amount', RentalIssueAction.editStatementLine, feeId: f.id);
           perTenantLines[t.id]!.add(
             RLine(key: f.id, templateId: f.id, name: f.name, group: f.group, amount: v ?? 0, manual: true, missing: v == null ? 'Chưa nhập số tiền' : null),
           );
@@ -1066,20 +1259,33 @@ PeriodPreview previewPeriod(
     ];
     final miss = [for (final l in lines) ?l.missing];
     final sh = shares.firstWhere((x) => x.tenant.id == t.id);
-    final extra = <String>[
-      if (!hasElectricFee && (sh.meterUsage[RMeter.electric] ?? const []).isNotEmpty) rentalMissingElectricPrice,
-      if (lines.isEmpty) 'Chưa có khoản phí nào áp dụng cho kỳ này — thêm ở Đơn giá & khoản phí',
+    final noPrice = !hasElectricFee && (sh.meterUsage[RMeter.electric] ?? const []).isNotEmpty;
+    final extra = <String>[if (noPrice) rentalMissingElectricPrice, if (lines.isEmpty) rentalNoFees];
+    final tIssues = <RentalIssue>[
+      if (noPrice)
+        RentalIssue(
+          code: 'missing_electric_price',
+          severity: RentalIssueSeverity.blocker,
+          message: rentalMissingElectricPrice,
+          action: RentalIssueAction.setElectricPrice,
+          propertyId: pid,
+        ),
+      if (lines.isEmpty)
+        RentalIssue(code: 'no_fees', severity: RentalIssueSeverity.blocker, message: rentalNoFees, action: RentalIssueAction.openFees, propertyId: pid),
+      ...perTenantIssues[t.id]!,
     ];
-    previews.add(StatementPreview(t, lines, blockers: {...extra, ...perTenantBlock[t.id]!, ...miss}.toList()));
+    previews.add(StatementPreview(t, lines, blockers: {...extra, ...perTenantBlock[t.id]!, ...miss}.toList(), issues: dedupeIssues(tIssues)));
   }
-  if (tenants.isEmpty) warnings.add('Không có người thuê trong kỳ — không tạo phiếu thu');
-  return PeriodPreview(period, s, e, usages, previews, blockers: blockers.toSet().toList(), warnings: warnings.toSet().toList());
+  if (tenants.isEmpty) warn('Không có người thuê trong kỳ — không tạo phiếu thu', 'no_tenants', action: RentalIssueAction.addTenant);
+  return PeriodPreview(period, s, e, usages, previews, blockers: blockers.toSet().toList(), warnings: warnings.toSet().toList(), issues: dedupeIssues(issues));
 }
 
 String rentalStatementKey(String tenantId) => 'tenant:$tenantId';
 
 /// Thông báo chặn khi chưa có giá điện (UI dùng để hiện nút cấu hình).
 const rentalMissingElectricPrice = 'Chưa cấu hình giá điện (đ/kWh) — đặt ở Đơn giá & khoản phí';
+
+const rentalNoFees = 'Chưa có khoản phí nào áp dụng cho kỳ này — thêm ở Đơn giá & khoản phí';
 
 // ───────────────────────────── Tiêu thụ bất thường ─────────────────────────────
 
@@ -1249,6 +1455,7 @@ List<(int group, int billed, int bills, int paid, bool hasBill)> groupReconcilia
   var total = 0, n = 0;
   final open = <RPeriod>[];
   for (final p in d.periods) {
+    if (p.isCancelled) continue; // kỳ đã huỷ: không phải kỳ chưa quyết toán, không cộng
     if (!p.isSettled) {
       open.add(p);
       continue;
@@ -1519,7 +1726,7 @@ Map<String, List<RentalMonthRow>> rentalReport(List<RentalData> houses, DateTime
         for (var i = months - 1; i >= 0; i--)
           RentalMonthRow(DateTime(until.year, until.month - i), [
             for (final d in e.value)
-              if (d.periodOf(DateTime(until.year, until.month - i)) case final p?) summarizePeriod(d, p),
+              if (d.periodOf(DateTime(until.year, until.month - i)) case final p? when !p.isCancelled) summarizePeriod(d, p),
           ]),
       ],
   };
@@ -1542,4 +1749,247 @@ List<({RTenant tenant, int amount, int? overdueDays})> tenantDebts(RentalData d,
     for (final e in map.entries)
       if (d.tenants[e.key] case final t?) (tenant: t, amount: e.value.$1, overdueDays: e.value.$2),
   ]..sort((a, b) => b.amount.compareTo(a.amount));
+}
+
+// ───────────────────────────── Cảnh báo tổng hợp của kỳ ─────────────────────────────
+
+/// Mọi cảnh báo có hành động của một kỳ (một nguồn cho trang kỳ, tổng quan, phiếu): lỗi tính phiếu, tiêu thụ bất thường,
+/// trùng phạm vi thuê, thiếu hoá đơn, chưa thu / chưa chi, xung đột đồng bộ. Gộp trùng, lỗi chặn trước.
+/// [skipTenants]: người thuê đã có phiếu phát hành / đã khoá — lỗi tính lại của họ không còn chặn gì.
+List<RentalIssue> periodIssues(
+  RentalData d,
+  RPeriod p,
+  PeriodPreview pv, {
+  Map<String, String> anomalies = const {},
+  Set<String> confirmedAnomalies = const {},
+  Set<String> skipTenants = const {},
+}) {
+  final pid = d.property.id;
+  final out = <RentalIssue>[];
+  // Xung đột đồng bộ: luôn hiện (kể cả kỳ đã khoá)
+  void sync(String entity, Map<String, dynamic> m) => out.add(
+    RentalIssue(
+      code: 'sync_conflict',
+      severity: RentalIssueSeverity.blocker,
+      message: 'Máy chủ từ chối thay đổi (${m['_syncError']}) — chọn bản giữ lại',
+      action: RentalIssueAction.resolveSync,
+      propertyId: pid,
+      periodId: p.id,
+      entity: entity,
+      recordId: m['id'] as String?,
+    ),
+  );
+  if (p.syncError != null) sync(E.rentalPeriods, p.m);
+  for (final s in d.statementsOf(p.id).where((s) => s.syncError != null)) {
+    sync(E.rentalStatements, s.m);
+  }
+  for (final b in d.billsOf(p.id).where((b) => b.m['_syncError'] != null)) {
+    sync(E.rentalBills, b.m);
+  }
+  for (final a in d.allocations.where((a) => a.periodId == p.id && a.m['_syncError'] != null)) {
+    sync(E.rentalAllocations, a.m);
+  }
+  if (p.isLocked) return dedupeIssues(out);
+
+  out.addAll(pv.issues.map((i) => _withPeriod(i, p.id)));
+  for (final sp in pv.statements.where((sp) => !skipTenants.contains(sp.tenant.id))) {
+    out.addAll(sp.issues.map((i) => _withPeriod(i, p.id)));
+  }
+  for (final e in anomalies.entries.where((e) => !confirmedAnomalies.contains(e.key))) {
+    out.add(
+      RentalIssue(
+        code: 'usage_anomaly',
+        severity: RentalIssueSeverity.warning,
+        message: e.value,
+        action: RentalIssueAction.confirmAnomaly,
+        propertyId: pid,
+        periodId: p.id,
+        meterId: e.key,
+      ),
+    );
+  }
+  out.addAll(occupancyConflictIssues(d));
+  final sts = d.statementsOf(p.id);
+  final issued = sts.where((s) => s.status == RStatement.issued).toList();
+  // Thiếu hoá đơn: chỉ khi đã phát hành phiếu (đến bước đối chiếu), theo từng nhóm phí
+  if (issued.isNotEmpty) {
+    for (final g in settlementOf(d, p).missingGroups) {
+      out.add(
+        RentalIssue(
+          code: 'missing_bill',
+          severity: RentalIssueSeverity.warning,
+          message: 'Chưa có hoá đơn ${RFee.groups[g]?.toLowerCase() ?? 'khác'} (hoặc xác nhận không phát sinh)',
+          action: RentalIssueAction.addBill,
+          propertyId: pid,
+          periodId: p.id,
+          group: g,
+        ),
+      );
+    }
+  }
+  for (final s in issued) {
+    final left = s.total - d.paidTo(s.id);
+    if (left > 0) {
+      out.add(
+        RentalIssue(
+          code: 'unpaid_statement',
+          severity: RentalIssueSeverity.warning,
+          message: '${d.tenants[s.tenantId]?.name ?? 'Người thuê'} còn phải thu ${fmtVnd(left)} đ',
+          action: RentalIssueAction.collectPayment,
+          propertyId: pid,
+          periodId: p.id,
+          tenantId: s.tenantId,
+          statementId: s.id,
+        ),
+      );
+    }
+  }
+  for (final b in d.billsOf(p.id).where((b) => b.dataStatus == RBill.entered)) {
+    final left = b.amount - d.paidTo(b.id);
+    if (left > 0) {
+      out.add(
+        RentalIssue(
+          code: 'unpaid_bill',
+          severity: RentalIssueSeverity.warning,
+          message: 'Hoá đơn ${RFee.groups[b.group]?.toLowerCase() ?? 'khác'} chưa trả ${fmtVnd(left)} đ',
+          action: RentalIssueAction.payBill,
+          propertyId: pid,
+          periodId: p.id,
+          billId: b.id,
+          group: b.group,
+        ),
+      );
+    }
+  }
+  return dedupeIssues(out);
+}
+
+RentalIssue _withPeriod(RentalIssue i, String periodId) => RentalIssue(
+  code: i.code,
+  severity: i.severity,
+  message: i.message,
+  action: i.action,
+  hint: i.hint,
+  propertyId: i.propertyId,
+  periodId: periodId,
+  tenantId: i.tenantId,
+  floorId: i.floorId,
+  meterId: i.meterId,
+  feeId: i.feeId,
+  billId: i.billId,
+  statementId: i.statementId,
+  group: i.group,
+  entity: i.entity,
+  recordId: i.recordId,
+);
+
+/// Trùng phạm vi thuê dạng có cấu trúc (một cảnh báo mỗi cặp tầng / người thuê).
+List<RentalIssue> occupancyConflictIssues(RentalData d) {
+  final out = <RentalIssue>[];
+  final byFloor = <String, List<ROccupancy>>{};
+  for (final o in d.occupancies) {
+    (byFloor[o.floorId] ??= []).add(o);
+  }
+  for (final e in byFloor.entries) {
+    final l = e.value;
+    for (var i = 0; i < l.length; i++) {
+      for (var j = i + 1; j < l.length; j++) {
+        final a = l[i], b = l[j];
+        if (a.tenantId == b.tenantId || !a.overlaps(b.from, b.to ?? DateTime(9999))) continue;
+        out.add(
+          RentalIssue(
+            code: 'occupancy_conflict',
+            severity: RentalIssueSeverity.blocker,
+            message: '${d.floor(e.key)?.name ?? 'Tầng'}: ${d.tenants[a.tenantId]?.name ?? '?'} và ${d.tenants[b.tenantId]?.name ?? '?'} trùng thời gian',
+            action: RentalIssueAction.resolveOccupancy,
+            propertyId: d.property.id,
+            floorId: e.key,
+            tenantId: b.tenantId,
+            recordId: b.id,
+          ),
+        );
+      }
+    }
+  }
+  return out;
+}
+
+// ───────────────────────────── Xoá / huỷ kỳ ─────────────────────────────
+
+/// Thao tác được phép với một kỳ theo trạng thái + phụ thuộc.
+enum PeriodRemoval {
+  /// Chưa phát hành / chưa có tiền: xoá kỳ nháp (xoá theo phiếu nháp + hoá đơn chưa trả, giữ chỉ số công tơ).
+  deleteDraft,
+
+  /// Có phiếu đã phát hành nhưng chưa thu / chi tiền: huỷ kỳ (huỷ phiếu có lý do, giữ lịch sử), không xoá cứng.
+  cancel,
+
+  /// Có tiền thật / hoá đơn chia kỳ / nợ chuyển kỳ: chặn, liệt kê phụ thuộc + cách đối soát.
+  blocked,
+
+  /// Đã quyết toán hoặc đã huỷ: khoá; mở lại kỳ (cần lý do) rồi xử lý theo trạng thái mới.
+  locked,
+}
+
+/// Phụ thuộc của một kỳ (đọc từ dữ liệu trên máy; server kiểm tra lại khi đồng bộ).
+class PeriodDependencies {
+  PeriodDependencies({
+    required this.period,
+    required this.drafts,
+    required this.issued,
+    required this.cancelled,
+    required this.bills,
+    required this.splitBills,
+    required this.allocations,
+    required this.carryFrom,
+    required this.readings,
+  });
+
+  final RPeriod period;
+  final List<RStatement> drafts;
+  final List<RStatement> issued;
+  final List<RStatement> cancelled;
+
+  /// Hoá đơn của kỳ chưa có khoản trả (kể cả "không phát sinh").
+  final List<RBill> bills;
+
+  /// Hoá đơn chia nhiều kỳ (xoá một phần làm lệch tổng hoá đơn gốc).
+  final List<RBill> splitBills;
+
+  /// Phân bổ tiền thật (thu cho phiếu / trả hoá đơn) của kỳ.
+  final List<RAllocation> allocations;
+
+  /// Kỳ trước đã quyết toán "chuyển sang kỳ sau" / "thu bổ sung kỳ sau" → kỳ này đang nhận nợ chuyển kỳ.
+  final RPeriod? carryFrom;
+
+  /// Chỉ số công tơ nằm trong kỳ (giữ nguyên khi xoá — dùng chung làm số đầu / cuối kỳ khác).
+  final int readings;
+
+  PeriodRemoval get removal {
+    if (period.isLocked) return PeriodRemoval.locked;
+    if (allocations.isNotEmpty || splitBills.isNotEmpty || carryFrom != null) return PeriodRemoval.blocked;
+    if (issued.isNotEmpty || cancelled.isNotEmpty) return PeriodRemoval.cancel; // phiếu phát hành / đã huỷ là lịch sử: không xoá cứng
+    return PeriodRemoval.deleteDraft;
+  }
+
+  /// Số bản ghi sẽ bị xoá theo kỳ nháp.
+  int get dependentCount => drafts.length + bills.length;
+}
+
+PeriodDependencies periodDependencies(RentalData d, RPeriod p) {
+  final sts = d.statementsOf(p.id);
+  final bills = d.billsOf(p.id);
+  final prev = d.periodOf(DateTime(p.period.year, p.period.month - 1));
+  final meterIds = {for (final m in d.meters) m.id};
+  return PeriodDependencies(
+    period: p,
+    drafts: sts.where((s) => s.status == RStatement.draft).toList(),
+    issued: sts.where((s) => s.status == RStatement.issued).toList(),
+    cancelled: sts.where((s) => s.status == RStatement.cancelled).toList(),
+    bills: bills.where((b) => b.splitGroupId == null && !d.allocations.any((a) => a.targetId == b.id)).toList(),
+    splitBills: bills.where((b) => b.splitGroupId != null).toList(),
+    allocations: d.allocations.where((a) => a.periodId == p.id).toList(),
+    carryFrom: prev != null && prev.isSettled && (prev.resolution == 3 || prev.resolution == 5) ? prev : null,
+    readings: d.readings.where((r) => meterIds.contains(r.meterId) && !r.readOn.isBefore(p.startDate) && !r.readOn.isAfter(p.endDate)).length,
+  );
 }

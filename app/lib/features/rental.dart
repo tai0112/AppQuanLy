@@ -20,6 +20,7 @@ import 'banner_settings.dart';
 import 'common.dart';
 
 part 'rental_v2.dart';
+part 'rental_v5.dart';
 
 const rentalTables = [
   E.rentalProperties,
@@ -51,34 +52,51 @@ Future<T?> _sheet<T>(BuildContext context, Widget child) => showModalBottomSheet
 );
 
 /// Hỏi lý do (sửa phiếu / huỷ / mở lại kỳ) — bắt buộc nhập.
-Future<String?> _askReason(BuildContext context, String title, {String label = 'Lý do', String ok = 'Xác nhận', bool danger = false}) async {
+/// Hộp thoại tự giữ controller (huỷ khi hộp thoại thật sự rời cây) — không dùng controller đã dispose trong lúc
+/// hộp thoại còn chạy hiệu ứng đóng (lỗi cũ: dữ liệu đổi ngay sau khi xác nhận → dựng lại ô nhập đã dispose).
+Future<String?> _askReason(BuildContext context, String title, {String label = 'Lý do', String ok = 'Xác nhận', bool danger = false}) => showDialog<String>(
+  context: context,
+  builder: (_) => _ReasonDialog(title: title, label: label, ok: ok, danger: danger),
+);
+
+class _ReasonDialog extends StatefulWidget {
+  const _ReasonDialog({required this.title, required this.label, required this.ok, required this.danger});
+  final String title, label, ok;
+  final bool danger;
+
+  @override
+  State<_ReasonDialog> createState() => _ReasonDialogState();
+}
+
+class _ReasonDialogState extends State<_ReasonDialog> {
   final c = TextEditingController();
-  final r = await showDialog<String>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLines: 3,
-          minLines: 1,
-          onChanged: (_) => set(() {}),
-          decoration: InputDecoration(labelText: label),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
-          FilledButton(
-            style: danger ? FilledButton.styleFrom(backgroundColor: AppColors.expense) : null,
-            onPressed: c.text.trim().isEmpty ? null : () => Navigator.pop(ctx, c.text.trim()),
-            child: Text(ok),
-          ),
-        ],
-      ),
+
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: c,
+      autofocus: true,
+      maxLines: 3,
+      minLines: 1,
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(labelText: widget.label),
     ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Huỷ')),
+      FilledButton(
+        style: widget.danger ? FilledButton.styleFrom(backgroundColor: AppColors.expense) : null,
+        onPressed: c.text.trim().isEmpty ? null : () => Navigator.pop(context, c.text.trim()),
+        child: Text(widget.ok),
+      ),
+    ],
   );
-  c.dispose();
-  return r;
 }
 
 void _run(BuildContext context, VoidCallback f, {String? ok}) {
@@ -128,7 +146,7 @@ class _RentalPageState extends ConsumerState<RentalPage> with SingleTickerProvid
         body: EmptyState(
           icon: Icons.home_work_rounded,
           title: 'Chưa có nhà cho thuê',
-          subtitle: 'Tạo nhà, tầng và công tơ để chốt chỉ số, lập phiếu thu và quyết toán với hoá đơn thật mỗi kỳ.',
+          subtitle: 'Thiết lập nhanh: tên nhà, số tầng, công tơ, giá điện và khoản phí (bỏ qua được bước chưa cần). Sau đó chốt chỉ số, lập phiếu thu và quyết toán mỗi kỳ.',
           action: FilledButton.icon(onPressed: () => _createProperty(context), icon: const Icon(Icons.add_home_rounded), label: const Text('Tạo nhà cho thuê')),
         ),
       );
@@ -142,7 +160,7 @@ class _RentalPageState extends ConsumerState<RentalPage> with SingleTickerProvid
         title: const Text('Nhà cho thuê'),
         actions: [
           IconButton(tooltip: 'Thêm nhà', onPressed: () => _createProperty(context), icon: const Icon(Icons.add_home_rounded)),
-          IconButton(tooltip: 'Quản lý', onPressed: () => _tabs.animateTo(2), icon: const Icon(Icons.tune_rounded)),
+          IconButton(tooltip: 'Cấu hình nhà', onPressed: () => _tabs.animateTo(2), icon: const Icon(Icons.tune_rounded)),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(92),
@@ -221,94 +239,9 @@ class _RentalPageState extends ConsumerState<RentalPage> with SingleTickerProvid
   }
 
   Future<void> _createProperty(BuildContext context) async {
-    final id = await _sheet<String>(context, const _CreatePropertySheet());
-    if (id != null && mounted) setState(() => ref.read(storeProvider).setMeta(_metaProperty, id));
+    await _quickSetup(context, ref);
+    if (mounted) setState(() {});
   }
-}
-
-class _CreatePropertySheet extends ConsumerStatefulWidget {
-  const _CreatePropertySheet();
-
-  @override
-  ConsumerState<_CreatePropertySheet> createState() => _CreatePropertySheetState();
-}
-
-class _CreatePropertySheetState extends ConsumerState<_CreatePropertySheet> {
-  final name = TextEditingController(text: 'Nhà cho thuê');
-  int floors = 3;
-  bool meters = true;
-  bool starter = true;
-  final price = TextEditingController(text: '4000');
-
-  @override
-  void dispose() {
-    name.dispose();
-    price.dispose();
-    super.dispose();
-  }
-
-  int readingDay = 1;
-  int dueDay = 10;
-
-  @override
-  Widget build(BuildContext context) => FormSheetBody(
-    action: FilledButton(
-      onPressed: name.text.trim().isEmpty || parsePrice(price.text).milli == null
-          ? null
-          : () {
-              final id = RentalActions(ref.read(storeProvider)).createProperty(
-                name: name.text.trim(),
-                floorNames: [for (var i = 1; i <= floors; i++) 'Tầng $i'],
-                electricMeters: meters,
-                fees: starter
-                    ? RentalActions.starterFees(milliToJson(parsePrice(price.text).milli ?? 4000000))
-                    : [if (meters) RentalActions.electricFee(milliToJson(parsePrice(price.text).milli ?? 4000000))],
-                readingDay: readingDay,
-                dueDay: dueDay,
-              );
-              Navigator.pop(context, id);
-            },
-      child: const Text('Tạo nhà'),
-    ),
-    children: [
-      Text('Nhà cho thuê mới', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 16),
-      TextField(
-        controller: name,
-        onChanged: (_) => setState(() {}),
-        decoration: const InputDecoration(labelText: 'Tên nhà'),
-      ),
-      const SizedBox(height: 12),
-      _Stepper(label: 'Số tầng / phòng cho thuê', value: floors, min: 1, max: 20, onChanged: (v) => setState(() => floors = v)),
-      _Stepper(label: 'Ngày chốt chỉ số hằng tháng', value: readingDay, min: 1, max: 28, onChanged: (v) => setState(() => readingDay = v)),
-      _Stepper(label: 'Hạn thu tiền (ngày của tháng sau)', value: dueDay, min: 1, max: 28, onChanged: (v) => setState(() => dueDay = v)),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: meters,
-        onChanged: (v) => setState(() => meters = v),
-        title: const Text('Mỗi tầng một công tơ điện'),
-        subtitle: const Text('Số đọc có phần thập phân (vd 807,8 kWh)'),
-      ),
-      TextField(
-        controller: price,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: 'Giá điện mặc định (1 số điện)',
-          suffixText: 'đ/kWh',
-          helperText: 'Vd 4.000 · áp dụng cho mọi tầng; giá riêng từng tầng đặt ở Quản lý › Công tơ',
-          errorText: parsePrice(price.text).error,
-        ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: starter,
-        onChanged: (v) => setState(() => starter = v),
-        title: const Text('Thêm mẫu phí gợi ý'),
-        subtitle: const Text('Nước, mạng, thang máy, bảo dưỡng — sửa / xoá được trong Cài đặt nhà'),
-      ),
-    ],
-  );
 }
 
 class _Stepper extends StatelessWidget {
@@ -389,9 +322,13 @@ class _Chip extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          text,
-          style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700),
+        Flexible(
+          child: Text(
+            text,
+            softWrap: false,
+            overflow: TextOverflow.fade,
+            style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
         ),
       ],
     ),
@@ -434,7 +371,13 @@ class _PeriodsTab extends ConsumerWidget {
     final current = d.periodOf(now);
     final cum = cumulativeDiff(d);
     final list = d.periods.reversed.toList();
-    final conflicts = d.occupancyConflicts();
+    final conflicts = occupancyConflictIssues(d);
+    // Xoá kỳ bị máy chủ từ chối: kỳ đang ẩn trên máy (tombstone) → hiện để khôi phục
+    final rejected = ref
+        .read(storeProvider)
+        .all(E.rentalPeriods, includeDeleted: true)
+        .where((r) => r['propertyId'] == d.property.id && r['deletedAt'] != null && r['_syncError'] != null)
+        .toList();
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       children: [
@@ -446,7 +389,8 @@ class _PeriodsTab extends ConsumerWidget {
             hint: '${cum.settledCount} kỳ đã quyết toán${cum.unsettled.isEmpty ? '' : ' · ${cum.unsettled.length} kỳ chưa quyết toán (không cộng)'}',
           ),
         ),
-        for (final c in conflicts) _Note(c, error: true),
+        for (final r in rejected) _RejectedDeleteCard(rec: r),
+        for (final c in conflicts) _IssueCard(c, onAction: (i) => _resolveIssue(context, ref, i)),
         const SizedBox(height: 8),
         if (current == null)
           FilledButton.tonalIcon(
@@ -470,7 +414,7 @@ class _PeriodsTab extends ConsumerWidget {
             label: const Text('Mở kỳ tháng khác'),
           ),
         ),
-        for (final (i, p) in list.indexed) _PeriodCard(d: d, p: p).stagger(i),
+        for (final (i, p) in list.indexed) _PeriodCard(key: ValueKey('period:${p.id}'), d: d, p: p).stagger(i),
       ],
     );
   }
@@ -483,7 +427,7 @@ void _openPeriod(BuildContext context, String propertyId, String periodId, {Stri
 );
 
 class _PeriodCard extends StatelessWidget {
-  const _PeriodCard({required this.d, required this.p});
+  const _PeriodCard({super.key, required this.d, required this.p});
   final RentalData d;
   final RPeriod p;
 
@@ -509,7 +453,9 @@ class _PeriodCard extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(_month(p.period), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                      p.isSettled ? const _Chip('Đã quyết toán', AppColors.income) : const _Chip('Đang mở', AppColors.transfer),
+                      p.isSettled
+                          ? const _Chip('Đã quyết toán', AppColors.income)
+                          : (p.isCancelled ? const _Chip('Đã hủy', AppColors.expense) : const _Chip('Đang mở', AppColors.transfer)),
                       if (p.syncError != null) const _Chip('Xung đột', AppColors.expense),
                     ],
                   ),
@@ -528,7 +474,7 @@ class _PeriodCard extends StatelessWidget {
               )
             else
               Text('Tạm tính', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const Icon(Icons.chevron_right_rounded),
+            _PeriodMenu(d: d, p: p),
           ],
         ),
       ),
@@ -539,12 +485,16 @@ class _PeriodCard extends StatelessWidget {
 // ═══════════════════════════════ Trang kỳ ═══════════════════════════════
 
 class RentalPeriodPage extends ConsumerStatefulWidget {
-  const RentalPeriodPage({super.key, required this.propertyId, required this.periodId, this.section});
+  const RentalPeriodPage({super.key, required this.propertyId, required this.periodId, this.section, this.focusMeterId, this.focusTenantId});
   final String propertyId;
   final String periodId;
 
   /// Mở thẳng tới một phần: readings | statements | bills | settle.
   final String? section;
+
+  /// Mở từ cảnh báo: cuộn tới và focus ô chỉ số của công tơ này / phiếu của người thuê này.
+  final String? focusMeterId;
+  final String? focusTenantId;
 
   @override
   ConsumerState<RentalPeriodPage> createState() => _RentalPeriodPageState();
@@ -561,19 +511,23 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
   final Set<String> _okAnomalies = {};
   bool _issuing = false;
   final _keys = {
-    for (final k in const ['readings', 'statements', 'bills', 'settle']) k: GlobalKey(),
+    for (final k in const ['readings', 'statements', 'bills', 'settle', 'conflicts']) k: GlobalKey(),
   };
+  final _meterKeys = <String, GlobalKey>{};
+  final _tenantKeys = <String, GlobalKey>{};
+  final _closeFocus = <String, FocusNode>{};
+  final _openFocus = <String, FocusNode>{};
 
   @override
   void initState() {
     super.initState();
     final sec = widget.section;
-    if (sec != null && sec != 'readings') {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _keys[sec]?.currentContext;
-        if (c != null && mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (widget.focusMeterId != null) return _focusMeter(widget.focusMeterId!);
+      if (widget.focusTenantId != null) return _focusTenant(widget.focusTenantId!);
+      if (sec != null && sec != 'readings') _scrollTo(_keys[sec]);
+    });
   }
 
   @override
@@ -581,8 +535,37 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
     for (final c in [..._close.values, ..._open.values]) {
       c.dispose();
     }
+    for (final f in [..._closeFocus.values, ..._openFocus.values]) {
+      f.dispose();
+    }
     super.dispose();
   }
+
+  void _scrollTo(GlobalKey? k) {
+    final c = k?.currentContext;
+    if (c != null && mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic, alignment: 0.1);
+  }
+
+  /// Cuộn tới công tơ và focus ô còn thiếu (số đầu nếu chưa có, không thì số mới).
+  void _focusMeter(String meterId) {
+    _scrollTo(_meterKeys[meterId]);
+    final store = ref.read(storeProvider);
+    final raw = store.get(E.rentalPeriods, widget.periodId);
+    if (raw == null) return;
+    final d = RentalData.of(store, widget.propertyId);
+    final m = d.meters.where((x) => x.id == meterId).firstOrNull;
+    if (m == null || RPeriod(raw).isLocked) return;
+    final node = !_hasOpening(d, m, RPeriod(raw)) && (_open[meterId]?.text.trim().isEmpty ?? true) ? _openFocus[meterId] : _closeFocus[meterId];
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      if (mounted) node?.requestFocus();
+    });
+  }
+
+  void _focusTenant(String tenantId) => _scrollTo(_tenantKeys[tenantId] ?? _keys['statements']);
+
+  late final _focus = _PeriodFocus(meter: _focusMeter, tenant: _focusTenant, conflicts: () => _scrollTo(_keys['conflicts']));
+
+  void _fix(RentalIssue i) => _resolveIssue(context, ref, i, focus: _focus);
 
   RReading? _closingOf(RentalData d, RMeter m, RPeriod p) {
     final inside =
@@ -607,6 +590,8 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
       final c = _closingOf(d, m, p);
       _close[m.id] = TextEditingController(text: c == null ? '' : fmtMilli(c.valueMilli));
       _open[m.id] = TextEditingController();
+      _closeFocus[m.id] = FocusNode();
+      _openFocus[m.id] = FocusNode();
     }
     for (final s in d.statementsOf(p.id).where((s) => s.status == RStatement.draft)) {
       final key = rentalStatementKey(s.tenantId);
@@ -698,8 +683,17 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
     final pending = _pending(d, p);
     final preview = previewPeriod(d, p.period, manual: manual, extras: extras, pendingReadings: pending);
     final dirty = _readingsDirty(d, p);
-    final settled = p.isSettled;
+    final settled = p.isLocked;
     final anomalies = usageAnomalies(d, p.period, preview.usages, absMilli: rentalAnomalyMilli(store));
+    // Lỗi theo từng phiếu hiện ngay trong phiếu → ở đầu trang chỉ hiện cảnh báo cấp kỳ (không lặp)
+    final issues = periodIssues(
+      d,
+      p,
+      preview,
+      anomalies: anomalies,
+      confirmedAnomalies: _okAnomalies,
+      skipTenants: {for (final sp in preview.statements) sp.tenant.id},
+    ).where((i) => i.code != 'sync_conflict').toList();
     final conflicts = <(String, Map<String, dynamic>)>[
       if (p.syncError != null) (E.rentalPeriods, p.m),
       for (final s in d.statementsOf(p.id).where((s) => s.syncError != null)) (E.rentalStatements, s.m),
@@ -723,27 +717,28 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
         appBar: AppBar(
           title: Text('${d.property.name} · ${_month(p.period).toLowerCase()}'),
           actions: [
-            if (store.isDirty(E.rentalPeriods, p.id)) const Padding(padding: EdgeInsets.only(right: 12), child: _Chip('Chờ đồng bộ', AppColors.warning)),
+            if (store.isDirty(E.rentalPeriods, p.id)) const Padding(padding: EdgeInsets.only(right: 4), child: _Chip('Chờ đồng bộ', AppColors.warning)),
+            _PeriodMenu(d: d, p: p, inPage: true),
           ],
         ),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
           children: [
+            SizedBox(key: _keys['conflicts']),
             for (final (entity, rec) in conflicts) _ConflictCard(entity: entity, rec: rec),
-            if (settled)
+            if (p.isCancelled)
+              const _Note('Kỳ đã hủy — phiếu đã phát hành được giữ trong lịch sử. Mở lại kỳ (menu ⋯, cần lý do) nếu phải lập phiếu mới.')
+            else if (settled)
               const _Note('Kỳ đã quyết toán — số liệu đã khoá. Mở lại kỳ (cần lý do) nếu phải điều chỉnh.')
-            else ...[
-              for (final b in preview.blockers) _Note(b, error: true),
-              for (final w in preview.warnings) _Note(w),
-              if (preview.statements.any((sp) => sp.blockers.contains(rentalMissingElectricPrice)) || !d.fees.any((f) => !f.isRent && !f.archived))
-                _ConfigCta(d: d),
-            ],
+            else
+              for (final i in issues) _IssueCard(i, onAction: _fix),
             SectionTitle('1. Chỉ số công tơ', key: _keys['readings'], trailing: Text(Fmt.date(_readDay(d, p)))),
             _readingsCard(d, p, preview, settled, dirty, anomalies),
             SectionTitle('2. Phiếu thu', key: _keys['statements']),
             if (preview.statements.isEmpty && d.statementsOf(p.id).isEmpty) const AppCard(child: Text('Chưa có người thuê trong kỳ. Thêm ở tab "Người thuê".')),
             for (final sp in preview.statements)
               _StatementCard(
+                key: _tenantKeys.putIfAbsent(sp.tenant.id, GlobalKey.new),
                 d: d,
                 p: p,
                 sp: sp,
@@ -751,10 +746,15 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
                 onManual: _setManual,
                 onExtra: _addExtra,
                 onRemoveExtra: _removeExtra,
+                onFix: _fix,
                 onIssue: _issuing ? null : (sp, {RStatement? revise, String? reason}) => _issue(sp, anomalies, revise: revise, reason: reason),
               ),
-            // Phiếu của người không còn trong kỳ (đã huỷ / đổi phạm vi) vẫn hiện để theo dõi tiền đã nhận
-            for (final s in d.statementsOf(p.id).where((s) => preview.statements.every((sp) => sp.tenant.id != s.tenantId)))
+            // Phiếu của người không còn trong kỳ (đã huỷ / đổi phạm vi) hoặc của thế hệ trước (kỳ đã huỷ rồi mở lại) vẫn hiện
+            // để theo dõi tiền đã nhận / lịch sử
+            for (final s
+                in d
+                    .statementsOf(p.id)
+                    .where((s) => s.id != rentalStatementIdFor(p, s.tenantId) || preview.statements.every((sp) => sp.tenant.id != s.tenantId)))
               _StatementCard(d: d, p: p, saved: s, dirtyReadings: dirty, onManual: _setManual, onExtra: _addExtra, onRemoveExtra: _removeExtra),
             SectionTitle('3. Hoá đơn nhà cung cấp', key: _keys['bills']),
             _BillsCard(d: d, p: p),
@@ -880,6 +880,7 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
                 final ok = u != null && u.error == null && ce == null && oe == null;
                 final anomaly = anomalies[m.id];
                 return Padding(
+                  key: _meterKeys.putIfAbsent(m.id, GlobalKey.new),
                   padding: const EdgeInsets.only(bottom: 14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -908,6 +909,7 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
                                   )
                                 : TextField(
                                     controller: _open[m.id],
+                                    focusNode: _openFocus[m.id],
                                     enabled: !settled,
                                     textInputAction: TextInputAction.next,
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -919,6 +921,7 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
                           Expanded(
                             child: TextField(
                               controller: _close[m.id],
+                              focusNode: _closeFocus[m.id],
                               enabled: !settled,
                               textInputAction: TextInputAction.next,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1044,6 +1047,8 @@ class _ConflictCard extends ConsumerWidget {
       'revision_conflict' => 'Máy khác đã sửa bản ghi này (phiên bản mới hơn)',
       'allocation_exceeds' => 'Tổng phân bổ vượt số tiền của giao dịch',
       'rental_total' => 'Tổng phiếu không khớp các dòng',
+      'rental_locked' => 'Bản ghi đã có tiền / đã phát hành / đã quyết toán trên máy khác — không xoá hay huỷ được',
+      'rental_deleted' => 'Kỳ đã bị xoá trên thiết bị khác — bản này không được khôi phục tự động',
       _ => 'Máy chủ từ chối: $reason',
     };
     return Padding(
@@ -1082,6 +1087,8 @@ class _ConflictCard extends ConsumerWidget {
 
 class _StatementCard extends ConsumerWidget {
   const _StatementCard({
+    super.key,
+    this.onFix,
     required this.d,
     required this.p,
     this.sp,
@@ -1104,13 +1111,16 @@ class _StatementCard extends ConsumerWidget {
   final void Function(String tenantId, RLine l) onExtra;
   final void Function(String tenantId, String key) onRemoveExtra;
 
+  /// Mở đúng chỗ sửa của một lỗi chặn phát hành.
+  final void Function(RentalIssue)? onFix;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.read(storeProvider);
     final a = RentalActions(store);
     final scheme = Theme.of(context).colorScheme;
     final tenantId = sp?.tenant.id ?? saved!.tenantId;
-    final sid = rentalStatementId(p.id, tenantId);
+    final sid = rentalStatementIdFor(p, tenantId);
     final rec = saved?.m ?? store.get(E.rentalStatements, sid);
     final s = rec == null || rec['deletedAt'] != null ? null : RStatement(rec);
     final locked = s != null && s.status != RStatement.draft;
@@ -1119,7 +1129,7 @@ class _StatementCard extends ConsumerWidget {
     final paid = s == null ? 0 : d.paidTo(s.id);
     final changed = locked && s.status == RStatement.issued && sp != null && jsonEncode([for (final l in sp!.lines) l.toJson()]) != s.m['linesJson'];
     final blockers = sp?.blockers ?? const <String>[];
-    final editable = !p.isSettled && !locked;
+    final editable = !p.isLocked && !locked;
     final tenant = d.tenants[tenantId];
     final debt = previousDebt(d, tenantId, p.period);
 
@@ -1134,12 +1144,22 @@ class _StatementCard extends ConsumerWidget {
                 Expanded(
                   child: Text(tenant?.name ?? 'Người thuê', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                 ),
-                if (s != null && store.isDirty(E.rentalStatements, s.id)) ...[const _Chip('Chờ đồng bộ', AppColors.warning), const SizedBox(width: 6)],
-                _Chip(s == null ? 'Dự kiến' : '${RStatement.statusLabels[s.status]}${s.revision > 1 ? ' · v${s.revision}' : ''}', switch (s?.status) {
-                  RStatement.issued => AppColors.income,
-                  RStatement.cancelled => AppColors.expense,
-                  _ => scheme.onSurfaceVariant,
-                }),
+                // Nhiều chip trên màn hẹp → xuống dòng thay vì tràn
+                Flexible(
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (s != null && store.isDirty(E.rentalStatements, s.id)) const _Chip('Chờ đồng bộ', AppColors.warning),
+                      _Chip(s == null ? 'Dự kiến' : '${RStatement.statusLabels[s.status]}${s.revision > 1 ? ' · v${s.revision}' : ''}', switch (s?.status) {
+                        RStatement.issued => AppColors.income,
+                        RStatement.cancelled => AppColors.expense,
+                        _ => scheme.onSurfaceVariant,
+                      }),
+                    ],
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -1164,8 +1184,11 @@ class _StatementCard extends ConsumerWidget {
               if (s.sentAt != null) _Kv('Đã gửi', Fmt.dateTime(s.sentAt!.toLocal())),
             ],
             if (editable)
-              for (final b in blockers) _Note(b, error: true),
-            if (changed && !p.isSettled) const _Note('Số liệu đã đổi so với phiếu đã phát hành — dùng "Sửa phiếu" để tạo phiên bản mới.'),
+              if (sp != null && sp!.issues.isNotEmpty)
+                for (final i in sp!.issues) _IssueCard(i, onAction: onFix)
+              else
+                for (final b in blockers) _Note(b, error: true),
+            if (changed && !p.isLocked) const _Note('Số liệu đã đổi so với phiếu đã phát hành — dùng "Sửa phiếu" để tạo phiên bản mới.'),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -1209,7 +1232,7 @@ class _StatementCard extends ConsumerWidget {
                     )
                   else
                     TextButton(onPressed: () => a.markSent(s, sent: false), child: const Text('Bỏ đã gửi')),
-                  if (!p.isSettled && paid < s.total)
+                  if (!p.isLocked && paid < s.total)
                     FilledButton.icon(
                       onPressed: () => _sheet<void>(
                         context,
@@ -1225,7 +1248,7 @@ class _StatementCard extends ConsumerWidget {
                       icon: const Icon(Icons.payments_rounded, size: 18),
                       label: const Text('Thu tiền'),
                     ),
-                  if (!p.isSettled && changed && sp != null)
+                  if (!p.isLocked && changed && sp != null)
                     FilledButton.tonal(
                       onPressed: sp!.blockers.isNotEmpty || onIssue == null
                           ? null
@@ -1235,7 +1258,7 @@ class _StatementCard extends ConsumerWidget {
                             },
                       child: const Text('Sửa phiếu'),
                     ),
-                  if (!p.isSettled)
+                  if (!p.isLocked)
                     TextButton(
                       style: TextButton.styleFrom(foregroundColor: AppColors.expense),
                       onPressed: () async {
@@ -1247,7 +1270,7 @@ class _StatementCard extends ConsumerWidget {
                 ],
               ],
             ),
-            if (s != null) _Payments(d: d, targetId: s.id, locked: p.isSettled),
+            if (s != null) _Payments(d: d, targetId: s.id, locked: p.isLocked),
             if (s != null && s.history.isNotEmpty)
               Theme(
                 data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -1283,6 +1306,8 @@ class _StatementCard extends ConsumerWidget {
     'cancel' => 'Huỷ',
     'settle' => 'Quyết toán',
     'reopen' => 'Mở lại',
+    'delete' => 'Xoá kỳ',
+    'recreate' => 'Tạo lại kỳ',
     _ => '$a',
   };
 
@@ -1491,8 +1516,13 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
     super.dispose();
   }
 
+  late final String _amount0 = amount.text;
+  bool get _dirty => amount.text != _amount0 || note.text.trim().isNotEmpty || linkTx != null;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _DraftGuard(dirty: _dirty, child: _form(context));
+
+  Widget _form(BuildContext context) {
     final f = ref.watch(financeProvider);
     final store = ref.read(storeProvider);
     final income = widget.targetType == RAllocation.toStatement;
@@ -1650,7 +1680,7 @@ class _BillsCard extends ConsumerWidget {
                     ? 'Không phát sinh'
                     : '${_vnd(b.amount)} · đã trả ${_vnd(d.paidTo(b.id))}${b.dueDate == null ? '' : ' · hạn ${Fmt.date(b.dueDate!)}'}${b.note == null ? '' : '\n${b.note}'}',
               ),
-              trailing: p.isSettled
+              trailing: p.isLocked
                   ? null
                   : Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1684,8 +1714,8 @@ class _BillsCard extends ConsumerWidget {
                       ],
                     ),
             ),
-          for (final b in bills) _Payments(d: d, targetId: b.id, locked: p.isSettled),
-          if (!p.isSettled) ...[
+          for (final b in bills) _Payments(d: d, targetId: b.id, locked: p.isLocked),
+          if (!p.isLocked) ...[
             const SizedBox(height: 6),
             OutlinedButton.icon(
               onPressed: () => _sheet<void>(context, _BillSheet(d: d, p: p)),
@@ -1700,16 +1730,21 @@ class _BillsCard extends ConsumerWidget {
 }
 
 class _BillSheet extends ConsumerStatefulWidget {
-  const _BillSheet({required this.d, required this.p});
+  const _BillSheet({required this.d, required this.p, this.group});
   final RentalData d;
   final RPeriod p;
+
+  /// Nhóm phí điền sẵn (mở từ cảnh báo "thiếu hoá đơn").
+  final int? group;
 
   @override
   ConsumerState<_BillSheet> createState() => _BillSheetState();
 }
 
 class _BillSheetState extends ConsumerState<_BillSheet> {
-  late int group = groupReconciliation(widget.d, widget.p).where((r) => !r.$5).firstOrNull?.$1 ?? 1;
+  late int group = widget.group ?? groupReconciliation(widget.d, widget.p).where((r) => !r.$5).firstOrNull?.$1 ?? 1;
+  bool _tried = false;
+  final _amountFocus = FocusNode();
   final amount = TextEditingController();
   final supplier = TextEditingController();
   final billNo = TextEditingController();
@@ -1723,90 +1758,106 @@ class _BillSheetState extends ConsumerState<_BillSheet> {
     amount.dispose();
     supplier.dispose();
     billNo.dispose();
+    _amountFocus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final v = parseVnd(amount.text) ?? 0;
-    return FormSheetBody(
-      action: FilledButton(
-        onPressed: !none && v <= 0
-            ? null
-            : () {
-                try {
-                  RentalActions(ref.read(storeProvider)).addBill(
-                    property: widget.d.property,
-                    period: widget.p,
-                    group: group,
-                    amount: v,
-                    confirmedNone: none,
-                    supplier: supplier.text.trim().isEmpty ? null : supplier.text.trim(),
-                    billNo: billNo.text.trim().isEmpty ? null : billNo.text.trim(),
-                    dueDate: due,
-                    months: months,
-                    existingId: id,
-                  );
-                  Navigator.pop(context);
-                } catch (e) {
-                  showToast(context, e is ArgumentError ? '${e.message}' : '$e', error: true);
-                }
-              },
-        child: const Text('Lưu hoá đơn'),
+    final dirty = amount.text.isNotEmpty || supplier.text.isNotEmpty || billNo.text.isNotEmpty || none || due != null;
+    return _DraftGuard(
+      dirty: dirty,
+      child: FormSheetBody(
+        action: FilledButton(
+          onPressed: () {
+            if (!none && v <= 0) {
+              // Lỗi hiện ngay tại ô + đưa con trỏ tới ô sai
+              setState(() => _tried = true);
+              _amountFocus.requestFocus();
+              return;
+            }
+            try {
+              RentalActions(ref.read(storeProvider)).addBill(
+                property: widget.d.property,
+                period: widget.p,
+                group: group,
+                amount: v,
+                confirmedNone: none,
+                supplier: supplier.text.trim().isEmpty ? null : supplier.text.trim(),
+                billNo: billNo.text.trim().isEmpty ? null : billNo.text.trim(),
+                dueDate: due,
+                months: months,
+                existingId: id,
+              );
+              Navigator.pop(context);
+            } catch (e) {
+              showToast(context, e is ArgumentError ? '${e.message}' : '$e', error: true);
+            }
+          },
+          child: const Text('Lưu hoá đơn'),
+        ),
+        children: [
+          Text('Hoá đơn ${_month(widget.p.period).toLowerCase()}', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            initialValue: group,
+            decoration: _field('Nhóm phí', required: true),
+            items: [for (final e in RFee.groups.entries.where((e) => e.key != RFee.rentGroup)) DropdownMenuItem(value: e.key, child: Text(e.value))],
+            onChanged: (g) => setState(() => group = g ?? group),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: none,
+            onChanged: (x) => setState(() => none = x),
+            title: const Text('Không phát sinh kỳ này'),
+            subtitle: const Text('Xác nhận 0 đ — khác với "chưa nhập"'),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: none
+                ? const SizedBox(width: double.infinity)
+                : Column(
+                    children: [
+                      TextField(
+                        controller: amount,
+                        focusNode: _amountFocus,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: const [ThousandsInputFormatter()],
+                        onChanged: (_) => setState(() {}),
+                        decoration: _field(
+                          'Số tiền hoá đơn',
+                          required: true,
+                          suffix: 'đ',
+                          error: _tried && v <= 0 ? 'Nhập số tiền > 0, hoặc bật "Không phát sinh kỳ này"' : null,
+                        ),
+                      ),
+                      TextField(
+                        controller: supplier,
+                        decoration: const InputDecoration(labelText: 'Nhà cung cấp (tuỳ chọn)'),
+                      ),
+                      TextField(
+                        controller: billNo,
+                        decoration: const InputDecoration(labelText: 'Số hoá đơn (tuỳ chọn)'),
+                      ),
+                      _Stepper(label: 'Hoá đơn cho số kỳ (chia đều)', value: months, min: 1, max: 12, onChanged: (x) => setState(() => months = x)),
+                      if (months > 1 && v > 0) _Note('Mỗi kỳ ${fmtVnd(v ~/ months)} đ (phần lẻ cộng vào kỳ đầu theo thứ tự) — không tính trùng ở các kỳ sau'),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.event_rounded),
+                        title: Text(due == null ? 'Hạn thanh toán (tuỳ chọn)' : 'Hạn: ${Fmt.date(due!)}'),
+                        onTap: () async {
+                          final r = await pickDateTime(context, due ?? DateTime.now(), withTime: false);
+                          if (r != null) setState(() => due = r);
+                        },
+                      ),
+                    ],
+                  ),
+          ),
+        ],
       ),
-      children: [
-        Text('Hoá đơn ${_month(widget.p.period).toLowerCase()}', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          initialValue: group,
-          decoration: const InputDecoration(labelText: 'Nhóm phí'),
-          items: [for (final e in RFee.groups.entries.where((e) => e.key != RFee.rentGroup)) DropdownMenuItem(value: e.key, child: Text(e.value))],
-          onChanged: (g) => setState(() => group = g ?? group),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: none,
-          onChanged: (x) => setState(() => none = x),
-          title: const Text('Không phát sinh kỳ này'),
-          subtitle: const Text('Xác nhận 0 đ — khác với "chưa nhập"'),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          child: none
-              ? const SizedBox(width: double.infinity)
-              : Column(
-                  children: [
-                    TextField(
-                      controller: amount,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: const [ThousandsInputFormatter()],
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(labelText: 'Số tiền hoá đơn', suffixText: 'đ'),
-                    ),
-                    TextField(
-                      controller: supplier,
-                      decoration: const InputDecoration(labelText: 'Nhà cung cấp (tuỳ chọn)'),
-                    ),
-                    TextField(
-                      controller: billNo,
-                      decoration: const InputDecoration(labelText: 'Số hoá đơn (tuỳ chọn)'),
-                    ),
-                    _Stepper(label: 'Hoá đơn cho số kỳ (chia đều)', value: months, min: 1, max: 12, onChanged: (x) => setState(() => months = x)),
-                    if (months > 1 && v > 0) _Note('Mỗi kỳ ${fmtVnd(v ~/ months)} đ (phần lẻ cộng vào kỳ đầu theo thứ tự) — không tính trùng ở các kỳ sau'),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.event_rounded),
-                      title: Text(due == null ? 'Hạn thanh toán (tuỳ chọn)' : 'Hạn: ${Fmt.date(due!)}'),
-                      onTap: () async {
-                        final r = await pickDateTime(context, due ?? DateTime.now(), withTime: false);
-                        if (r != null) setState(() => due = r);
-                      },
-                    ),
-                  ],
-                ),
-        ),
-      ],
     );
   }
 }
@@ -1829,6 +1880,22 @@ class _SettlementCardState extends ConsumerState<_SettlementCard> {
   Widget build(BuildContext context) {
     final d = widget.d, p = widget.p;
     final a = RentalActions(ref.read(storeProvider));
+    if (p.isCancelled) {
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Kỳ đã hủy — không quyết toán. Báo cáo và lũy kế không tính kỳ này.'),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => _periodAction(context, ref, d, p, 'reopen'),
+              icon: const Icon(Icons.lock_open_rounded),
+              label: const Text('Mở lại kỳ'),
+            ),
+          ],
+        ),
+      );
+    }
     if (p.isSettled) {
       final s = p.settlement ?? const {};
       int v(String k) => (s[k] as num?)?.toInt() ?? 0;
@@ -2394,7 +2461,8 @@ class RentalSettingsPage extends ConsumerWidget {
     final d = RentalData.of(store, propertyId);
     final p = d.property;
     final a = RentalActions(store);
-    final house = section != 'fees', fees = section != 'house';
+    final house = section != 'fees' && section != 'reminders', fees = section != 'house' && section != 'reminders';
+    final reminders = house || section == 'reminders';
     final elec = d.fees.where((f) => !f.archived && f.method == RFee.meter && (f.meterType ?? RMeter.electric) == RMeter.electric).toList();
     final water = d.fees.where((f) => !f.archived && f.method == RFee.meter && f.meterType == RMeter.water).toList();
     return Scaffold(
@@ -2402,12 +2470,38 @@ class RentalSettingsPage extends ConsumerWidget {
         title: Text(switch (section) {
           'house' => 'Nhà & tầng',
           'fees' => 'Đơn giá & khoản phí',
+          'reminders' => 'Nhắc nhở',
           _ => 'Cài đặt nhà',
         }),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
+          if (reminders)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.event_note_rounded),
+                      title: const Text('Ngày chốt chỉ số'),
+                      subtitle: const Text('Nhắc 9:00 ngày chốt; mở kỳ dùng ngày này làm ngày đọc số'),
+                      trailing: Text(p.readingDay == null ? 'Cuối tháng' : 'Ngày ${p.readingDay}'),
+                      onTap: () => _pickDay(context, store, p, 'readingDay'),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.alarm_rounded),
+                      title: const Text('Hạn thu (tháng sau)'),
+                      subtitle: const Text('Nhắc thu khi phiếu đã phát hành còn nợ; hoá đơn nhắc trước hạn 1 ngày'),
+                      trailing: Text(p.dueDay == null ? 'Không' : 'Ngày ${p.dueDay}'),
+                      onTap: () => _pickDay(context, store, p, 'dueDay'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (house) ...[
             AppCard(
               padding: EdgeInsets.zero,
@@ -2419,18 +2513,6 @@ class RentalSettingsPage extends ConsumerWidget {
                     subtitle: Text(p.address ?? 'Chưa có địa chỉ'),
                     trailing: const Icon(Icons.edit_rounded, size: 18),
                     onTap: () => _editProperty(context, store, p),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.event_note_rounded),
-                    title: const Text('Ngày chốt chỉ số'),
-                    trailing: Text(p.readingDay == null ? 'Cuối tháng' : 'Ngày ${p.readingDay}'),
-                    onTap: () => _pickDay(context, store, p, 'readingDay'),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.alarm_rounded),
-                    title: const Text('Hạn thu (tháng sau)'),
-                    trailing: Text(p.dueDay == null ? 'Không' : 'Ngày ${p.dueDay}'),
-                    onTap: () => _pickDay(context, store, p, 'dueDay'),
                   ),
                   ListTile(
                     leading: const Icon(Icons.warning_amber_rounded),
@@ -2517,7 +2599,7 @@ class RentalSettingsPage extends ConsumerWidget {
                     ListTile(
                       title: Text(f.name, style: TextStyle(decoration: f.archived ? TextDecoration.lineThrough : null)),
                       subtitle: Text(
-                        '${RFee.methods[f.method]} · ${_feeAmount(f)}${f.method == RFee.meter && f.meterPricesFor(DateTime.now()).isNotEmpty ? ' (có giá riêng theo tầng)' : ''} · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
+                        '${RFee.methods[f.method]} · ${f.method == RFee.meter && f.meterType != RMeter.water ? _electricPriceLabel(f, DateTime.now()) : _feeAmount(f)}${f.method == RFee.meter && f.meterPricesFor(DateTime.now()).isNotEmpty ? ' (${f.meterPricesFor(DateTime.now()).length} công tơ giá riêng)' : ''} · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
                       ),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => _sheet<void>(context, _FeeSheet(d: d, fee: f)),
@@ -2672,8 +2754,15 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
     return method == RFee.meter ? parsePrice(amount.text).milli : parseDec(amount.text).milli;
   }
 
+  late final String _name0 = name.text;
+  late final String _amount0 = amount.text;
+  late final Map<TextEditingController, String> _mp0 = {for (final c in meterPrices.values) c: c.text};
+  bool get _dirty => name.text != _name0 || amount.text != _amount0 || meterPrices.values.any((c) => c.text != _mp0[c]);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _DraftGuard(dirty: _dirty, child: _form(context));
+
+  Widget _form(BuildContext context) {
     final am = _amountMilli;
     final others = widget.d.fees.where((x) => x.id != f?.id && x.method != RFee.percent && !x.archived).toList();
     final mp = method == RFee.meter ? _meterPriceMap : const <String, int>{};
@@ -2697,12 +2786,14 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
           decoration: const InputDecoration(labelText: 'Tên khoản phí'),
         ),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           initialValue: group,
           decoration: const InputDecoration(labelText: 'Nhóm (đối chiếu hoá đơn)'),
           items: [for (final e in RFee.groups.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
           onChanged: (v) => setState(() => group = v ?? group),
         ),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           initialValue: method,
           decoration: const InputDecoration(labelText: 'Cách tính'),
           items: [for (final e in RFee.methods.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
@@ -2779,6 +2870,7 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
         ],
         if (method == RFee.fixed || method == RFee.quantity)
           DropdownButtonFormField<int>(
+            isExpanded: true,
             initialValue: allocation,
             decoration: const InputDecoration(labelText: 'Phân bổ'),
             items: [
@@ -2893,7 +2985,7 @@ class RentalHomeBlock extends ConsumerWidget {
     final d = RentalData.of(store, p.id);
     final now = DateTime.now();
     final period = d.periodOf(now);
-    final s = period == null ? null : summarizePeriod(d, period);
+    final s = period == null || period.isCancelled ? null : summarizePeriod(d, period);
     String m(int v) => hide ? '••••' : _vnd(v);
     String sm(int v) => hide ? '••••' : _signed(v);
     Widget cell(String label, String value, {Color? color, String? hint}) => Expanded(

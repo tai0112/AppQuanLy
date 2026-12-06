@@ -19,25 +19,32 @@ class RentalActions {
 
   // ───────────── Thiết lập ─────────────
 
-  /// Tạo nhà nhanh: [floorNames] tầng (mỗi tầng một công tơ điện nếu [electricMeters]) + mẫu phí [fees] (người dùng sửa được ngay).
+  /// Tạo nhà nhanh: [floorNames] tầng (mỗi tầng một công tơ điện nếu [electricMeters], hoặc chỉ các tầng trong [meterFloors])
+  /// + mẫu phí [fees] (người dùng sửa được ngay).
+  /// [setupId]: Id phiên thiết lập (sinh một lần cho cả form) → Id nhà / tầng / công tơ / phí tất định: bấm lại / thử lại
+  /// không tạo trùng; nhà đã tạo bởi phiên này thì trả lại Id cũ, không ghi gì thêm.
   String createProperty({
     required String name,
     required List<String> floorNames,
     bool electricMeters = true,
+    Set<int>? meterFloors,
     List<Map<String, dynamic>> fees = const [],
     String currency = 'VND',
     int? readingDay,
     int? dueDay,
+    String? setupId,
   }) {
-    final id = newId();
+    String idOf(String part) => setupId == null ? newId() : const Uuid().v5(Namespace.oid.value, 'rental-setup:$setupId:$part');
+    final id = idOf('property');
+    if (setupId != null && store.exists(E.rentalProperties, id)) return id; // đã tạo ở lần bấm trước
     final order = store.all(E.rentalProperties).length;
     store.put(E.rentalProperties, {'id': id, 'name': name, 'currencyCode': currency, 'sortOrder': order, 'readingDay': ?readingDay, 'dueDay': ?dueDay});
     for (final (i, f) in floorNames.indexed) {
-      final fid = newId();
+      final fid = idOf('floor:$i');
       store.put(E.rentalFloors, {'id': fid, 'propertyId': id, 'name': f, 'sortOrder': i});
-      if (electricMeters) {
+      if (meterFloors?.contains(i) ?? electricMeters) {
         store.put(E.rentalMeters, {
-          'id': newId(),
+          'id': idOf('meter:$i'),
           'propertyId': id,
           'floorId': fid,
           'meterType': RMeter.electric,
@@ -51,7 +58,7 @@ class RentalActions {
     }
     final start = _iso(monthStart(DateTime.now()));
     for (final (i, f) in fees.indexed) {
-      store.put(E.rentalFeeTemplates, {'id': newId(), 'propertyId': id, 'startPeriod': start, 'cycleMonths': 1, 'sortOrder': i, ...f});
+      store.put(E.rentalFeeTemplates, {'id': idOf('fee:$i'), 'propertyId': id, 'startPeriod': start, 'cycleMonths': 1, 'sortOrder': i, ...f});
     }
     return id;
   }
@@ -185,10 +192,14 @@ class RentalActions {
   // ───────────── Kỳ & chỉ số ─────────────
 
   /// Tạo kỳ (Id tất định theo nhà + tháng): gọi lại không tạo trùng.
+  /// Kỳ cùng tháng từng bị xoá: tạo lại với phiên bản > bản đã xoá + lịch sử "tạo lại" (thế hệ mới → phiếu Id mới),
+  /// máy chủ nhận như kỳ mới có chủ đích; thiết bị cũ đẩy bản cũ sẽ bị từ chối (không hồi sinh).
   RPeriod ensurePeriod(RProperty p, DateTime month) {
     final id = rentalPeriodId(p.id, month);
     final cur = store.get(E.rentalPeriods, id);
     if (cur != null && cur['deletedAt'] == null) return RPeriod(cur);
+    final tomb = store.all(E.rentalPeriods, includeDeleted: true).where((x) => x['id'] == id).firstOrNull;
+    final old = tomb == null ? null : RPeriod(tomb);
     final rec = store.put(E.rentalPeriods, {
       'id': id,
       'propertyId': p.id,
@@ -196,9 +207,68 @@ class RentalActions {
       'startDate': _iso(monthStart(month)),
       'endDate': _iso(monthEnd(month)),
       'status': RPeriod.open,
-      'revision': 0,
+      'revision': old == null ? 0 : old.revision + 1,
+      'settledAt': null,
+      'settlementJson': null,
+      'resolution': null,
+      'historyJson': old == null ? null : jsonEncode([...old.history, _history(const [], 'recreate')]),
+      'deletedAt': null,
     });
     return RPeriod(rec);
+  }
+
+  // ───────────── Xoá / huỷ kỳ ─────────────
+
+  /// Xoá kỳ nháp (tạo nhầm): chỉ khi [periodDependencies] cho phép (không phiếu phát hành, không tiền, không nợ chuyển kỳ…).
+  /// Ghi tombstone kỳ (phiên bản + 1, lịch sử "delete") để đồng bộ; phiếu nháp + hoá đơn chưa trả chỉ ẩn trên máy —
+  /// máy chủ tự xoá theo trong CÙNG lần lưu tombstone kỳ (nguyên tử). Nếu máy chủ từ chối (máy khác vừa phát hành / nhận tiền),
+  /// lấy bản máy chủ sẽ khôi phục kỳ và mọi bản ghi con. KHÔNG xoá chỉ số công tơ, nhà, tầng, công tơ.
+  int deletePeriod(RPeriod p) {
+    final cur = store.get(E.rentalPeriods, p.id);
+    if (cur == null) return 0; // đã xoá (bấm lại) → idempotent
+    final fresh = RPeriod(cur);
+    final deps = periodDependencies(RentalData.of(store, fresh.propertyId), fresh);
+    if (deps.removal != PeriodRemoval.deleteDraft) throw StateError('Kỳ có phụ thuộc — không xoá được');
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final s in deps.drafts) {
+      store.put(E.rentalStatements, {...s.m, 'deletedAt': now}, notify: false);
+      store.markSynced(E.rentalStatements, s.id); // máy chủ xoá theo kỳ; không đẩy riêng
+    }
+    for (final b in deps.bills) {
+      store.put(E.rentalBills, {...b.m, 'deletedAt': now}, notify: false);
+      store.markSynced(E.rentalBills, b.id);
+    }
+    store.put(E.rentalPeriods, {
+      ...fresh.m,
+      'revision': fresh.revision + 1,
+      'historyJson': jsonEncode([...fresh.history, _history(const [], 'delete')]),
+      'deletedAt': now,
+    }, notify: false);
+    store.commit();
+    return deps.dependentCount;
+  }
+
+  /// Huỷ kỳ đã phát hành nhưng chưa thu / chi: huỷ từng phiếu phát hành (lý do + lịch sử, không xoá), bỏ phiếu nháp,
+  /// kỳ chuyển trạng thái "đã huỷ" (phiên bản + 1). Hoá đơn nhà cung cấp giữ nguyên (là chứng từ thật).
+  void cancelPeriod(RPeriod p, {required String reason}) {
+    if (reason.trim().isEmpty) throw ArgumentError('Cần lý do huỷ kỳ');
+    final cur = store.get(E.rentalPeriods, p.id);
+    if (cur == null) throw StateError('Kỳ không còn');
+    final fresh = RPeriod(cur);
+    final deps = periodDependencies(RentalData.of(store, fresh.propertyId), fresh);
+    if (deps.removal != PeriodRemoval.cancel) throw StateError('Kỳ không ở trạng thái huỷ được');
+    for (final s in deps.issued) {
+      cancel(s, reason: reason);
+    }
+    for (final s in deps.drafts) {
+      store.remove(E.rentalStatements, s.id, notify: false);
+    }
+    store.put(E.rentalPeriods, {
+      ...fresh.m,
+      'status': RPeriod.cancelled,
+      'revision': fresh.revision + 1,
+      'historyJson': jsonEncode([...fresh.history, _history(const [], 'cancel', reason: reason)]),
+    });
   }
 
   /// Ghi chỉ số (giá trị phần nghìn). [existingId] → sửa bản đọc đã có (luồng hiệu chỉnh).
@@ -219,7 +289,7 @@ class RentalActions {
 
   /// Lưu nháp (giữ dòng nhập tay / phát sinh). Phiếu đã phát hành không bị ghi đè ở đây.
   void saveDraft(RPeriod period, StatementPreview sp, {String? note}) {
-    final id = rentalStatementId(period.id, sp.tenant.id);
+    final id = rentalStatementIdFor(period, sp.tenant.id);
     final cur = store.get(E.rentalStatements, id);
     if (cur != null && RStatement(cur).status == RStatement.issued) return;
     store.put(E.rentalStatements, {
@@ -238,7 +308,7 @@ class RentalActions {
   /// Phát hành: khoá snapshot dòng phí. Không tạo giao dịch.
   RStatement issue(RPeriod period, StatementPreview sp, {DateTime? dueDate, String? note}) {
     if (sp.blockers.isNotEmpty) throw StateError(sp.blockers.first);
-    final id = rentalStatementId(period.id, sp.tenant.id);
+    final id = rentalStatementIdFor(period, sp.tenant.id);
     final cur = store.get(E.rentalStatements, id);
     final old = cur == null ? null : RStatement(cur);
     if (old?.status == RStatement.issued) throw StateError('Phiếu đã phát hành — dùng "Sửa phiếu" (tạo phiên bản mới)');
@@ -450,7 +520,8 @@ class RentalActions {
     });
   }
 
-  /// Mở lại kỳ: cần lý do, tăng phiên bản; lũy kế tự tính lại vì chỉ cộng kỳ đã quyết toán.
+  /// Mở lại kỳ (đã quyết toán hoặc đã huỷ): cần lý do, tăng phiên bản; lũy kế tự tính lại vì chỉ cộng kỳ đã quyết toán.
+  /// Kỳ đã huỷ mở lại sang thế hệ mới → phiếu lập lại có Id mới, phiếu đã huỷ giữ nguyên làm lịch sử.
   void reopen(RPeriod p, {required String reason}) {
     if (reason.trim().isEmpty) throw ArgumentError('Cần lý do mở lại kỳ');
     store.put(E.rentalPeriods, {

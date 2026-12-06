@@ -382,7 +382,16 @@ class LocalStore extends ChangeNotifier {
   /// Bản ghi bị server từ chối: với lỗi nghiệp vụ công nợ thì gắn cờ `_syncError` để UI hiển thị & loại khỏi số dư;
   /// các lỗi conflict/forbidden thì bỏ bản local chờ pull; lỗi khác thử lại tối đa 5 lần.
   /// Lý do server từ chối thao tác tiền của hũ (xem SyncService phía server).
-  static const rentalRejections = {'revision_conflict', 'rental_invalid', 'rental_ref', 'rental_total', 'rental_cycle', 'allocation_exceeds'};
+  static const rentalRejections = {
+    'revision_conflict',
+    'rental_invalid',
+    'rental_ref',
+    'rental_total',
+    'rental_cycle',
+    'allocation_exceeds',
+    'rental_locked',
+    'rental_deleted',
+  };
   static const ledgerRejections = {'jar_insufficient', 'linked_operation', 'operation_rejected', 'currency_locked', 'currency_mismatch'};
 
   void markRejected(String entity, String id, String reason) {

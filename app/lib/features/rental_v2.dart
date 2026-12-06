@@ -27,14 +27,15 @@ class _OverviewTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = d.periodOf(month);
-    final s = p == null ? null : summarizePeriod(d, p);
-    final conflicts = d.occupancyConflicts();
+    final s = p == null || p.isCancelled ? null : summarizePeriod(d, p);
     final next = s == null ? 0 : s.steps.indexWhere((x) => x != RentalStep.done);
+    final setup = _setupGaps(d);
     var i = 0;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       children: [
         _OverviewBanner(d: d, month: month, s: s).stagger(i++),
+        if (setup.isNotEmpty) _SetupCard(d: d, gaps: setup),
         const SizedBox(height: 10),
         if (next >= 0)
           FilledButton.icon(
@@ -44,7 +45,11 @@ class _OverviewTab extends ConsumerWidget {
           ).stagger(i++)
         else
           const _Note('Kỳ này đã hoàn tất và khoá số liệu.').stagger(i++),
-        for (final c in conflicts) _Note(c, error: true),
+        // Cảnh báo có hành động của kỳ tháng này (hoặc trùng phạm vi thuê khi chưa mở kỳ)
+        if (p != null)
+          _OverviewIssues(d: d, month: month)
+        else
+          for (final c in occupancyConflictIssues(d)) _IssueCard(c, onAction: (x) => _resolveIssue(context, ref, x)),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -67,6 +72,48 @@ class _OverviewTab extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Phần cấu hình nhà còn thiếu (nhà chưa thiết lập xong) → hiện lối vào "Cấu hình nhà" ngay ở Tổng quan.
+List<String> _setupGaps(RentalData d) => [
+  if (!d.floors.any((f) => !f.archived)) 'tầng',
+  if (!d.meters.any((m) => !m.archived && m.billing)) 'công tơ',
+  if (d.meters.any((m) => !m.archived && m.billing && m.type == RMeter.electric) && _electricFee(d) == null) 'giá điện',
+  if (!d.fees.any((f) => !f.archived)) 'khoản phí',
+];
+
+void _openConfig(BuildContext context, String propertyId) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => _ManagePage(
+      propertyId: propertyId,
+      title: 'Cấu hình nhà',
+      body: (d) => _ManageTab(d: d),
+    ),
+  ),
+);
+
+class _SetupCard extends StatelessWidget {
+  const _SetupCard({required this.d, required this.gaps});
+  final RentalData d;
+  final List<String> gaps;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: AppCard(
+      color: AppColors.warning.withValues(alpha: 0.10),
+      child: Row(
+        children: [
+          const Icon(Icons.construction_rounded, color: AppColors.warning),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('Nhà chưa thiết lập xong: thiếu ${gaps.join(', ')}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          FilledButton.tonal(onPressed: () => _openConfig(context, d.property.id), child: const Text('Cấu hình nhà')),
+        ],
+      ),
+    ),
+  );
 }
 
 class _OverviewBanner extends ConsumerWidget {
@@ -340,48 +387,95 @@ class _HouseInfo extends StatelessWidget {
 
 // ═══════════════════════════════ Quản lý ═══════════════════════════════
 
-class _ManageTab extends StatelessWidget {
+/// Giá điện chung: "4.000 đ/kWh · từ 12/2026" (kỳ hiệu lực của mốc giá đang áp dụng).
+String _electricPriceLabel(RFee fee, DateTime month) {
+  final key = monthKey(month);
+  final from = fee.rateHistoryRaw.where((h) => '${h['from']}'.compareTo(key) <= 0).lastOrNull?['from'] as String? ?? monthKey(fee.start);
+  final parts = from.split('-');
+  return '${fmtMilli(fee.amountMilliFor(month), group: true)} đ/kWh · từ ${parts.length == 2 ? '${int.parse(parts[1])}/${parts[0]}' : from}';
+}
+
+class _ManageTab extends ConsumerWidget {
   const _ManageTab({required this.d});
   final RentalData d;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
     final fee = _electricFee(d);
-    final items = [
+    final floors = d.floors.where((f) => !f.archived).length;
+    final meters = d.meters.where((m) => !m.archived).toList();
+    final tenants = d.tenantsIn(monthStart(now), monthEnd(now)).length;
+    final conflicts = occupancyConflictIssues(d).length;
+    final overrides = fee?.meterPricesFor(now).length ?? 0;
+    final needsPrice = fee == null && meters.any((m) => m.billing && m.type == RMeter.electric);
+    final items = <(IconData, String, String, bool, String, String?, VoidCallback?)>[
       (
         Icons.home_work_rounded,
         'Nhà & tầng',
-        '${d.floors.where((f) => !f.archived).length} tầng · chốt số ${d.property.readingDay == null ? 'cuối tháng' : 'ngày ${d.property.readingDay}'}',
+        '$floors tầng · ${d.property.address ?? 'chưa có địa chỉ'}',
+        floors == 0,
         'house',
+        floors == 0 ? 'Thêm tầng' : null,
+        null,
       ),
-      (Icons.people_alt_rounded, 'Người thuê', '${d.tenantsIn(monthStart(now), monthEnd(now)).length} người đang thuê', 'tenants'),
-      (Icons.speed_rounded, 'Công tơ', '${d.meters.where((m) => !m.archived).length} công tơ', 'meters'),
+      (
+        Icons.people_alt_rounded,
+        'Người thuê',
+        conflicts > 0 ? '$tenants người đang thuê · $conflicts phạm vi trùng' : '$tenants người đang thuê',
+        conflicts > 0 || (tenants == 0 && floors > 0),
+        'tenants',
+        tenants == 0 && floors > 0 ? 'Thêm người thuê' : null,
+        tenants == 0 && floors > 0 ? () => _sheet<void>(context, _TenantSheet(d: d)) : null,
+      ),
+      (Icons.speed_rounded, 'Công tơ', '${meters.length} công tơ · ${meters.where((m) => m.billing).length} tính tiền', meters.isEmpty, 'meters', null, null),
       (
         Icons.price_change_rounded,
         'Đơn giá & khoản phí',
-        '${d.fees.where((f) => !f.archived).length} khoản · điện ${fee == null ? 'chưa đặt giá' : '${fmtMilli(fee.amountMilliFor(now), group: true)} đ/kWh'}',
+        'Điện: ${fee == null ? 'chưa đặt giá' : _electricPriceLabel(fee, now)}${overrides > 0 ? ' · $overrides công tơ giá riêng' : ''}\n${d.fees.where((f) => !f.archived).length} khoản phí đang áp dụng',
+        needsPrice,
         'fees',
+        needsPrice ? 'Đặt giá điện' : null,
+        needsPrice ? () => _sheet<void>(context, _FeeSheet(d: d, presetElectric: true)) : null,
+      ),
+      (
+        Icons.notifications_active_rounded,
+        'Nhắc nhở',
+        'Chốt số ${d.property.readingDay == null ? 'cuối tháng' : 'ngày ${d.property.readingDay}'} · hạn thu ${d.property.dueDay == null ? 'chưa đặt' : 'ngày ${d.property.dueDay} tháng sau'}',
+        false,
+        'reminders',
+        null,
+        null,
       ),
     ];
+    final scheme = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       children: [
-        for (final (i, (icon, title, sub, key)) in items.indexed)
+        for (final (i, (icon, title, sub, warn, key, cta, onCta)) in items.indexed)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: AppCard(
               onTap: () => _openManage(context, d.property.id, key),
               child: Row(
                 children: [
-                  Icon(icon, color: Theme.of(context).colorScheme.primary),
+                  Icon(icon, color: warn ? AppColors.warning : scheme.primary),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                        Text(sub, style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                        Text(sub, style: TextStyle(fontSize: 12.5, color: warn ? AppColors.warning : scheme.onSurfaceVariant)),
+                        if (cta != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: FilledButton.tonal(
+                              style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                              onPressed: onCta ?? () => _openManage(context, d.property.id, key),
+                              child: Text(cta),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -390,6 +484,12 @@ class _ManageTab extends StatelessWidget {
               ),
             ),
           ).stagger(i),
+        const SizedBox(height: 4),
+        OutlinedButton.icon(
+          onPressed: () => _quickSetup(context, ref),
+          icon: const Icon(Icons.add_home_work_rounded),
+          label: const Text('Thiết lập nhanh nhà mới'),
+        ),
       ],
     );
   }
@@ -1214,8 +1314,18 @@ class _TenantSheetState extends ConsumerState<_TenantSheet> {
 
   List<RFloor> get _active => widget.d.floors.where((f) => !f.archived).toList();
 
+  late final Set<String> _floors0 = {...floors};
+  bool get _dirty =>
+      !_saving &&
+      (name.text != (widget.tenant?.name ?? '') ||
+          phone.text != (widget.tenant?.phone ?? '') ||
+          floors.length != _floors0.length ||
+          !floors.containsAll(_floors0));
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _DraftGuard(dirty: _dirty, child: _form(context));
+
+  Widget _form(BuildContext context) {
     final d = widget.d;
     final scheme = Theme.of(context).colorScheme;
     final isNew = widget.tenant == null;
