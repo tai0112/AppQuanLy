@@ -4,19 +4,28 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../core/ui.dart';
+import '../../data/holidays.dart';
 import '../../data/local_store.dart';
 import '../../data/models.dart';
 import '../../data/report/report_engine.dart';
 import '../../data/report/report_planning.dart';
+import '../holidays_view.dart';
 import 'report_pages.dart';
 import 'report_widgets.dart';
 
-String _pct(double v, {int digits = 0}) => '${(v * 100).toStringAsFixed(digits)}%';
+String _pct(double v, {int digits = 0}) => pctVi(v, digits: digits);
+
+/// Phần trăm kiểu Việt Nam, đủ dấu và số, không ép giới hạn: -48,4295 → "-4.842,95%".
+String pctVi(double v, {int digits = 0}) {
+  final f = NumberFormat.decimalPatternDigits(locale: 'vi', decimalDigits: digits);
+  return '${f.format(v * 100)}%';
+}
 
 /// Dựng khối theo id. Khối lạ (bản mới hơn thêm) → không hiện.
 Widget buildReportBlock(BuildContext context, String id, RCtx c) => switch (id) {
@@ -75,27 +84,67 @@ class _Kpi extends StatelessWidget {
           ['Thu', c.m(s.current.income), s.previous == null ? '—' : c.m(s.previous!.income)],
           ['Chi', c.m(s.current.expense), s.previous == null ? '—' : c.m(s.previous!.expense)],
           ['Chênh lệch thu − chi', c.m(s.current.net), s.previous == null ? '—' : c.m(s.previous!.net)],
-          ['Tỷ lệ tiết kiệm', sr == null ? '—' : _pct(sr, digits: 1), s.previous?.savingsRate == null ? '—' : _pct(s.previous!.savingsRate!, digits: 1)],
+          [
+            'Tỷ lệ tiết kiệm',
+            sr == null ? 'Không áp dụng' : (c.hide ? '•••' : _pct(sr, digits: 2)),
+            s.previous?.savingsRate == null ? '—' : (c.hide ? '•••' : _pct(s.previous!.savingsRate!, digits: 2)),
+          ],
         ],
       ),
+      // Đủ rộng → 3 ô một hàng; hẹp → Chênh lệch full-width, Thu / Chi hai ô. Tỷ lệ tiết kiệm luôn một dòng riêng, đủ dấu và số.
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              KpiTile(label: 'Thu', value: s.current.income, color: AppColors.income, c: c, delta: s.incomeDelta),
-              const SizedBox(width: 8),
-              KpiTile(label: 'Chi', value: s.current.expense, color: AppColors.expense, c: c, delta: s.expenseDelta, upIsGood: false),
-              const SizedBox(width: 8),
-              KpiTile(
-                label: 'Chênh lệch',
-                value: s.current.net,
-                color: scheme.primary,
-                c: c,
-                delta: s.netDelta,
-                extra: sr == null ? 'Chưa có thu' : 'Tiết kiệm ${_pct(sr)}',
+          LayoutBuilder(
+            builder: (context, box) {
+              final income = KpiTile(label: 'Thu', value: s.current.income, color: AppColors.income, c: c, delta: s.incomeDelta);
+              final expense = KpiTile(label: 'Chi', value: s.current.expense, color: AppColors.expense, c: c, delta: s.expenseDelta, upIsGood: false);
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              if (box.maxWidth >= 150 * 3 * scale) {
+                return Row(
+                  children: [
+                    income,
+                    const SizedBox(width: 8),
+                    expense,
+                    const SizedBox(width: 8),
+                    KpiTile(label: 'Chênh lệch', value: s.current.net, color: scheme.primary, c: c, delta: s.netDelta),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  KpiTile(label: 'Chênh lệch thu − chi', value: s.current.net, color: scheme.primary, c: c, delta: s.netDelta, expand: false),
+                  const SizedBox(height: 8),
+                  if (box.maxWidth >= 130 * 2 * scale)
+                    Row(children: [income, const SizedBox(width: 8), expense])
+                  else ...[
+                    KpiTile(label: 'Thu', value: s.current.income, color: AppColors.income, c: c, delta: s.incomeDelta, expand: false),
+                    const SizedBox(height: 8),
+                    KpiTile(label: 'Chi', value: s.current.expense, color: AppColors.expense, c: c, delta: s.expenseDelta, upIsGood: false, expand: false),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            container: true,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  const TextSpan(text: 'Tỷ lệ tiết kiệm: '),
+                  TextSpan(
+                    text: sr == null ? 'không áp dụng (chưa có thu)' : (c.hide ? '•••' : pctVi(sr, digits: 2)),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: sr == null ? scheme.onSurfaceVariant : (sr < 0 ? AppColors.expense : scheme.onSurface),
+                    ),
+                  ),
+                ],
               ),
-            ],
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
           ),
           if (s.comparePeriod != null) ...[
             const SizedBox(height: 8),
@@ -268,7 +317,8 @@ class _CategoryDonutState extends State<CategoryDonut> {
     final b = c.e.categories(c.q, widget.type, parentId: widget.parentId);
     final rows = b.rows;
     final colors = distinctColors(rows);
-    final other = b.allRows.skip(rows.length - 1).map((r) => r.key).toSet();
+    // Kỳ không có dữ liệu → rows rỗng: không skip(-1) (RangeError)
+    final other = rows.isEmpty ? <String>{} : b.allRows.skip(rows.length - 1).map((r) => r.key).toSet();
     final color = widget.type == TxType.expense ? AppColors.expense : AppColors.income;
     final scheme = Theme.of(context).colorScheme;
     return ReportBlockCard(
@@ -637,7 +687,15 @@ class _Changes extends StatelessWidget {
                                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                                     ),
                                   ),
-                                  Text('${c.mc(x.now)} / ${c.mc(x.then)}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      '${c.mc(x.now)} / ${c.mc(x.then)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                                    ),
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 4),
@@ -1054,6 +1112,8 @@ class _Heatmap extends StatelessWidget {
         ],
       ),
       child: MonthHeatCalendar(
+        holidays: c.holidays.showStats ? HolidayResolver.range(c.holidays.activeRules, p.from, p.from.add(Duration(days: p.days + 1))) : HolidayRange.empty,
+        holidayColor: holidayColor(c.holidays, Theme.of(context).colorScheme),
         from: p.from,
         days: p.days,
         byDay: d.byDay,

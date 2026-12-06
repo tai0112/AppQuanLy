@@ -20,6 +20,8 @@ import '../data/models.dart';
 import '../data/ocr.dart';
 import '../data/receipt_reader.dart';
 import '../data/calendar_look.dart';
+import '../data/holidays.dart';
+import '../data/lunar.dart';
 import '../data/time_config.dart';
 import '../data/notify_prefs.dart';
 import '../data/session.dart';
@@ -29,6 +31,7 @@ import '../providers.dart';
 import 'camera_capture.dart';
 import 'common.dart';
 import 'date_range_sheet.dart';
+import 'holidays_view.dart';
 import 'jars.dart' show JarLinkedTxnPage;
 import '../core/motion.dart';
 
@@ -366,6 +369,10 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   String? accountFilter;
   DateTime month = DateTime.now();
   DateTime selectedDay = dateOnly(DateTime.now());
+
+  /// Phần dưới lịch: 'recent' (giao dịch gần đây) | 'holidays' (ngày nghỉ lễ của tháng). Nhớ lựa chọn gần nhất trên máy;
+  /// chưa chọn lần nào → theo mặc định trong Cài đặt › Ngày nghỉ lễ.
+  late String calPanel = ref.read(storeProvider).meta('txCalPanel') ?? HolidayPrefs.of(ref.read(storeProvider)).defaultPanel;
 
   /// Khoảng ngày tự chọn (từ ngày → đến ngày, tính cả hai đầu); null = xem theo tháng.
   DateTimeRange? range;
@@ -1243,7 +1250,13 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
 
     final store = ref.read(storeProvider);
     final look = CalendarLook.of(store);
-    final env = store.versionKey(const [E.appSettings, E.categories, E.currencies]);
+    // Lớp ngày lễ: chỉ hiển thị, tra theo cả lưới lịch (gồm ngày đệm của tháng trước / sau)
+    final hp = watchHolidayPrefs(ref);
+    final holidays = hp.showTx
+        ? HolidayResolver.range(hp.activeRules, DateTime(month.year, month.month, -7), DateTime(month.year, month.month + 1, 15))
+        : HolidayRange.empty;
+    final holidayMark = holidayColor(hp, Theme.of(context).colorScheme);
+    final env = '${store.versionKey(const [E.appSettings, E.categories, E.currencies])}|${Theme.of(context).brightness.name}';
     if (env != _cellEnv) {
       _cellCache.clear();
       _cellEnv = env;
@@ -1251,19 +1264,20 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     Widget cell(DateTime d, {bool outside = false}) {
       final day = dateOnly(d);
       final items = outside ? const <Txn>[] : (byDay[day] ?? const <Txn>[]);
-      final sig = StringBuffer('${day == selectedDay}|${day == today}|$outside');
+      final hol = outside ? const <HolidayOccurrence>[] : holidays.on(day);
+      final sig = StringBuffer('${day == selectedDay}|${day == today}|$outside|${hol.map((o) => o.id).join(',')}');
       for (final t in items) {
         sig.write('|${t.id}:${t.amount}:${t.type}:${t.categoryId}:${t.currencyCode}:${photoOf[t.id]?.file}');
       }
       final key = sig.toString();
       final hit = _cellCache[day];
       if (hit != null && hit.$1 == key) return hit.$2;
-      final w = _buildCell(day, items, outside, today, look, f, photoOf);
+      final w = _buildCell(day, items, outside, today, look, f, photoOf, hol, holidayMark);
       _cellCache[day] = (key, w);
       return w;
     }
 
-    return _calendarBody(cell, from, list);
+    return _calendarBody(cell, from, list, hp);
   }
 
   Widget _buildCell(
@@ -1274,9 +1288,13 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     CalendarLook look,
     Finance f,
     Map<String, ({String file, int order})> photoOf,
+    List<HolidayOccurrence> holidays,
+    Color holidayMark,
   ) {
     {
       return _DayCell(
+        holidays: holidays,
+        holidayColor: holidayMark,
         day: day,
         items: items,
         selected: day == selectedDay,
@@ -1295,7 +1313,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     }
   }
 
-  Widget _calendarBody(Widget Function(DateTime, {bool outside}) cell, DateTime from, List<Txn> list) {
+  Widget _calendarBody(Widget Function(DateTime, {bool outside}) cell, DateTime from, List<Txn> list, HolidayPrefs hp) {
     final look = CalendarLook.of(ref.read(storeProvider));
     final scheme = Theme.of(context).colorScheme;
     final canAdd = ref.watch(sessionProvider).can(Perm.giaoDich);
@@ -1334,7 +1352,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                     _calFocus ?? (selectedDay.year == month.year && selectedDay.month == month.month ? selectedDay : DateTime(month.year, month.month, 15)),
                 startingDayOfWeek: StartingDayOfWeek.values[TimeConfig.of(ref.read(storeProvider)).firstDayOfWeek - 1],
                 headerVisible: false,
-                rowHeight: box.maxWidth / 7, // ô vuông
+                rowHeight: box.maxWidth / 7 > 84 ? 84 : box.maxWidth / 7, // ô vuông; màn rộng không cho ô cao quá (tối đa 6 tuần)
                 daysOfWeekHeight: 30,
                 selectedDayPredicate: (d) => isSameDay(d, selectedDay),
                 onDaySelected: (d, _) {
@@ -1387,6 +1405,25 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           ),
         ],
         const SizedBox(height: 12),
+        // Chuyển phần dưới lịch: Gần đây ↔ Ngày nghỉ lễ (không đổi tháng, bộ lọc, chế độ lịch / danh sách).
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: HolidayPrefs.panelRecent, label: Text('Gần đây'), icon: Icon(Icons.receipt_long_rounded, size: 18)),
+              ButtonSegment(value: HolidayPrefs.panelHolidays, label: Text('Ngày nghỉ lễ'), icon: Icon(Icons.celebration_rounded, size: 18)),
+            ],
+            selected: {calPanel},
+            onSelectionChanged: (v) {
+              Haptic.selectionClick();
+              setState(() => calPanel = v.first);
+              ref.read(storeProvider).setMeta('txCalPanel', v.first);
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
         // Phần dưới lịch đổi theo tháng: mờ chéo nhẹ riêng phần này (lịch phía trên tự trượt trang).
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 360),
@@ -1395,8 +1432,10 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           switchOutCurve: Curves.easeInCubic,
           layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev, ?cur]),
           child: KeyedSubtree(
-            key: ValueKey('recent-$from'),
-            child: recent.isNotEmpty
+            key: ValueKey('$calPanel-$from'),
+            child: calPanel == HolidayPrefs.panelHolidays
+                ? _holidayPanel(hp, scheme)
+                : recent.isNotEmpty
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1456,6 +1495,64 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       ],
     );
   }
+
+  /// Panel "Ngày nghỉ lễ" của tháng đang xem. Lớp tắt → giải thích + đường bật lại / về Gần đây (không hiện dữ liệu bị tắt).
+  Widget _holidayPanel(HolidayPrefs hp, ColorScheme scheme) {
+    void toRecent() {
+      setState(() => calPanel = HolidayPrefs.panelRecent);
+      ref.read(storeProvider).setMeta('txCalPanel', HolidayPrefs.panelRecent);
+    }
+
+    Widget note(IconData icon, String title, String body, List<Widget> actions) => AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: scheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(body, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          Wrap(spacing: 8, children: actions),
+        ],
+      ),
+    );
+
+    if (!hp.anyActive || !hp.showTx) {
+      return note(
+        Icons.celebration_outlined,
+        hp.anyActive ? 'Ngày lễ đang tắt trên lịch giao dịch' : 'Chưa bật ngày nghỉ lễ',
+        'Bật bộ ngày lễ Việt Nam hoặc thêm ngày nghỉ riêng để thấy trên lịch. Ngày lễ chỉ hiển thị, không đổi thu chi.',
+        [
+          TextButton(onPressed: () => context.push('/settings/holidays'), child: const Text('Bật ngày lễ')),
+          TextButton(onPressed: toRecent, child: const Text('Về Gần đây')),
+        ],
+      );
+    }
+    final r = HolidayResolver.month(hp.activeRules, month);
+    if (r.isEmpty) {
+      return note(
+        Icons.event_busy_rounded,
+        'Tháng ${month.month}/${month.year} không có ngày lễ',
+        r.lunarOutOfRange ? 'Âm lịch chỉ hỗ trợ năm ${LunarCalendar.minYear}–${LunarCalendar.maxYear}.' : 'Vuốt lịch sang tháng khác để xem.',
+        [TextButton(onPressed: () => context.push('/settings/holidays'), child: const Text('Cấu hình'))],
+      );
+    }
+    return HolidayMonthList(
+      range: r,
+      prefs: hp,
+      onTapDay: (d) {
+        setState(() => selectedDay = d);
+        _openDay(d);
+      },
+    );
+  }
 }
 
 class _QuickTxBtn extends StatelessWidget {
@@ -1508,9 +1605,15 @@ class _DayCell extends StatelessWidget {
     required this.look,
     required this.totals,
     required this.avatar,
+    this.holidays = const [],
+    this.holidayColor = Colors.transparent,
   });
   final DateTime day;
   final List<Txn> items;
+
+  /// Ngày lễ của ô (chỉ đánh dấu, không ảnh hưởng tổng tiền).
+  final List<HolidayOccurrence> holidays;
+  final Color holidayColor;
   final bool selected, isToday, outside;
   final CalendarLook look;
   final ({double income, double expense})? totals;
@@ -1575,50 +1678,60 @@ class _DayCell extends StatelessWidget {
           );
 
     // Ô vuông lấp đầy cả cột của lịch.
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.all(1.5),
-      decoration: BoxDecoration(
-        color: outside
-            ? Colors.transparent
-            : selected
-            ? scheme.primary.withValues(alpha: 0.18)
-            : scheme.surfaceContainerHighest.withValues(alpha: items.isNotEmpty ? 0.55 : 0.22),
-        borderRadius: BorderRadius.circular(6),
-        // Màu & độ dày viền do người dùng cấu hình (Cài đặt → Thời gian & nhắc nhở → Giao diện lịch)
-        border: Border.all(
-          color: selected
-              ? look.selectedBorderColor(scheme)
-              : isToday
-              ? look.todayBorderColor(scheme)
-              : outside
+    return Semantics(
+      container: holidays.isNotEmpty,
+      label: holidays.isEmpty ? null : holidaySemantics(holidays),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        margin: const EdgeInsets.all(1.5),
+        decoration: BoxDecoration(
+          color: outside
               ? Colors.transparent
-              : (look.cellBorderColor(scheme) ?? Colors.transparent),
-          width: selected || isToday ? look.borderWidth + 0.6 : look.borderWidth,
+              : selected
+              ? scheme.primary.withValues(alpha: 0.18)
+              : scheme.surfaceContainerHighest.withValues(alpha: items.isNotEmpty ? 0.55 : 0.22),
+          borderRadius: BorderRadius.circular(6),
+          // Màu & độ dày viền do người dùng cấu hình (Cài đặt → Thời gian & nhắc nhở → Giao diện lịch)
+          border: Border.all(
+            color: selected
+                ? look.selectedBorderColor(scheme)
+                : isToday
+                ? look.todayBorderColor(scheme)
+                : outside
+                ? Colors.transparent
+                : (look.cellBorderColor(scheme) ?? Colors.transparent),
+            width: selected || isToday ? look.borderWidth + 0.6 : look.borderWidth,
+          ),
         ),
-      ),
-      child: SizedBox.expand(
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${day.day}',
-                  style: TextStyle(fontSize: 12, fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600, color: numColor),
-                ),
-                const SizedBox(height: 2),
-                stack,
-                const SizedBox(height: 2),
-                CountText(
-                  values: [t?.expense ?? 0, t?.income ?? 0],
-                  text: (cv) => t == null ? ' ' : (t.expense > 0 ? Fmt.compact(cv[0]) : (t.income > 0 ? '+${Fmt.compact(cv[1])}' : ' ')),
-                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: t != null && t.expense > 0 ? AppColors.expense : AppColors.income),
-                ),
-              ],
+        child: SizedBox.expand(
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${day.day}',
+                        style: TextStyle(fontSize: 12, fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600, color: numColor),
+                      ),
+                      if (holidays.isNotEmpty) ...[const SizedBox(width: 2), HolidayMarker(count: holidays.length, color: holidayColor, size: 5)],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  stack,
+                  const SizedBox(height: 2),
+                  CountText(
+                    values: [t?.expense ?? 0, t?.income ?? 0],
+                    text: (cv) => t == null ? ' ' : (t.expense > 0 ? Fmt.compact(cv[0]) : (t.income > 0 ? '+${Fmt.compact(cv[1])}' : ' ')),
+                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: t != null && t.expense > 0 ? AppColors.expense : AppColors.income),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1848,6 +1961,9 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
       if (cur == null || a.sortOrder < cur.order) photoOf[a.ownerId] = (file: a.fileId, order: a.sortOrder);
     }
     final t = f.totals(items);
+    // Ngày lễ của ngày này (chỉ thông tin, đặt trên cùng; không đổi tổng / bộ lọc)
+    final hp = watchHolidayPrefs(ref);
+    final hol = hp.showTx ? HolidayResolver.range(hp.activeRules, d, DateTime(d.year, d.month, d.day + 1)).on(d) : const <HolidayOccurrence>[];
 
     final Widget body;
     if (items.isEmpty) {
@@ -1934,6 +2050,15 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
             ),
           ],
         ),
+        if (hol.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AppCard(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Column(
+              children: [for (final o in hol) HolidayTile(occ: o, prefs: hp)],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           children: [

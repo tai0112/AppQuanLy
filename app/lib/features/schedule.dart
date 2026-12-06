@@ -9,12 +9,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+import '../core/app_style.dart';
 import '../core/format.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/calendar_look.dart';
+import '../data/holidays.dart';
 import '../data/important_dates.dart';
 import '../data/local_store.dart';
 import '../data/location.dart';
@@ -26,6 +28,7 @@ import '../data/time_config.dart';
 import '../providers.dart';
 import 'categories.dart';
 import 'common.dart';
+import 'holidays_view.dart';
 import 'important_dates.dart';
 import '../core/motion.dart';
 
@@ -153,6 +156,12 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   }
 
   /// Một ngày trong dải tuần: thứ, ngày, tối đa 3 chấm màu theo các lịch trình trong ngày.
+  List<HolidayOccurrence> _holidaysOn(LocalStore store, DateTime d) {
+    final hp = HolidayPrefs.of(store);
+    if (!hp.showSchedule) return const [];
+    return HolidayResolver.range(hp.activeRules, d, DateTime(d.year, d.month, d.day + 1)).on(d);
+  }
+
   Widget _weekCell(LocalStore store, DateTime d) {
     final scheme = Theme.of(context).colorScheme;
     final look = CalendarLook.of(store);
@@ -160,6 +169,8 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
     final isToday = isSameDay(d, DateTime.now());
     final evs = occurrencesIn(store, d, d.add(const Duration(days: 1)));
     final wc = look.weekdayColor(d.weekday, scheme);
+    final hp = HolidayPrefs.of(store);
+    final hol = hp.showSchedule ? HolidayResolver.range(hp.activeRules, d, DateTime(d.year, d.month, d.day + 1)).on(d) : const <HolidayOccurrence>[];
     return Pressable(
       onTap: () {
         Haptic.selectionClick();
@@ -182,12 +193,24 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              Fmt.weekdaysShort[d.weekday - 1],
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: sel ? scheme.onPrimary.withValues(alpha: 0.85) : (wc ?? scheme.onSurfaceVariant),
+            Semantics(
+              label: hol.isEmpty ? null : holidaySemantics(hol),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    Fmt.weekdaysShort[d.weekday - 1],
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: sel ? scheme.onPrimary.withValues(alpha: 0.85) : (wc ?? scheme.onSurfaceVariant),
+                    ),
+                  ),
+                  if (hol.isNotEmpty) ...[
+                    const SizedBox(width: 2),
+                    HolidayMarker(count: hol.length, color: sel ? scheme.onPrimary : holidayColor(hp, scheme), size: 5),
+                  ],
+                ],
               ),
             ),
             const SizedBox(height: 2),
@@ -495,8 +518,26 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                                 ),
                               ),
                       ),
+                      // Ngày lễ: lớp thông tin riêng, không phải lịch trình (không sửa / xoá ở timeline)
+                      if (_holidaysOn(store, day) case final hol when hol.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: AppCard(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Column(
+                              children: [
+                                for (final o in hol) HolidayTile(occ: o, prefs: HolidayPrefs.of(store), onTap: () => context.push('/settings/holidays')),
+                              ],
+                            ),
+                          ),
+                        ),
                       if (items.isEmpty)
-                        const EmptyState(icon: Icons.event_available_rounded, title: 'Chưa có lịch trình', subtitle: 'Bấm nút + để lên kế hoạch cho ngày này')
+                        const EmptyState(
+                          compact: true,
+                          icon: Icons.event_available_rounded,
+                          title: 'Chưa có lịch trình',
+                          subtitle: 'Bấm nút + để lên kế hoạch cho ngày này',
+                        )
                       else
                         for (final (i, (o, e)) in items.indexed)
                           _TimelineItem(occurrence: o, day: day, event: e, last: i == items.length - 1)
@@ -523,6 +564,9 @@ class _MonthGrid extends StatelessWidget {
   final LocalStore store;
   final ValueChanged<DateTime> onSelect;
 
+  /// Chiều cao tối đa một ô (logical px) trên màn rộng.
+  static const maxCell = 72.0;
+
   @override
   Widget build(BuildContext context) {
     final look = CalendarLook.of(store);
@@ -531,6 +575,10 @@ class _MonthGrid extends StatelessWidget {
     final first = month.subtract(Duration(days: lead));
     final days = DateTime(month.year, month.month + 1, 0).day;
     final rows = ((lead + days) / 7).ceil();
+    // Lớp ngày lễ (chỉ hiển thị, không phải lịch trình — không sửa / xoá được ở đây)
+    final hp = HolidayPrefs.of(store);
+    final holidays = hp.showSchedule ? HolidayResolver.month(hp.activeRules, month) : HolidayRange.empty;
+    final holidayMark = holidayColor(hp, Theme.of(context).colorScheme);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -545,29 +593,34 @@ class _MonthGrid extends StatelessWidget {
             children: [
               for (var c = 0; c < 7; c++)
                 Expanded(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Builder(
-                      builder: (context) {
-                        final d = DateTime(first.year, first.month, first.day + r * 7 + c);
-                        final outside = d.month != month.month;
-                        final evs = outside ? const <(DateTime, EventRec)>[] : occurrencesIn(store, d, d.add(const Duration(days: 1)));
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            Haptic.selectionClick();
-                            onSelect(d);
-                          },
-                          child: _EventDayCell(
-                            day: d,
-                            events: evs.map((x) => x.$2).toList(),
-                            selected: isSameDay(d, selected),
-                            isToday: d == today,
-                            outside: outside,
-                            look: look,
-                          ),
-                        );
-                      },
+                  // Ô vuông ở điện thoại; màn rộng (tablet / ngang) không cho ô cao quá [_MonthGrid.maxCell].
+                  child: LayoutBuilder(
+                    builder: (context, box) => SizedBox(
+                      height: box.maxWidth < _MonthGrid.maxCell ? box.maxWidth : _MonthGrid.maxCell,
+                      child: Builder(
+                        builder: (context) {
+                          final d = DateTime(first.year, first.month, first.day + r * 7 + c);
+                          final outside = d.month != month.month;
+                          final evs = outside ? const <(DateTime, EventRec)>[] : occurrencesIn(store, d, d.add(const Duration(days: 1)));
+                          return GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              Haptic.selectionClick();
+                              onSelect(d);
+                            },
+                            child: _EventDayCell(
+                              day: d,
+                              events: evs.map((x) => x.$2).toList(),
+                              selected: isSameDay(d, selected),
+                              isToday: d == today,
+                              outside: outside,
+                              look: look,
+                              holidays: outside ? const [] : holidays.on(d),
+                              holidayColor: holidayMark,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -788,7 +841,7 @@ class _Pill extends StatelessWidget {
           children: [
             Text(
               label,
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: selected ? Colors.white : scheme.onSurface),
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: selected ? onColor(c) : scheme.onSurface),
             ),
           ],
         ),
@@ -1059,10 +1112,10 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (icon != null) ...[Icon(icon, size: 16, color: on ? Colors.white : scheme.onSurfaceVariant), const SizedBox(width: 6)],
+              if (icon != null) ...[Icon(icon, size: 16, color: on ? onColor(color) : scheme.onSurfaceVariant), const SizedBox(width: 6)],
               Text(
                 label,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: on ? Colors.white : null),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: on ? onColor(color) : null),
               ),
             ],
           ),
@@ -2698,9 +2751,9 @@ class _TimelineBlock extends StatelessWidget {
                         ? Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
-                            child: const Text(
+                            child: Text(
                               'Đang diễn ra',
-                              style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
+                              style: TextStyle(color: onColor(color), fontSize: 11, fontWeight: FontWeight.w800),
                             ),
                           ).animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true)).fade(begin: 0.6, end: 1, duration: 800.ms).isolated()
                         : Row(
@@ -3685,7 +3738,18 @@ class _InfoRow extends StatelessWidget {
 /// Ô ngày vuông trong lịch tháng của Lịch trình: số ngày, vạch màu từng lịch trình (tối đa 3 + "+N"), số lịch.
 /// Viền / màu chữ cuối tuần theo cấu hình "Giao diện lịch".
 class _EventDayCell extends StatelessWidget {
-  const _EventDayCell({required this.day, required this.events, required this.selected, required this.isToday, required this.outside, required this.look});
+  const _EventDayCell({
+    required this.day,
+    required this.events,
+    required this.selected,
+    required this.isToday,
+    required this.outside,
+    required this.look,
+    this.holidays = const [],
+    this.holidayColor = Colors.transparent,
+  });
+  final List<HolidayOccurrence> holidays;
+  final Color holidayColor;
   final DateTime day;
   final List<EventRec> events;
   final bool selected, isToday, outside;
@@ -3701,67 +3765,77 @@ class _EventDayCell extends StatelessWidget {
         : selected || isToday
         ? scheme.primary
         : look.weekdayColor(day.weekday, scheme) ?? scheme.onSurface;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.all(1.5),
-      decoration: BoxDecoration(
-        color: outside
-            ? Colors.transparent
-            : selected
-            ? scheme.primary.withValues(alpha: 0.18)
-            : scheme.surfaceContainerHighest.withValues(alpha: events.isNotEmpty ? 0.55 : 0.22),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: selected
-              ? look.selectedBorderColor(scheme)
-              : isToday
-              ? look.todayBorderColor(scheme)
-              : outside
+    return Semantics(
+      container: holidays.isNotEmpty,
+      label: holidays.isEmpty ? null : holidaySemantics(holidays),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        margin: const EdgeInsets.all(1.5),
+        decoration: BoxDecoration(
+          color: outside
               ? Colors.transparent
-              : (look.cellBorderColor(scheme) ?? Colors.transparent),
-          width: selected || isToday ? look.borderWidth + 0.6 : look.borderWidth,
+              : selected
+              ? scheme.primary.withValues(alpha: 0.18)
+              : scheme.surfaceContainerHighest.withValues(alpha: events.isNotEmpty ? 0.55 : 0.22),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: selected
+                ? look.selectedBorderColor(scheme)
+                : isToday
+                ? look.todayBorderColor(scheme)
+                : outside
+                ? Colors.transparent
+                : (look.cellBorderColor(scheme) ?? Colors.transparent),
+            width: selected || isToday ? look.borderWidth + 0.6 : look.borderWidth,
+          ),
         ),
-      ),
-      child: SizedBox.expand(
-        child: Padding(
-          padding: const EdgeInsets.all(3),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${day.day}',
-                  style: TextStyle(fontSize: 12, fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600, color: numColor),
-                ),
-                const SizedBox(height: 3),
-                SizedBox(
-                  height: 5,
-                  child: Row(
+        child: SizedBox.expand(
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final e in shown)
-                        Container(
-                          width: 9,
-                          height: 4,
-                          margin: const EdgeInsets.symmetric(horizontal: 1),
-                          decoration: BoxDecoration(color: hexColor(e.color, scheme.primary), borderRadius: BorderRadius.circular(2)),
-                        ),
-                      if (more > 0)
-                        Text(
-                          ' +$more',
-                          style: TextStyle(fontSize: 7, fontWeight: FontWeight.w800, color: scheme.onSurfaceVariant),
-                        ),
+                      Text(
+                        '${day.day}',
+                        style: TextStyle(fontSize: 12, fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600, color: numColor),
+                      ),
+                      if (holidays.isNotEmpty) ...[const SizedBox(width: 2), HolidayMarker(count: holidays.length, color: holidayColor, size: 5)],
                     ],
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  events.isEmpty ? ' ' : '${events.length} lịch',
-                  style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
-                ),
-              ],
+                  const SizedBox(height: 3),
+                  SizedBox(
+                    height: 5,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final e in shown)
+                          Container(
+                            width: 9,
+                            height: 4,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            decoration: BoxDecoration(color: hexColor(e.color, scheme.primary), borderRadius: BorderRadius.circular(2)),
+                          ),
+                        if (more > 0)
+                          Text(
+                            ' +$more',
+                            style: TextStyle(fontSize: 7, fontWeight: FontWeight.w800, color: scheme.onSurfaceVariant),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    events.isEmpty ? ' ' : '${events.length} lịch',
+                    style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -4021,7 +4095,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                               e.title,
                               maxLines: 1,
                               overflow: TextOverflow.clip,
-                              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: Colors.white),
+                              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: onColor(hexColor(e.color, scheme.primary))),
                             ),
                           ),
                         ),
@@ -4148,14 +4222,14 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                           b.e.title,
                           maxLines: ((h - 8 - (h > 30 || wide ? 11 : 0)) / 11.5).floor().clamp(1, 6),
                           overflow: TextOverflow.clip,
-                          style: const TextStyle(fontSize: 10, height: 1.15, fontWeight: FontWeight.w700, color: Colors.white),
+                          style: TextStyle(fontSize: 10, height: 1.15, fontWeight: FontWeight.w700, color: onColor(color)),
                         ),
                         if (h > 30 || wide)
                           Text(
                             timeText,
                             maxLines: 1,
                             overflow: TextOverflow.clip,
-                            style: TextStyle(fontSize: 9, color: Colors.white.withValues(alpha: 0.9)),
+                            style: TextStyle(fontSize: 9, color: onColor(color)),
                           ),
                       ],
                     ),

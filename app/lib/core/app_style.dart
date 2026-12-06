@@ -397,5 +397,13 @@ HomeTone toneFor(HomeStyle style, ThemeData theme, {bool strict = false}) {
 }
 
 /// Kiểu thanh trạng thái (giờ, pin) đọc rõ trên nền.
+/// Chữ / icon đọc được trên nền màu tuỳ ý (màu sự kiện, danh mục — kể cả pastel): trắng nếu đạt ≥ 4.5:1,
+/// không thì màu gần đen (luôn chọn bên tương phản cao hơn). Không ép chữ trắng trên nền sáng.
+Color onColor(Color bg) {
+  const ink = Color(0xFF14161A);
+  final w = contrastRatio(Colors.white, bg), b = contrastRatio(ink, bg);
+  return w >= 4.5 || w >= b ? Colors.white : ink;
+}
+
 SystemUiOverlayStyle overlayStyleFor(Brightness b) =>
     (b == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent);

@@ -111,7 +111,7 @@ class TimeConfig {
       ...s,
       'firstDayOfWeek': firstDayOfWeek,
       'timeConfigJson': jsonEncode({
-        if (old['calendar'] != null) 'calendar': old['calendar'], // giữ cấu hình giao diện lịch
+        ...old, // giữ cấu hình giao diện lịch, ngày lễ và mọi khoá lạ của bản mới hơn
         'remindOptions': remindOptions,
         'defaultRemind': defaultRemind,
         'itemRemindMinutes': itemRemindMinutes,

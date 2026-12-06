@@ -14,6 +14,7 @@ import '../data/models.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/calendar_look.dart';
+import '../data/holidays.dart';
 import '../data/time_config.dart';
 import '../data/tx_entry.dart';
 import '../providers.dart';
@@ -193,6 +194,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             subtitle: 'Mốc nhắc, khung giờ, ngày đầu tuần, màu lịch',
             keywords: 'gio nhac nho tuan lich vien mau',
             onTap: () => context.push('/settings/time'),
+          ),
+          _S(
+            icon: Icons.celebration_rounded,
+            color: const Color(0xFFC2410C),
+            title: 'Ngày nghỉ lễ',
+            subtitle: 'Ngày lễ Việt Nam, ngày nghỉ riêng trên lịch',
+            keywords: 'ngay le nghi le tet quoc khanh nghi bu holiday am lich',
+            onTap: () => context.push('/settings/holidays'),
           ),
           _S(
             icon: Icons.label_rounded,
@@ -2064,6 +2073,18 @@ class TimeSettingsPage extends ConsumerWidget {
             ],
           ),
           const CalendarLookSection(),
+          FormSection(
+            title: 'Ngày nghỉ lễ',
+            children: [
+              ValueTile(
+                icon: Icons.celebration_rounded,
+                title: 'Ngày lễ trên lịch',
+                value: HolidayPrefs.of(store).anyActive ? 'Đang bật' : 'Tắt',
+                subtitle: 'Bộ ngày lễ Việt Nam, ngày nghỉ riêng, màu đánh dấu',
+                onTap: () => context.push('/settings/holidays'),
+              ),
+            ],
+          ),
           FormSection(
             title: 'Lịch',
             children: [

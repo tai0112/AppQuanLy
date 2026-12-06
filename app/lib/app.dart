@@ -35,6 +35,7 @@ import 'features/reminders.dart';
 import 'features/important_dates.dart';
 import 'features/schedule.dart';
 import 'features/settings.dart';
+import 'features/holidays_view.dart';
 import 'features/home_settings.dart';
 import 'features/app_style_settings.dart';
 import 'features/banner_settings.dart';
@@ -236,6 +237,7 @@ final router = GoRouter(
     GoRoute(path: '/settings/import-mm', pageBuilder: (c, s) => _page(s, const MoneyManagerImportPage())),
     GoRoute(path: '/settings/notifications', pageBuilder: (c, s) => _page(s, const NotifySettingsPage())),
     GoRoute(path: '/settings/time', pageBuilder: (c, s) => _page(s, const TimeSettingsPage())),
+    GoRoute(path: '/settings/holidays', pageBuilder: (c, s) => _page(s, const HolidaySettingsPage())),
     GoRoute(path: '/admin', pageBuilder: (c, s) => _page(s, const AdminPage())),
     GoRoute(path: '/admin/market', pageBuilder: (c, s) => _page(s, const MarketAdminPage())),
     GoRoute(path: '/admin/reports', pageBuilder: (c, s) => _page(s, const AdminReportsPage())),

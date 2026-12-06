@@ -8,10 +8,12 @@ import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../core/ui.dart';
+import '../../data/holidays.dart';
 import '../../data/logic.dart';
 import '../../data/models.dart';
 import '../../data/report/report_config.dart';
 import '../../data/report/report_engine.dart';
+import '../holidays_view.dart';
 import '../transactions.dart';
 
 /// Bối cảnh dựng khối báo cáo.
@@ -33,6 +35,9 @@ class RCtx {
   ReportPeriod get period => e.period(q);
   String m(double v) => hide ? '••••••' : f.money(v);
   String mc(double v) => hide ? '•••' : Fmt.compact(v);
+
+  /// Cấu hình lớp ngày lễ (chỉ đánh dấu trên lịch chi tiêu, không đổi số liệu).
+  HolidayPrefs get holidays => HolidayPrefs.of(f.store);
 }
 
 /// Khung một khối báo cáo: tiêu đề, phụ đề (mẫu số / giả định), nút xem dạng bảng (thay biểu đồ cho trình đọc màn hình),
@@ -121,7 +126,20 @@ class PartialBadge extends StatelessWidget {
 
 /// Ô chỉ số: nhãn, giá trị (đếm mượt), dòng thay đổi so với kỳ so sánh.
 class KpiTile extends StatelessWidget {
-  const KpiTile({super.key, required this.label, required this.value, required this.color, required this.c, this.delta, this.upIsGood = true, this.extra});
+  const KpiTile({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.c,
+    this.delta,
+    this.upIsGood = true,
+    this.extra,
+    this.expand = true,
+  });
+
+  /// Bọc Expanded (nằm trong Row). false = tự chiếm chiều ngang của cha (ô full-width trong Column).
+  final bool expand;
   final String label;
   final double value;
   final Color color;
@@ -144,63 +162,56 @@ class KpiTile extends StatelessWidget {
         dt = '${d.abs > 0 ? '▲' : '▼'} ${d.pct == null ? c.mc(d.abs.abs()) : '${d.pct!.abs().toStringAsFixed(d.pct!.abs() >= 10 ? 0 : 1)}%'}';
       }
     }
-    return Expanded(
-      child: Semantics(
-        label: '$label ${c.m(value)}${dt == null ? '' : ', $dt'}',
-        excludeSemantics: true,
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+    final tile = Semantics(
+      label: '$label ${c.m(value)}${dt == null ? '' : ', $dt'}${extra == null ? '' : ', $extra'}',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 24,
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: c.hide
+                    ? Text(
+                        '••••••',
+                        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16),
+                      )
+                    : AnimatedAmount(
+                        value: value,
+                        format: (v) => c.f.money(v),
+                        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16),
+                      ),
               ),
-              const SizedBox(height: 4),
-              SizedBox(
-                height: 24,
-                width: double.infinity,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: c.hide
-                      ? Text(
-                          '••••••',
-                          style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16),
-                        )
-                      : AnimatedAmount(
-                          value: value,
-                          format: (v) => c.f.money(v),
-                          style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16),
-                        ),
-                ),
-              ),
-              if (dt != null)
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: Text(
-                    dt,
-                    key: ValueKey(dt),
-                    maxLines: 1,
-                    style: TextStyle(color: dc, fontSize: 11, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              if (extra != null)
-                Text(
-                  extra!,
+            ),
+            if (dt != null)
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: Text(
+                  dt,
+                  key: ValueKey(dt),
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                  style: TextStyle(color: dc, fontSize: 11, fontWeight: FontWeight.w700),
                 ),
-            ],
-          ),
+              ),
+            if (extra != null) Text(extra!, style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+          ],
         ),
       ),
     );
+    return expand ? Expanded(child: tile) : tile;
   }
 }
 
@@ -339,10 +350,16 @@ class MonthHeatCalendar extends StatelessWidget {
     required this.today,
     this.onTapDay,
     this.hide = false,
+    this.holidays = HolidayRange.empty,
+    this.holidayColor = Colors.transparent,
   });
   final DateTime from;
   final int days;
   final Map<DateTime, double> byDay;
+
+  /// Lớp ngày lễ: chỉ đánh dấu + nhãn đọc màn hình; màu nhiệt và tổng không đổi.
+  final HolidayRange holidays;
+  final Color holidayColor;
   final Color color;
   final DateTime today;
   final ValueChanged<DateTime>? onTapDay;
@@ -387,8 +404,9 @@ class MonthHeatCalendar extends StatelessWidget {
             final v = byDay[d] ?? 0;
             final isToday = d == today;
             final intensity = max == 0 ? 0.0 : v / max;
+            final hol = holidays.on(d);
             return Semantics(
-              label: '${Fmt.dateShort(d)}: ${future ? 'chưa diễn ra' : (hide ? 'ẩn' : Fmt.compact(v))}',
+              label: '${Fmt.dateShort(d)}: ${future ? 'chưa diễn ra' : (hide ? 'ẩn' : Fmt.compact(v))}${hol.isEmpty ? '' : '. ${holidaySemantics(hol)}'}',
               button: !future,
               excludeSemantics: true,
               child: Pressable(
@@ -407,16 +425,22 @@ class MonthHeatCalendar extends StatelessWidget {
                       Flexible(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: Text(
-                            (idx == 0 && d.day != 1 && days > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
-                              color: future
-                                  ? scheme.onSurfaceVariant.withValues(alpha: 0.5)
-                                  : (isToday ? scheme.primary : (d.weekday == 7 ? AppColors.expense.withValues(alpha: 0.85) : scheme.onSurface)),
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                (idx == 0 && d.day != 1 && days > 31) || (d.day == 1 && idx > 0) ? '${d.day}/${d.month}' : '${d.day}',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+                                  color: future
+                                      ? scheme.onSurfaceVariant.withValues(alpha: 0.5)
+                                      : (isToday ? scheme.primary : (d.weekday == 7 ? AppColors.expense.withValues(alpha: 0.85) : scheme.onSurface)),
+                                ),
+                              ),
+                              if (hol.isNotEmpty) ...[const SizedBox(width: 2), HolidayMarker(count: hol.length, color: holidayColor, size: 5)],
+                            ],
                           ),
                         ),
                       ),

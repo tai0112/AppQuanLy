@@ -257,7 +257,7 @@ class _MenuPageState extends ConsumerState<MenuPage> {
               onChanged: (v) => setState(() => _q = v),
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: 'Tìm chức năng… (vd: công nợ, tiết kiệm)',
+                hintText: 'Tìm chức năng',
                 filled: false,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,

@@ -329,7 +329,9 @@ class _StatsPageState extends ConsumerState<StatsPage> with SingleTickerProvider
         ],
         bottom: TabBar(
           controller: tabs,
-          isScrollable: MediaQuery.sizeOf(context).width < 340,
+          // Luôn cuộn được: nhãn tab giữ nguyên chữ (không cắt) ở màn hẹp / chữ lớn; tab đang chọn tự cuộn vào vùng thấy.
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           tabs: [for (final t in reportTabs) Tab(text: t)],
         ),
       ),
