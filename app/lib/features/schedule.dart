@@ -3027,9 +3027,9 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
                                   spacing: 6,
                                   runSpacing: 6,
                                   children: [
-                                    _HeroChip(iconOf(cat?.icon ?? 'event'), cat?.name ?? 'Lịch trình'),
-                                    if (e.rrule != null) const _HeroChip(Icons.repeat_rounded, 'Lặp lại'),
-                                    if (ScheduleIndex.of(store).isShared(e.id)) const _HeroChip(Icons.group_rounded, 'Chia sẻ'),
+                                    _HeroChip(iconOf(cat?.icon ?? 'event'), cat?.name ?? 'Lịch trình', color),
+                                    if (e.rrule != null) _HeroChip(Icons.repeat_rounded, 'Lặp lại', color),
+                                    if (ScheduleIndex.of(store).isShared(e.id)) _HeroChip(Icons.group_rounded, 'Chia sẻ', color),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
@@ -3543,15 +3543,18 @@ class _Blob extends StatelessWidget {
 
 /// Nhãn nhỏ trên header (danh mục, lặp lại, chia sẻ).
 class _HeroChip extends StatelessWidget {
-  const _HeroChip(this.icon, this.text);
+  const _HeroChip(this.icon, this.text, this.color);
   final IconData icon;
   final String text;
+
+  /// Màu lịch: nền chip là màu này làm đậm tới khi chữ trắng đạt ≥ 4.5:1 (màu sáng vẫn đọc rõ).
+  final Color color;
 
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.2),
+      color: whiteReadable(color),
       borderRadius: BorderRadius.circular(8),
       border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
     ),

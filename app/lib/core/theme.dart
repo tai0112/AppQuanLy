@@ -58,6 +58,23 @@ Color hexColor(String? hex, [Color fallback = const Color(0xFF8D8D86)]) {
   return v == null ? fallback : Color(v);
 }
 
+/// Làm đậm dần [c] tới khi chữ trắng trên nó đạt tương phản ≥ [min] (WCAG AA = 4.5) — màu sáng (vàng, cam, xám nhạt)
+/// vẫn đọc rõ chữ trắng; màu đã đủ đậm giữ nguyên.
+Color whiteReadable(Color c, {double min = 4.5}) {
+  if (_readable.length > 256) _readable.clear();
+  return _readable['${c.toARGB32()}|$min'] ??= _whiteReadable(c, min);
+}
+
+final _readable = <String, Color>{};
+
+Color _whiteReadable(Color c, double min) {
+  var h = HSLColor.fromColor(c);
+  while (contrastRatio(Colors.white, h.toColor()) < min && h.lightness > 0.05) {
+    h = h.withLightness(h.lightness - 0.02);
+  }
+  return h.toColor().withValues(alpha: c.a);
+}
+
 String colorHex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
 /// Màu "đồng hành" cho gradient: xoay nhẹ sắc độ và tối hơn chút (đẹp hơn trộn với tertiary).

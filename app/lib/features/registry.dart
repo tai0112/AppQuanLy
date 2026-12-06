@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/theme.dart';
-import '../data/home_style.dart';
 import '../data/local_store.dart';
 import '../data/session.dart';
 
@@ -389,15 +388,8 @@ class HomeLayout {
     return LinearGradient(colors: [base, _whiteReadable(accentOf(base, light: -0.08))], begin: Alignment.topLeft, end: Alignment.bottomRight);
   }
 
-  /// Làm đậm dần tới khi chữ trắng (cả chữ nhỏ "Thu tháng này") đạt ≥ 4.5:1 — màu sáng như vàng / cam vẫn đọc rõ.
-  /// Màu đã đủ đậm giữ nguyên.
-  static Color _whiteReadable(Color c) {
-    var h = HSLColor.fromColor(c);
-    while (contrastRatio(Colors.white, h.toColor()) < 4.5 && h.lightness > 0.05) {
-      h = h.withLightness(h.lightness - 0.02);
-    }
-    return h.toColor();
-  }
+  /// Chữ trắng (cả chữ nhỏ "Thu tháng này") đạt ≥ 4.5:1 — màu sáng như vàng / cam được làm đậm.
+  static Color _whiteReadable(Color c) => whiteReadable(c);
 
   static const labels = <String, String>{
     'balance': 'Tổng quan tài chính',

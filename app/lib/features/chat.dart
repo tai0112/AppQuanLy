@@ -389,7 +389,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
                           height: 52,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            gradient: LinearGradient(colors: [avatarColor(title), Color.lerp(avatarColor(title), Colors.black, 0.35)!]),
+                            gradient: LinearGradient(colors: [whiteReadable(avatarColor(title)), Color.lerp(whiteReadable(avatarColor(title)), Colors.black, 0.35)!]),
                           ),
                           child: const Icon(Icons.groups_rounded, color: Colors.white),
                         )
@@ -726,7 +726,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
             else
               CircleAvatar(
                 radius: 19,
-                backgroundColor: avatarColor(title),
+                backgroundColor: whiteReadable(avatarColor(title)),
                 child: const Icon(Icons.groups_rounded, color: Colors.white, size: 20),
               ),
             const SizedBox(width: 10),

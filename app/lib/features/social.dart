@@ -44,7 +44,8 @@ class UserAvatar extends ConsumerWidget {
     final update = ref.watch(realtimeProvider.select((r) => (r.avatarUpdates.containsKey(id), r.avatarUpdates[id])));
     final fid = id == session.userId || !update.$1 ? current['avatarFileId'] as String? : update.$2;
     final scheme = Theme.of(context).colorScheme;
-    final c = avatarColor(name);
+    // Màu tự gán theo tên có thể sáng (vàng, xám) → làm đậm để chữ cái trắng luôn đọc rõ (≥ 4.5:1)
+    final c = whiteReadable(avatarColor(name));
     Widget avatar = Container(
       width: radius * 2,
       height: radius * 2,
