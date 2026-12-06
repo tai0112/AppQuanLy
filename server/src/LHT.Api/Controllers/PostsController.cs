@@ -41,6 +41,12 @@ public class PostsController(PostService posts) : BaseApiController
     public async Task<ActionResult<ApiResponse<PostDto>>> Unreact(Guid id, CancellationToken ct)
         => OkResponse(await posts.ReactAsync(CurrentUserId, id, null, ct));
 
+    /// <summary>Người đã bày tỏ cảm xúc (phân trang con trỏ, lọc theo loại 1–6; bỏ trống = tất cả).</summary>
+    [HttpGet("{id:guid}/reactions")]
+    public async Task<ActionResult<ApiResponse<CursorPage<ReactorItem>>>> Reactors(Guid id, [FromQuery] LHT.Domain.Enums.ReactionKind? kind,
+        [FromQuery] string? cursor, [FromQuery] int limit = 20, CancellationToken ct = default)
+        => OkResponse(await posts.ReactorsAsync(CurrentUserId, id, kind, cursor, limit, ct));
+
     [HttpGet("{id:guid}/comments")]
     public async Task<ActionResult<ApiResponse<List<CommentDto>>>> Comments(Guid id, CancellationToken ct)
         => OkResponse(await posts.CommentsAsync(CurrentUserId, id, ct));

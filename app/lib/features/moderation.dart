@@ -2,6 +2,7 @@
 //  - 1.2  Nội dung do người dùng tạo: báo cáo vi phạm, chặn người dùng, điều khoản không dung thứ nội dung phản cảm
 //  - 5.1.1(v) Xoá tài khoản ngay trong app
 //  - 5.1.1(i) Chính sách quyền riêng tư truy cập được trong app
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
 import '../providers.dart';
+import 'relationship_action.dart' show confirmUnblock, relationshipProvider, runRelationAction;
 import 'social.dart' show UserAvatar;
 import '../core/motion.dart';
 
@@ -56,20 +58,16 @@ Future<bool> blockUser(BuildContext context, WidgetRef ref, {required String use
     context,
     'Chặn $name?',
     message:
-        'Hai bạn sẽ không còn là bạn bè. Bạn sẽ không thấy bài viết, bình luận và không nhận tin nhắn từ người này. '
-        'Có thể bỏ chặn trong Cài đặt → Người đã chặn.',
+        'Hai bạn sẽ không thể gửi lời mời kết bạn, nhắn tin trực tiếp hay tương tác mới với nhau; '
+        'bài viết và bình luận của nhau sẽ bị ẩn. Nếu đang là bạn bè, quan hệ bạn bè sẽ tự kết thúc. '
+        '$name không nhận được thông báo nào. Lịch sử tin nhắn cũ vẫn được giữ. '
+        'Bỏ chặn trong Cài đặt → Quyền riêng tư → Người đã chặn.',
     ok: 'Chặn',
     danger: true,
   );
-  if (!ok) return false;
-  try {
-    await ref.read(apiProvider).post('/blocks/$userId');
-    if (context.mounted) showToast(context, 'Đã chặn $name');
-    return true;
-  } on ApiException catch (e) {
-    if (context.mounted) showToast(context, e.message, error: true);
-    return false;
-  }
+  if (!ok || !context.mounted) return false;
+  // Chỉ báo "đã chặn" khi máy chủ xác nhận; offline → nói rõ chưa chặn được.
+  return runRelationAction(context, () => ref.read(relationshipProvider).block(userId), 'Đã chặn $name');
 }
 
 /// Bảng thao tác nhanh trên nội dung của người khác (nhấn giữ bình luận / tin nhắn): Báo cáo · Chặn.
@@ -236,8 +234,15 @@ class BlockedUsersPage extends ConsumerStatefulWidget {
   ConsumerState<BlockedUsersPage> createState() => _BlockedUsersPageState();
 }
 
+/// Người đã chặn (chỉ của tài khoản đang đăng nhập): tìm theo tên, phân trang, bỏ chặn có xác nhận.
 class _BlockedUsersPageState extends ConsumerState<BlockedUsersPage> {
+  static const _page = 50;
   List<Map<String, dynamic>>? users;
+  String? error;
+  bool loading = false, more = false;
+  String query = '';
+  Timer? _debounce;
+  int _gen = 0;
 
   @override
   void initState() {
@@ -245,66 +250,128 @@ class _BlockedUsersPageState extends ConsumerState<BlockedUsersPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool next = false}) async {
+    if (next && (loading || !more)) return;
+    final gen = ++_gen;
+    setState(() {
+      loading = true;
+      error = null;
+    });
     try {
-      final r = await ref.read(apiProvider).get<List<dynamic>>('/blocks');
-      if (mounted) setState(() => users = r.cast<Map<String, dynamic>>());
-    } on ApiException catch (e) {
-      if (mounted) {
-        setState(() => users = []);
-        showToast(context, e.message, error: true);
+      final r = await ref
+          .read(apiProvider)
+          .get<List<dynamic>>('/blocks', query: {if (query.trim().isNotEmpty) 'q': query.trim(), 'skip': next ? users?.length ?? 0 : 0, 'take': _page});
+      if (!mounted || gen != _gen) return;
+      final items = r.cast<Map<String, dynamic>>();
+      for (final u in items) {
+        ref.read(relationshipProvider).seed(u['id'] as String, 'blocked');
       }
+      setState(() {
+        final seen = {for (final u in next ? users ?? const [] : const <Map<String, dynamic>>[]) u['id']};
+        users = [...?(next ? users : null), ...items.where((u) => !seen.contains(u['id']))];
+        more = items.length == _page;
+      });
+    } on ApiException catch (e) {
+      if (mounted && gen == _gen) setState(() => error = e.offline ? 'Đang offline, chưa tải được danh sách' : e.message);
+    } finally {
+      if (mounted && gen == _gen) setState(() => loading = false);
     }
   }
 
+  void _search(String q) {
+    query = q;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _load);
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Người đã chặn')),
-    body: users == null
-        ? const SkeletonList()
-        : users!.isEmpty
-        ? const EmptyState(
-            icon: Icons.verified_user_rounded,
-            title: 'Bạn chưa chặn ai',
-            subtitle: 'Chặn từ menu ⋯ của bài viết, bình luận, tin nhắn hoặc bạn bè',
-          )
-        : ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              for (final (i, u) in users!.indexed)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: AppCard(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    child: Row(
-                      children: [
-                        UserAvatar(u),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(u['displayName'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              Text('@${u['username']}', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                            ],
-                          ),
-                        ),
-                        OutlinedButton(
-                          onPressed: () async {
-                            await ref.read(apiProvider).delete('/blocks/${u['id']}');
-                            if (!context.mounted) return;
-                            showToast(context, 'Đã bỏ chặn ${u['displayName']}');
-                            setState(() => users!.remove(u));
-                          },
-                          child: const Text('Bỏ chặn'),
-                        ),
-                      ],
-                    ),
-                  ).stagger(i),
-                ),
-            ],
+  Widget build(BuildContext context) {
+    final rels = ref.watch(relationshipProvider);
+    // Đã bỏ chặn (ở màn này hoặc nơi khác) → ẩn khỏi danh sách.
+    final shown = users?.where((u) => rels.of(u['id'] as String)?.kind != 'none').toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Người đã chặn')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              onChanged: _search,
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Tìm theo tên hoặc tên đăng nhập', isDense: true),
+            ),
           ),
-  );
+          Expanded(
+            child: error != null && shown == null
+                ? EmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: 'Chưa tải được danh sách',
+                    subtitle: error,
+                    action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+                  )
+                : shown == null
+                ? const SkeletonList()
+                : shown.isEmpty
+                ? EmptyState(
+                    icon: Icons.verified_user_rounded,
+                    title: query.trim().isEmpty ? 'Bạn chưa chặn ai' : 'Không tìm thấy',
+                    subtitle: query.trim().isEmpty ? 'Chặn từ menu ⋯ của hồ sơ, bạn bè, bài viết, bình luận hoặc tin nhắn' : null,
+                  )
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      itemCount: shown.length + (more ? 1 : 0),
+                      itemBuilder: (context, i) {
+                        if (i == shown.length) {
+                          _load(next: true);
+                          return const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                          );
+                        }
+                        final u = shown[i];
+                        final busy = rels.isBusy(u['id'] as String);
+                        return Padding(
+                          key: ValueKey(u['id']),
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: AppCard(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            child: Row(
+                              children: [
+                                UserAvatar(u),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(u['displayName'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      Text('@${u['username']}', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton(
+                                  onPressed: busy ? null : () => confirmUnblock(context, ref, u),
+                                  child: busy ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Bỏ chặn'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // ============================================================================ Xoá tài khoản

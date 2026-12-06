@@ -1,0 +1,208 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:go_router/go_router.dart';
+
+import '../core/motion.dart';
+import '../core/theme.dart';
+import '../core/ui.dart';
+import '../data/api.dart';
+import '../data/relationships.dart';
+import '../providers.dart';
+import 'moderation.dart' show blockUser;
+
+/// Kho quan hệ theo tài khoản (đổi tài khoản → kho mới, không lẫn). Nghe realtime "RelationshipChanged".
+final relationshipProvider = ChangeNotifierProvider<RelationshipStore>((ref) {
+  ref.watch(sessionProvider.select((s) => s.userId));
+  final store = RelationshipStore(ref.read(apiProvider));
+  final sub = ref.read(realtimeProvider).events.listen((e) {
+    final id = e.data['userId'];
+    if (e.method == 'RelationshipChanged' && id is String) store.onRemoteChange(id);
+  });
+  ref.onDispose(sub.cancel);
+  return store;
+});
+
+String _errText(Object e) =>
+    e is ApiException ? (e.offline ? 'Đang offline — chưa thực hiện được, máy chủ chưa xác nhận' : e.message) : 'Chưa thực hiện được, vui lòng thử lại';
+
+/// Chạy một thao tác quan hệ và báo kết quả (chỉ báo thành công khi máy chủ đã xác nhận).
+Future<bool> runRelationAction(BuildContext context, Future<void> Function() action, String ok) async {
+  try {
+    await action();
+    Haptic.lightImpact();
+    if (context.mounted) showToast(context, ok);
+    return true;
+  } catch (e) {
+    if (context.mounted) showToast(context, _errText(e), error: true);
+    return false;
+  }
+}
+
+/// Hủy kết bạn có xác nhận (nêu rõ ảnh hưởng, dữ liệu được giữ).
+Future<bool> confirmUnfriend(BuildContext context, WidgetRef ref, Map<String, dynamic> user) async {
+  final name = user['displayName'] as String? ?? '';
+  final ok = await confirm(
+    context,
+    'Hủy kết bạn với $name?',
+    message:
+        'Hai bạn sẽ không còn thấy bài viết chế độ "Bạn bè" của nhau. '
+        'Lịch sử tin nhắn, ảnh và dữ liệu chung vẫn được giữ. $name không nhận được thông báo.',
+    ok: 'Hủy kết bạn',
+    danger: true,
+  );
+  if (!ok || !context.mounted) return false;
+  return runRelationAction(context, () => ref.read(relationshipProvider).unfriend(user['id'] as String), 'Đã hủy kết bạn với $name');
+}
+
+/// Bỏ chặn có xác nhận. Không tự kết bạn lại, không khôi phục lời mời.
+Future<bool> confirmUnblock(BuildContext context, WidgetRef ref, Map<String, dynamic> user) async {
+  final name = user['displayName'] as String? ?? '';
+  final ok = await confirm(
+    context,
+    'Bỏ chặn $name?',
+    message: 'Hai bạn có thể tìm thấy và gửi lời mời kết bạn cho nhau. Quan hệ bạn bè cũ không tự khôi phục.',
+    ok: 'Bỏ chặn',
+  );
+  if (!ok || !context.mounted) return false;
+  return runRelationAction(context, () => ref.read(relationshipProvider).unblock(user['id'] as String), 'Đã bỏ chặn $name');
+}
+
+Future<void> openDirectChat(BuildContext context, WidgetRef ref, Map<String, dynamic> user) async {
+  Haptic.selectionClick();
+  try {
+    final c = await ref.read(apiProvider).post<Map<String, dynamic>>('/conversations/direct', {'userId': user['id']});
+    if (context.mounted) context.push('/chat/room', extra: c);
+  } on ApiException catch (e) {
+    if (context.mounted) showToast(context, e.message, error: true);
+  }
+}
+
+/// Nút quan hệ DÙNG CHUNG (tìm kiếm, hồ sơ, danh sách, lời mời):
+/// Kết bạn · Đã gửi (Thu hồi) · Chấp nhận / Từ chối · Bạn bè (Nhắn tin / Hủy kết bạn / Chặn) · Bỏ chặn.
+/// Đang xử lý → khoá nút người đó; trạng thái luôn lấy từ kho chuẩn.
+class RelationshipAction extends ConsumerWidget {
+  const RelationshipAction({super.key, required this.user, this.initial, this.initialFriendshipId});
+  final Map<String, dynamic> user;
+
+  /// Quan hệ đã biết từ danh sách vừa tải (dùng khi kho chưa có).
+  final String? initial;
+  final String? initialFriendshipId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final id = user['id'] as String;
+    final name = user['displayName'] as String? ?? '';
+    final (rel, busy) = ref.watch(relationshipProvider.select((s) => (s.of(id), s.isBusy(id))));
+    final kind = rel?.kind ?? initial ?? 'none';
+    final store = ref.read(relationshipProvider);
+    if (rel == null && initial != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => store.seed(id, initial!, initialFriendshipId));
+    }
+    if (kind == 'self') return const SizedBox.shrink();
+
+    Widget spinner(Color? c) => SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c));
+    final scheme = Theme.of(context).colorScheme;
+
+    final Widget child = switch (kind) {
+      'outgoing' => PopupMenuButton<String>(
+        key: const ValueKey('outgoing'),
+        enabled: !busy,
+        tooltip: 'Lời mời đã gửi',
+        onSelected: (_) => runRelationAction(context, () => store.cancelRequest(id), 'Đã thu hồi lời mời'),
+        itemBuilder: (_) => [
+          const PopupMenuItem(
+            value: 'withdraw',
+            child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.undo_rounded), title: Text('Thu hồi lời mời')),
+          ),
+        ],
+        child: IgnorePointer(
+          child: OutlinedButton.icon(
+            onPressed: busy ? null : () {},
+            icon: busy ? spinner(null) : const Icon(Icons.schedule_rounded, size: 18),
+            label: const Text('Đã gửi'),
+          ),
+        ),
+      ),
+      'incoming' => Wrap(
+        key: const ValueKey('incoming'),
+        spacing: 6,
+        runSpacing: 6,
+        alignment: WrapAlignment.end,
+        children: [
+          FilledButton(
+            onPressed: busy ? null : () => runRelationAction(context, () => store.accept(id), 'Hai bạn đã là bạn bè 🎉'),
+            child: busy ? spinner(scheme.onPrimary) : const Text('Chấp nhận'),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : () => runRelationAction(context, () => store.cancelRequest(id), 'Đã từ chối lời mời'),
+            child: const Text('Từ chối'),
+          ),
+        ],
+      ),
+      'friend' => PopupMenuButton<String>(
+        key: const ValueKey('friend'),
+        enabled: !busy,
+        tooltip: 'Tùy chọn bạn bè',
+        onSelected: (v) async {
+          switch (v) {
+            case 'chat':
+              await openDirectChat(context, ref, user);
+            case 'unfriend':
+              await confirmUnfriend(context, ref, user);
+            case 'block':
+              await blockUser(context, ref, userId: id, name: name);
+          }
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: 'chat',
+            child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.chat_bubble_rounded), title: Text('Nhắn tin')),
+          ),
+          PopupMenuItem(
+            value: 'unfriend',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.person_remove_rounded, color: AppColors.expense),
+              title: Text('Hủy kết bạn'),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'block',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.block_rounded, color: AppColors.expense),
+              title: Text('Chặn'),
+            ),
+          ),
+        ],
+        child: IgnorePointer(
+          child: FilledButton.tonalIcon(
+            onPressed: busy ? null : () {},
+            icon: busy ? spinner(null) : const Icon(Icons.how_to_reg_rounded, size: 18),
+            label: const Text('Bạn bè'),
+          ),
+        ),
+      ),
+      'blocked' => OutlinedButton(
+        key: const ValueKey('blocked'),
+        onPressed: busy ? null : () => confirmUnblock(context, ref, user),
+        child: busy ? spinner(null) : const Text('Bỏ chặn'),
+      ),
+      _ => FilledButton.tonalIcon(
+        key: const ValueKey('none'),
+        onPressed: busy ? null : () => runRelationAction(context, () => store.sendRequest(id), 'Đã gửi lời mời kết bạn'),
+        icon: busy ? spinner(null) : const Icon(Icons.person_add_alt_1_rounded, size: 18),
+        label: const Text('Kết bạn'),
+      ),
+    };
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      transitionBuilder: (c, a) => FadeTransition(
+        opacity: a,
+        child: ScaleTransition(scale: Tween(begin: 0.92, end: 1.0).animate(a), child: c),
+      ),
+      child: child,
+    );
+  }
+}

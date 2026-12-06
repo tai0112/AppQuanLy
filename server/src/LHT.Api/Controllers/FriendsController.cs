@@ -14,8 +14,14 @@ public class FriendsController(FriendService friends) : BaseApiController
     public async Task<ActionResult<ApiResponse<List<UserSummary>>>> List(CancellationToken ct) => OkResponse(await friends.ListFriendsAsync(CurrentUserId, ct));
 
     [HttpGet("search")]
-    public async Task<ActionResult<ApiResponse<List<UserSearchItem>>>> Search([FromQuery] string q, CancellationToken ct)
-        => OkResponse(await friends.SearchAsync(CurrentUserId, q ?? "", ct));
+    public async Task<ActionResult<ApiResponse<List<UserSearchItem>>>> Search([FromQuery] string q, [FromQuery] int skip = 0,
+        [FromQuery] int take = FriendService.SearchPageSize, CancellationToken ct = default)
+        => OkResponse(await friends.SearchAsync(CurrentUserId, q ?? "", ct, skip, take));
+
+    /// <summary>Quan hệ chuẩn với một người (none/outgoing/incoming/friend/blocked/self).</summary>
+    [HttpGet("relation/{userId:guid}")]
+    public async Task<ActionResult<ApiResponse<RelationDto>>> Relation(Guid userId, CancellationToken ct)
+        => OkResponse(await friends.RelationAsync(CurrentUserId, userId, ct));
 
     [HttpGet("requests")]
     public async Task<ActionResult<ApiResponse<List<FriendRequestItem>>>> Requests(CancellationToken ct)
