@@ -99,6 +99,89 @@ class RentalActions {
     store.put(E.rentalFeeTemplates, {...fee.m, 'rateHistoryJson': jsonEncode(hist)});
   }
 
+  // ───────────── Người thuê nhiều tầng ─────────────
+
+  /// Thay đổi phạm vi thuê dự kiến (để xem trước trước khi lưu).
+  static ({List<String> add, List<ROccupancy> close, List<ROccupancy> drop}) planFloors(
+    List<ROccupancy> all, {
+    required String tenantId,
+    required Set<String> floors,
+    required DateTime from,
+  }) {
+    // Phạm vi đang hiệu lực tại / sau ngày [from] của người thuê này
+    final mine = all.where((o) => o.tenantId == tenantId && (o.to == null || !o.to!.isBefore(from))).toList();
+    final keep = {for (final o in mine.where((o) => floors.contains(o.floorId))) o.floorId};
+    return (
+      add: [
+        for (final f in floors)
+          if (!keep.contains(f)) f,
+      ],
+      // Bỏ tầng: phạm vi bắt đầu trước [from] → đóng tại from − 1 (giữ lịch sử); bắt đầu từ [from] trở đi → huỷ
+      close: [
+        for (final o in mine)
+          if (!floors.contains(o.floorId) && o.from.isBefore(from)) o,
+      ],
+      drop: [
+        for (final o in mine)
+          if (!floors.contains(o.floorId) && !o.from.isBefore(from)) o,
+      ],
+    );
+  }
+
+  /// Lưu người thuê + NHIỀU tầng trong một lần: kiểm tra toàn bộ trước khi ghi (một tầng lỗi → không ghi gì).
+  /// Id phạm vi tất định theo (người thuê, tầng, ngày bắt đầu) → bấm lại / thử lại không tạo bản trùng.
+  /// Giữ mô hình một phạm vi mỗi tầng; số người ghi như nhau trên các tầng (engine lấy lớn nhất, không nhân theo tầng).
+  String saveTenantWithFloors({
+    required String tenantId,
+    required String propertyId,
+    required String name,
+    String? phone,
+    required Set<String> floors,
+    required DateTime from,
+    DateTime? to,
+    int headcount = 1,
+  }) {
+    if (name.trim().isEmpty) throw ArgumentError('Cần tên người thuê');
+    if (to != null && to.isBefore(from)) throw ArgumentError('Ngày kết thúc trước ngày bắt đầu');
+    final all = store.all(E.rentalOccupancies).where((o) => o['propertyId'] == propertyId).map(ROccupancy.new).toList();
+    final floorNames = {for (final f in store.all(E.rentalFloors)) f['id']: f['name']};
+    final tenants = {for (final t in store.all(E.rentalTenants)) t['id']: t['name']};
+    final plan = planFloors(all, tenantId: tenantId, floors: floors, from: from);
+    final others = all.where((o) => !plan.drop.any((x) => x.id == o.id)).toList();
+    for (final f in floors) {
+      final c = occupancyConflict(others, tenantId: tenantId, floorId: f, from: from, to: to);
+      if (c != null) throw StateError('${floorNames[f] ?? 'Tầng'} đang có ${tenants[c] ?? 'người khác'} thuê trong thời gian này');
+    }
+    // Ghi (đã kiểm tra hết)
+    final cur = store.get(E.rentalTenants, tenantId);
+    store.put(E.rentalTenants, {...?cur, 'id': tenantId, 'name': name.trim(), 'phone': (phone ?? '').trim().isEmpty ? null : phone!.trim()}, notify: false);
+    final day = isoDay(from);
+    for (final o in plan.close) {
+      store.put(E.rentalOccupancies, {...o.m, 'effectiveTo': isoDay(from.subtract(const Duration(days: 1)))}, notify: false);
+    }
+    for (final o in plan.drop) {
+      store.remove(E.rentalOccupancies, o.id, notify: false);
+    }
+    // Tầng giữ nguyên: cập nhật ngày kết thúc / số người
+    for (final o in all.where((o) => o.tenantId == tenantId && floors.contains(o.floorId) && (o.to == null || !o.to!.isBefore(from)))) {
+      store.put(E.rentalOccupancies, {...o.m, 'effectiveTo': to == null ? null : isoDay(to), 'headcount': headcount}, notify: false);
+    }
+    for (final f in plan.add) {
+      store.put(E.rentalOccupancies, {
+        'id': const Uuid().v5(Namespace.oid.value, 'rental-occ:$tenantId:$f:$day'),
+        'tenantId': tenantId,
+        'propertyId': propertyId,
+        'floorId': f,
+        'effectiveFrom': day,
+        'effectiveTo': to == null ? null : isoDay(to),
+        'headcount': headcount,
+        'deletedAt': null, // id tất định: từng bị huỷ thì dùng lại
+      }, notify: false);
+    }
+    store.commit(); // báo thay đổi một lần
+    return tenantId;
+  }
+
   // ───────────── Kỳ & chỉ số ─────────────
 
   /// Tạo kỳ (Id tất định theo nhà + tháng): gọi lại không tạo trùng.

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../core/ui.dart';
 import '../providers.dart';
 import 'registry.dart';
+import '../data/local_store.dart' show E;
 import 'home.dart';
 import 'home_style_view.dart';
 import 'banner_settings.dart';
@@ -90,6 +91,8 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final market = ref.watch(marketProvider).config;
+    // Khối Nhà cho thuê không hiện gì khi chưa có nhà → ghi rõ để khỏi tưởng bật mà lỗi
+    final noHouse = !ref.read(storeProvider).all(E.rentalProperties).any((p) => p['isArchived'] != true);
     final visible = layout.order.where((id) => !layout.hidden.contains(id)).toList();
     final mode = layout.compact ? 'compact' : layout.detailed ? 'detail' : 'normal';
 
@@ -230,6 +233,7 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
                           // Máy chủ tắt luôn thắng công tắc người dùng
                           if (HomeLayout.byId[id]!.marketKind != null && market != null && !marketHomeAvailable(market, HomeLayout.byId[id]!.marketKind!))
                             id == 'rates' ? 'giá thị trường đang tắt' : 'máy chủ đang tắt',
+                          if (id == 'rental' && noHouse) 'chưa có nhà nên không hiện',
                         ].join(' · '),
                         style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                       ),

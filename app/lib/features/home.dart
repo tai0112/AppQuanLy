@@ -278,7 +278,7 @@ if (budgets.isNotEmpty) ...[
       JarsHomeBlock(hide: homeLayout.hideMoney, limit: homeLayout.detailed ? 6 : 3, interactive: previewLayout == null),
     ],
     'rental': <Widget>[
-      if (session.can(Perm.tienDien)) RentalHomeBlock(hide: homeLayout.hideMoney, interactive: previewLayout == null),
+      if (session.can(Perm.tienDien)) RentalHomeBlock(hide: homeLayout.hideMoney, interactive: previewLayout == null, compact: homeLayout.compact, detailed: homeLayout.detailed),
     ],
     'debts': <Widget>[
       if (session.can(Perm.congNo)) ...[

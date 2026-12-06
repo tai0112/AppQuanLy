@@ -288,12 +288,41 @@ void main() {
     expect(find.text('Tạo nhà cho thuê'), findsOneWidget);
     seed();
     await frames(t);
-    expect(find.text('Kỳ thu'), findsOneWidget);
-    for (final tab in ['Công tơ', 'Người thuê', 'Thống kê', 'Kỳ thu']) {
-      await t.tap(find.text(tab));
+    // Tab nội bộ V2: Tổng quan | Các kỳ | Quản lý | Báo cáo
+    expect(find.text('Tổng quan'), findsOneWidget);
+    expect(find.text('Tiến độ tháng này'), findsOneWidget);
+    expect(find.textContaining('/5 hoàn tất'), findsOneWidget);
+    expect(find.text('Chốt điện'), findsOneWidget);
+    expect(find.text('Thu tiền'), findsOneWidget);
+    expect(find.text('Hóa đơn'), findsOneWidget);
+    await t.dragUntilVisible(find.text('Thông tin nhà'), find.byType(ListView).first, const Offset(0, -250));
+    expect(find.text('Thông tin nhà'), findsOneWidget);
+    await t.drag(find.byType(ListView).first, const Offset(0, 2000));
+    await frames(t);
+    expect(find.textContaining('Dự kiến'), findsWidgets, reason: 'chưa quyết toán → nhãn dự kiến');
+    for (final tab in ['Các kỳ', 'Quản lý', 'Báo cáo', 'Tổng quan']) {
+      await t.tap(find.text(tab).first);
       await frames(t);
       expect(t.takeException(), isNull, reason: tab);
     }
+    await t.tap(find.text('Quản lý').first);
+    await frames(t);
+    for (final x in ['Nhà & tầng', 'Người thuê', 'Công tơ', 'Đơn giá & khoản phí']) {
+      expect(find.text(x), findsOneWidget, reason: x);
+    }
+  });
+
+  testWidgets('QUALITY: tổng quan + báo cáo không tràn ở 320 dp', (t) async {
+    t.view.physicalSize = const Size(320 * 3, 640 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    seed();
+    await t.pumpWidget(app(const RentalPage()));
+    await frames(t);
+    expect(t.takeException(), isNull);
+    await t.tap(find.text('Báo cáo').first);
+    await frames(t);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('RS-T015/T093: trang kỳ — nhập "1810,5" (dấu phẩy) → tính lại ngay, nút lưu hiện, lưu ghi đúng phần nghìn', (t) async {
@@ -303,22 +332,263 @@ void main() {
     final (p, period, meter, _) = seed();
     await t.pumpWidget(app(RentalPeriodPage(propertyId: p.id, periodId: period.id)));
     await frames(t);
-    expect(find.text('807,8 kWh'), findsOneWidget);
+    expect(find.text('807,8 kWh × 4.000 đ (giá chung) = 3.231.200 đ'), findsOneWidget);
     expect(find.text('3.231.200 đ'), findsWidgets);
-    expect(find.text('Lưu chỉ số'), findsNothing);
+    expect(find.text('Lưu chỉ số (nháp)'), findsNothing);
     await t.enterText(find.widgetWithText(TextField, 'Số mới'), '1810,5');
     await frames(t);
-    expect(find.text('810,5 kWh'), findsOneWidget);
+    expect(find.text('810,5 kWh × 4.000 đ (giá chung) = 3.242.000 đ'), findsOneWidget, reason: 'LIVE: thành tiền hiện ngay khi gõ');
     expect(find.text('3.242.000 đ'), findsWidgets);
-    await t.tap(find.text('Lưu chỉ số'));
+    await t.ensureVisible(find.text('Lưu chỉ số (nháp)'));
+    await t.tap(find.text('Lưu chỉ số (nháp)'));
     await frames(t);
     final vals = store.all(E.rentalReadings).map(RReading.new).where((r) => r.meterId == meter).map((r) => r.valueMilli).toSet();
     expect(vals, containsAll([1000000, 1810500]));
     expect(vals.contains(1807800), isFalse, reason: 'sửa đúng bản đọc cũ, không thêm bản trùng');
     // Số không hợp lệ → báo lỗi tại ô, không lưu
+    await t.drag(find.byType(ListView).first, const Offset(0, 3000));
+    await frames(t);
     await t.enterText(find.widgetWithText(TextField, 'Số mới'), '1.810,5');
     await frames(t);
     expect(find.textContaining('mơ hồ'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  // ═══════════════════════ UX V2 ═══════════════════════
+
+  test('RATE: parsePrice đọc giá kiểu Việt Nam — "4.000" là bốn nghìn, không phải 4', () {
+    expect(parsePrice('4.000').milli, 4000000);
+    expect(parsePrice('4000').milli, 4000000);
+    expect(parsePrice('1.234.567').milli, 1234567000);
+    expect(parsePrice('4000,5').milli, 4000500);
+    expect(parsePrice('4.000,5').milli, 4000500);
+    expect(parsePrice('3500.5').milli, 3500500, reason: 'một dấu chấm không theo nhóm 3 = thập phân');
+    expect(parsePrice('4,000').error, isNotNull, reason: 'mơ hồ → báo lỗi, không đoán');
+    expect(parsePrice('-4000').error, isNotNull);
+    expect(parsePrice('abc').error, isNotNull);
+    expect(parsePrice('').milli, isNull, reason: 'trống = chưa cấu hình, không phải 0');
+    expect(parsePrice('').error, isNull);
+    expect(parsePrice('0').milli, 0);
+    expect(parseVnd('400.000'), 400000);
+  });
+
+  /// Bộ LIVE: 3 tầng, 4.000 đ/kWh, một người thuê nguyên căn, phí cố định 1.631.000.
+  (RProperty, RPeriod, List<String> meters, String tenantId) live({double floor2Close = 1234.5}) {
+    final pid = a.createProperty(name: 'Nhà LIVE', floorNames: ['Tầng 1', 'Tầng 2', 'Tầng 3'], fees: RentalActions.starterFees());
+    final p = RProperty(store.get(E.rentalProperties, pid)!);
+    final floors = (store.all(E.rentalFloors).where((f) => f['propertyId'] == pid).map(RFloor.new).toList()
+      ..sort((x, y) => x.sortOrder.compareTo(y.sortOrder)));
+    final meters = [for (final f in floors) store.all(E.rentalMeters).firstWhere((m) => m['floorId'] == f.id)['id'] as String];
+    final tid = a.saveTenantWithFloors(
+      tenantId: 'live-tenant',
+      propertyId: pid,
+      name: 'Anh Minh',
+      floors: {for (final f in floors) f.id},
+      from: DateTime(month.year, month.month - 1),
+      headcount: 3,
+    );
+    final open = [4513.7, 1090.2, 874.2], close = [5342.7, floor2Close, 1021.2];
+    for (var i = 0; i < 3; i++) {
+      a.saveReading(meterId: meters[i], day: month.subtract(const Duration(days: 1)), milli: (open[i] * 1000).round());
+      a.saveReading(meterId: meters[i], day: monthEnd(month), milli: (close[i] * 1000).round());
+    }
+    return (p, a.ensurePeriod(p, month), meters, tid);
+  }
+
+  test('LIVE01–10: 3 tầng × 4.000 đ — kWh × giá = tiền từng dòng, tổng 6.112.200; nhập nhầm 12345 → 50.554.200 + cảnh báo', () {
+    final (p, _, meters, _) = live();
+    var d = RentalData.of(store, p.id);
+    var pv = previewPeriod(d, month);
+    expect(pv.blockers, isEmpty);
+    final money = {for (final u in pv.usages) u.meter.id: moneyOf(u.consumptionMilli, 4000000)};
+    expect([for (final m in meters) pv.usages.firstWhere((u) => u.meter.id == m).consumptionMilli], [829000, 144300, 147000]);
+    expect([for (final m in meters) money[m]], [3316000, 577200, 588000]);
+    expect(pv.usages.fold<int>(0, (a, u) => a + u.consumptionMilli), 1120300);
+    expect(pv.statements.single.total, 6112200);
+    expect(pv.statements.single.lines.where((l) => l.group == 1).fold<int>(0, (a, l) => a + l.amount), 4481200);
+    expect(usageAnomalies(d, month, pv.usages), isEmpty);
+    // Nhập nhầm tầng 2 = 12345 (thiếu dấu phẩy)
+    final r2 = store.all(E.rentalReadings).map(RReading.new).firstWhere((r) => r.meterId == meters[1] && r.valueMilli == 1234500);
+    a.saveReading(meterId: meters[1], day: monthEnd(month), milli: 12345000, existingId: r2.id);
+    d = RentalData.of(store, p.id);
+    pv = previewPeriod(d, month);
+    expect(moneyOf(pv.usages.firstWhere((u) => u.meter.id == meters[1]).consumptionMilli, 4000000), 45019200);
+    expect(pv.statements.single.total, 50554200);
+    final an = usageAnomalies(d, month, pv.usages);
+    expect(an.keys, [meters[1]], reason: 'chỉ tầng 2 bị cảnh báo');
+  });
+
+  test('RATE: thiếu giá điện → chặn phát hành (không ra phiếu 0 đ); hai khoản điện → chặn tính trùng', () {
+    final pid = a.createProperty(name: 'Nhà C', floorNames: ['Tầng 1'], fees: [RentalActions.starterFees()[1]]);
+    final p = RProperty(store.get(E.rentalProperties, pid)!);
+    final floor = store.all(E.rentalFloors).firstWhere((f) => f['propertyId'] == pid)['id'] as String;
+    final meter = store.all(E.rentalMeters).firstWhere((m) => m['propertyId'] == pid)['id'] as String;
+    a.saveTenantWithFloors(tenantId: 't-c', propertyId: pid, name: 'Chị Hoa', floors: {floor}, from: DateTime(month.year, month.month - 1));
+    a.saveReading(meterId: meter, day: month.subtract(const Duration(days: 1)), milli: 100000);
+    a.saveReading(meterId: meter, day: monthEnd(month), milli: 200000);
+    var pv = previewPeriod(RentalData.of(store, pid), month);
+    expect(pv.statements.single.blockers, contains(rentalMissingElectricPrice));
+    store.put(E.rentalFeeTemplates, {
+      ...RentalActions.electricFee(),
+      'id': 'e1',
+      'propertyId': pid,
+      'startPeriod': isoDay(DateTime(month.year, month.month - 1)),
+    });
+    pv = previewPeriod(RentalData.of(store, pid), month);
+    expect(pv.statements.single.blockers, isEmpty);
+    expect(pv.statements.single.total, 400000 + 400000);
+    store.put(E.rentalFeeTemplates, {
+      ...RentalActions.electricFee(3500),
+      'id': 'e2',
+      'propertyId': pid,
+      'startPeriod': isoDay(DateTime(month.year, month.month - 1)),
+    });
+    pv = previewPeriod(RentalData.of(store, pid), month);
+    expect([...pv.blockers, ...pv.statements.single.blockers].any((b) => b.contains('không tính trùng')), isTrue);
+    expect(p.name, 'Nhà C');
+  });
+
+  test('TENANT01–08: một lần lưu tạo người thuê + nhiều tầng; nguyên căn; trùng → không ghi gì; thử lại không nhân bản; sửa đóng/mở phạm vi', () {
+    final pid = a.createProperty(name: 'Nhà T', floorNames: ['Tầng 1', 'Tầng 2', 'Tầng 3'], fees: RentalActions.starterFees());
+    final fl = (store.all(E.rentalFloors).where((f) => f['propertyId'] == pid).map(RFloor.new).toList()..sort((x, y) => x.sortOrder.compareTo(y.sortOrder)))
+        .map((f) => f.id)
+        .toList();
+    final from = DateTime(month.year, month.month - 2);
+    List<ROccupancy> occ(String t) => store.all(E.rentalOccupancies).map(ROccupancy.new).where((o) => o.tenantId == t).toList();
+    a.saveTenantWithFloors(tenantId: 'A', propertyId: pid, name: 'A', floors: {fl[0], fl[2]}, from: from, headcount: 4);
+    expect(occ('A').map((o) => o.floorId).toSet(), {fl[0], fl[2]});
+    expect(occ('A').every((o) => o.headcount == 4), isTrue);
+    // Bấm lưu lần nữa (mạng chập chờn) → không thêm bản ghi
+    a.saveTenantWithFloors(tenantId: 'A', propertyId: pid, name: 'A', floors: {fl[0], fl[2]}, from: from, headcount: 4);
+    expect(occ('A').length, 2);
+    expect(store.all(E.rentalTenants).where((t) => t['id'] == 'A').length, 1);
+    // Số người không nhân theo số tầng
+    final d = RentalData.of(store, pid);
+    expect(d.tenantsIn(monthStart(month), monthEnd(month)).length, 1);
+    // B muốn nguyên căn nhưng tầng 1 đã có A → lỗi, KHÔNG ghi gì (kể cả tầng 2 trống)
+    final before = store.all(E.rentalOccupancies).length;
+    expect(() => a.saveTenantWithFloors(tenantId: 'B', propertyId: pid, name: 'B', floors: {...fl}, from: from), throwsStateError);
+    expect(store.all(E.rentalOccupancies).length, before);
+    expect(store.get(E.rentalTenants, 'B'), isNull);
+    // Sửa A từ tháng này: bỏ tầng 3, thêm tầng 2 → tầng 3 đóng ở ngày trước, tầng 2 mở từ tháng này
+    a.saveTenantWithFloors(tenantId: 'A', propertyId: pid, name: 'A', floors: {fl[0], fl[1]}, from: month, headcount: 4);
+    final o3 = occ('A').firstWhere((o) => o.floorId == fl[2]);
+    expect(o3.to, month.subtract(const Duration(days: 1)), reason: 'đóng, giữ lịch sử');
+    final o2 = occ('A').firstWhere((o) => o.floorId == fl[1]);
+    expect(o2.from, month);
+    expect(occ('A').firstWhere((o) => o.floorId == fl[0]).to, isNull);
+  });
+
+  test('SETTLE/REPORT: tổng hợp kỳ — chênh lệch dự kiến vs đã quyết toán, tiền đang giữ khi chưa trả hoá đơn điện', () {
+    final (p, period, meters, tid) = live(floor2Close: 1090.2 + 13.5);
+    var d = RentalData.of(store, p.id);
+    var pv = previewPeriod(d, month);
+    final elec = pv.usages.fold<int>(0, (a, u) => a + u.consumptionMilli);
+    expect(elec, 989500);
+    expect(moneyOf(elec, 4000000), 3958000);
+    expect(pv.statements.single.total, 5589000);
+    final s = a.issue(period, pv.statements.single);
+    a.recordPayment(
+      f: Finance(store),
+      property: p,
+      period: period,
+      targetType: RAllocation.toStatement,
+      targetId: s.id,
+      amount: 5589000,
+      at: now,
+      allocationId: 'pay1',
+    );
+    final bills = {1: 3520000, 2: 400000, 3: 231000, 4: 400000, 5: 615000};
+    for (final e in bills.entries) {
+      final id = a.addBill(property: p, period: period, group: e.key, amount: e.value).single;
+      if (e.key != 1) {
+        a.recordPayment(
+          f: Finance(store),
+          property: p,
+          period: period,
+          targetType: RAllocation.toBill,
+          targetId: id,
+          amount: e.value,
+          at: now,
+          allocationId: 'b${e.key}',
+        );
+      }
+    }
+    d = RentalData.of(store, p.id);
+    var sum = summarizePeriod(d, d.periods.single);
+    expect(sum.cost, 5166000);
+    expect(sum.projectedDiff, 423000);
+    expect(sum.settledDiff, isNull, reason: 'chưa quyết toán → chỉ có dự kiến');
+    expect(sum.receivedTotal, 5589000);
+    expect(sum.paidOut, 1646000);
+    expect(sum.cashHeld, 3943000, reason: 'tiền đang giữ = thực thu − thực chi, không phải lãi');
+    expect(sum.outstanding, 0);
+    expect(sum.collectStep, RentalStep.done);
+    expect(sum.billsStep, RentalStep.partial, reason: 'hoá đơn điện chưa trả');
+    expect(sum.settleStep, RentalStep.todo);
+    a.settle(d.periods.single, sum.figures, resolution: 1);
+    d = RentalData.of(store, p.id);
+    sum = summarizePeriod(d, d.periods.single);
+    expect(sum.settledDiff, 423000);
+    final rows = rentalReport([d], month, months: 6)['VND']!;
+    expect(rows.length, 6);
+    expect(rows.where((r) => r.empty).length, 5, reason: 'tháng chưa có kỳ để trống, không thành 0');
+    expect(rows.last.settledDiff, 423000);
+    expect(rows.last.cashHeld, 3943000);
+    expect(tenantDebts(d, now), isEmpty);
+    expect(meters.length, 3);
+    expect(tid, 'live-tenant');
+  });
+
+  testWidgets('HOME01: khối trang chủ không hiện gì khi chưa có nhà; có nhà → hiện', (t) async {
+    await t.pumpWidget(app(const Scaffold(body: SingleChildScrollView(child: RentalHomeBlock()))));
+    await frames(t, 5);
+    expect(find.text('Nhà cho thuê'), findsNothing);
+    seed();
+    await frames(t, 5);
+    expect(find.text('Nhà cho thuê'), findsOneWidget);
+    expect(find.text('Còn phải thu'), findsOneWidget);
+  });
+
+  testWidgets('METER: trang công tơ — giá áp dụng + nguồn giá, nút Nhập chỉ số, lịch sử phẳng', (t) async {
+    t.view.physicalSize = const Size(360 * 3, 780 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    seed();
+    await t.pumpWidget(app(const RentalPage()));
+    await frames(t);
+    await t.tap(find.text('Quản lý').first);
+    await frames(t);
+    await t.tap(find.text('Công tơ'));
+    await frames(t);
+    expect(find.text('Giá điện chung (1 số)'), findsOneWidget);
+    await t.tap(find.textContaining('Gần nhất'));
+    await frames(t);
+    expect(find.text('Nhập chỉ số'), findsOneWidget);
+    expect(find.text('Theo giá chung (Tiền điện)'), findsOneWidget);
+    expect(find.text('1807,8 kWh'), findsWidgets);
+    expect(find.textContaining('+807,8'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('TENANT: form nhiều tầng — Chọn nguyên căn, tóm tắt N tầng · M công tơ', (t) async {
+    t.view.physicalSize = const Size(360 * 3, 780 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    a.createProperty(name: 'Nhà F', floorNames: ['Tầng 1', 'Tầng 2', 'Tầng 3'], fees: RentalActions.starterFees());
+    await t.pumpWidget(app(const RentalPage()));
+    await frames(t);
+    await t.tap(find.text('Quản lý').first);
+    await frames(t);
+    await t.tap(find.text('Người thuê'));
+    await frames(t);
+    await t.tap(find.text('Thêm người thuê'));
+    await frames(t);
+    await t.enterText(find.widgetWithText(TextField, 'Tên người thuê'), 'Anh Tuấn');
+    await t.tap(find.text('Chọn nguyên căn'));
+    await frames(t);
+    expect(find.text('3 tầng · 3 công tơ tính tiền'), findsOneWidget);
+    expect(find.text('Lưu · 3 tầng'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 }

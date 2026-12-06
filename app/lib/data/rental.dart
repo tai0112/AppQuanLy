@@ -113,9 +113,43 @@ List<int>? splitByWeights(int total, List<int> weights) {
 /// Đọc số tiền / đơn giá người dùng nhập ("4.000" không được hiểu là 4 — tiền VND không có phần lẻ): chỉ chữ số → đồng.
 /// Đơn giá có thể có phần lẻ ("3,5"): dùng [parseDec].
 int? parseVnd(String? s) {
-  final t = (s ?? '').trim().replaceAll(RegExp(r'[.\s,đ₫]'), '');
-  if (t.isEmpty || !RegExp(r'^\d{1,15}$').hasMatch(t)) return null;
-  return int.parse(t);
+  final r = parsePrice(s, maxDecimals: 0);
+  return r.milli == null ? null : r.milli! ~/ 1000;
+}
+
+/// Đọc đơn giá / số tiền theo quy ước Việt Nam (khác bộ đọc chỉ số [parseDec]):
+/// - "4.000", "1.234.567" → dấu chấm là ngăn nghìn (KHÔNG hiểu thành 4 đồng)
+/// - "4000.5" / "4000,5" / "4.000,5" → phần lẻ
+/// - "4,000" (đúng 3 số sau dấu phẩy, không có dấu chấm) → mơ hồ, yêu cầu sửa
+/// Trống → [DecParse.empty] (không phải 0); âm / chữ / quá [maxDecimals] chữ số lẻ → lỗi.
+DecParse parsePrice(String? input, {int maxDecimals = 3}) {
+  final s = (input ?? '').trim().replaceAll(RegExp(r'[\sđ₫]'), '');
+  if (s.isEmpty) return const DecParse.empty();
+  if (s.startsWith('-')) return const DecParse.err('Không được âm');
+  if (!RegExp(r'^[0-9.,]+$').hasMatch(s)) return const DecParse.err('Chỉ nhập chữ số');
+  final dots = '.'.allMatches(s).length, commas = ','.allMatches(s).length;
+  String norm;
+  if (dots > 0 && commas > 0) {
+    if (!RegExp(r'^\d{1,3}(\.\d{3})+,\d+$').hasMatch(s)) return const DecParse.err('Sai định dạng (vd 4.000 hoặc 4.000,5)');
+    norm = s.replaceAll('.', '').replaceAll(',', '.');
+  } else if (dots > 0) {
+    if (RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(s)) {
+      norm = s.replaceAll('.', '');
+    } else if (dots == 1) {
+      norm = s;
+    } else {
+      return const DecParse.err('Sai định dạng (vd 4.000 hoặc 4000.5)');
+    }
+  } else if (commas > 0) {
+    if (commas > 1) return const DecParse.err('Sai định dạng: chỉ một dấu phẩy cho phần lẻ');
+    if (RegExp(r'^\d{1,3},\d{3}$').hasMatch(s)) return const DecParse.err('Mơ hồ: viết 4000 / 4.000 (bốn nghìn) hoặc 4,5 (phần lẻ)');
+    norm = s.replaceAll(',', '.');
+  } else {
+    norm = s;
+  }
+  final r = parseDec(norm, maxDecimals: maxDecimals);
+  if (r.error != null && maxDecimals == 0 && norm.contains('.')) return const DecParse.err('Số tiền không có phần lẻ');
+  return r;
 }
 
 // ───────────────────────────── Số tiền bằng chữ ─────────────────────────────
@@ -845,6 +879,17 @@ PeriodPreview previewPeriod(
   final perTenantLines = {for (final t in tenants) t.id: <RLine>[]};
   final perTenantBlock = {for (final t in tenants) t.id: <String>[]};
   final fees = d.fees.where((f) => f.appliesTo(period)).toList();
+  // Nhiều mẫu phí theo công tơ cùng loại cùng hiệu lực → không tự chọn mẫu đầu tiên, yêu cầu xử lý
+  for (final type in const [RMeter.electric, RMeter.water]) {
+    final same = fees.where((f) => f.method == RFee.meter && (f.meterType ?? RMeter.electric) == type).toList();
+    if (same.length > 1) {
+      blockers.add(
+        'Có ${same.length} mẫu phí theo công tơ ${type == RMeter.water ? 'nước' : 'điện'} cùng hiệu lực (${same.map((f) => f.name).join(', ')}) — ngừng bớt để không tính trùng',
+      );
+    }
+  }
+  // Có công tơ điện trên tầng thuê mà chưa có giá điện → "chưa cấu hình", không tính 0
+  final hasElectricFee = fees.any((f) => f.method == RFee.meter && (f.meterType ?? RMeter.electric) == RMeter.electric);
 
   void addSplit(RFee f, int total, List<int>? weights, String basis) {
     if (weights == null) {
@@ -1020,13 +1065,55 @@ PeriodPreview previewPeriod(
       ...?extras[t.id],
     ];
     final miss = [for (final l in lines) ?l.missing];
-    previews.add(StatementPreview(t, lines, blockers: {...perTenantBlock[t.id]!, ...miss}.toList()));
+    final sh = shares.firstWhere((x) => x.tenant.id == t.id);
+    final extra = <String>[
+      if (!hasElectricFee && (sh.meterUsage[RMeter.electric] ?? const []).isNotEmpty) rentalMissingElectricPrice,
+      if (lines.isEmpty) 'Chưa có khoản phí nào áp dụng cho kỳ này — thêm ở Đơn giá & khoản phí',
+    ];
+    previews.add(StatementPreview(t, lines, blockers: {...extra, ...perTenantBlock[t.id]!, ...miss}.toList()));
   }
   if (tenants.isEmpty) warnings.add('Không có người thuê trong kỳ — không tạo phiếu thu');
   return PeriodPreview(period, s, e, usages, previews, blockers: blockers.toSet().toList(), warnings: warnings.toSet().toList());
 }
 
 String rentalStatementKey(String tenantId) => 'tenant:$tenantId';
+
+/// Thông báo chặn khi chưa có giá điện (UI dùng để hiện nút cấu hình).
+const rentalMissingElectricPrice = 'Chưa cấu hình giá điện (đ/kWh) — đặt ở Đơn giá & khoản phí';
+
+// ───────────────────────────── Tiêu thụ bất thường ─────────────────────────────
+
+/// Ngưỡng tuyệt đối mặc định (kWh / m³ một kỳ) khi không cấu hình.
+const rentalDefaultAnomalyMilli = 2000 * 1000;
+
+/// Cảnh báo tiêu thụ bất thường từng công tơ: vượt ngưỡng tuyệt đối [absMilli], hoặc gấp ≥ 3 lần trung bình
+/// của 3–6 kỳ trước có đủ dữ liệu (thiếu lịch sử → chỉ dùng ngưỡng tuyệt đối, không đoán). Không tự sửa số.
+Map<String, String> usageAnomalies(RentalData d, DateTime period, List<MeterUsage> usages, {int absMilli = rentalDefaultAnomalyMilli}) {
+  final out = <String, String>{};
+  for (final u in usages) {
+    if (u.error != null) continue;
+    final cons = u.consumptionMilli;
+    final unit = u.meter.unit;
+    final hist = <int>[];
+    for (var i = 1; i <= 12 && hist.length < 6; i++) {
+      final m = DateTime(period.year, period.month - i);
+      final h = meterUsage(u.meter, d.readings, monthStart(m), monthEnd(m));
+      if (h.error == null && h.warning == null) hist.add(h.consumptionMilli);
+    }
+    if (hist.length >= 3) {
+      final avg = hist.fold<int>(0, (a, b) => a + b) ~/ hist.length;
+      if (avg > 0 && cons >= avg * 3 && cons - avg > 50000) {
+        out[u.meter.id] =
+            'Tiêu thụ ${fmtMilli(cons)} $unit gấp ${(cons / avg).toStringAsFixed(1)} lần trung bình ${hist.length} kỳ (${fmtMilli(avg)} $unit) — kiểm tra lại dấu thập phân';
+        continue;
+      }
+    }
+    if (cons > absMilli) {
+      out[u.meter.id] = 'Tiêu thụ ${fmtMilli(cons)} $unit vượt ngưỡng ${fmtMilli(absMilli)} $unit — kiểm tra lại số đọc / dấu thập phân';
+    }
+  }
+  return out;
+}
 
 // ───────────────────────────── Quyết toán ─────────────────────────────
 
@@ -1286,4 +1373,173 @@ List<RentalReminder> rentalReminders(LocalStore store, DateTime now, {int limit 
   }
   out.sort((a, b) => a.at.compareTo(b.at));
   return out.take(limit).toList();
+}
+
+// ───────────────────────────── Tổng hợp dùng chung (tổng quan / báo cáo / trang chủ) ─────────────────────────────
+
+/// Bước của một kỳ: chưa làm / đang dở / xong.
+enum RentalStep { todo, partial, done }
+
+/// Tổng hợp một kỳ — một nguồn duy nhất cho màn Tổng quan, Báo cáo và khối trang chủ (không chép công thức vào widget).
+class RentalPeriodSummary {
+  RentalPeriodSummary({
+    required this.property,
+    required this.period,
+    required this.figures,
+    required this.tenantCount,
+    required this.issuedCount,
+    required this.sentCount,
+    required this.draftCount,
+    required this.dueTotal,
+    required this.receivedTotal,
+    required this.outstanding,
+    required this.metersTotal,
+    required this.metersRead,
+    required this.readingErrors,
+  });
+
+  final RProperty property;
+  final RPeriod period;
+
+  /// Số liệu dịch vụ A / R / B / P của engine quyết toán.
+  final SettlementFigures figures;
+  final int tenantCount;
+  final int issuedCount;
+  final int sentCount;
+  final int draftCount;
+
+  /// Tổng phiếu đã phát hành (gồm tiền thuê nếu có) / tiền thực nhận phân bổ cho phiếu / còn phải thu.
+  final int dueTotal;
+  final int receivedTotal;
+  final int outstanding;
+
+  /// Công tơ tính tiền: tổng / đã có số cuối kỳ hợp lệ.
+  final int metersTotal;
+  final int metersRead;
+  final int readingErrors;
+
+  bool get settled => period.isSettled;
+
+  /// Chênh lệch chính thức (snapshot quyết toán) — null nếu kỳ chưa quyết toán.
+  int? get settledDiff => settled ? (period.settlement?['diff'] as num?)?.toInt() : null;
+
+  /// Chênh lệch dự kiến (A − B đã biết) — luôn kèm cờ [figures.billsComplete].
+  int get projectedDiff => figures.provisionalDiff;
+  int get cost => figures.b;
+  int get paidOut => figures.p;
+
+  /// Tiền đang giữ = thực thu − thực chi (dòng tiền, KHÔNG phải lợi nhuận).
+  int get cashHeld => receivedTotal - figures.p;
+
+  RentalStep get readingsStep => metersTotal == 0
+      ? RentalStep.todo
+      : (metersRead == metersTotal && readingErrors == 0 ? RentalStep.done : (metersRead > 0 ? RentalStep.partial : RentalStep.todo));
+  RentalStep get statementsStep => tenantCount == 0 || issuedCount == 0
+      ? (draftCount > 0 ? RentalStep.partial : RentalStep.todo)
+      : (issuedCount >= tenantCount && draftCount == 0 && sentCount >= issuedCount ? RentalStep.done : RentalStep.partial);
+  RentalStep get collectStep =>
+      issuedCount == 0 ? RentalStep.todo : (outstanding == 0 ? RentalStep.done : (receivedTotal > 0 ? RentalStep.partial : RentalStep.todo));
+  RentalStep get billsStep => figures.billsComplete && figures.billUnpaid == 0
+      ? RentalStep.done
+      : (figures.b > 0 || figures.missingGroups.isEmpty ? RentalStep.partial : RentalStep.todo);
+  RentalStep get settleStep => settled ? RentalStep.done : RentalStep.todo;
+  List<RentalStep> get steps => [readingsStep, statementsStep, collectStep, billsStep, settleStep];
+  int get doneSteps => steps.where((s) => s == RentalStep.done).length;
+}
+
+RentalPeriodSummary summarizePeriod(RentalData d, RPeriod p) {
+  final f = settlementOf(d, p);
+  final sts = d.statementsOf(p.id);
+  final issued = sts.where((s) => s.status == RStatement.issued).toList();
+  var received = 0, outstanding = 0;
+  for (final s in sts) {
+    final paid = d.paidTo(s.id);
+    if (s.status == RStatement.cancelled) {
+      received += paid;
+    } else if (s.status == RStatement.issued) {
+      received += paid;
+      if (s.total - paid > 0) outstanding += s.total - paid;
+    }
+  }
+  final billing = d.meters.where((m) => m.billing && !m.archived).toList();
+  var read = 0, errors = 0;
+  for (final m in billing) {
+    final u = meterUsage(m, d.readings, p.startDate, p.endDate);
+    if (u.error == null) {
+      read++;
+    } else if (u.closing != null) {
+      errors++;
+    }
+  }
+  return RentalPeriodSummary(
+    property: d.property,
+    period: p,
+    figures: f,
+    tenantCount: d.tenantsIn(p.startDate, p.endDate).length,
+    issuedCount: issued.length,
+    sentCount: issued.where((s) => s.sentAt != null).length,
+    draftCount: sts.where((s) => s.status == RStatement.draft).length,
+    dueTotal: issued.fold(0, (a, s) => a + s.total),
+    receivedTotal: received,
+    outstanding: outstanding,
+    metersTotal: billing.length,
+    metersRead: read,
+    readingErrors: errors,
+  );
+}
+
+/// Một tháng của báo cáo (một nhà hoặc cộng nhiều nhà cùng tiền tệ). null ở các trường = thiếu dữ liệu, không phải 0.
+class RentalMonthRow {
+  RentalMonthRow(this.month, this.items);
+  final DateTime month;
+  final List<RentalPeriodSummary> items;
+  bool get empty => items.isEmpty;
+  int get due => items.fold(0, (a, s) => a + s.dueTotal);
+  int get received => items.fold(0, (a, s) => a + s.receivedTotal);
+  int get cost => items.fold(0, (a, s) => a + s.cost);
+  int get paidOut => items.fold(0, (a, s) => a + s.paidOut);
+  int get cashHeld => received - paidOut;
+  bool get billsComplete => items.isNotEmpty && items.every((s) => s.figures.billsComplete);
+
+  /// Chênh lệch đã quyết toán — chỉ khi MỌI nhà trong tháng đã quyết toán.
+  int? get settledDiff => items.isNotEmpty && items.every((s) => s.settled) ? items.fold<int>(0, (a, s) => a + (s.settledDiff ?? 0)) : null;
+  int get projectedDiff => items.fold(0, (a, s) => a + s.projectedDiff);
+  int get outstanding => items.fold(0, (a, s) => a + s.outstanding);
+}
+
+/// Báo cáo theo kỳ dịch vụ cho [months] tháng gần nhất tính tới [until], gom theo tiền tệ (không cộng khác tiền tệ).
+Map<String, List<RentalMonthRow>> rentalReport(List<RentalData> houses, DateTime until, {int months = 12}) {
+  final byCurrency = <String, List<RentalData>>{};
+  for (final d in houses) {
+    (byCurrency[d.property.currency] ??= []).add(d);
+  }
+  return {
+    for (final e in byCurrency.entries)
+      e.key: [
+        for (var i = months - 1; i >= 0; i--)
+          RentalMonthRow(DateTime(until.year, until.month - i), [
+            for (final d in e.value)
+              if (d.periodOf(DateTime(until.year, until.month - i)) case final p?) summarizePeriod(d, p),
+          ]),
+      ],
+  };
+}
+
+/// Công nợ theo người thuê (phiếu đã phát hành còn phải thu), tuổi nợ theo hạn thanh toán thực tế.
+List<({RTenant tenant, int amount, int? overdueDays})> tenantDebts(RentalData d, DateTime today) {
+  final map = <String, (int, int?)>{};
+  for (final p in d.periods) {
+    for (final s in d.statementsOf(p.id).where((s) => s.status == RStatement.issued)) {
+      final left = s.total - d.paidTo(s.id);
+      if (left <= 0) continue;
+      final od = s.dueDate == null ? null : today.difference(s.dueDate!).inDays;
+      final cur = map[s.tenantId];
+      final maxOd = [cur?.$2, od].whereType<int>().fold<int?>(null, (a, b) => a == null || b > a ? b : a);
+      map[s.tenantId] = ((cur?.$1 ?? 0) + left, maxOd);
+    }
+  }
+  return [
+    for (final e in map.entries)
+      if (d.tenants[e.key] case final t?) (tenant: t, amount: e.value.$1, overdueDays: e.value.$2),
+  ]..sort((a, b) => b.amount.compareTo(a.amount));
 }
