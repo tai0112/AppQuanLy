@@ -322,6 +322,9 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 if (!await CanAccessEventAsync(me, item.EventId, ct)) return "forbidden";
                 if (existing is EventItem oldItem && oldItem.EventId != item.EventId) return "forbidden";
                 item.AddedByUserId = existing is EventItem o3 ? o3.AddedByUserId : me;
+                // App cũ không biết lệch ngày kết thúc (không gửi trường) → giữ giá trị đang lưu, không làm mất hoạt động qua đêm.
+                if (!data.TryGetProperty("endDayOffset", out _)) item.EndDayOffset = existing is EventItem o4 ? o4.EndDayOffset : 0;
+                if (item.EndDayOffset is < 0 or > 7) return "invalid";
                 sharedEvents.Add(item.EventId);
                 break;
 

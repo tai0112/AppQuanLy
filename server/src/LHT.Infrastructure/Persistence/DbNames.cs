@@ -279,6 +279,7 @@ internal static class DbNames
         ["AddedByUserId"] = "NguoiThemId",
         ["StartTime"] = "GioBatDau",
         ["EndTime"] = "GioKetThuc",
+        ["EndDayOffset"] = "SoNgayKetThucSau",
         ["Cost"] = "ChiPhi",
         ["IsDone"] = "DaXong",
         ["ParticipantUserId"] = "NguoiThamGiaId",

@@ -2,6 +2,7 @@ import '../core/format.dart';
 import 'local_store.dart';
 import 'logic.dart';
 import 'models.dart';
+import 'schedule_time.dart';
 
 /// Chỉ mục lịch trình — dựng MỘT lần mỗi khi dữ liệu đổi (theo LocalStore.version) rồi dùng lại cho mọi ô lịch / thẻ.
 ///
@@ -44,19 +45,16 @@ class ScheduleIndex {
     final m = <DateTime, List<(DateTime, EventRec)>>{};
     void put(DateTime day, (DateTime, EventRec) v) => (m[day] ??= []).add(v);
     for (final e in events) {
-      for (final o in Recurrence.occurrences(e, from, to)) {
-        final start = dateOnly(o);
-        put(start, (o, e));
-        // Lịch nhiều ngày (không lặp): hiện ở mọi ngày nó kéo dài qua
-        final end = e.endAt;
-        if (e.rrule == null && end != null) {
-          var d = start.add(const Duration(days: 1));
-          final last = dateOnly(end);
-          var guard = 0;
-          while (!d.isAfter(last) && d.isBefore(to) && guard++ < 60) {
-            if (!d.isBefore(from)) put(d, (o, e));
-            d = d.add(const Duration(days: 1));
-          }
+      // Quy tắc GIAO NHAU khoảng thời gian (không chỉ ngày bắt đầu): lịch qua đêm / nhiều ngày (kể cả lặp lại)
+      // hiện ở mọi ngày nó đi qua, cùng một (occurrence, event) gốc → chạm ngày nào cũng mở đúng lần gốc.
+      final dur = e.endAt?.difference(e.startAt);
+      final spanDays = dur == null || dur.isNegative ? 0 : (dur.inMinutes / (24 * 60)).ceil().clamp(0, 60);
+      // Lần lặp bắt đầu trước cửa sổ vẫn có thể kéo sang cửa sổ: lùi điểm hỏi theo độ dài lịch.
+      final queryFrom = e.rrule != null && spanDays > 0 ? DateTime(from.year, from.month, from.day - spanDays) : from;
+      for (final o in Recurrence.occurrences(e, queryFrom, to)) {
+        final days = dur == null ? [dateOnly(o)] : ScheduleTime.spanDays(o, o.add(dur), allDay: e.isAllDay, maxDays: 61);
+        for (final d in days) {
+          if (!d.isBefore(from) && d.isBefore(to)) put(d, (o, e));
         }
       }
     }
@@ -80,6 +78,23 @@ class ScheduleIndex {
     final list = (_items[eventId] ?? const <EventItemRec>[]).where((i) => i.occurrenceDate == null || i.occurrenceDate == iso).toList()
       ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
     return list;
+  }
+
+  /// Hoạt động qua đêm của ngày TRƯỚC kéo sang [day]: (hoạt động, ngày gốc, phút kết thúc trong [day]).
+  /// Chỉ để hiển thị phần tiếp diễn — sửa/xoá vẫn thao tác trên hoạt động gốc (một bản ghi duy nhất).
+  List<(EventItemRec, DateTime, int)> carryOn(String eventId, DateTime day) {
+    final d = dateOnly(day);
+    final out = <(EventItemRec, DateTime, int)>[];
+    for (final it in _items[eventId] ?? const <EventItemRec>[]) {
+      if (it.endDayOffset == 0 || it.occurrenceDate == null) continue;
+      final od = DateTime.tryParse(it.occurrenceDate!);
+      if (od == null) continue;
+      final from = DateTime(od.year, od.month, od.day);
+      if (!from.isBefore(d)) continue;
+      final endInDay = it.endAbsMinutes - ScheduleTime.minuteFrom(from, d);
+      if (endInDay > 0) out.add((it, from, endInDay > ScheduleTime.dayMinutes ? ScheduleTime.dayMinutes : endInDay));
+    }
+    return out;
   }
 
   late final Map<String, List<EventPhoto>> _photos = () {

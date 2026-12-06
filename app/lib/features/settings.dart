@@ -28,6 +28,7 @@ import 'banner_settings.dart';
 import 'color_picker.dart';
 import '../data/banner_style.dart' show parseHex;
 import '../core/app_style.dart' show presetAccent;
+import 'schedule.dart' show ScheduleRangeToggle;
 
 /// Một dòng cài đặt (dữ liệu) — để lọc theo ô tìm kiếm.
 class _S {
@@ -2026,17 +2027,28 @@ class TimeSettingsPage extends ConsumerWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Khung giờ hiển thị: ${cfg.dayStartHour}:00 → ${cfg.dayEndHour}:00'),
+                  Text('Giờ ưu tiên: ${cfg.priorityStartHour}:00 → ${cfg.priorityEndHour}:00'),
+                  Text(
+                    'Chỉ là khung hiển thị gọn trên lịch ngày/tuần — vẫn tạo, sửa, kéo lịch ở mọi giờ 00:00–24:00 và nhắc nhở không bị tắt ngoài khung.',
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                  if (!cfg.priorityValid)
+                    Text(
+                      'Cấu hình đã lưu không hợp lệ (${cfg.dayStartHour}–${cfg.dayEndHour}) — đang dùng khung mặc định. Kéo thanh dưới để đặt lại.',
+                      style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+                    ),
                   RangeSlider(
-                    values: RangeValues(cfg.dayStartHour.toDouble(), cfg.dayEndHour.toDouble()),
+                    values: RangeValues(cfg.priorityStartHour.toDouble(), cfg.priorityEndHour.toDouble()),
                     min: 0,
                     max: 24,
                     divisions: 24,
-                    labels: RangeLabels('${cfg.dayStartHour}:00', '${cfg.dayEndHour}:00'),
+                    labels: RangeLabels('${cfg.priorityStartHour}:00', '${cfg.priorityEndHour}:00'),
                     onChanged: (v) {
                       if (v.end - v.start >= 3) save(cfg.copyWith(dayStartHour: v.start.round(), dayEndHour: v.end.round()));
                     },
                   ),
+                  const Padding(padding: EdgeInsets.only(top: 4, bottom: 6), child: Text('Trục giờ trên lịch')),
+                  const ScheduleRangeToggle(),
                 ],
               ),
               Column(

@@ -1749,6 +1749,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NgayXoa")
                         .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
 
+                    b.Property<int>("EndDayOffset")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("SoNgayKetThucSau")
+                        .HasComment("Số ngày giờ kết thúc lệch so với ngày của hoạt động: 0 = cùng ngày, 1 = hôm sau (hoạt động qua đêm)");
+
                     b.Property<TimeOnly?>("EndTime")
                         .HasColumnType("time")
                         .HasColumnName("GioKetThuc")
