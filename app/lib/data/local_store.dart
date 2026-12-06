@@ -134,6 +134,9 @@ class LocalStore extends ChangeNotifier {
   /// lịch trình / danh mục / tài khoản… giữ nguyên kết quả đã tính.
   final _entityVer = <String, int>{};
   int _epoch = 0; // tăng khi xoá sạch dữ liệu
+
+  /// Phiên dữ liệu: đổi khi xoá sạch (đăng xuất) → form mở từ phiên cũ không được ghi vào phiên mới.
+  int get epoch => _epoch;
   int entityVersion(String entity) => (_entityVer[entity] ?? 0) + _epoch * 1000000;
   void _bump(String entity) => _entityVer[entity] = (_entityVer[entity] ?? 0) + 1;
 
@@ -379,11 +382,54 @@ class LocalStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Bản ghi [id] kể cả đã xoá mềm (null = chưa từng có trên máy).
+  Map<String, dynamic>? getAny(String entity, String id) => _cache[entity]?[id];
+
+  /// Trả bản ghi về đúng ảnh chụp trước đó (rollback nhóm ghi lỗi giữa chừng): [old] null = bỏ hẳn bản mới tạo.
+  void restoreLocal(String entity, String id, Map<String, dynamic>? old, {required bool dirty}) {
+    if (old == null) {
+      discardLocal(entity, id);
+      return;
+    }
+    _write(entity, old);
+    if (dirty) {
+      _dirty.put('$entity|$id', _dirty.get('$entity|$id') ?? 0);
+    } else {
+      _dirty.delete('$entity|$id');
+    }
+  }
+
   /// Bản ghi bị server từ chối: với lỗi nghiệp vụ công nợ thì gắn cờ `_syncError` để UI hiển thị & loại khỏi số dư;
   /// các lỗi conflict/forbidden thì bỏ bản local chờ pull; lỗi khác thử lại tối đa 5 lần.
   /// Lý do server từ chối thao tác tiền của hũ (xem SyncService phía server).
   static const rentalRejections = {'revision_conflict', 'rental_invalid', 'rental_ref', 'rental_total', 'rental_cycle', 'allocation_exceeds'};
-  static const ledgerRejections = {'jar_insufficient', 'linked_operation', 'operation_rejected', 'currency_locked', 'currency_mismatch'};
+  static const ledgerRejections = {'jar_insufficient', 'linked_operation', 'operation_rejected', 'currency_locked', 'currency_mismatch', 'account_invalid'};
+
+  /// Nhật ký thao tác hũ bị máy chủ từ chối (giữ để người dùng xem / xử lý, KHÔNG tự gửi lại). Tối đa 20 mục mới nhất.
+  static const jarRejectionsKey = 'jarRejections';
+
+  void _logJarRejection(String entity, String id, String reason, Map<String, dynamic>? rec, String jarId) {
+    List<dynamic> list;
+    try {
+      list = jsonDecode(meta(jarRejectionsKey) ?? '[]') as List;
+    } catch (_) {
+      list = [];
+    }
+    list.removeWhere((e) => e is Map && e['id'] == id);
+    list.insert(0, {
+      'id': id,
+      'entity': entity,
+      'jarId': jarId,
+      'reason': reason,
+      'amount': rec?['amount'],
+      'note': rec?['note'],
+      'accountId': rec?['accountId'],
+      'occurredAt': rec?['occurredAt'],
+      'operationId': rec?['operationId'],
+      'at': DateTime.now().toIso8601String(),
+    });
+    setMeta(jarRejectionsKey, jsonEncode(list.take(20).toList()));
+  }
 
   void markRejected(String entity, String id, String reason) {
     final key = '$entity|$id';
@@ -406,7 +452,10 @@ class LocalStore extends ChangeNotifier {
       _cache[entity]?.remove(id);
       _bump(entity);
       _records.delete(key);
-      if (jarId != null) setMeta('jarSyncError', jsonEncode({'jarId': jarId, 'reason': reason, 'at': DateTime.now().toIso8601String()}));
+      if (jarId != null) {
+        setMeta('jarSyncError', jsonEncode({'jarId': jarId, 'reason': reason, 'at': DateTime.now().toIso8601String()}));
+        _logJarRejection(entity, id, reason, rec, jarId);
+      }
       setMeta('needFullPull', '1');
       notifyListeners();
       return;

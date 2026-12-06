@@ -874,7 +874,6 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
     // ---------------------------------------------------------------- Hũ tiết kiệm & nghiệp vụ chi từ hũ
 
     private const decimal MaxMoney = 999_999_999_999_999m;
-    private const decimal Epsilon = 0.00005m;
 
     /// <summary>Nghiệp vụ đang xử lý (chỉ trong <see cref="ExecuteOperationAsync"/>) — bản ghi liên kết chỉ được sửa tiền khi đi cùng nghiệp vụ.</summary>
     private Guid? _activeOperation;
@@ -954,6 +953,14 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         {
             if (t.Amount == 0 || Math.Abs(t.Amount) > MaxMoney) return "invalid";
             if (t.AccountId is { } aid && aid != existing?.AccountId && !await OwnsAsync<Account>(me, aid, ct)) return "forbidden";
+            // Bản ghi mới / đổi tiền / đổi tài khoản: đúng độ chính xác tiền tệ của hũ, tài khoản cùng tiền tệ và chưa lưu trữ.
+            // (Dữ liệu cũ không đổi tiền thì giữ nguyên để app cũ sửa ghi chú vẫn được.)
+            var moneyTouched = existing is null || existing.DeletedAt is not null || existing.Amount != t.Amount || existing.AccountId != t.AccountId;
+            if (moneyTouched)
+            {
+                var linkErr = await ValidateJarMoneyAsync(me, t, ct);
+                if (linkErr is not null) return linkErr;
+            }
         }
 
         // Bản ghi thuộc nghiệp vụ chi: chỉ sửa tiền / xoá khi đi cùng cả nghiệp vụ (hoặc hũ bị xoá)
@@ -965,13 +972,38 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
             if (moneyChanged && !(t.DeletedAt is not null && await JarDeletedAsync(t.JarId, ct))) return "linked_operation";
         }
 
-        // Không để hũ âm do lần rút / xoá nạp mới (số dư cũ âm từ trước thì chỉ chặn làm âm thêm)
+        // Không để hũ âm do lần rút / xoá / sửa giảm lần nạp (số dư cũ âm từ trước thì chỉ chặn làm âm thêm).
+        // So sánh decimal chính xác (không epsilon): rút đúng toàn bộ được, thừa 1 đơn vị nhỏ nhất bị chặn.
         decimal Eff(JarTransaction? x) => x is null || x.DeletedAt is not null ? 0 : x.Amount;
         var delta = Eff(t) - Eff(existing);
         if (delta < 0 && !await JarDeletedAsync(t.JarId, ct))
         {
             var balance = await JarBalanceAsync(t.JarId, t.Id, ct) + Eff(t);
-            if (balance < -Epsilon) return "jar_insufficient";
+            if (balance < 0) return "jar_insufficient";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Kiểm tra tiền của một lần nạp/rút: tối đa 4 số lẻ (decimal(19,4)) và không vượt số lẻ của tiền tệ hũ; tài khoản (nếu có)
+    /// phải cùng tiền tệ với hũ (<c>currency_mismatch</c>) và chưa lưu trữ (<c>account_invalid</c>).
+    /// </summary>
+    private async Task<string?> ValidateJarMoneyAsync(Guid me, JarTransaction t, CancellationToken ct)
+    {
+        if (decimal.Round(t.Amount, 4) != t.Amount) return "invalid";
+        var jar = db.Set<SavingsJar>().Local.FirstOrDefault(x => x.Id == t.JarId)
+                  ?? await db.Set<SavingsJar>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == t.JarId, ct);
+        if (jar is null) return null; // hũ đang xoá: đã xử lý ở trên
+        var decimals = db.Set<Currency>().Local.FirstOrDefault(c => c.UserId == me && c.Code == jar.CurrencyCode && c.DeletedAt == null)?.Decimals
+                       ?? await db.Set<Currency>().Where(c => c.UserId == me && c.Code == jar.CurrencyCode).Select(c => (byte?)c.Decimals).FirstOrDefaultAsync(ct);
+        if (decimals is { } d && d < 4 && decimal.Round(t.Amount, d) != t.Amount) return "invalid";
+        if (t.AccountId is { } aid)
+        {
+            var acc = db.Set<Account>().Local.FirstOrDefault(a => a.Id == aid)
+                      ?? await db.Set<Account>().AsNoTracking().FirstOrDefaultAsync(a => a.Id == aid, ct);
+            if (acc is null) return "forbidden";
+            if (!string.Equals(acc.CurrencyCode, jar.CurrencyCode, StringComparison.OrdinalIgnoreCase)) return "currency_mismatch";
+            if (acc.IsArchived) return "account_invalid";
         }
         return null;
     }

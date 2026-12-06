@@ -416,15 +416,34 @@ class SyncEngine extends ChangeNotifier {
       final op = opOf(r);
       if (op != null) groups.putIfAbsent(op, () => []).add(r);
     }
+    // Hũ nằm trong nhóm nghiệp vụ (vd tạo offline rồi chi ngay): gửi trước một bản KHÔNG kèm trường nghiệp vụ trong lô thường
+    // để hũ có trên server trước các lần nạp thường; nhóm bị từ chối thì chỉ phần hoàn thành bị huỷ, hũ và lịch sử nạp không mất.
+    // Bản gửi trước không đánh dấu đã đồng bộ — trạng thái cuối do nhóm quyết định.
+    final preCreated = <String>{};
+    for (final r in dirty) {
+      if (r.entity == E.savingsJars && opOf(r) != null && r.data['deletedAt'] == null) {
+        preCreated.add(r.data['id'] as String);
+        plain.insert(0, (
+          entity: r.entity,
+          data: {
+            for (final e in r.data.entries)
+              if (!const {'operationId', 'completedAt', 'actualCost', 'completionOperationId'}.contains(e.key)) e.key: e.value,
+          },
+        ));
+      }
+    }
     final chunks = [for (var i = 0; i < plain.length; i += 200) plain.sublist(i, i + 200 > plain.length ? plain.length : i + 200), ...groups.values];
-    for (final chunk in chunks) {
+    final plainChunks = (plain.length + 199) ~/ 200;
+    for (final (ci, chunk) in chunks.indexed) {
       final res = await api.post<Map<String, dynamic>>('/sync/push', {
         'changes': [
           for (final r in chunk) {'entity': r.entity, 'data': _prepareData(r.entity, r.data)},
         ],
       });
+      final skipPre = ci < plainChunks && preCreated.isNotEmpty;
       final accepted = (res['accepted'] as List?)?.map((x) => x.toString()).toSet() ?? <String>{};
       for (final r in chunk) {
+        if (skipPre && r.entity == E.savingsJars && preCreated.contains(r.data['id'])) continue;
         if (accepted.contains(r.data['id'])) store.markSynced(r.entity, r.data['id'] as String);
       }
       final rejList = res['rejected'] as List?;
@@ -432,6 +451,7 @@ class SyncEngine extends ChangeNotifier {
         for (final raw in rejList) {
           if (raw is Map) {
             final rej = Map<String, dynamic>.from(raw);
+            if (skipPre && rej['entity'] == E.savingsJars && preCreated.contains(rej['id'])) continue;
             store.markRejected(rej['entity'] as String, rej['id'] as String, rej['reason'] as String);
           }
         }
