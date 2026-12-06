@@ -7,6 +7,7 @@ import 'api.dart';
 import 'home_style.dart';
 import 'local_store.dart';
 import 'realtime.dart';
+import 'report/report_engine.dart';
 import 'seed.dart';
 import 'sync.dart';
 
@@ -162,6 +163,7 @@ class Session extends ChangeNotifier {
     // Đăng nhập tài khoản khác với dữ liệu đang có trên máy → xoá dữ liệu cũ.
     if (previousUser != null && previousUser != newUser) {
       await store.wipe();
+      ReportEngine.clearCache();
       seedDefaults(store);
     }
     api.saveTokens(r);
@@ -188,6 +190,7 @@ class Session extends ChangeNotifier {
     await realtime.disconnect();
     api.clearTokens();
     await store.wipe();
+    ReportEngine.clearCache();
     store.setMeta('lastUserId', null);
     user = null;
     codes = {};
@@ -207,6 +210,7 @@ class Session extends ChangeNotifier {
     await realtime.disconnect();
     api.clearTokens();
     await store.wipe();
+    ReportEngine.clearCache(); // kết quả báo cáo nhớ theo phiên bản kho — kho mới có thể trùng phiên bản
     user = null;
     codes = {};
     roles = [];
