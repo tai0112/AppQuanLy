@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace LHT.Infrastructure.Persistence.Migrations
 {
     /// <inheritdoc />
-    public partial class V5ChatMessageActions : Migration
+    public partial class V5ExperienceReliability : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -25,6 +25,14 @@ namespace LHT.Infrastructure.Persistence.Migrations
                 type: "datetimeoffset",
                 nullable: true,
                 comment: "Thời điểm người gửi thu hồi (NULL = chưa thu hồi). Đã thu hồi thì nội dung bị xoá, chỉ còn dấu vết");
+
+            migrationBuilder.AddColumn<int>(
+                name: "SoNgayKetThucSau",
+                table: "LichTrinhChiTiet",
+                type: "int",
+                nullable: false,
+                defaultValue: 0,
+                comment: "Số ngày giờ kết thúc lệch so với ngày của hoạt động: 0 = cùng ngày, 1 = hôm sau (hoạt động qua đêm)");
 
             migrationBuilder.AlterColumn<byte>(
                 name: "LoaiDoiTuong",
@@ -106,6 +114,10 @@ namespace LHT.Infrastructure.Persistence.Migrations
             migrationBuilder.DropColumn(
                 name: "ThuHoiTinLuc",
                 table: "TinNhan");
+
+            migrationBuilder.DropColumn(
+                name: "SoNgayKetThucSau",
+                table: "LichTrinhChiTiet");
 
             migrationBuilder.AlterColumn<byte>(
                 name: "LoaiDoiTuong",

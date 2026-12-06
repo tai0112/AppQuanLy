@@ -13,6 +13,7 @@ import 'package:lht_money/core/theme.dart';
 import 'package:lht_money/data/local_store.dart';
 import 'package:lht_money/features/accounts.dart';
 import 'package:lht_money/features/budgets.dart';
+import 'package:lht_money/features/chat.dart';
 import 'package:lht_money/features/categories.dart';
 import 'package:lht_money/features/debts.dart';
 import 'package:lht_money/features/home.dart';
@@ -20,10 +21,12 @@ import 'package:lht_money/features/important_dates.dart';
 import 'package:lht_money/features/jars.dart';
 import 'package:lht_money/features/net_worth.dart';
 import 'package:lht_money/features/recurring.dart';
+import 'package:lht_money/features/rental.dart';
 import 'package:lht_money/features/reminders.dart';
 import 'package:lht_money/features/schedule.dart';
 import 'package:lht_money/features/settings.dart';
 import 'package:lht_money/features/shell.dart';
+import 'package:lht_money/features/social.dart';
 import 'package:lht_money/features/stats.dart';
 import 'package:lht_money/features/transactions.dart';
 import 'package:lht_money/providers.dart';
@@ -70,9 +73,14 @@ void main() {
     'Ngày quan trọng': () => const ImportantDatesPage(),
     'Chi tiết lịch trình': () => EventDetailPage(id: perf.eventId),
     'Cài đặt': () => const SettingsPage(),
+    'Nhà cho thuê': () => const RentalPage(),
+    'Bảng tin': () => const FeedPage(),
+    'Đăng bài': () => const ComposePostPage(),
+    'Bạn bè': () => const FriendsPage(),
+    'Tin nhắn': () => const ChatListPage(),
   };
 
-  testWidgets('không tràn ở 320dp chữ 1.0 và 360dp chữ 1.3', (t) async {
+  testWidgets('không tràn ở 320dp chữ 1.0 / 2.0, 360dp chữ 1.3, 390dp chữ 1.5', (t) async {
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
     final problems = <String, List<String>>{};
@@ -110,7 +118,7 @@ void main() {
         ),
       ),
     );
-    for (final (w, k) in const [(320.0, 1.0), (360.0, 1.3)]) {
+    for (final (w, k) in const [(320.0, 1.0), (360.0, 1.3), (320.0, 2.0), (390.0, 1.5)]) {
       t.view.physicalSize = Size(w * 3, 780 * 3);
       scale.value = k;
       for (final e in screens.entries) {

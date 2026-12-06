@@ -204,60 +204,64 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
           border: isToday && !sel ? Border.all(color: scheme.primary.withValues(alpha: 0.6), width: 1.4) : null,
           boxShadow: sel ? [BoxShadow(color: scheme.primary.withValues(alpha: 0.4), blurRadius: 12, offset: const Offset(0, 5))] : null,
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Semantics(
-              label: hol.isEmpty ? null : holidaySemantics(hol),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    Fmt.weekdaysShort[d.weekday - 1],
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: sel ? scheme.onPrimary.withValues(alpha: 0.85) : (wc ?? scheme.onSurfaceVariant),
-                    ),
-                  ),
-                  if (hol.isNotEmpty) ...[
-                    const SizedBox(width: 2),
-                    HolidayMarker(count: hol.length, color: sel ? scheme.onPrimary : holidayColor(hp, scheme), size: 5),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 2),
-            AnimatedScale(
-              scale: sel ? 1.12 : 1,
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOutBack,
-              child: Text(
-                '${d.day}',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: sel ? scheme.onPrimary : (isToday ? scheme.primary : null)),
-              ),
-            ),
-            const SizedBox(height: 5),
-            SizedBox(
-              height: 6,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (final (_, e) in evs.take(3))
-                    Container(
-                      width: 6,
-                      height: 6,
-                      margin: const EdgeInsets.symmetric(horizontal: 1.2),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: sel ? scheme.onPrimary : hexColor(e.color, scheme.primary),
-                        border: sel ? null : Border.all(color: scheme.surface.withValues(alpha: 0.6), width: 0.5),
+        // Ô ngày trong dải tuần rất hẹp (1/7 màn): chữ lớn thì thu nhỏ vừa ô thay vì tràn, vẫn đọc được qua Semantics
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Semantics(
+                label: hol.isEmpty ? null : holidaySemantics(hol),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      Fmt.weekdaysShort[d.weekday - 1],
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: sel ? scheme.onPrimary.withValues(alpha: 0.85) : (wc ?? scheme.onSurfaceVariant),
                       ),
                     ),
-                ],
+                    if (hol.isNotEmpty) ...[
+                      const SizedBox(width: 2),
+                      HolidayMarker(count: hol.length, color: sel ? scheme.onPrimary : holidayColor(hp, scheme), size: 5),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              AnimatedScale(
+                scale: sel ? 1.12 : 1,
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutBack,
+                child: Text(
+                  '${d.day}',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: sel ? scheme.onPrimary : (isToday ? scheme.primary : null)),
+                ),
+              ),
+              const SizedBox(height: 5),
+              SizedBox(
+                height: 6,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (final (_, e) in evs.take(3))
+                      Container(
+                        width: 6,
+                        height: 6,
+                        margin: const EdgeInsets.symmetric(horizontal: 1.2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: sel ? scheme.onPrimary : hexColor(e.color, scheme.primary),
+                          border: sel ? null : Border.all(color: scheme.surface.withValues(alpha: 0.6), width: 0.5),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -3732,30 +3736,33 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
                                       if (tab != i) Haptic.selectionClick();
                                       setState(() => tab = i);
                                     },
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        AnimatedScale(
-                                          scale: tab == i ? 1.12 : 1,
-                                          duration: const Duration(milliseconds: 260),
-                                          curve: Curves.easeOutBack,
-                                          child: Icon(icon, size: 19, color: tab == i ? Colors.white : scheme.onSurfaceVariant),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: AnimatedDefaultTextStyle(
-                                            duration: const Duration(milliseconds: 220),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: tab == i ? Colors.white : scheme.onSurfaceVariant,
-                                              fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-                                            ),
-                                            child: Text(label),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Column(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          AnimatedScale(
+                                            scale: tab == i ? 1.12 : 1,
+                                            duration: const Duration(milliseconds: 260),
+                                            curve: Curves.easeOutBack,
+                                            child: Icon(icon, size: 19, color: tab == i ? Colors.white : scheme.onSurfaceVariant),
                                           ),
-                                        ),
-                                      ],
+                                          const SizedBox(height: 2),
+                                          FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: AnimatedDefaultTextStyle(
+                                              duration: const Duration(milliseconds: 220),
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: tab == i ? Colors.white : scheme.onSurfaceVariant,
+                                                fontFamily: DefaultTextStyle.of(context).style.fontFamily,
+                                              ),
+                                              child: Text(label),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),

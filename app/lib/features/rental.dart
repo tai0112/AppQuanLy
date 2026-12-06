@@ -143,11 +143,20 @@ class _RentalPageState extends ConsumerState<RentalPage> with SingleTickerProvid
     if (props.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: const Text('Nhà cho thuê')),
-        body: EmptyState(
-          icon: Icons.home_work_rounded,
-          title: 'Chưa có nhà cho thuê',
-          subtitle: 'Thiết lập nhanh: tên nhà, số tầng, công tơ, giá điện và khoản phí (bỏ qua được bước chưa cần). Sau đó chốt chỉ số, lập phiếu thu và quyết toán mỗi kỳ.',
-          action: FilledButton.icon(onPressed: () => _createProperty(context), icon: const Icon(Icons.add_home_rounded), label: const Text('Tạo nhà cho thuê')),
+        // Cuộn được: màn nhỏ / chữ lớn thì mô tả dài + nút không bị tràn đáy
+        body: Center(
+          child: SingleChildScrollView(
+            child: EmptyState(
+              icon: Icons.home_work_rounded,
+              title: 'Chưa có nhà cho thuê',
+              subtitle: 'Thiết lập nhanh: tên nhà, số tầng, công tơ, giá điện và khoản phí (bỏ qua được bước chưa cần). Sau đó chốt chỉ số, lập phiếu thu và quyết toán mỗi kỳ.',
+              action: FilledButton.icon(
+                onPressed: () => _createProperty(context),
+                icon: const Icon(Icons.add_home_rounded),
+                label: const Text('Tạo nhà cho thuê'),
+              ),
+            ),
+          ),
         ),
       );
     }

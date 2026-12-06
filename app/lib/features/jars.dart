@@ -420,7 +420,9 @@ class _JarsPageState extends ConsumerState<JarsPage> {
                           mainAxisSpacing: 12,
                           crossAxisSpacing: 12,
                           // Màn hẹp / chữ lớn: thẻ cao hơn chút cho đủ chỗ
-                          childAspectRatio: MediaQuery.sizeOf(context).width < 360 || MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.55 : 0.62,
+                          childAspectRatio:
+                              (MediaQuery.sizeOf(context).width < 360 || MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 0.55 : 0.62) /
+                              (1 + (MediaQuery.textScalerOf(context).scale(1) - 1.2).clamp(0.0, 1.0) * 0.3),
                           children: [
                             for (final (i, j) in jars.indexed) _JarCard(jar: j, plan: plans[j.id]!, category: f.category(j.categoryId), hide: hide).stagger(i),
                           ],
