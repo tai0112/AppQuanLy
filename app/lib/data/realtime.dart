@@ -21,7 +21,7 @@ class Realtime extends ChangeNotifier {
   Stream<RtEvent> get events => _events.stream;
   bool get connected => _notify?.state == HubConnectionState.Connected;
 
-  static const _chatMethods = ['MessageReceived', 'MessageRead', 'Typing', 'ConversationCreated'];
+  static const _chatMethods = ['MessageReceived', 'MessageRead', 'Typing', 'ConversationCreated', 'MessageUpdated', 'MessageHidden', 'MessageReactions'];
   static const _notifyMethods = ['Notification', 'PostCreated', 'SyncHint', 'PresenceChanged', 'ProfileUpdated'];
 
   Future<void> connect(String baseUrl, Future<String> Function() token) async {
@@ -68,6 +68,10 @@ class Realtime extends ChangeNotifier {
     }
     _events.add(RtEvent(method, data));
   }
+
+  /// Chỉ dùng trong test: giả lập một sự kiện từ máy chủ.
+  @visibleForTesting
+  void debugEmit(String method, Map<String, dynamic> data) => _emit(method, [data]);
 
   Future<void> disconnect() async {
     final c = _chat, n = _notify;

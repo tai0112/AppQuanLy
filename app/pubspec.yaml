@@ -60,6 +60,9 @@ dependencies:
   google_mlkit_text_recognition: ^0.15.0
   camera: ^0.12.2
   image: ^4.13.1
+  url_launcher: ^6.3.3
+  gal: ^3.0.1
+  web: ^1.1.0
 
 dev_dependencies:
   flutter_test:

@@ -144,6 +144,15 @@ class ApiClient {
     }
   }
 
+  /// Tải bytes qua kênh đã xác thực (`/api/v1$path`, tự gắn/làm mới token). Ném [DioException] để bên gọi phân loại lỗi.
+  Future<Response<List<int>>> getBytes(String path, {CancelToken? cancelToken, ProgressCallback? onReceiveProgress, Duration? timeout}) =>
+      _dio.get<List<int>>(
+        '/api/v1$path',
+        cancelToken: cancelToken,
+        onReceiveProgress: onReceiveProgress,
+        options: Options(responseType: ResponseType.bytes, receiveTimeout: timeout ?? const Duration(seconds: 60)),
+      );
+
   Future<bool> ping() async {
     try {
       final r = await Dio(BaseOptions(connectTimeout: const Duration(seconds: 3))).get('$baseUrl/health');

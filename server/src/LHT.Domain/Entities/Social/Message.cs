@@ -27,4 +27,10 @@ public class Message : BaseEntity
 
     [Description("Thời điểm server nhận")]
     public DateTimeOffset ServerReceivedAt { get; set; }
+
+    [Description("Thời điểm người gửi thu hồi (NULL = chưa thu hồi). Đã thu hồi thì nội dung bị xoá, chỉ còn dấu vết")]
+    public DateTimeOffset? RecalledAt { get; set; }
+
+    [Description("Tin được chuyển tiếp từ tin khác (không lưu nguồn để không lộ danh tính)")]
+    public bool IsForwarded { get; set; }
 }

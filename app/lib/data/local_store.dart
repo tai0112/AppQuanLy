@@ -594,6 +594,15 @@ class LocalStore extends ChangeNotifier {
     await _localFiles.put(id, '$mime|${DateTime.now().millisecondsSinceEpoch}');
   }
 
+  /// Bỏ bản đệm của ảnh đã TẢI VỀ từ máy chủ (vd ảnh trong tin vừa bị thu hồi). Không đụng ảnh của mình đang chờ tải lên.
+  /// Lần sau cần xem, ảnh được tải lại qua máy chủ (có kiểm tra quyền).
+  Future<void> evictDownloadedFile(String id) async {
+    if (_fileMeta.containsKey(id) || !_localFiles.containsKey(id)) return;
+    await _localFiles.delete(id);
+    await _blobs.delete(id);
+    notifyListeners();
+  }
+
   /// Các ảnh dữ liệu cá nhân đang dùng: mọi trường "fileId" / "...FileId" của bản ghi chưa xoá.
   Set<String> referencedFileIds() {
     // Chỉ quét lại khi dữ liệu đổi (phiên bản các bảng chỉ tăng) → lượt đồng bộ định kỳ không tốn CPU.

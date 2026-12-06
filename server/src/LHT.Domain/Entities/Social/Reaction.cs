@@ -7,10 +7,10 @@ namespace LHT.Domain.Entities;
 [Description("Cảm xúc (like, tim...)")]
 public class Reaction : BaseEntity
 {
-    [Description("Đối tượng: 1=bài viết, 2=bình luận")]
+    [Description("Đối tượng: 1=bài viết, 2=bình luận, 3=tin nhắn")]
     public ReactionTarget TargetType { get; set; }
 
-    [Description("Id bài viết / bình luận")]
+    [Description("Id bài viết / bình luận / tin nhắn")]
     public Guid TargetId { get; set; }
 
     [Description("Người thả cảm xúc")]

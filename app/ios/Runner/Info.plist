@@ -40,6 +40,8 @@
 	<string>LinTin không ghi âm. Máy ảnh trong ứng dụng chỉ chụp ảnh tĩnh (hoá đơn, ảnh kỷ niệm) và không bao giờ bật micro.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>LinTin cần quyền chọn ảnh để bạn đính kèm ảnh có sẵn (ví dụ ảnh hoá đơn, ảnh chuyến đi) vào giao dịch, lịch trình, bài viết hoặc tin nhắn. Ứng dụng chỉ đọc những ảnh bạn chọn.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>LinTin chỉ thêm ảnh vào Thư viện ảnh khi bạn bấm "Tải ảnh" trong tin nhắn hoặc bài viết. Ứng dụng không đọc hay thay đổi ảnh khác trong thư viện.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>LinTin dùng vị trí để tự ghi địa điểm khi bạn tạo giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào) và khi bạn bấm lấy vị trí cho lịch trình. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền; bạn có thể bỏ địa điểm của từng giao dịch.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

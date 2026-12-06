@@ -70,6 +70,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ConversationMember> ConversationMembers => Set<ConversationMember>();
     public DbSet<Message> Messages => Set<Message>();
+    public DbSet<MessageHide> MessageHides => Set<MessageHide>();
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<PostAudience> PostAudiences => Set<PostAudience>();
     public DbSet<PostTag> PostTags => Set<PostTag>();
