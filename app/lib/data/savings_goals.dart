@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 import '../core/format.dart';
+import 'jar_ledger.dart';
 import 'local_store.dart';
 import 'logic.dart';
 import 'models.dart';
@@ -179,7 +181,12 @@ class GoalActions {
   static String newOperationId() => newId();
   static String idFor(String op, String part) => const Uuid().v5(_ns, '$op|$part');
 
+  /// Kiểm thử: ném lỗi khi ghi tới bản ghi thứ [debugFailAt] (giả lập lỗi ghi giữa nhóm).
+  @visibleForTesting
+  static int? debugFailAt;
+
   /// Ghi nhiều bản ghi như một đơn vị: journal → ghi → xoá journal. [records]: (bảng, dữ liệu).
+  /// Lỗi giữa chừng → trả các bản ghi đã ghi về đúng trạng thái trước (cả nhóm hoặc không gì), rồi ném lại lỗi.
   static void _apply(LocalStore store, List<(String, Map<String, dynamic>)> records) {
     store.setMeta(
       _journalKey,
@@ -187,8 +194,24 @@ class GoalActions {
         for (final (e, d) in records) {'e': e, 'd': d},
       ]),
     );
-    for (final (e, d) in records) {
-      store.put(e, d, notify: false);
+    final before = <(String, String, Map<String, dynamic>?, bool)>[];
+    try {
+      for (final (i, (e, d)) in records.indexed) {
+        final id = d['id'] as String?;
+        if (id != null) {
+          final cur = store.exists(e, id) ? store.getAny(e, id) : null;
+          before.add((e, id, cur == null ? null : Map<String, dynamic>.from(cur), store.isDirty(e, id)));
+        }
+        if (debugFailAt == i) throw StateError('debugFailAt');
+        store.put(e, d, notify: false);
+      }
+    } catch (_) {
+      for (final (e, id, old, dirty) in before.reversed) {
+        store.restoreLocal(e, id, old, dirty: dirty);
+      }
+      store.setMeta(_journalKey, null);
+      store.commit();
+      rethrow;
     }
     store.setMeta(_journalKey, null);
     store.commit();
@@ -209,15 +232,28 @@ class GoalActions {
   }
 
   /// Kiểm tra chi từ hũ. Cùng tiền tệ bắt buộc (v1): tài khoản thanh toán phải cùng tiền tệ với hũ.
+  /// Số dư / số tiền so bằng đơn vị nguyên của [JarLedger] (đọc lại sổ trong kho, không dùng số dư đã chụp, không epsilon).
   static GoalError checkSpend(Finance f, Jar j, {required double amount, double withdrawRemainder = 0, required String? accountId}) {
     if (!(amount > 0) || amount.isInfinite) return 'Nhập số tiền chi thực tế';
-    if (withdrawRemainder < 0) return 'Số tiền rút không hợp lệ';
-    final acc = f.account(accountId);
-    if (acc == null) return 'Chọn tài khoản thanh toán';
+    if (withdrawRemainder < 0 || !withdrawRemainder.isFinite) return 'Số tiền rút không hợp lệ';
+    final decimals = JarLedger.decimalsOf(f.store, j.currencyCode);
+    final amtErr = JarLedger.checkAmount(amount, decimals: decimals, currency: j.currencyCode);
+    if (amtErr != null) return amtErr;
+    if (withdrawRemainder > 0) {
+      final restErr = JarLedger.checkAmount(withdrawRemainder, decimals: decimals, currency: j.currencyCode);
+      if (restErr != null) return restErr;
+    }
+    final accRec = f.store.get(E.accounts, accountId);
+    if (accRec == null) return 'Chọn tài khoản thanh toán';
+    final acc = Account(accRec);
     if (acc.currencyCode != j.currencyCode) return 'Tài khoản phải cùng tiền tệ với hũ (${j.currencyCode})';
-    final saved = f.jarSaved(j.id);
-    if (amount + withdrawRemainder > saved + 1e-9) {
-      return 'Hũ chỉ còn ${f.money(saved, j.currencyCode)} — thiếu ${f.money(amount + withdrawRemainder - saved, j.currencyCode)}. Nạp thêm trước khi chi.';
+    if (acc.isArchived) return 'Tài khoản "${acc.name}" đã lưu trữ';
+    final saved = JarLedger.balanceUnits(f.store, j.id);
+    final need = JarLedger.units(amount)! + (withdrawRemainder > 0 ? JarLedger.units(withdrawRemainder)! : BigInt.zero);
+    if (need > saved) {
+      final s = JarLedger.toDouble(saved);
+      if (saved < BigInt.zero) return 'Hũ đang âm ${f.money(-s, j.currencyCode)} — nạp bù trước khi chi';
+      return 'Hũ chỉ còn ${f.money(s, j.currencyCode)} — thiếu ${f.money(JarLedger.toDouble(need - saved), j.currencyCode)}. Nạp thêm trước khi chi.';
     }
     if (j.completionOperationId != null && j.completedAt != null) return 'Mục tiêu đã được thực hiện — hoàn tác trước nếu muốn ghi lại';
     return null;
@@ -235,56 +271,68 @@ class GoalActions {
     DateTime? at,
     String? note,
     double withdrawRemainder = 0,
+    int? epoch,
   }) {
+    if (epoch != null && epoch != store.epoch) return 'Phiên đăng nhập đã thay đổi — thao tác bị huỷ';
+    // Đọc lại hũ tại lúc ghi; nghiệp vụ này đã ghi (bấm 2 lần / gửi lại) → không ghi thêm.
+    final cur = store.get(E.savingsJars, j.id);
+    if (cur == null) return 'Hũ không còn tồn tại';
+    j = Jar(cur);
+    if (j.completionOperationId == operationId) return null;
+    if (JarLedger.isBusy(j.id)) return 'Đang xử lý thao tác trước đó';
     final err = checkSpend(f, j, amount: amount, withdrawRemainder: withdrawRemainder, accountId: accountId);
     if (err != null) return err;
     final when = toIso8601WithOffset(at ?? DateTime.now());
     final text = (note == null || note.trim().isEmpty) ? 'Thực hiện mục tiêu: ${j.name}' : note.trim();
     final cat = f.category(expenseCategoryId);
-    _apply(store, [
-      (
-        E.jarTransactions,
-        {
-          'id': idFor(operationId, 'jar'),
-          'jarId': j.id,
-          'accountId': accountId,
-          'amount': -amount,
-          'note': text,
-          'occurredAt': when,
-          'operationId': operationId,
-        },
-      ),
-      if (withdrawRemainder > 0)
+    try {
+      _apply(store, [
         (
           E.jarTransactions,
           {
-            'id': idFor(operationId, 'rest'),
+            'id': idFor(operationId, 'jar'),
             'jarId': j.id,
             'accountId': accountId,
-            'amount': -withdrawRemainder,
-            'note': 'Rút phần dư sau khi thực hiện mục tiêu',
+            'amount': -amount,
+            'note': text,
             'occurredAt': when,
             'operationId': operationId,
           },
         ),
-      (
-        E.transactions,
-        {
-          'id': idFor(operationId, 'txn'),
-          'type': TxType.expense,
-          'amount': amount,
-          'currencyCode': j.currencyCode,
-          'accountId': accountId,
-          'categoryId': cat?.id,
-          'categoryName': cat?.name,
-          'occurredAt': when,
-          'note': text,
-          'jarId': j.id,
-          'operationId': operationId,
-        },
-      ),
-      (E.savingsJars, {...j.m, 'completedAt': when, 'actualCost': amount, 'completionOperationId': operationId, 'operationId': operationId}),
-    ]);
+        if (withdrawRemainder > 0)
+          (
+            E.jarTransactions,
+            {
+              'id': idFor(operationId, 'rest'),
+              'jarId': j.id,
+              'accountId': accountId,
+              'amount': -withdrawRemainder,
+              'note': 'Rút phần dư sau khi thực hiện mục tiêu',
+              'occurredAt': when,
+              'operationId': operationId,
+            },
+          ),
+        (
+          E.transactions,
+          {
+            'id': idFor(operationId, 'txn'),
+            'type': TxType.expense,
+            'amount': amount,
+            'currencyCode': j.currencyCode,
+            'accountId': accountId,
+            'categoryId': cat?.id,
+            'categoryName': cat?.name,
+            'occurredAt': when,
+            'note': text,
+            'jarId': j.id,
+            'operationId': operationId,
+          },
+        ),
+        (E.savingsJars, {...j.m, 'completedAt': when, 'actualCost': amount, 'completionOperationId': operationId, 'operationId': operationId}),
+      ]);
+    } catch (_) {
+      return 'Không ghi được nghiệp vụ — đã huỷ toàn bộ, chưa có thay đổi nào';
+    }
     return null;
   }
 
@@ -323,6 +371,10 @@ class GoalActions {
   /// Hoàn tác thực hiện mục tiêu: xoá (mềm) các bản ghi của nghiệp vụ chi + bỏ mốc hoàn thành, gửi cùng operationId.
   /// Liên kết giao dịch có sẵn thì chỉ gỡ nhãn hũ (giao dịch giữ nguyên).
   static void undo(LocalStore store, Jar j) {
+    // Đọc lại hũ: đã hoàn tác (bấm 2 lần / thiết bị khác) → không ghi lại.
+    final cur = store.get(E.savingsJars, j.id);
+    if (cur == null || Jar(cur).completedAt == null) return;
+    j = Jar(cur);
     final op = j.completionOperationId;
     final now = DateTime.now().toUtc().toIso8601String();
     _apply(store, [
@@ -335,11 +387,13 @@ class GoalActions {
     ]);
   }
 
-  /// Rút thường: không cho rút quá số dư (không làm hũ âm bằng chức năng mới).
+  /// Rút thường: không cho rút quá số dư (không làm hũ âm bằng chức năng mới). Đọc lại sổ trong kho (không dùng số dư chụp sẵn).
   static GoalError checkWithdraw(Finance f, Jar j, double amount) {
     if (!(amount > 0)) return 'Nhập số tiền';
-    final saved = f.jarSaved(j.id);
-    if (amount > saved + 1e-9) return 'Hũ chỉ còn ${f.money(saved, j.currencyCode)}';
+    final err = JarLedger.checkAmount(amount, decimals: JarLedger.decimalsOf(f.store, j.currencyCode), currency: j.currencyCode);
+    if (err != null) return err;
+    final saved = JarLedger.balanceUnits(f.store, j.id);
+    if (JarLedger.units(amount)! > saved) return 'Hũ chỉ còn ${f.money(JarLedger.toDouble(saved), j.currencyCode)}';
     return null;
   }
 }
