@@ -92,6 +92,7 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
             // 3. Quan hệ xã hội, quyền, báo cáo, thông báo do mình gây ra ở người khác
             await db.Set<Friendship>().IgnoreQueryFilters().Where(f => f.RequesterId == me || f.AddresseeId == me).ExecuteDeleteAsync(ct);
             await db.Set<ConversationMember>().IgnoreQueryFilters().Where(m => m.MemberUserId == me).ExecuteDeleteAsync(ct);
+            await db.Set<MessageHide>().IgnoreQueryFilters().Where(h => h.UserId == me).ExecuteDeleteAsync(ct);
             await db.Set<Notification>().IgnoreQueryFilters().Where(n => n.ActorUserId == me).ExecuteDeleteAsync(ct);
             await db.Set<Report>().IgnoreQueryFilters().Where(r => r.ReporterId == me || r.TargetUserId == me).ExecuteDeleteAsync(ct);
             await db.Set<UserRole>().IgnoreQueryFilters().Where(r => r.MemberUserId == me).ExecuteDeleteAsync(ct);

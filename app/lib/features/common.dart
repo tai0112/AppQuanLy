@@ -16,6 +16,7 @@ import '../data/time_config.dart';
 
 import '../providers.dart';
 import 'camera_capture.dart';
+import 'media_viewer.dart';
 import 'pickers.dart';
 import '../core/motion.dart';
 
@@ -271,43 +272,9 @@ class PhotoGrid extends ConsumerWidget {
   }
 }
 
-/// Xem ảnh toàn màn hình, vuốt qua lại, phóng to.
-void openGallery(BuildContext context, List<String> ids, int index) {
-  Navigator.of(context).push(
-    PageRouteBuilder(
-      opaque: false,
-      barrierColor: Colors.black,
-      pageBuilder: (_, __, ___) => _Gallery(ids: ids, index: index),
-      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
-    ),
-  );
-}
-
-class _Gallery extends StatelessWidget {
-  const _Gallery({required this.ids, required this.index});
-  final List<String> ids;
-  final int index;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.black,
-    appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
-    body: PageView(
-      controller: PageController(initialPage: index),
-      children: [
-        for (final id in ids)
-          InteractiveViewer(
-            child: Center(
-              child: Hero(
-                tag: 'photo-$id',
-                child: FileImage2(id, fit: BoxFit.contain, radius: 0),
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
-}
+/// Xem ảnh toàn màn hình (trình xem dùng chung: phóng to, vuốt, bộ đếm, tải ảnh có kiểm tra quyền).
+void openGallery(BuildContext context, List<String> ids, int index, {bool canDownload = true}) =>
+    openMediaViewer(context, ids, index, canDownload: canDownload);
 
 /// Ô nhập số tiền lớn.
 class AmountField extends StatelessWidget {

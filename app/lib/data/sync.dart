@@ -39,6 +39,11 @@ class SyncEngine extends ChangeNotifier {
   final _sent = StreamController<({String kind, Map<String, dynamic> result})>.broadcast();
   Stream<({String kind, Map<String, dynamic> result})> get outboxSent => _sent.stream;
 
+  /// Tin nhắn bị máy chủ từ chối (hết quyền, bị chặn…): giữ lại dạng "message_failed" để người dùng Gửi lại / Hủy,
+  /// không âm thầm bỏ mất tin. Phát (id, conversationId, lý do).
+  final _failed = StreamController<({String id, String? conversationId, String message})>.broadcast();
+  Stream<({String id, String? conversationId, String message})> get outboxFailed => _failed.stream;
+
   /// Tự động đồng bộ (lưu riêng trên máy này).
   bool get autoSync => store.meta('autoSync') != '0';
 
@@ -100,7 +105,7 @@ class SyncEngine extends ChangeNotifier {
   /// Số thay đổi chờ đồng bộ (không tính dữ liệu chu kỳ khi người dùng tắt đồng bộ chu kỳ).
   int get pending {
     final cycleOk = _cycleSyncEnabled;
-    return store.dirtyCount(includeCycle: cycleOk) + store.pendingUploads().length + store.outbox().length;
+    return store.dirtyCount(includeCycle: cycleOk) + store.pendingUploads().length + store.outbox().where((o) => o.kind != 'message_failed').length;
   }
 
   bool get _cycleSyncEnabled => store.all(E.cycleSettings).any((s) => s['syncEnabled'] == true);
@@ -473,6 +478,7 @@ class SyncEngine extends ChangeNotifier {
 
   Future<void> _sendOutbox() async {
     for (final item in store.outbox()) {
+      if (item.kind == 'message_failed') continue; // chờ người dùng bấm Gửi lại
       try {
         final Map<String, dynamic> result;
         if (item.kind == 'post') {
@@ -488,7 +494,11 @@ class SyncEngine extends ChangeNotifier {
         _sent.add((kind: item.kind, result: result));
       } on ApiException catch (e) {
         if (e.offline) rethrow;
-        store.dequeue(item.id); // lỗi nghiệp vụ (vd hết quyền) → bỏ, tránh kẹt hàng đợi
+        store.dequeue(item.id); // lỗi nghiệp vụ (vd hết quyền) → bỏ khỏi hàng gửi, tránh kẹt hàng đợi
+        if (item.kind == 'message') {
+          store.enqueue('message_failed', {...item.payload, '_error': e.message});
+          _failed.add((id: item.id, conversationId: item.payload['conversationId'] as String?, message: e.message));
+        }
       }
     }
   }

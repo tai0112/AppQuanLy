@@ -2545,6 +2545,16 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NgayXoa")
                         .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
 
+                    b.Property<bool>("IsForwarded")
+                        .HasColumnType("bit")
+                        .HasColumnName("LaChuyenTiep")
+                        .HasComment("Tin được chuyển tiếp từ tin khác (không lưu nguồn để không lộ danh tính)");
+
+                    b.Property<DateTimeOffset?>("RecalledAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThuHoiTinLuc")
+                        .HasComment("Thời điểm người gửi thu hồi (NULL = chưa thu hồi). Đã thu hồi thì nội dung bị xoá, chỉ còn dấu vết");
+
                     b.Property<Guid?>("ReplyToMessageId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("TraLoiTinNhanId")
@@ -2581,6 +2591,54 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.ToTable("TinNhan", null, t =>
                         {
                             t.HasComment("Tin nhắn");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.MessageHide", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TinNhanId")
+                        .HasComment("Tin nhắn bị ẩn");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người đã ẩn tin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("UserId", "MessageId")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.ToTable("TinNhanDaAn", null, t =>
+                        {
+                            t.HasComment("Tin nhắn đã ẩn phía một người (xoá phía tôi)");
                         });
                 });
 
@@ -3391,12 +3449,12 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TargetId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("DoiTuongId")
-                        .HasComment("Id bài viết / bình luận");
+                        .HasComment("Id bài viết / bình luận / tin nhắn");
 
                     b.Property<byte>("TargetType")
                         .HasColumnType("tinyint")
                         .HasColumnName("LoaiDoiTuong")
-                        .HasComment("Đối tượng: 1=bài viết, 2=bình luận");
+                        .HasComment("Đối tượng: 1=bài viết, 2=bình luận, 3=tin nhắn");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
@@ -5649,6 +5707,21 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasOne("LHT.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.MessageHide", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.Message", null)
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
