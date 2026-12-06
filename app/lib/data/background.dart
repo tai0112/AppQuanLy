@@ -12,6 +12,7 @@ import 'models.dart';
 import 'net_worth_snapshotter.dart';
 import 'notify_intent.dart';
 import 'notify_prefs.dart';
+import 'rental.dart';
 import 'savings_goals.dart';
 import 'time_config.dart';
 
@@ -113,6 +114,12 @@ Future<void> _scheduleReminders(Services s) async {
   // Hũ tiết kiệm (bật theo từng hũ): trước hạn / đúng hạn / kỳ nạp theo kế hoạch. Id riêng 900000–989999, không lộ số tiền.
   for (final r in JarReminders.plan(Finance(s.store), now, limit: 8)) {
     await n.schedule(r.id, r.at, r.title, r.body, payload: 'jar:${r.jar.id}');
+    count++;
+  }
+
+  // Nhà cho thuê: chốt chỉ số / hạn thu / hạn trả hoá đơn. Id riêng 990000–999999, nội dung không lộ số tiền.
+  for (final r in rentalReminders(s.store, now)) {
+    await n.schedule(r.id, r.at, r.title, r.body, payload: r.payload, kind: NotifyKind.finance);
     count++;
   }
 

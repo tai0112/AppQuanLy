@@ -153,6 +153,7 @@ final _cases = <(String path, String location, Map<String, dynamic>? Function() 
   ('/recurring', '/recurring', () => null, ''),
   ('/jars/detail', '/jars/detail', () => {'id': _jarId}, 'hũ mẫu'),
   ('/electricity', '/electricity', () => null, ''),
+  ('/rental', '/rental', () => null, ''),
   ('/love', '/love', () => null, ''),
   ('/cycle', '/cycle', () => null, ''),
   ('/reminders', '/reminders', () => null, ''),

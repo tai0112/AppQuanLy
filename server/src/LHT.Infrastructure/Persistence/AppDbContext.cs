@@ -39,6 +39,17 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ElectricityTier> ElectricityTiers => Set<ElectricityTier>();
     public DbSet<ElectricityBill> ElectricityBills => Set<ElectricityBill>();
     public DbSet<ElectricityMeter> ElectricityMeters => Set<ElectricityMeter>();
+    public DbSet<RentalProperty> RentalProperties => Set<RentalProperty>();
+    public DbSet<RentalFloor> RentalFloors => Set<RentalFloor>();
+    public DbSet<RentalMeter> RentalMeters => Set<RentalMeter>();
+    public DbSet<RentalReading> RentalReadings => Set<RentalReading>();
+    public DbSet<RentalTenant> RentalTenants => Set<RentalTenant>();
+    public DbSet<RentalOccupancy> RentalOccupancies => Set<RentalOccupancy>();
+    public DbSet<RentalFeeTemplate> RentalFeeTemplates => Set<RentalFeeTemplate>();
+    public DbSet<RentalPeriod> RentalPeriods => Set<RentalPeriod>();
+    public DbSet<RentalStatement> RentalStatements => Set<RentalStatement>();
+    public DbSet<RentalBill> RentalBills => Set<RentalBill>();
+    public DbSet<RentalAllocation> RentalAllocations => Set<RentalAllocation>();
     public DbSet<LoveCounter> LoveCounters => Set<LoveCounter>();
     public DbSet<CyclePeriod> CyclePeriods => Set<CyclePeriod>();
     public DbSet<CycleLog> CycleLogs => Set<CycleLog>();

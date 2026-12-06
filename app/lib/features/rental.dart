@@ -1,0 +1,2852 @@
+// Nhà cho thuê & quyết toán dịch vụ: nhà → tầng → công tơ → người thuê → kỳ thu (chỉ số → phiếu → thu → hoá đơn → quyết toán).
+// Mọi phép tính ở lib/data/rental.dart (thuần, có test); mọi thao tác ghi ở lib/data/rental_actions.dart.
+import 'dart:convert';
+
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../core/format.dart';
+import '../core/theme.dart';
+import '../core/ui.dart';
+import '../data/local_store.dart';
+import '../data/models.dart';
+import '../data/rental.dart';
+import '../data/rental_actions.dart';
+import '../providers.dart';
+import 'common.dart';
+
+const rentalTables = [
+  E.rentalProperties,
+  E.rentalFloors,
+  E.rentalTenants,
+  E.rentalMeters,
+  E.rentalReadings,
+  E.rentalOccupancies,
+  E.rentalFeeTemplates,
+  E.rentalPeriods,
+  E.rentalStatements,
+  E.rentalBills,
+  E.rentalAllocations,
+  E.transactions,
+];
+
+const _metaProperty = 'rental.property';
+
+String _vnd(int v) => '${fmtVnd(v)} đ';
+String _month(DateTime d) => 'Tháng ${d.month}/${d.year}';
+
+Future<T?> _sheet<T>(BuildContext context, Widget child) => showModalBottomSheet<T>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  useSafeArea: true,
+  sheetAnimationStyle: kSheetAnim,
+  builder: (_) => child,
+);
+
+/// Hỏi lý do (sửa phiếu / huỷ / mở lại kỳ) — bắt buộc nhập.
+Future<String?> _askReason(BuildContext context, String title, {String label = 'Lý do', String ok = 'Xác nhận', bool danger = false}) async {
+  final c = TextEditingController();
+  final r = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLines: 3,
+          minLines: 1,
+          onChanged: (_) => set(() {}),
+          decoration: InputDecoration(labelText: label),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
+          FilledButton(
+            style: danger ? FilledButton.styleFrom(backgroundColor: AppColors.expense) : null,
+            onPressed: c.text.trim().isEmpty ? null : () => Navigator.pop(ctx, c.text.trim()),
+            child: Text(ok),
+          ),
+        ],
+      ),
+    ),
+  );
+  c.dispose();
+  return r;
+}
+
+void _run(BuildContext context, VoidCallback f, {String? ok}) {
+  try {
+    f();
+    if (ok != null) showToast(context, ok);
+  } catch (e) {
+    showToast(context, e is StateError ? e.message : (e is ArgumentError ? '${e.message}' : '$e'), error: true);
+  }
+}
+
+// ═══════════════════════════════ Trang chính ═══════════════════════════════
+
+class RentalPage extends ConsumerStatefulWidget {
+  const RentalPage({super.key, this.propertyId});
+
+  /// Mở thẳng một nhà (từ thông báo nhắc).
+  final String? propertyId;
+
+  @override
+  ConsumerState<RentalPage> createState() => _RentalPageState();
+}
+
+class _RentalPageState extends ConsumerState<RentalPage> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.propertyId != null) ref.read(storeProvider).setMeta(_metaProperty, widget.propertyId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ref.watchTables(rentalTables);
+    final props = store.all(E.rentalProperties).map(RProperty.new).where((p) => !p.archived).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    if (props.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Nhà cho thuê')),
+        body: EmptyState(
+          icon: Icons.home_work_rounded,
+          title: 'Chưa có nhà cho thuê',
+          subtitle: 'Tạo nhà, tầng và công tơ để chốt chỉ số, lập phiếu thu và quyết toán với hoá đơn thật mỗi kỳ.',
+          action: FilledButton.icon(onPressed: () => _createProperty(context), icon: const Icon(Icons.add_home_rounded), label: const Text('Tạo nhà cho thuê')),
+        ),
+      );
+    }
+    final sel = store.meta(_metaProperty);
+    final p = props.where((x) => x.id == sel).firstOrNull ?? props.first;
+    final d = RentalData.of(store, p.id);
+    return DefaultTabController(
+      length: 4,
+      child: Scaffold(
+        appBar: AppBar(
+          title: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: props.length < 2 ? null : () => _pickProperty(context, props, p),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis)),
+                if (props.length > 1) const Icon(Icons.arrow_drop_down_rounded),
+              ],
+            ),
+          ),
+          actions: [
+            IconButton(tooltip: 'Thêm nhà', onPressed: () => _createProperty(context), icon: const Icon(Icons.add_home_rounded)),
+            IconButton(
+              tooltip: 'Cài đặt nhà',
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RentalSettingsPage(propertyId: p.id))),
+              icon: const Icon(Icons.tune_rounded),
+            ),
+          ],
+          bottom: const TabBar(
+            isScrollable: false,
+            tabs: [
+              Tab(text: 'Kỳ thu'),
+              Tab(text: 'Công tơ'),
+              Tab(text: 'Người thuê'),
+              Tab(text: 'Thống kê'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _PeriodsTab(d: d),
+            _MetersTab(d: d),
+            _TenantsTab(d: d),
+            _StatsTab(d: d),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickProperty(BuildContext context, List<RProperty> props, RProperty cur) async {
+    final id = await pickFromList<String>(
+      context,
+      title: 'Chọn nhà',
+      selected: cur.id,
+      items: [for (final p in props) (p.id, p.name, Icons.home_work_rounded)],
+    );
+    if (id != null) setState(() => ref.read(storeProvider).setMeta(_metaProperty, id));
+  }
+
+  Future<void> _createProperty(BuildContext context) async {
+    final id = await _sheet<String>(context, const _CreatePropertySheet());
+    if (id != null && mounted) setState(() => ref.read(storeProvider).setMeta(_metaProperty, id));
+  }
+}
+
+class _CreatePropertySheet extends ConsumerStatefulWidget {
+  const _CreatePropertySheet();
+
+  @override
+  ConsumerState<_CreatePropertySheet> createState() => _CreatePropertySheetState();
+}
+
+class _CreatePropertySheetState extends ConsumerState<_CreatePropertySheet> {
+  final name = TextEditingController(text: 'Nhà cho thuê');
+  int floors = 3;
+  bool meters = true;
+  bool starter = true;
+  int readingDay = 1;
+  int dueDay = 10;
+
+  @override
+  Widget build(BuildContext context) => FormSheetBody(
+    action: FilledButton(
+      onPressed: name.text.trim().isEmpty
+          ? null
+          : () {
+              final id = RentalActions(ref.read(storeProvider)).createProperty(
+                name: name.text.trim(),
+                floorNames: [for (var i = 1; i <= floors; i++) 'Tầng $i'],
+                electricMeters: meters,
+                fees: starter ? RentalActions.starterFees() : const [],
+                readingDay: readingDay,
+                dueDay: dueDay,
+              );
+              Navigator.pop(context, id);
+            },
+      child: const Text('Tạo nhà'),
+    ),
+    children: [
+      Text('Nhà cho thuê mới', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 16),
+      TextField(
+        controller: name,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(labelText: 'Tên nhà'),
+      ),
+      const SizedBox(height: 12),
+      _Stepper(label: 'Số tầng / phòng cho thuê', value: floors, min: 1, max: 20, onChanged: (v) => setState(() => floors = v)),
+      _Stepper(label: 'Ngày chốt chỉ số hằng tháng', value: readingDay, min: 1, max: 28, onChanged: (v) => setState(() => readingDay = v)),
+      _Stepper(label: 'Hạn thu tiền (ngày của tháng sau)', value: dueDay, min: 1, max: 28, onChanged: (v) => setState(() => dueDay = v)),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: meters,
+        onChanged: (v) => setState(() => meters = v),
+        title: const Text('Mỗi tầng một công tơ điện'),
+        subtitle: const Text('Số đọc có phần thập phân (vd 807,8 kWh)'),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: starter,
+        onChanged: (v) => setState(() => starter = v),
+        title: const Text('Thêm mẫu phí gợi ý'),
+        subtitle: const Text('Điện 4.000 đ/kWh, nước, mạng, thang máy, bảo dưỡng — sửa / xoá được trong Cài đặt nhà'),
+      ),
+    ],
+  );
+}
+
+class _Stepper extends StatelessWidget {
+  const _Stepper({required this.label, required this.value, required this.min, required this.max, required this.onChanged});
+  final String label;
+  final int value, min, max;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        IconButton(onPressed: value > min ? () => onChanged(value - 1) : null, icon: const Icon(Icons.remove_circle_outline_rounded)),
+        SizedBox(
+          width: 32,
+          child: Text(
+            '$value',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+          ),
+        ),
+        IconButton(onPressed: value < max ? () => onChanged(value + 1) : null, icon: const Icon(Icons.add_circle_outline_rounded)),
+      ],
+    ),
+  );
+}
+
+class _Kv extends StatelessWidget {
+  const _Kv(this.label, this.value, {this.color, this.bold = false, this.hint});
+  final String label;
+  final String value;
+  final Color? color;
+  final bool bold;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5)),
+                if (hint != null) Text(hint!, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 11.5)),
+              ],
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: color, fontSize: bold ? 15.5 : 14),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip(this.text, this.color, {this.icon});
+  final String text;
+  final Color color;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 4)],
+        Text(
+          text,
+          style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700),
+        ),
+      ],
+    ),
+  );
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.text, {this.error = false});
+  final String text;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = error ? AppColors.expense : AppColors.warning;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(error ? Icons.error_outline_rounded : Icons.info_outline_rounded, size: 16, color: c),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 12.5, color: c)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════ Tab kỳ thu ═══════════════════════════════
+
+class _PeriodsTab extends ConsumerWidget {
+  const _PeriodsTab({required this.d});
+  final RentalData d;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = DateTime.now();
+    final current = d.periodOf(now);
+    final cum = cumulativeDiff(d);
+    final list = d.periods.reversed.toList();
+    final cur = current == null ? null : settlementOf(d, current);
+    final conflicts = d.occupancyConflicts();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      children: [
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(_month(now), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  ),
+                  if (current?.isSettled ?? false) const _Chip('Đã quyết toán', AppColors.income, icon: Icons.verified_rounded),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (cur == null)
+                Text('Chưa mở kỳ tháng này', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant))
+              else ...[
+                _Kv('Phải thu dịch vụ (A)', _vnd(cur.a)),
+                _Kv('Đã thu (R)', _vnd(cur.r), color: AppColors.income),
+                _Kv('Hoá đơn thực tế (B)', cur.billsComplete ? _vnd(cur.b) : '${_vnd(cur.b)} (chưa đủ)'),
+                _Kv('Tiền đang giữ (R − P)', _vnd(cur.cashHeld), color: cur.cashHeld < 0 ? AppColors.expense : null),
+              ],
+              const Divider(height: 20),
+              _Kv(
+                'Lũy kế chênh lệch',
+                '${cum.total > 0 ? '+' : ''}${_vnd(cum.total)}',
+                color: cum.total < 0 ? AppColors.expense : (cum.total > 0 ? AppColors.income : null),
+                hint: '${cum.settledCount} kỳ đã quyết toán${cum.unsettled.isEmpty ? '' : ' · ${cum.unsettled.length} kỳ chưa quyết toán (không cộng)'}',
+              ),
+            ],
+          ),
+        ),
+        for (final c in conflicts) _Note(c, error: true),
+        const SizedBox(height: 8),
+        if (current == null)
+          FilledButton.tonalIcon(
+            onPressed: () {
+              final p = RentalActions(ref.read(storeProvider)).ensurePeriod(d.property, now);
+              _openPeriod(context, d.property.id, p.id);
+            },
+            icon: const Icon(Icons.playlist_add_rounded),
+            label: Text('Mở kỳ ${_month(now).toLowerCase()}'),
+          ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () async {
+              final m = await pickDateTime(context, now, withTime: false, title: 'Chọn tháng của kỳ');
+              if (m == null || !context.mounted) return;
+              final p = RentalActions(ref.read(storeProvider)).ensurePeriod(d.property, m);
+              _openPeriod(context, d.property.id, p.id);
+            },
+            icon: const Icon(Icons.calendar_month_rounded, size: 18),
+            label: const Text('Mở kỳ tháng khác'),
+          ),
+        ),
+        for (final (i, p) in list.indexed) _PeriodCard(d: d, p: p).stagger(i),
+      ],
+    );
+  }
+}
+
+void _openPeriod(BuildContext context, String propertyId, String periodId) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => RentalPeriodPage(propertyId: propertyId, periodId: periodId),
+  ),
+);
+
+class _PeriodCard extends StatelessWidget {
+  const _PeriodCard({required this.d, required this.p});
+  final RentalData d;
+  final RPeriod p;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = settlementOf(d, p);
+    final sts = d.statementsOf(p.id);
+    final issued = sts.where((s) => s.status == RStatement.issued).length;
+    final diff = p.isSettled ? (p.settlement?['diff'] as num?)?.toInt() : f.obligationDiff;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        onTap: () => _openPeriod(context, d.property.id, p.id),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(_month(p.period), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                      p.isSettled ? const _Chip('Đã quyết toán', AppColors.income) : const _Chip('Đang mở', AppColors.transfer),
+                      if (p.syncError != null) const _Chip('Xung đột', AppColors.expense),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$issued phiếu phát hành · đã thu ${_vnd(f.r + f.rentReceived)}${f.dueRemaining > 0 ? ' · còn ${_vnd(f.dueRemaining)}' : ''}',
+                    style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            if (diff != null)
+              Text(
+                '${diff > 0 ? '+' : ''}${fmtVnd(diff)}',
+                style: TextStyle(fontWeight: FontWeight.w800, color: diff < 0 ? AppColors.expense : AppColors.income),
+              )
+            else
+              Text('Tạm tính', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            const Icon(Icons.chevron_right_rounded),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════ Trang kỳ ═══════════════════════════════
+
+class RentalPeriodPage extends ConsumerStatefulWidget {
+  const RentalPeriodPage({super.key, required this.propertyId, required this.periodId});
+  final String propertyId;
+  final String periodId;
+
+  @override
+  ConsumerState<RentalPeriodPage> createState() => _RentalPeriodPageState();
+}
+
+class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
+  final _close = <String, TextEditingController>{};
+  final _open = <String, TextEditingController>{};
+  Map<String, Map<String, int>> manual = {};
+  Map<String, List<RLine>> extras = {};
+  bool _inited = false;
+
+  @override
+  void dispose() {
+    for (final c in [..._close.values, ..._open.values]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  RReading? _closingOf(RentalData d, RMeter m, RPeriod p) {
+    final inside =
+        d.readings.where((r) => r.meterId == m.id && r.kind == RReading.regular && !r.readOn.isBefore(p.startDate) && !r.readOn.isAfter(p.endDate)).toList()
+          ..sort((a, b) => a.readOn.compareTo(b.readOn));
+    return inside.lastOrNull;
+  }
+
+  bool _hasOpening(RentalData d, RMeter m, RPeriod p) => d.readings.any((r) => r.meterId == m.id && r.readOn.isBefore(p.startDate));
+
+  DateTime _readDay(RentalData d, RPeriod p) {
+    final rd = d.property.readingDay;
+    if (rd == null) return p.endDate;
+    final last = monthEnd(p.period).day;
+    return DateTime(p.period.year, p.period.month, rd > last ? last : rd);
+  }
+
+  void _init(RentalData d, RPeriod p) {
+    if (_inited) return;
+    _inited = true;
+    for (final m in d.meters.where((m) => !m.archived)) {
+      final c = _closingOf(d, m, p);
+      _close[m.id] = TextEditingController(text: c == null ? '' : fmtMilli(c.valueMilli));
+      _open[m.id] = TextEditingController();
+    }
+    for (final s in d.statementsOf(p.id).where((s) => s.status == RStatement.draft)) {
+      final key = rentalStatementKey(s.tenantId);
+      for (final l in s.lines) {
+        if (l.kind != 'fee') {
+          (extras[s.tenantId] ??= []).add(l);
+        } else if (l.manual) {
+          (manual[key] ??= {})[l.key] = l.amount;
+        }
+      }
+    }
+  }
+
+  /// Chỉ số đang gõ (chưa lưu) → tính thử ngay.
+  List<RReading> _pending(RentalData d, RPeriod p) {
+    final out = <RReading>[];
+    for (final m in d.meters.where((m) => !m.archived)) {
+      final c = parseDec(_close[m.id]?.text, maxDecimals: 3);
+      final existing = _closingOf(d, m, p);
+      if (c.milli != null) {
+        out.add(
+          RReading({
+            'id': existing?.id ?? 'pending-close:${m.id}',
+            'meterId': m.id,
+            'readOn': isoDay(existing?.readOn ?? _readDay(d, p)),
+            'readingKind': 1,
+            'value': milliToJson(c.milli!),
+          }),
+        );
+      }
+      final o = parseDec(_open[m.id]?.text, maxDecimals: 3);
+      if (o.milli != null && !_hasOpening(d, m, p)) {
+        out.add(
+          RReading({
+            'id': 'pending-open:${m.id}',
+            'meterId': m.id,
+            'readOn': isoDay(p.startDate.subtract(const Duration(days: 1))),
+            'readingKind': 1,
+            'value': milliToJson(o.milli!),
+          }),
+        );
+      }
+    }
+    return out;
+  }
+
+  bool _readingsDirty(RentalData d, RPeriod p) {
+    for (final m in d.meters.where((m) => !m.archived)) {
+      final c = parseDec(_close[m.id]?.text);
+      final e = _closingOf(d, m, p);
+      if (c.milli != null && c.milli != e?.valueMilli) return true;
+      if (!c.isEmpty && c.milli == null) return true;
+      if (!_hasOpening(d, m, p) && parseDec(_open[m.id]?.text).milli != null) return true;
+    }
+    return false;
+  }
+
+  void _saveReadings(RentalData d, RPeriod p) {
+    final a = RentalActions(ref.read(storeProvider));
+    for (final m in d.meters.where((m) => !m.archived)) {
+      final o = parseDec(_open[m.id]?.text);
+      if (o.error != null) throw StateError('${m.name}: ${o.error}');
+      if (o.milli != null && !_hasOpening(d, m, p)) {
+        a.saveReading(meterId: m.id, day: p.startDate.subtract(const Duration(days: 1)), milli: o.milli!, note: 'Số đầu kỳ');
+        _open[m.id]!.clear();
+      }
+      final c = parseDec(_close[m.id]?.text);
+      if (c.error != null) throw StateError('${m.name}: ${c.error}');
+      final e = _closingOf(d, m, p);
+      if (c.milli != null && c.milli != e?.valueMilli) {
+        a.saveReading(meterId: m.id, day: e?.readOn ?? _readDay(d, p), milli: c.milli!, existingId: e?.id);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ref.watchTables(rentalTables);
+    final raw = store.get(E.rentalPeriods, widget.periodId);
+    if (raw == null)
+      return Scaffold(
+        appBar: AppBar(),
+        body: const EmptyState(icon: Icons.event_busy_rounded, title: 'Kỳ không còn'),
+      );
+    final p = RPeriod(raw);
+    final d = RentalData.of(store, widget.propertyId);
+    _init(d, p);
+    final pending = _pending(d, p);
+    final preview = previewPeriod(d, p.period, manual: manual, extras: extras, pendingReadings: pending);
+    final dirty = _readingsDirty(d, p);
+    final settled = p.isSettled;
+    final conflicts = <(String, Map<String, dynamic>)>[
+      if (p.syncError != null) (E.rentalPeriods, p.m),
+      for (final s in d.statementsOf(p.id).where((s) => s.syncError != null)) (E.rentalStatements, s.m),
+      for (final b in d.billsOf(p.id).where((b) => b.m['_syncError'] != null)) (E.rentalBills, b.m),
+      for (final a in d.allocations.where((a) => a.periodId == p.id && a.m['_syncError'] != null)) (E.rentalAllocations, a.m),
+    ];
+    return PopScope(
+      canPop: !dirty,
+      onPopInvokedWithResult: (did, _) async {
+        if (did) return;
+        final leave = await confirm(context, 'Bỏ chỉ số chưa lưu?', message: 'Chỉ số vừa nhập chưa được lưu.', ok: 'Bỏ', danger: true);
+        if (leave && context.mounted) {
+          for (final c in [..._close.values, ..._open.values]) {
+            c.clear();
+          }
+          setState(() {});
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text('${d.property.name} · ${_month(p.period).toLowerCase()}'),
+          actions: [
+            if (store.isDirty(E.rentalPeriods, p.id)) const Padding(padding: EdgeInsets.only(right: 12), child: _Chip('Chờ đồng bộ', AppColors.warning)),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+          children: [
+            for (final (entity, rec) in conflicts) _ConflictCard(entity: entity, rec: rec),
+            if (settled)
+              const _Note('Kỳ đã quyết toán — số liệu đã khoá. Mở lại kỳ (cần lý do) nếu phải điều chỉnh.')
+            else ...[
+              for (final b in preview.blockers) _Note(b, error: true),
+              for (final w in preview.warnings) _Note(w),
+            ],
+            SectionTitle('1. Chỉ số công tơ', trailing: Text(Fmt.date(_readDay(d, p)))),
+            _readingsCard(d, p, preview, settled, dirty),
+            const SectionTitle('2. Phiếu thu'),
+            if (preview.statements.isEmpty && d.statementsOf(p.id).isEmpty) const AppCard(child: Text('Chưa có người thuê trong kỳ. Thêm ở tab "Người thuê".')),
+            for (final sp in preview.statements)
+              _StatementCard(d: d, p: p, sp: sp, dirtyReadings: dirty, onManual: _setManual, onExtra: _addExtra, onRemoveExtra: _removeExtra),
+            // Phiếu của người không còn trong kỳ (đã huỷ / đổi phạm vi) vẫn hiện để theo dõi tiền đã nhận
+            for (final s in d.statementsOf(p.id).where((s) => preview.statements.every((sp) => sp.tenant.id != s.tenantId)))
+              _StatementCard(d: d, p: p, saved: s, dirtyReadings: dirty, onManual: _setManual, onExtra: _addExtra, onRemoveExtra: _removeExtra),
+            const SectionTitle('3. Hoá đơn nhà cung cấp'),
+            _BillsCard(d: d, p: p),
+            const SectionTitle('4. Quyết toán'),
+            _SettlementCard(d: d, p: p),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _setManual(String tenantId, String lineKey, int? v) => setState(() {
+    final m = manual[rentalStatementKey(tenantId)] ??= {};
+    v == null ? m.remove(lineKey) : m[lineKey] = v;
+  });
+
+  void _addExtra(String tenantId, RLine l) => setState(() => (extras[tenantId] ??= []).add(l));
+  void _removeExtra(String tenantId, String key) => setState(() => extras[tenantId]?.removeWhere((l) => l.key == key));
+
+  Widget _readingsCard(RentalData d, RPeriod p, PeriodPreview preview, bool settled, bool dirty) {
+    final scheme = Theme.of(context).colorScheme;
+    final meters = d.meters.where((m) => !m.archived).toList();
+    if (meters.isEmpty) return const AppCard(child: Text('Chưa có công tơ. Thêm ở tab "Công tơ".'));
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final m in meters) ...[
+            Builder(
+              builder: (_) {
+                final u = preview.usages.where((u) => u.meter.id == m.id).firstOrNull;
+                final hasOpen = _hasOpening(d, m, p);
+                final ce = parseDec(_close[m.id]!.text).error;
+                final oe = parseDec(_open[m.id]!.text).error;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text('${d.floor(m.floorId)?.name ?? 'Chung'} · ${m.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                          if (!m.billing) const _Chip('Chỉ theo dõi', AppColors.transfer),
+                          if (u != null && u.error == null)
+                            Text(
+                              '${fmtMilli(u.consumptionMilli)} ${m.unit}',
+                              style: TextStyle(fontWeight: FontWeight.w800, color: scheme.primary),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: hasOpen
+                                ? InputDecorator(
+                                    decoration: const InputDecoration(labelText: 'Số cũ', isDense: true),
+                                    child: Text(u?.opening == null ? '—' : fmtMilli(u!.opening!.valueMilli)),
+                                  )
+                                : TextField(
+                                    controller: _open[m.id],
+                                    enabled: !settled,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    onChanged: (_) => setState(() {}),
+                                    decoration: InputDecoration(labelText: 'Số đầu (cuối kỳ trước)', isDense: true, errorText: oe),
+                                  ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _close[m.id],
+                              enabled: !settled,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(labelText: 'Số mới', isDense: true, suffixText: m.unit, errorText: ce),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (u?.error != null && ce == null && oe == null) _Note(u!.error!, error: true),
+                      if (u?.warning != null) _Note(u!.warning!),
+                      for (final s in u?.segments.where((s) => s.note != null) ?? const <MeterSegment>[])
+                        _Note('${s.note}: ${fmtMilli(s.consumptionMilli)} ${m.unit}'),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: dirty && !settled
+                ? FilledButton.icon(
+                    onPressed: () => _run(context, () {
+                      _saveReadings(d, p);
+                      setState(() {});
+                    }, ok: 'Đã lưu chỉ số'),
+                    icon: const Icon(Icons.save_rounded),
+                    label: const Text('Lưu chỉ số'),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConflictCard extends ConsumerWidget {
+  const _ConflictCard({required this.entity, required this.rec});
+  final String entity;
+  final Map<String, dynamic> rec;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final a = RentalActions(ref.read(storeProvider));
+    final reason = rec['_syncError'] as String? ?? '';
+    final label = switch (reason) {
+      'revision_conflict' => 'Máy khác đã sửa bản ghi này (phiên bản mới hơn)',
+      'allocation_exceeds' => 'Tổng phân bổ vượt số tiền của giao dịch',
+      'rental_total' => 'Tổng phiếu không khớp các dòng',
+      _ => 'Máy chủ từ chối: $reason',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AppCard(
+        color: AppColors.expense.withValues(alpha: 0.10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.sync_problem_rounded, color: AppColors.expense),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Text('Bản trên máy được giữ nguyên, chưa ghi đè. Chọn cách xử lý:', style: TextStyle(fontSize: 12.5)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(onPressed: () => a.takeServerVersion(entity, rec['id'] as String), child: const Text('Lấy bản máy chủ')),
+                if (reason == 'revision_conflict') FilledButton.tonal(onPressed: () => a.keepLocalVersion(entity, rec), child: const Text('Giữ bản máy')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────── Phiếu ───────────────
+
+class _StatementCard extends ConsumerWidget {
+  const _StatementCard({
+    required this.d,
+    required this.p,
+    this.sp,
+    this.saved,
+    required this.dirtyReadings,
+    required this.onManual,
+    required this.onExtra,
+    required this.onRemoveExtra,
+  });
+  final RentalData d;
+  final RPeriod p;
+  final StatementPreview? sp;
+  final RStatement? saved;
+  final bool dirtyReadings;
+  final void Function(String tenantId, String lineKey, int? v) onManual;
+  final void Function(String tenantId, RLine l) onExtra;
+  final void Function(String tenantId, String key) onRemoveExtra;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.read(storeProvider);
+    final a = RentalActions(store);
+    final scheme = Theme.of(context).colorScheme;
+    final tenantId = sp?.tenant.id ?? saved!.tenantId;
+    final sid = rentalStatementId(p.id, tenantId);
+    final rec = saved?.m ?? store.get(E.rentalStatements, sid);
+    final s = rec == null || rec['deletedAt'] != null ? null : RStatement(rec);
+    final locked = s != null && s.status != RStatement.draft;
+    final lines = locked || sp == null ? s!.lines : sp!.lines;
+    final total = lines.fold<int>(0, (x, l) => x + l.amount);
+    final paid = s == null ? 0 : d.paidTo(s.id);
+    final changed = locked && s.status == RStatement.issued && sp != null && jsonEncode([for (final l in sp!.lines) l.toJson()]) != s.m['linesJson'];
+    final blockers = sp?.blockers ?? const <String>[];
+    final editable = !p.isSettled && !locked;
+    final tenant = d.tenants[tenantId];
+    final debt = previousDebt(d, tenantId, p.period);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(tenant?.name ?? 'Người thuê', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                ),
+                if (s != null && store.isDirty(E.rentalStatements, s.id)) ...[const _Chip('Chờ đồng bộ', AppColors.warning), const SizedBox(width: 6)],
+                _Chip(s == null ? 'Dự kiến' : '${RStatement.statusLabels[s.status]}${s.revision > 1 ? ' · v${s.revision}' : ''}', switch (s?.status) {
+                  RStatement.issued => AppColors.income,
+                  RStatement.cancelled => AppColors.expense,
+                  _ => scheme.onSurfaceVariant,
+                }),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final l in lines) _lineRow(context, l, tenantId, editable),
+            if (editable)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => _extraDialog(context, tenantId),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Phát sinh / giảm trừ'),
+                ),
+              ),
+            const Divider(height: 16),
+            _Kv('Tổng cộng', _vnd(total), bold: true, hint: vndInWords(total)),
+            if (debt > 0) _Kv('Nợ kỳ trước (tính riêng)', _vnd(debt), color: AppColors.expense),
+            if (s != null && s.status != RStatement.draft) ...[
+              _Kv('Đã thu', _vnd(paid), color: AppColors.income),
+              if (s.status == RStatement.issued && paid < s.total) _Kv('Còn phải thu', _vnd(s.total - paid), color: AppColors.expense),
+              if (paid > (s.status == RStatement.issued ? s.total : 0))
+                _Kv('Thu thừa', _vnd(paid - (s.status == RStatement.issued ? s.total : 0)), color: AppColors.warning),
+              if (s.sentAt != null) _Kv('Đã gửi', Fmt.dateTime(s.sentAt!.toLocal())),
+            ],
+            if (editable)
+              for (final b in blockers) _Note(b, error: true),
+            if (changed && !p.isSettled) const _Note('Số liệu đã đổi so với phiếu đã phát hành — dùng "Sửa phiếu" để tạo phiên bản mới.'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.end,
+              children: [
+                if (editable && sp != null) ...[
+                  OutlinedButton(
+                    onPressed: () => _run(context, () => a.saveDraft(p, sp!), ok: 'Đã lưu nháp'),
+                    child: const Text('Lưu nháp'),
+                  ),
+                  FilledButton(
+                    onPressed: blockers.isNotEmpty || dirtyReadings
+                        ? null
+                        : () async {
+                            if (!await confirm(context, 'Phát hành phiếu ${_vnd(sp!.total)}?', message: 'Phiếu sẽ được khoá số liệu. Không tạo giao dịch.'))
+                              return;
+                            if (context.mounted) _run(context, () => a.issue(p, sp!, dueDate: _due(d, p)), ok: 'Đã phát hành');
+                          },
+                    child: const Text('Phát hành'),
+                  ),
+                ],
+                if (s != null && s.status == RStatement.issued) ...[
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: statementShareText(d, s, period: p)));
+                      if (context.mounted) showToast(context, 'Đã sao chép phiếu — dán vào Zalo / tin nhắn');
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    label: const Text('Sao chép'),
+                  ),
+                  if (s.sentAt == null)
+                    OutlinedButton(
+                      onPressed: () => a.markSent(s, channel: 'copy'),
+                      child: const Text('Đánh dấu đã gửi'),
+                    )
+                  else
+                    TextButton(onPressed: () => a.markSent(s, sent: false), child: const Text('Bỏ đã gửi')),
+                  if (!p.isSettled && paid < s.total)
+                    FilledButton.icon(
+                      onPressed: () => _sheet<void>(
+                        context,
+                        _PaymentSheet(
+                          property: d.property,
+                          period: p,
+                          targetType: RAllocation.toStatement,
+                          targetId: s.id,
+                          suggested: s.total - paid,
+                          title: 'Thu tiền — ${tenant?.name ?? ''}',
+                        ),
+                      ),
+                      icon: const Icon(Icons.payments_rounded, size: 18),
+                      label: const Text('Thu tiền'),
+                    ),
+                  if (!p.isSettled && changed && sp != null)
+                    FilledButton.tonal(
+                      onPressed: sp!.blockers.isNotEmpty || dirtyReadings
+                          ? null
+                          : () async {
+                              final r = await _askReason(context, 'Sửa phiếu (${_vnd(s.total)} → ${_vnd(sp!.total)})', ok: 'Tạo phiên bản mới');
+                              if (r != null && context.mounted) _run(context, () => a.revise(s, sp!, reason: r), ok: 'Đã sửa phiếu');
+                            },
+                      child: const Text('Sửa phiếu'),
+                    ),
+                  if (!p.isSettled)
+                    TextButton(
+                      style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+                      onPressed: () async {
+                        final r = await _askReason(context, 'Huỷ phiếu', ok: 'Huỷ phiếu', danger: true);
+                        if (r != null && context.mounted) _run(context, () => a.cancel(s, reason: r), ok: 'Đã huỷ phiếu (tiền đã nhận vẫn giữ nguyên)');
+                      },
+                      child: const Text('Huỷ phiếu'),
+                    ),
+                ],
+              ],
+            ),
+            if (s != null) _Payments(d: d, targetId: s.id, locked: p.isSettled),
+            if (s != null && s.history.isNotEmpty)
+              Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text('Lịch sử (${s.history.length})', style: const TextStyle(fontSize: 13)),
+                  children: [
+                    for (final h in s.history.reversed)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '${Fmt.dateTime(DateTime.tryParse('${h['at']}')?.toLocal() ?? DateTime.now())} · ${_actionLabel(h['action'])}'
+                            '${h['from'] != null ? ' ${fmtVnd((h['from'] as num).round())} →' : ''}${h['total'] != null ? ' ${_vnd((h['total'] as num).round())}' : ''}'
+                            '${h['reason'] != null ? ' — ${h['reason']}' : ''}',
+                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _actionLabel(Object? a) => switch (a) {
+    'issue' => 'Phát hành',
+    'revise' => 'Sửa',
+    'cancel' => 'Huỷ',
+    'settle' => 'Quyết toán',
+    'reopen' => 'Mở lại',
+    _ => '$a',
+  };
+
+  DateTime? _due(RentalData d, RPeriod p) {
+    final dd = d.property.dueDay;
+    if (dd == null) return null;
+    final m = DateTime(p.period.year, p.period.month + 1);
+    final last = monthEnd(m).day;
+    return DateTime(m.year, m.month, dd > last ? last : dd);
+  }
+
+  Widget _lineRow(BuildContext context, RLine l, String tenantId, bool editable) {
+    final scheme = Theme.of(context).colorScheme;
+    final meters = (l.detail['meters'] as List?)?.cast<Map>() ?? const [];
+    final isExtra = l.kind != 'fee';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('${l.name}${l.manual && !isExtra ? ' ✎' : ''}', style: TextStyle(color: l.missing != null ? AppColors.expense : null)),
+              ),
+              Text(_vnd(l.amount), style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (editable && (l.manual || l.missing != null || l.templateId != null) && !isExtra)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Sửa số tiền',
+                  onPressed: () => _amountDialog(context, l, tenantId),
+                  icon: const Icon(Icons.edit_rounded, size: 16),
+                ),
+              if (editable && isExtra)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => onRemoveExtra(tenantId, l.key),
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                ),
+            ],
+          ),
+          for (final m in meters)
+            Text(
+              '   ${m['floor'] ?? m['meter']}: ${fmtMilli(milliOf(m['old']))} → ${fmtMilli(milliOf(m['new']))} = ${fmtMilli(milliOf(m['consumption']))} ${m['unit']} × ${fmtMilli(milliOf(l.detail['unitPrice']), group: true)}',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          if (l.detail['qty'] != null && l.detail['qty'] != 1)
+            Text(
+              '   ${l.detail['qty']} ${l.detail['basis']} × ${fmtVnd((l.detail['unitPrice'] as num).round())}',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _amountDialog(BuildContext context, RLine l, String tenantId) async {
+    final c = TextEditingController(text: l.missing == null ? fmtVnd(l.amount) : '');
+    final r = await showDialog<(bool, int?)>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.name),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: const [ThousandsInputFormatter()],
+          decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ'),
+        ),
+        actions: [
+          if (l.manual) TextButton(onPressed: () => Navigator.pop(ctx, (true, null)), child: const Text('Tính lại tự động')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, (true, parseVnd(c.text))), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (r != null && r.$1) onManual(tenantId, l.key, r.$2);
+  }
+
+  Future<void> _extraDialog(BuildContext context, String tenantId) async {
+    final name = TextEditingController();
+    final amount = TextEditingController();
+    var discount = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Khoản phát sinh'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Thu thêm')),
+                  ButtonSegment(value: true, label: Text('Giảm trừ')),
+                ],
+                selected: {discount},
+                onSelectionChanged: (v) => set(() => discount = v.first),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(labelText: 'Nội dung'),
+              ),
+              TextField(
+                controller: amount,
+                keyboardType: TextInputType.number,
+                inputFormatters: const [ThousandsInputFormatter()],
+                decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Huỷ')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Thêm')),
+          ],
+        ),
+      ),
+    );
+    final v = parseVnd(amount.text);
+    if (ok == true && v != null && v > 0 && name.text.trim().isNotEmpty) {
+      onExtra(tenantId, RLine(key: 'extra:${newId()}', name: name.text.trim(), group: 9, amount: discount ? -v : v, kind: discount ? 'discount' : 'extra'));
+    }
+    name.dispose();
+    amount.dispose();
+  }
+}
+
+/// Các khoản thu / chi thật đã phân bổ cho phiếu / hoá đơn.
+class _Payments extends ConsumerWidget {
+  const _Payments({required this.d, required this.targetId, required this.locked});
+  final RentalData d;
+  final String targetId;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final list = d.allocations.where((a) => a.targetId == targetId).toList();
+    if (list.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        for (final a in list)
+          Row(
+            children: [
+              Icon(
+                d.allocationLive(a) ? Icons.receipt_rounded : Icons.link_off_rounded,
+                size: 16,
+                color: d.allocationLive(a) ? scheme.onSurfaceVariant : AppColors.expense,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  d.allocationLive(a)
+                      ? '${Fmt.date(DateTime.tryParse('${d.transactions[a.transactionId]!['occurredAt']}')?.toLocal() ?? DateTime.now())} · ${d.transactions[a.transactionId]!['accountName'] ?? ''}'
+                      : 'Giao dịch đã bị xoá — không tính tiền',
+                  style: TextStyle(fontSize: 12.5, color: d.allocationLive(a) ? scheme.onSurfaceVariant : AppColors.expense),
+                ),
+              ),
+              Text(_vnd(a.amount), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              if (!locked)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Gỡ liên kết (giữ giao dịch)',
+                  onPressed: () async {
+                    if (await confirm(context, 'Gỡ liên kết khoản tiền này?', message: 'Giao dịch thật vẫn giữ nguyên trong sổ.')) {
+                      RentalActions(ref.read(storeProvider)).unlink(a);
+                    }
+                  },
+                  icon: const Icon(Icons.link_off_rounded, size: 16),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _PaymentSheet extends ConsumerStatefulWidget {
+  const _PaymentSheet({
+    required this.property,
+    required this.period,
+    required this.targetType,
+    required this.targetId,
+    required this.suggested,
+    required this.title,
+  });
+  final RProperty property;
+  final RPeriod period;
+  final int targetType;
+  final String targetId;
+  final int suggested;
+  final String title;
+
+  @override
+  ConsumerState<_PaymentSheet> createState() => _PaymentSheetState();
+}
+
+class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
+  // Sinh một lần khi mở → bấm lưu nhiều lần / thử lại không tạo giao dịch trùng
+  final allocationId = newId();
+  final txId = newId();
+  late final amount = TextEditingController(text: widget.suggested > 0 ? fmtVnd(widget.suggested) : '');
+  final note = TextEditingController();
+  DateTime at = DateTime.now();
+  String? accountId;
+  String? linkTx;
+
+  @override
+  void dispose() {
+    amount.dispose();
+    note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = ref.watch(financeProvider);
+    final store = ref.read(storeProvider);
+    final income = widget.targetType == RAllocation.toStatement;
+    final used = <String, int>{};
+    for (final a in store.all(E.rentalAllocations)) {
+      final id = a['transactionId'] as String;
+      used[id] = (used[id] ?? 0) + ((a['amount'] as num?)?.round() ?? 0);
+    }
+    final candidates =
+        store
+            .all(E.transactions)
+            .where((t) => (t['type'] as num?)?.toInt() == (income ? TxType.income : TxType.expense) && t['currencyCode'] == widget.property.currency)
+            .where((t) => ((t['amount'] as num?)?.round() ?? 0) > (used[t['id']] ?? 0))
+            .toList()
+          ..sort((a, b) => '${b['occurredAt']}'.compareTo('${a['occurredAt']}'));
+    final v = parseVnd(amount.text) ?? 0;
+    return FormSheetBody(
+      action: FilledButton(
+        onPressed: v <= 0
+            ? null
+            : () {
+                try {
+                  RentalActions(store).recordPayment(
+                    f: f,
+                    property: widget.property,
+                    period: widget.period,
+                    targetType: widget.targetType,
+                    targetId: widget.targetId,
+                    amount: v,
+                    at: at,
+                    allocationId: allocationId,
+                    txId: txId,
+                    accountId: accountId,
+                    linkTxId: linkTx,
+                    note: note.text.trim().isEmpty ? widget.title : note.text.trim(),
+                  );
+                  Navigator.pop(context);
+                  showToast(context, income ? 'Đã ghi nhận tiền thu' : 'Đã ghi nhận tiền chi');
+                } catch (e) {
+                  showToast(context, e is StateError ? e.message : '$e', error: true);
+                }
+              },
+        child: Text(linkTx == null ? (income ? 'Ghi thu' : 'Ghi chi') : 'Liên kết'),
+      ),
+      children: [
+        Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 4),
+        Text(
+          'Tạo giao dịch ${income ? 'thu' : 'chi'} thật trong sổ (không tính trùng thu nhập / chi phí).',
+          style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: amount,
+          keyboardType: TextInputType.number,
+          inputFormatters: const [ThousandsInputFormatter()],
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ'),
+        ),
+        const SizedBox(height: 12),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Giao dịch mới')),
+            ButtonSegment(value: true, label: Text('Liên kết có sẵn')),
+          ],
+          selected: {linkTx != null},
+          onSelectionChanged: (s) => setState(() => linkTx = s.first ? (candidates.firstOrNull?['id'] as String?) : null),
+        ),
+        const SizedBox(height: 12),
+        if (linkTx == null) ...[
+          AccountChips(selected: accountId ?? f.defaultAccount()?.id, onChanged: (a) => setState(() => accountId = a.id)),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.event_rounded),
+            title: Text(Fmt.dateTime(at)),
+            onTap: () async {
+              final r = await pickDateTime(context, at);
+              if (r != null) setState(() => at = r);
+            },
+          ),
+          TextField(
+            controller: note,
+            decoration: const InputDecoration(labelText: 'Ghi chú'),
+          ),
+        ] else if (candidates.isEmpty)
+          const Text('Không có giao dịch phù hợp còn số tiền chưa phân bổ.')
+        else
+          for (final t in candidates.take(20))
+            RadioListTile<String>(
+              contentPadding: EdgeInsets.zero,
+              value: t['id'] as String,
+              groupValue: linkTx,
+              onChanged: (x) => setState(() => linkTx = x),
+              title: Text('${_vnd((t['amount'] as num).round())} · ${t['categoryName'] ?? ''}'),
+              subtitle: Text(
+                '${Fmt.date(DateTime.tryParse('${t['occurredAt']}')?.toLocal() ?? DateTime.now())} · còn ${_vnd((t['amount'] as num).round() - (used[t['id']] ?? 0))} chưa phân bổ',
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+// ─────────────── Hoá đơn ───────────────
+
+class _BillsCard extends ConsumerWidget {
+  const _BillsCard({required this.d, required this.p});
+  final RentalData d;
+  final RPeriod p;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rec = groupReconciliation(d, p);
+    final bills = d.billsOf(p.id);
+    final scheme = Theme.of(context).colorScheme;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (rec.isEmpty) const Text('Chưa có nhóm phí dịch vụ.'),
+          for (final (g, billed, billSum, paid, hasBill) in rec)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(RFee.groups[g] ?? 'Khác', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Text(
+                          hasBill ? 'Thu ${fmtVnd(billed)} · HĐ ${fmtVnd(billSum)} · đã trả ${fmtVnd(paid)}' : 'Thu ${fmtVnd(billed)} · chưa có hoá đơn',
+                          style: TextStyle(fontSize: 12, color: hasBill ? scheme.onSurfaceVariant : AppColors.warning),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (hasBill)
+                    Text(
+                      '${billed - billSum > 0 ? '+' : ''}${fmtVnd(billed - billSum)}',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: billed - billSum < 0 ? AppColors.expense : AppColors.income),
+                    ),
+                ],
+              ),
+            ),
+          if (bills.isNotEmpty) const Divider(height: 18),
+          for (final b in bills)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(b.dataStatus == RBill.confirmedNone ? Icons.block_rounded : Icons.receipt_long_rounded),
+              title: Text('${RFee.groups[b.group] ?? 'Khác'}${b.supplier == null ? '' : ' · ${b.supplier}'}'),
+              subtitle: Text(
+                b.dataStatus == RBill.confirmedNone
+                    ? 'Không phát sinh'
+                    : '${_vnd(b.amount)} · đã trả ${_vnd(d.paidTo(b.id))}${b.dueDate == null ? '' : ' · hạn ${Fmt.date(b.dueDate!)}'}${b.note == null ? '' : '\n${b.note}'}',
+              ),
+              trailing: p.isSettled
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (b.dataStatus == RBill.entered && d.paidTo(b.id) < b.amount)
+                          TextButton(
+                            onPressed: () => _sheet<void>(
+                              context,
+                              _PaymentSheet(
+                                property: d.property,
+                                period: p,
+                                targetType: RAllocation.toBill,
+                                targetId: b.id,
+                                suggested: b.amount - d.paidTo(b.id),
+                                title: 'Trả hoá đơn ${RFee.groups[b.group]?.toLowerCase() ?? ''}',
+                              ),
+                            ),
+                            child: const Text('Trả'),
+                          ),
+                        IconButton(
+                          tooltip: 'Xoá',
+                          onPressed: () async {
+                            if (d.allocations.any((a) => a.targetId == b.id)) {
+                              showToast(context, 'Hoá đơn đã có khoản trả — gỡ liên kết trước', error: true);
+                              return;
+                            }
+                            if (await confirm(context, 'Xoá hoá đơn?', danger: true, ok: 'Xoá')) ref.read(storeProvider).remove(E.rentalBills, b.id);
+                          },
+                          icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+            ),
+          for (final b in bills) _Payments(d: d, targetId: b.id, locked: p.isSettled),
+          if (!p.isSettled) ...[
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: () => _sheet<void>(context, _BillSheet(d: d, p: p)),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Thêm hoá đơn'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BillSheet extends ConsumerStatefulWidget {
+  const _BillSheet({required this.d, required this.p});
+  final RentalData d;
+  final RPeriod p;
+
+  @override
+  ConsumerState<_BillSheet> createState() => _BillSheetState();
+}
+
+class _BillSheetState extends ConsumerState<_BillSheet> {
+  late int group = groupReconciliation(widget.d, widget.p).where((r) => !r.$5).firstOrNull?.$1 ?? 1;
+  final amount = TextEditingController();
+  final supplier = TextEditingController();
+  final billNo = TextEditingController();
+  bool none = false;
+  int months = 1;
+  DateTime? due;
+  final id = newId();
+
+  @override
+  void dispose() {
+    amount.dispose();
+    supplier.dispose();
+    billNo.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = parseVnd(amount.text) ?? 0;
+    return FormSheetBody(
+      action: FilledButton(
+        onPressed: !none && v <= 0
+            ? null
+            : () {
+                try {
+                  RentalActions(ref.read(storeProvider)).addBill(
+                    property: widget.d.property,
+                    period: widget.p,
+                    group: group,
+                    amount: v,
+                    confirmedNone: none,
+                    supplier: supplier.text.trim().isEmpty ? null : supplier.text.trim(),
+                    billNo: billNo.text.trim().isEmpty ? null : billNo.text.trim(),
+                    dueDate: due,
+                    months: months,
+                    existingId: id,
+                  );
+                  Navigator.pop(context);
+                } catch (e) {
+                  showToast(context, e is ArgumentError ? '${e.message}' : '$e', error: true);
+                }
+              },
+        child: const Text('Lưu hoá đơn'),
+      ),
+      children: [
+        Text('Hoá đơn ${_month(widget.p.period).toLowerCase()}', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<int>(
+          initialValue: group,
+          decoration: const InputDecoration(labelText: 'Nhóm phí'),
+          items: [for (final e in RFee.groups.entries.where((e) => e.key != RFee.rentGroup)) DropdownMenuItem(value: e.key, child: Text(e.value))],
+          onChanged: (g) => setState(() => group = g ?? group),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: none,
+          onChanged: (x) => setState(() => none = x),
+          title: const Text('Không phát sinh kỳ này'),
+          subtitle: const Text('Xác nhận 0 đ — khác với "chưa nhập"'),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: none
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  children: [
+                    TextField(
+                      controller: amount,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: const [ThousandsInputFormatter()],
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(labelText: 'Số tiền hoá đơn', suffixText: 'đ'),
+                    ),
+                    TextField(
+                      controller: supplier,
+                      decoration: const InputDecoration(labelText: 'Nhà cung cấp (tuỳ chọn)'),
+                    ),
+                    TextField(
+                      controller: billNo,
+                      decoration: const InputDecoration(labelText: 'Số hoá đơn (tuỳ chọn)'),
+                    ),
+                    _Stepper(label: 'Hoá đơn cho số kỳ (chia đều)', value: months, min: 1, max: 12, onChanged: (x) => setState(() => months = x)),
+                    if (months > 1 && v > 0) _Note('Mỗi kỳ ${fmtVnd(v ~/ months)} đ (phần lẻ cộng vào kỳ đầu theo thứ tự) — không tính trùng ở các kỳ sau'),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.event_rounded),
+                      title: Text(due == null ? 'Hạn thanh toán (tuỳ chọn)' : 'Hạn: ${Fmt.date(due!)}'),
+                      onTap: () async {
+                        final r = await pickDateTime(context, due ?? DateTime.now(), withTime: false);
+                        if (r != null) setState(() => due = r);
+                      },
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────── Quyết toán ───────────────
+
+class _SettlementCard extends ConsumerStatefulWidget {
+  const _SettlementCard({required this.d, required this.p});
+  final RentalData d;
+  final RPeriod p;
+
+  @override
+  ConsumerState<_SettlementCard> createState() => _SettlementCardState();
+}
+
+class _SettlementCardState extends ConsumerState<_SettlementCard> {
+  int? resolution;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d, p = widget.p;
+    final a = RentalActions(ref.read(storeProvider));
+    if (p.isSettled) {
+      final s = p.settlement ?? const {};
+      int v(String k) => (s[k] as num?)?.toInt() ?? 0;
+      final diff = (s['diff'] as num?)?.toInt();
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Kv('Phải thu dịch vụ (A)', _vnd(v('a'))),
+            _Kv('Hoá đơn thực tế (B)', _vnd(v('b'))),
+            _Kv(
+              'Chênh lệch nghĩa vụ (A − B)',
+              diff == null ? '—' : '${diff > 0 ? '+' : ''}${_vnd(diff)}',
+              bold: true,
+              color: (diff ?? 0) < 0 ? AppColors.expense : AppColors.income,
+            ),
+            _Kv('Thực thu (R) / thực chi (P)', '${fmtVnd(v('r'))} / ${fmtVnd(v('p'))}'),
+            _Kv('Xử lý chênh lệch', RPeriod.resolutions[p.resolution] ?? '—'),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final r = await _askReason(context, 'Mở lại kỳ đã quyết toán', ok: 'Mở lại');
+                if (r != null && context.mounted) _run(context, () => a.reopen(p, reason: r), ok: 'Đã mở lại kỳ');
+              },
+              icon: const Icon(Icons.lock_open_rounded),
+              label: const Text('Mở lại kỳ'),
+            ),
+          ],
+        ),
+      );
+    }
+    final f = settlementOf(d, p);
+    final diff = f.provisionalDiff;
+    final suggested = diff > 0 ? 1 : (diff < 0 ? 4 : 1);
+    final res = resolution ?? suggested;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Kv('Phải thu dịch vụ (A)', _vnd(f.a), hint: 'Phiếu đã phát hành, không gồm tiền thuê'),
+          _Kv('Đã thu (R)', _vnd(f.r), color: AppColors.income),
+          _Kv('Hoá đơn thực tế (B)', _vnd(f.b), hint: f.billsComplete ? null : 'Thiếu: ${f.missingGroups.map((g) => RFee.groups[g]).join(', ')}'),
+          _Kv('Đã trả nhà cung cấp (P)', _vnd(f.p)),
+          const Divider(height: 16),
+          _Kv(
+            f.billsComplete ? 'Chênh lệch nghĩa vụ (A − B)' : 'Chênh lệch tạm tính',
+            '${diff > 0 ? '+' : ''}${_vnd(diff)}',
+            bold: true,
+            color: diff < 0 ? AppColors.expense : AppColors.income,
+            hint: diff > 0 ? 'Thu theo phiếu nhiều hơn hoá đơn' : (diff < 0 ? 'Thu theo phiếu ít hơn hoá đơn' : null),
+          ),
+          _Kv('Tiền đang giữ (R − P)', _vnd(f.cashHeld), color: f.cashHeld < 0 ? AppColors.expense : null, hint: 'Dòng tiền, không phải lợi nhuận'),
+          if (f.dueRemaining > 0) _Kv('Còn phải thu người thuê', _vnd(f.dueRemaining), color: AppColors.expense),
+          if (f.overpaid > 0) _Kv('Người thuê trả thừa', _vnd(f.overpaid), color: AppColors.warning),
+          if (f.billUnpaid > 0) _Kv('Hoá đơn chưa trả', _vnd(f.billUnpaid), color: AppColors.expense),
+          if (f.prepaid > 0) _Kv('Trả trước nhà cung cấp', _vnd(f.prepaid)),
+          if (f.rentDue > 0) _Kv('Tiền thuê nhà (tách riêng)', '${fmtVnd(f.rentReceived)} / ${_vnd(f.rentDue)}'),
+          if (f.orphanCount > 0) _Note('${f.orphanCount} khoản liên kết tới giao dịch đã bị xoá — không được tính', error: true),
+          if (f.draftCount > 0) _Note('Còn ${f.draftCount} phiếu nháp — phát hành hoặc bỏ trước khi quyết toán', error: true),
+          if (!f.billsComplete) const _Note('Nhập hoá đơn (hoặc xác nhận "Không phát sinh") cho mọi nhóm phí để quyết toán'),
+          const SizedBox(height: 10),
+          const Text('Xử lý chênh lệch', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final e in RPeriod.resolutions.entries)
+                ChoiceChip(label: Text(e.value), selected: res == e.key, onSelected: (_) => setState(() => resolution = e.key)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: !f.canSettle
+                ? null
+                : () async {
+                    if (!await confirm(
+                      context,
+                      'Quyết toán ${_month(p.period).toLowerCase()}?',
+                      message: 'Chênh lệch ${_vnd(diff)} · ${RPeriod.resolutions[res]}. Không tạo thu nhập / chi phí tự động.',
+                    )) {
+                      return;
+                    }
+                    if (context.mounted) _run(context, () => a.settle(p, f, resolution: res), ok: 'Đã quyết toán');
+                  },
+            icon: const Icon(Icons.verified_rounded),
+            label: const Text('Quyết toán kỳ'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════ Tab công tơ ═══════════════════════════════
+
+class _MetersTab extends ConsumerWidget {
+  const _MetersTab({required this.d});
+  final RentalData d;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.read(storeProvider);
+    final legacy = store.all(E.meters).map(Meter.new).where((m) => !m.isArchived && !d.meters.any((x) => x.legacyMeterId == m.id)).toList();
+    final scheme = Theme.of(context).colorScheme;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      children: [
+        for (final (i, m) in d.meters.indexed)
+          Builder(
+            builder: (_) {
+              final rs = d.readings.where((r) => r.meterId == m.id).toList()..sort((a, b) => a.readOn.compareTo(b.readOn));
+              final last = rs.lastOrNull;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: AppCard(
+                  onTap: () => _sheet<void>(context, _MeterSheet(d: d, meter: m)),
+                  child: Row(
+                    children: [
+                      Icon(m.type == RMeter.water ? Icons.water_drop_rounded : Icons.bolt_rounded, color: m.archived ? scheme.outline : scheme.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${d.floor(m.floorId)?.name ?? 'Chung'} · ${m.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                            Text(
+                              last == null ? 'Chưa có chỉ số' : 'Gần nhất ${fmtMilli(last.valueMilli)} ${m.unit} · ${Fmt.date(last.readOn)}',
+                              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (m.archived) const _Chip('Đã ngừng', AppColors.expense) else if (!m.billing) const _Chip('Chỉ theo dõi', AppColors.transfer),
+                    ],
+                  ),
+                ),
+              ).stagger(i);
+            },
+          ),
+        OutlinedButton.icon(
+          onPressed: () => _sheet<void>(context, _MeterSheet(d: d)),
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Thêm công tơ'),
+        ),
+        if (legacy.isNotEmpty) ...[
+          const SectionTitle('Chuyển từ màn Tiền điện'),
+          for (final m in legacy)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.move_down_rounded),
+              title: Text(m.name),
+              subtitle: const Text('Tạo công tơ thập phân với chỉ số đầu = chỉ số mới nhất'),
+              trailing: TextButton(onPressed: () => _import(context, ref, m), child: const Text('Chuyển')),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _import(BuildContext context, WidgetRef ref, Meter m) async {
+    final store = ref.read(storeProvider);
+    final floor = await pickFromList<String>(
+      context,
+      title: 'Gắn vào tầng',
+      items: [
+        for (final f in d.floors.where((f) => !f.archived)) (f.id, f.name, Icons.layers_rounded),
+        ('', 'Không gắn tầng (công tơ chung)', Icons.home_rounded),
+      ],
+    );
+    if (floor == null || !context.mounted) return;
+    final bills = store.all(E.bills).map(Bill.new).where((b) => b.meterId == m.id && b.newIndex != null).toList()..sort((a, b) => a.period.compareTo(b.period));
+    final last = bills.lastOrNull;
+    final idx = last?.newIndex ?? m.initialIndex;
+    final day = last == null ? DateTime.now() : monthEnd(last.period);
+    final archive = await confirm(
+      context,
+      'Ngừng theo dõi công tơ cũ?',
+      message: 'Chỉ số đầu: $idx (${Fmt.date(day)}). Ngừng công tơ cũ để không tạo giao dịch kép ở màn Tiền điện. Lịch sử cũ giữ nguyên.',
+      ok: 'Ngừng công tơ cũ',
+    );
+    if (!context.mounted) return;
+    RentalActions(store)
+        .importLegacyMeter(legacy: m, propertyId: d.property.id, floorId: floor.isEmpty ? null : floor, lastIndex: idx, lastDate: day, archiveOld: archive);
+    showToast(context, 'Đã chuyển công tơ ${m.name}');
+  }
+}
+
+class _MeterSheet extends ConsumerStatefulWidget {
+  const _MeterSheet({required this.d, this.meter});
+  final RentalData d;
+  final RMeter? meter;
+
+  @override
+  ConsumerState<_MeterSheet> createState() => _MeterSheetState();
+}
+
+class _MeterSheetState extends ConsumerState<_MeterSheet> {
+  late final m = widget.meter;
+  late final name = TextEditingController(text: m?.name ?? '');
+  late final serial = TextEditingController(text: m?.m['serial'] as String? ?? '');
+  late final rollover = TextEditingController(text: m?.rolloverMilli == null ? '' : fmtMilli(m!.rolloverMilli!));
+  late String? floorId = m?.floorId ?? widget.d.floors.firstOrNull?.id;
+  late int type = m?.type ?? RMeter.electric;
+  late bool billing = m?.billing ?? true;
+  late String? parentId = m?.parentId;
+
+  @override
+  void dispose() {
+    name.dispose();
+    serial.dispose();
+    rollover.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ref.read(storeProvider);
+    final rs = m == null ? <RReading>[] : (widget.d.readings.where((r) => r.meterId == m!.id).toList()..sort((a, b) => b.readOn.compareTo(a.readOn)));
+    final rv = parseDec(rollover.text);
+    return FormSheetBody(
+      action: FilledButton(
+        onPressed: name.text.trim().isEmpty || rv.error != null
+            ? null
+            : () {
+                store.put(E.rentalMeters, {
+                  ...?m?.m,
+                  'id': m?.id ?? newId(),
+                  'propertyId': widget.d.property.id,
+                  'floorId': floorId,
+                  'meterType': type,
+                  'name': name.text.trim(),
+                  'unit': type == RMeter.water ? 'm³' : 'kWh',
+                  'precision': m?.precision ?? 1,
+                  'serial': serial.text.trim().isEmpty ? null : serial.text.trim(),
+                  'rolloverLimit': rv.milli == null ? null : milliToJson(rv.milli!),
+                  'parentMeterId': parentId,
+                  'billingSource': billing,
+                  'sortOrder': m?.sortOrder ?? widget.d.meters.length,
+                });
+                Navigator.pop(context);
+              },
+        child: const Text('Lưu công tơ'),
+      ),
+      children: [
+        Text(m == null ? 'Công tơ mới' : m!.name, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        TextField(
+          controller: name,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(labelText: 'Tên công tơ'),
+        ),
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(value: RMeter.electric, label: Text('Điện'), icon: Icon(Icons.bolt_rounded)),
+            ButtonSegment(value: RMeter.water, label: Text('Nước'), icon: Icon(Icons.water_drop_rounded)),
+          ],
+          selected: {type},
+          onSelectionChanged: (s) => setState(() => type = s.first),
+        ),
+        DropdownButtonFormField<String?>(
+          initialValue: floorId,
+          decoration: const InputDecoration(labelText: 'Tầng'),
+          items: [
+            const DropdownMenuItem(value: null, child: Text('Công tơ chung / tổng')),
+            for (final f in widget.d.floors.where((f) => !f.archived)) DropdownMenuItem(value: f.id, child: Text(f.name)),
+          ],
+          onChanged: (v) => setState(() => floorId = v),
+        ),
+        DropdownButtonFormField<String?>(
+          initialValue: parentId,
+          decoration: const InputDecoration(labelText: 'Thuộc công tơ tổng'),
+          items: [
+            const DropdownMenuItem(value: null, child: Text('Không')),
+            for (final x in widget.d.meters.where((x) => x.id != m?.id && x.floorId == null)) DropdownMenuItem(value: x.id, child: Text(x.name)),
+          ],
+          onChanged: (v) => setState(() => parentId = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: billing,
+          onChanged: (v) => setState(() => billing = v),
+          title: const Text('Dùng để tính tiền'),
+          subtitle: const Text('Tắt cho công tơ tổng chỉ để đối chiếu (tránh cộng hai lần)'),
+        ),
+        TextField(
+          controller: serial,
+          decoration: const InputDecoration(labelText: 'Số seri (tuỳ chọn)'),
+        ),
+        TextField(
+          controller: rollover,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(labelText: 'Giới hạn quay vòng (vd 99999,9)', errorText: rv.error),
+        ),
+        if (m != null) ...[
+          const SectionTitle('Chỉ số'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final k in [RReading.regular, RReading.handover, RReading.afterRollover])
+                ActionChip(label: Text(RReading.kindLabels[k]!), onPressed: () => _reading(context, k)),
+              ActionChip(avatar: const Icon(Icons.swap_horiz_rounded, size: 16), label: const Text('Thay công tơ'), onPressed: () => _replace(context)),
+            ],
+          ),
+          for (final r in rs.take(24))
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text('${fmtMilli(r.valueMilli)} ${m!.unit}'),
+              subtitle: Text('${Fmt.date(r.readOn)} · ${RReading.kindLabels[r.kind]}${r.note == null ? '' : ' · ${r.note}'}'),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                onPressed: () async {
+                  if (await confirm(context, 'Xoá chỉ số này?', danger: true, ok: 'Xoá')) store.remove(E.rentalReadings, r.id);
+                },
+              ),
+            ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () {
+              RentalActions(store).archive(E.rentalMeters, m!.id, archived: !m!.archived);
+              Navigator.pop(context);
+            },
+            child: Text(m!.archived ? 'Dùng lại công tơ' : 'Ngừng công tơ (giữ lịch sử)'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<(DateTime, int)?> _valueDialog(BuildContext context, String title, {DateTime? day}) async {
+    final c = TextEditingController();
+    var at = day ?? DateTime.now();
+    final r = await showDialog<(DateTime, int)>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final v = parseDec(c.text);
+          return AlertDialog(
+            title: Text(title),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: c,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => set(() {}),
+                  decoration: InputDecoration(labelText: 'Chỉ số', errorText: v.error),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event_rounded),
+                  title: Text(Fmt.date(at)),
+                  onTap: () async {
+                    final x = await pickDateTime(ctx, at, withTime: false);
+                    if (x != null) set(() => at = x);
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
+              FilledButton(onPressed: v.milli == null ? null : () => Navigator.pop(ctx, (at, v.milli!)), child: const Text('Lưu')),
+            ],
+          );
+        },
+      ),
+    );
+    c.dispose();
+    return r;
+  }
+
+  Future<void> _reading(BuildContext context, int kind) async {
+    final r = await _valueDialog(context, RReading.kindLabels[kind]!);
+    if (r == null) return;
+    RentalActions(ref.read(storeProvider)).saveReading(meterId: m!.id, day: r.$1, milli: r.$2, kind: kind);
+    setState(() {});
+  }
+
+  Future<void> _replace(BuildContext context) async {
+    final old = await _valueDialog(context, 'Số cuối công tơ cũ');
+    if (old == null || !context.mounted) return;
+    final neu = await _valueDialog(context, 'Số đầu công tơ mới', day: old.$1);
+    if (neu == null) return;
+    final a = RentalActions(ref.read(storeProvider));
+    a.saveReading(meterId: m!.id, day: old.$1, milli: old.$2, kind: RReading.oldMeterFinal);
+    a.saveReading(meterId: m!.id, day: neu.$1, milli: neu.$2, kind: RReading.newMeterStart);
+    setState(() {});
+  }
+}
+
+// ═══════════════════════════════ Tab người thuê ═══════════════════════════════
+
+class _TenantsTab extends ConsumerWidget {
+  const _TenantsTab({required this.d});
+  final RentalData d;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final ids = {for (final o in d.occupancies) o.tenantId};
+    final tenants = [for (final id in ids) ?d.tenants[id]]..sort((a, b) => a.name.compareTo(b.name));
+    final today = DateTime.now();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      children: [
+        for (final c in d.occupancyConflicts()) _Note(c, error: true),
+        for (final (i, t) in tenants.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(t.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                            if (t.phone != null) Text(t.phone!, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => _sheet<void>(context, _TenantSheet(d: d, tenant: t)),
+                        icon: const Icon(Icons.edit_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                  for (final o in d.occupancies.where((o) => o.tenantId == t.id).toList()..sort((a, b) => b.from.compareTo(a.from)))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.layers_rounded, color: o.activeOn(today) ? scheme.primary : scheme.outline),
+                      title: Text('${d.floor(o.floorId)?.name ?? '?'} · ${o.headcount} người'),
+                      subtitle: Text('${Fmt.date(o.from)} → ${o.to == null ? 'nay' : Fmt.date(o.to!)}'),
+                      onTap: () => _sheet<void>(context, _OccupancySheet(d: d, tenantId: t.id, occ: o)),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _sheet<void>(context, _OccupancySheet(d: d, tenantId: t.id)),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Thêm tầng thuê'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ).stagger(i),
+        FilledButton.tonalIcon(
+          onPressed: () => _sheet<void>(context, _TenantSheet(d: d)),
+          icon: const Icon(Icons.person_add_rounded),
+          label: const Text('Thêm người thuê'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TenantSheet extends ConsumerStatefulWidget {
+  const _TenantSheet({required this.d, this.tenant});
+  final RentalData d;
+  final RTenant? tenant;
+
+  @override
+  ConsumerState<_TenantSheet> createState() => _TenantSheetState();
+}
+
+class _TenantSheetState extends ConsumerState<_TenantSheet> {
+  late final name = TextEditingController(text: widget.tenant?.name ?? '');
+  late final phone = TextEditingController(text: widget.tenant?.phone ?? '');
+  late String? floorId = widget.d.floors.where((f) => !f.archived).firstOrNull?.id;
+  DateTime from = monthStart(DateTime.now());
+  int headcount = 1;
+
+  @override
+  void dispose() {
+    name.dispose();
+    phone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNew = widget.tenant == null;
+    final conflict = isNew && floorId != null ? occupancyConflict(widget.d.occupancies, tenantId: '', floorId: floorId!, from: from) : null;
+    return FormSheetBody(
+      action: FilledButton(
+        onPressed: name.text.trim().isEmpty || conflict != null
+            ? null
+            : () {
+                final store = ref.read(storeProvider);
+                final id = widget.tenant?.id ?? newId();
+                store.put(E.rentalTenants, {
+                  ...?widget.tenant?.m,
+                  'id': id,
+                  'name': name.text.trim(),
+                  'phone': phone.text.trim().isEmpty ? null : phone.text.trim(),
+                });
+                if (isNew && floorId != null) {
+                  store.put(E.rentalOccupancies, {
+                    'id': newId(),
+                    'tenantId': id,
+                    'propertyId': widget.d.property.id,
+                    'floorId': floorId,
+                    'effectiveFrom': isoDay(from),
+                    'headcount': headcount,
+                  });
+                }
+                Navigator.pop(context);
+              },
+        child: const Text('Lưu'),
+      ),
+      children: [
+        Text(isNew ? 'Người thuê mới' : 'Sửa người thuê', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        TextField(
+          controller: name,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(labelText: 'Tên người thuê'),
+        ),
+        TextField(
+          controller: phone,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Số điện thoại (tuỳ chọn)'),
+        ),
+        if (isNew) ...[
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String?>(
+            initialValue: floorId,
+            decoration: const InputDecoration(labelText: 'Thuê tầng'),
+            items: [for (final f in widget.d.floors.where((f) => !f.archived)) DropdownMenuItem(value: f.id, child: Text(f.name))],
+            onChanged: (v) => setState(() => floorId = v),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.event_rounded),
+            title: Text('Từ ngày ${Fmt.date(from)}'),
+            onTap: () async {
+              final r = await pickDateTime(context, from, withTime: false);
+              if (r != null) setState(() => from = r);
+            },
+          ),
+          _Stepper(label: 'Số người ở', value: headcount, min: 0, max: 50, onChanged: (v) => setState(() => headcount = v)),
+          if (conflict != null) _Note('Tầng đang có ${widget.d.tenants[conflict]?.name ?? 'người khác'} thuê trong thời gian này', error: true),
+          const _Note('Người thuê nhiều tầng: thêm tầng sau khi lưu.'),
+        ] else
+          TextButton(
+            onPressed: () {
+              RentalActions(ref.read(storeProvider)).archive(E.rentalTenants, widget.tenant!.id, archived: !widget.tenant!.archived);
+              Navigator.pop(context);
+            },
+            child: Text(widget.tenant!.archived ? 'Bỏ lưu trữ' : 'Lưu trữ người thuê (giữ lịch sử)'),
+          ),
+      ],
+    );
+  }
+}
+
+class _OccupancySheet extends ConsumerStatefulWidget {
+  const _OccupancySheet({required this.d, required this.tenantId, this.occ});
+  final RentalData d;
+  final String tenantId;
+  final ROccupancy? occ;
+
+  @override
+  ConsumerState<_OccupancySheet> createState() => _OccupancySheetState();
+}
+
+class _OccupancySheetState extends ConsumerState<_OccupancySheet> {
+  late String? floorId = widget.occ?.floorId ?? widget.d.floors.where((f) => !f.archived).firstOrNull?.id;
+  late DateTime from = widget.occ?.from ?? monthStart(DateTime.now());
+  late DateTime? to = widget.occ?.to;
+  late int headcount = widget.occ?.headcount ?? 1;
+
+  @override
+  Widget build(BuildContext context) {
+    final conflict = floorId == null
+        ? null
+        : occupancyConflict(widget.d.occupancies, tenantId: widget.tenantId, floorId: floorId!, from: from, to: to, ignoreId: widget.occ?.id);
+    final bad = to != null && to!.isBefore(from);
+    return FormSheetBody(
+      action: FilledButton(
+        onPressed: floorId == null || conflict != null || bad
+            ? null
+            : () {
+                ref.read(storeProvider).put(E.rentalOccupancies, {
+                  ...?widget.occ?.m,
+                  'id': widget.occ?.id ?? newId(),
+                  'tenantId': widget.tenantId,
+                  'propertyId': widget.d.property.id,
+                  'floorId': floorId,
+                  'effectiveFrom': isoDay(from),
+                  'effectiveTo': to == null ? null : isoDay(to!),
+                  'headcount': headcount,
+                });
+                Navigator.pop(context);
+              },
+        child: const Text('Lưu'),
+      ),
+      children: [
+        Text('Phạm vi thuê — ${widget.d.tenants[widget.tenantId]?.name ?? ''}', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String?>(
+          initialValue: floorId,
+          decoration: const InputDecoration(labelText: 'Tầng'),
+          items: [for (final f in widget.d.floors.where((f) => !f.archived)) DropdownMenuItem(value: f.id, child: Text(f.name))],
+          onChanged: (v) => setState(() => floorId = v),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.login_rounded),
+          title: Text('Từ ngày ${Fmt.date(from)}'),
+          onTap: () async {
+            final r = await pickDateTime(context, from, withTime: false);
+            if (r != null) setState(() => from = r);
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.logout_rounded),
+          title: Text(to == null ? 'Đang thuê (chưa kết thúc)' : 'Đến ngày ${Fmt.date(to!)}'),
+          trailing: to == null ? null : IconButton(onPressed: () => setState(() => to = null), icon: const Icon(Icons.close_rounded)),
+          onTap: () async {
+            final r = await pickDateTime(context, to ?? DateTime.now(), withTime: false);
+            if (r != null) setState(() => to = r);
+          },
+        ),
+        _Stepper(label: 'Số người ở', value: headcount, min: 0, max: 50, onChanged: (v) => setState(() => headcount = v)),
+        if (bad) const _Note('Ngày kết thúc trước ngày bắt đầu', error: true),
+        if (conflict != null) _Note('Trùng thời gian với ${widget.d.tenants[conflict]?.name ?? 'người khác'} trên tầng này', error: true),
+        const _Note('Đổi người thuê giữa kỳ: nhập chỉ số "Bàn giao" ở công tơ của tầng vào ngày chuyển.'),
+        if (widget.occ != null)
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+            onPressed: () async {
+              if (await confirm(context, 'Xoá phạm vi thuê?', danger: true, ok: 'Xoá') && context.mounted) {
+                ref.read(storeProvider).remove(E.rentalOccupancies, widget.occ!.id);
+                Navigator.pop(context);
+              }
+            },
+            child: const Text('Xoá phạm vi thuê'),
+          ),
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════ Tab thống kê ═══════════════════════════════
+
+class _StatsTab extends ConsumerWidget {
+  const _StatsTab({required this.d});
+  final RentalData d;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final periods = d.periods.length > 12 ? d.periods.sublist(d.periods.length - 12) : d.periods;
+    if (periods.isEmpty) return const EmptyState(icon: Icons.insights_rounded, title: 'Chưa có kỳ nào');
+    final figs = [for (final p in periods) (p, settlementOf(d, p))];
+    final cum = cumulativeDiff(d);
+    var maxY = 1.0;
+    for (final (_, f) in figs) {
+      maxY = [maxY, f.a.toDouble(), f.b.toDouble()].reduce((a, b) => a > b ? a : b);
+    }
+    final last = periods.last;
+    final pv = previewPeriod(d, last.period);
+    final groups = {for (final f in d.fees.where((f) => !f.isRent && !f.archived && f.method == RFee.fixed)) f.group: f};
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      children: [
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Phải thu (A) và hoá đơn (B) theo kỳ', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text('Kỳ thiếu hoá đơn để trống cột B (không coi là 0)', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 200,
+                child: BarChart(
+                  BarChartData(
+                    maxY: maxY * 1.15,
+                    gridData: const FlGridData(show: false),
+                    borderData: FlBorderData(show: false),
+                    titlesData: FlTitlesData(
+                      leftTitles: const AxisTitles(),
+                      rightTitles: const AxisTitles(),
+                      topTitles: const AxisTitles(),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          getTitlesWidget: (v, _) => Text('T${periods[v.toInt()].period.month}', style: const TextStyle(fontSize: 11)),
+                        ),
+                      ),
+                    ),
+                    barTouchData: BarTouchData(
+                      touchTooltipData: BarTouchTooltipData(
+                        getTooltipItem: (g, _, rod, i) =>
+                            BarTooltipItem('${i == 0 ? 'A' : 'B'}: ${fmtVnd(rod.toY.round())}', const TextStyle(color: Colors.white, fontSize: 12)),
+                      ),
+                    ),
+                    barGroups: [
+                      for (final (i, (_, f)) in figs.indexed)
+                        BarChartGroupData(
+                          x: i,
+                          barsSpace: 3,
+                          barRods: [
+                            BarChartRodData(toY: f.a.toDouble(), color: scheme.primary, width: 8, borderRadius: BorderRadius.circular(3)),
+                            if (f.billsComplete)
+                              BarChartRodData(toY: f.b.toDouble(), color: AppColors.expense, width: 8, borderRadius: BorderRadius.circular(3)),
+                          ],
+                        ),
+                    ],
+                  ),
+                  duration: const Duration(milliseconds: 350),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (p, f) in figs.reversed)
+                _Kv(
+                  _month(p.period),
+                  f.obligationDiff == null ? 'Tạm tính ${fmtVnd(f.provisionalDiff)}' : '${f.obligationDiff! > 0 ? '+' : ''}${_vnd(f.obligationDiff!)}',
+                  color: f.obligationDiff == null ? scheme.onSurfaceVariant : (f.obligationDiff! < 0 ? AppColors.expense : AppColors.income),
+                  hint: p.isSettled ? 'Đã quyết toán' : null,
+                ),
+              const Divider(height: 16),
+              _Kv(
+                'Lũy kế (kỳ đã quyết toán)',
+                '${cum.total > 0 ? '+' : ''}${_vnd(cum.total)}',
+                bold: true,
+                color: cum.total < 0 ? AppColors.expense : AppColors.income,
+              ),
+            ],
+          ),
+        ),
+        SectionTitle('Tiêu thụ ${_month(last.period).toLowerCase()}'),
+        AppCard(
+          child: Column(
+            children: [
+              for (final u in pv.usages)
+                _Kv(
+                  '${d.floor(u.meter.floorId)?.name ?? 'Chung'} · ${u.meter.name}',
+                  u.error != null ? '—' : '${fmtMilli(u.consumptionMilli)} ${u.meter.unit}',
+                ),
+            ],
+          ),
+        ),
+        if (groups.isNotEmpty) ...[
+          const SectionTitle('Gợi ý mức thu'),
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final e in groups.entries)
+                  Builder(
+                    builder: (_) {
+                      final s = suggestRate(d, e.key);
+                      final cur = mulDivRound(e.value.amountMilliFor(DateTime.now()), 1, 1000);
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(e.value.name),
+                        subtitle: Text(
+                          s == null
+                              ? 'Cần ít nhất 3 kỳ có hoá đơn để gợi ý'
+                              : 'Trung bình ${s.samples} kỳ: ${_vnd(s.amount)} · đang thu ${_vnd(cur)} (tổng các phiếu)',
+                        ),
+                        trailing: s == null
+                            ? null
+                            : TextButton(
+                                onPressed: () async {
+                                  final next = DateTime(DateTime.now().year, DateTime.now().month + 1);
+                                  if (!await confirm(
+                                    context,
+                                    'Áp dụng ${_vnd(s.amount)} từ ${_month(next).toLowerCase()}?',
+                                    message: 'Không sửa các kỳ trước.',
+                                  ))
+                                    return;
+                                  RentalActions(ref.read(storeProvider)).changeRate(e.value, next, s.amount * 1000);
+                                  if (context.mounted) showToast(context, 'Đã đổi mức thu từ ${_month(next).toLowerCase()}');
+                                },
+                                child: const Text('Áp dụng'),
+                              ),
+                      );
+                    },
+                  ),
+                Text(
+                  'Gợi ý = tổng hoá đơn trung bình; với phí "mỗi người thuê" hãy chia cho số người thuê trước khi áp dụng.',
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ═══════════════════════════════ Cài đặt nhà ═══════════════════════════════
+
+class RentalSettingsPage extends ConsumerWidget {
+  const RentalSettingsPage({super.key, required this.propertyId});
+  final String propertyId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.watchTables(rentalTables);
+    final d = RentalData.of(store, propertyId);
+    final p = d.property;
+    final a = RentalActions(store);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cài đặt nhà')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+        children: [
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.home_work_rounded),
+                  title: Text(p.name),
+                  subtitle: Text(p.address ?? 'Chưa có địa chỉ'),
+                  trailing: const Icon(Icons.edit_rounded, size: 18),
+                  onTap: () => _editProperty(context, store, p),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.event_note_rounded),
+                  title: const Text('Ngày chốt chỉ số'),
+                  trailing: Text(p.readingDay == null ? 'Cuối tháng' : 'Ngày ${p.readingDay}'),
+                  onTap: () => _pickDay(context, store, p, 'readingDay'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.alarm_rounded),
+                  title: const Text('Hạn thu (tháng sau)'),
+                  trailing: Text(p.dueDay == null ? 'Không' : 'Ngày ${p.dueDay}'),
+                  onTap: () => _pickDay(context, store, p, 'dueDay'),
+                ),
+              ],
+            ),
+          ),
+          SectionTitle(
+            'Tầng / phòng',
+            trailing: IconButton(
+              onPressed: () async {
+                final n = await _askReason(context, 'Thêm tầng', label: 'Tên tầng', ok: 'Thêm');
+                if (n != null) store.put(E.rentalFloors, {'id': newId(), 'propertyId': p.id, 'name': n, 'sortOrder': d.floors.length});
+              },
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final f in d.floors)
+                  ListTile(
+                    leading: Icon(Icons.layers_rounded, color: f.archived ? Theme.of(context).colorScheme.outline : null),
+                    title: Text(f.name),
+                    subtitle: f.archived ? const Text('Đã lưu trữ') : null,
+                    trailing: PopupMenuButton<String>(
+                      onSelected: (v) async {
+                        if (v == 'rename') {
+                          final n = await _askReason(context, 'Đổi tên tầng', label: 'Tên tầng', ok: 'Lưu');
+                          if (n != null) store.put(E.rentalFloors, {...f.m, 'name': n});
+                        } else {
+                          a.archive(E.rentalFloors, f.id, archived: !f.archived);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(value: 'rename', child: Text('Đổi tên')),
+                        PopupMenuItem(value: 'archive', child: Text(f.archived ? 'Bỏ lưu trữ' : 'Lưu trữ')),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          SectionTitle(
+            'Mẫu phí',
+            trailing: IconButton(
+              onPressed: () => _sheet<void>(context, _FeeSheet(d: d)),
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final f in d.fees)
+                  ListTile(
+                    title: Text(f.name, style: TextStyle(decoration: f.archived ? TextDecoration.lineThrough : null)),
+                    subtitle: Text(
+                      '${RFee.methods[f.method]} · ${_feeAmount(f)} · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _sheet<void>(context, _FeeSheet(d: d, fee: f)),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+            onPressed: () async {
+              if (!await confirm(context, 'Lưu trữ nhà "${p.name}"?', message: 'Ẩn khỏi danh sách, giữ toàn bộ lịch sử.', danger: true, ok: 'Lưu trữ')) return;
+              a.archive(E.rentalProperties, p.id);
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('Lưu trữ nhà'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _feeAmount(RFee f) {
+    final v = f.amountMilliFor(DateTime.now());
+    return switch (f.method) {
+      RFee.meter => '${fmtMilli(v, group: true)} đ/${f.meterType == RMeter.water ? 'm³' : 'kWh'}',
+      RFee.percent => '${fmtMilli(v)}%',
+      RFee.manual => 'nhập mỗi kỳ',
+      _ => _vnd(mulDivRound(v, 1, 1000)),
+    };
+  }
+
+  Future<void> _editProperty(BuildContext context, LocalStore store, RProperty p) async {
+    final name = TextEditingController(text: p.name);
+    final addr = TextEditingController(text: p.address ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Thông tin nhà'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Tên nhà'),
+            ),
+            TextField(
+              controller: addr,
+              decoration: const InputDecoration(labelText: 'Địa chỉ'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    if (ok == true && name.text.trim().isNotEmpty) {
+      store.put(E.rentalProperties, {...p.m, 'name': name.text.trim(), 'address': addr.text.trim().isEmpty ? null : addr.text.trim()});
+    }
+    name.dispose();
+    addr.dispose();
+  }
+
+  Future<void> _pickDay(BuildContext context, LocalStore store, RProperty p, String key) async {
+    final v = await pickFromList<int>(
+      context,
+      title: key == 'readingDay' ? 'Ngày chốt chỉ số' : 'Hạn thu',
+      selected: (p.m[key] as num?)?.toInt() ?? 0,
+      items: [(0, key == 'readingDay' ? 'Cuối tháng' : 'Không đặt hạn', null), for (var i = 1; i <= 28; i++) (i, 'Ngày $i', null)],
+    );
+    if (v != null) store.put(E.rentalProperties, {...p.m, key: v == 0 ? null : v});
+  }
+}
+
+class _FeeSheet extends ConsumerStatefulWidget {
+  const _FeeSheet({required this.d, this.fee});
+  final RentalData d;
+  final RFee? fee;
+
+  @override
+  ConsumerState<_FeeSheet> createState() => _FeeSheetState();
+}
+
+class _FeeSheetState extends ConsumerState<_FeeSheet> {
+  late final f = widget.fee;
+  late final name = TextEditingController(text: f?.name ?? '');
+  late int group = f?.group ?? 9;
+  late int method = f?.method ?? RFee.fixed;
+  late int allocation = f?.allocation ?? RFee.perTenant;
+  late int meterType = f?.meterType ?? RMeter.electric;
+  late int cycle = f?.cycleMonths ?? 1;
+  late DateTime start = f?.start ?? monthStart(DateTime.now());
+  late final amount = TextEditingController(text: f == null ? '' : _amountText(f!.amountMilliFor(DateTime.now())));
+  late Set<String> base = {...?f?.percentBase};
+  late final Map<String, TextEditingController> ratios = {
+    for (final t in widget.d.tenantsIn(monthStart(DateTime.now()), monthEnd(DateTime.now())))
+      t.id: TextEditingController(text: f?.ratios[t.id] == null ? '' : fmtMilli(f!.ratios[t.id]!)),
+  };
+  DateTime rateFrom = monthStart(DateTime.now());
+
+  String _amountText(int milli) => method == RFee.fixed || method == RFee.quantity ? fmtVnd(mulDivRound(milli, 1, 1000)) : fmtMilli(milli);
+
+  @override
+  void dispose() {
+    name.dispose();
+    amount.dispose();
+    for (final c in ratios.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int? get _amountMilli {
+    if (method == RFee.manual) return 0;
+    if (method == RFee.fixed || method == RFee.quantity) {
+      final v = parseVnd(amount.text);
+      return v == null ? null : v * 1000;
+    }
+    return parseDec(amount.text).milli;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final am = _amountMilli;
+    final others = widget.d.fees.where((x) => x.id != f?.id && x.method != RFee.percent && !x.archived).toList();
+    final changedRate = f != null && am != null && am != f!.amountMilliFor(rateFrom);
+    return FormSheetBody(
+      action: FilledButton(
+        onPressed: name.text.trim().isEmpty || am == null || (method == RFee.percent && base.isEmpty) ? null : () => _save(am),
+        child: const Text('Lưu mẫu phí'),
+      ),
+      children: [
+        Text(f == null ? 'Mẫu phí mới' : 'Sửa mẫu phí', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        TextField(
+          controller: name,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(labelText: 'Tên khoản phí'),
+        ),
+        DropdownButtonFormField<int>(
+          initialValue: group,
+          decoration: const InputDecoration(labelText: 'Nhóm (đối chiếu hoá đơn)'),
+          items: [for (final e in RFee.groups.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+          onChanged: (v) => setState(() => group = v ?? group),
+        ),
+        DropdownButtonFormField<int>(
+          initialValue: method,
+          decoration: const InputDecoration(labelText: 'Cách tính'),
+          items: [for (final e in RFee.methods.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+          onChanged: f != null
+              ? null // đổi cách tính làm sai lịch sử → tạo mẫu mới
+              : (v) => setState(() {
+                  method = v ?? method;
+                  amount.clear();
+                }),
+        ),
+        if (method != RFee.manual)
+          TextField(
+            controller: amount,
+            keyboardType: method == RFee.fixed || method == RFee.quantity ? TextInputType.number : const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: method == RFee.fixed || method == RFee.quantity ? const [ThousandsInputFormatter()] : null,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: switch (method) {
+                RFee.meter => 'Đơn giá / ${meterType == RMeter.water ? 'm³' : 'kWh'}',
+                RFee.percent => 'Phần trăm',
+                RFee.quantity => 'Đơn giá / đơn vị',
+                _ => 'Số tiền',
+              },
+              suffixText: method == RFee.percent ? '%' : 'đ',
+              errorText: amount.text.isNotEmpty && am == null ? 'Số không hợp lệ' : null,
+            ),
+          ),
+        if (changedRate)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.history_rounded),
+            title: Text('Áp dụng giá mới từ ${_month(rateFrom).toLowerCase()}'),
+            subtitle: const Text('Kỳ trước giữ giá cũ, phiếu đã phát hành không đổi'),
+            onTap: () async {
+              final r = await pickDateTime(context, rateFrom, withTime: false, title: 'Áp dụng từ tháng');
+              if (r != null) setState(() => rateFrom = monthStart(r));
+            },
+          ),
+        if (method == RFee.meter || allocation == RFee.byConsumption)
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: RMeter.electric, label: Text('Công tơ điện')),
+              ButtonSegment(value: RMeter.water, label: Text('Công tơ nước')),
+            ],
+            selected: {meterType},
+            onSelectionChanged: (s) => setState(() => meterType = s.first),
+          ),
+        if (method == RFee.fixed || method == RFee.quantity)
+          DropdownButtonFormField<int>(
+            initialValue: allocation,
+            decoration: const InputDecoration(labelText: 'Phân bổ'),
+            items: [
+              for (final e in RFee.allocations.entries.where((e) => method == RFee.fixed || [RFee.perTenant, RFee.perFloor, RFee.byHeadcount].contains(e.key)))
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => allocation = v ?? allocation),
+          ),
+        if (method == RFee.fixed && allocation == RFee.byRatio)
+          for (final e in ratios.entries)
+            TextField(
+              controller: e.value,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(labelText: 'Tỷ lệ ${widget.d.tenants[e.key]?.name ?? ''}', suffixText: '%'),
+            ),
+        if (method == RFee.percent) ...[
+          const SizedBox(height: 8),
+          const Text('Tính trên các khoản', style: TextStyle(fontWeight: FontWeight.w600)),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final o in others)
+                FilterChip(label: Text(o.name), selected: base.contains(o.id), onSelected: (v) => setState(() => v ? base.add(o.id) : base.remove(o.id))),
+            ],
+          ),
+        ],
+        _Stepper(label: 'Chu kỳ (tháng / lần)', value: cycle, min: 1, max: 12, onChanged: (v) => setState(() => cycle = v)),
+        if (f == null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.event_rounded),
+            title: Text('Bắt đầu từ ${_month(start).toLowerCase()}'),
+            onTap: () async {
+              final r = await pickDateTime(context, start, withTime: false);
+              if (r != null) setState(() => start = monthStart(r));
+            },
+          ),
+        if (f != null)
+          TextButton(
+            onPressed: () {
+              RentalActions(ref.read(storeProvider)).archive(E.rentalFeeTemplates, f!.id, archived: !f!.archived);
+              Navigator.pop(context);
+            },
+            child: Text(f!.archived ? 'Dùng lại mẫu phí' : 'Ngừng áp dụng (giữ lịch sử)'),
+          ),
+      ],
+    );
+  }
+
+  void _save(int am) {
+    final store = ref.read(storeProvider);
+    final ratioMap = <String, num>{
+      for (final e in ratios.entries)
+        if (parseDec(e.value.text).milli case final v?) e.key: milliToJson(v),
+    };
+    final rec = {
+      ...?f?.m,
+      'id': f?.id ?? newId(),
+      'propertyId': widget.d.property.id,
+      'name': name.text.trim(),
+      'feeGroup': group,
+      'method': method,
+      'meterType': method == RFee.meter || allocation == RFee.byConsumption ? meterType : null,
+      'allocation': allocation,
+      'cycleMonths': cycle,
+      'startPeriod': isoDay(f?.start ?? start),
+      'percentBaseJson': method == RFee.percent ? jsonEncode(base.toList()) : null,
+      'ratiosJson': allocation == RFee.byRatio ? jsonEncode(ratioMap) : null,
+      'sortOrder': f?.sortOrder ?? widget.d.fees.length,
+      if (f == null) 'amount': milliToJson(am),
+    };
+    store.put(E.rentalFeeTemplates, rec);
+    if (f != null && am != f!.amountMilliFor(rateFrom)) {
+      RentalActions(store).changeRate(RFee(store.get(E.rentalFeeTemplates, f!.id)!), rateFrom, am);
+    }
+    Navigator.pop(context);
+  }
+}
+
+// ═══════════════════════════════ Khối trang chủ ═══════════════════════════════
+
+/// Khối "Nhà cho thuê" trên trang chủ: kỳ tháng này của nhà đang chọn (còn phải thu, tiền đang giữ, lũy kế). Ẩn mặc định.
+class RentalHomeBlock extends ConsumerWidget {
+  const RentalHomeBlock({super.key, this.hide = false, this.interactive = true});
+  final bool hide;
+  final bool interactive;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final store = ref.watchTables(rentalTables);
+    final scheme = Theme.of(context).colorScheme;
+    final props = store.all(E.rentalProperties).map(RProperty.new).where((p) => !p.archived).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    void open() => interactive ? GoRouter.of(context).push('/rental') : null;
+    final title = SectionTitle(
+      'Nhà cho thuê',
+      trailing: TextButton(onPressed: interactive ? open : null, child: const Text('Chi tiết')),
+    );
+    if (props.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          title,
+          AppCard(onTap: interactive ? open : null, child: const Text('Tạo nhà cho thuê để chốt chỉ số, lập phiếu thu và quyết toán dịch vụ.')),
+        ],
+      );
+    }
+    final p = props.where((x) => x.id == store.meta(_metaProperty)).firstOrNull ?? props.first;
+    final d = RentalData.of(store, p.id);
+    final now = DateTime.now();
+    final period = d.periodOf(now);
+    final f = period == null ? null : settlementOf(d, period);
+    final cum = cumulativeDiff(d);
+    String m(int v) => hide ? '••••' : _vnd(v);
+    Widget cell(String label, String value, {Color? color}) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: color),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        title,
+        AppCard(
+          onTap: interactive ? open : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${p.name} · ${_month(now).toLowerCase()}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              if (f == null)
+                Text('Chưa mở kỳ tháng này', style: TextStyle(color: scheme.onSurfaceVariant))
+              else
+                Row(
+                  children: [
+                    cell('Còn phải thu', m(f.dueRemaining), color: f.dueRemaining > 0 ? AppColors.expense : AppColors.income),
+                    cell('Tiền đang giữ', m(f.cashHeld)),
+                    cell('Lũy kế chênh lệch', m(cum.total), color: cum.total < 0 ? AppColors.expense : AppColors.income),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

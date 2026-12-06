@@ -40,6 +40,18 @@ class E {
   static const cyclePeriods = 'cyclePeriods';
   static const cycleLogs = 'cycleLogs';
   static const reminders = 'reminders';
+  // Nhà cho thuê & quyết toán dịch vụ
+  static const rentalProperties = 'rentalProperties';
+  static const rentalFloors = 'rentalFloors';
+  static const rentalTenants = 'rentalTenants';
+  static const rentalMeters = 'rentalMeters';
+  static const rentalReadings = 'rentalReadings';
+  static const rentalOccupancies = 'rentalOccupancies';
+  static const rentalFeeTemplates = 'rentalFeeTemplates';
+  static const rentalPeriods = 'rentalPeriods';
+  static const rentalStatements = 'rentalStatements';
+  static const rentalBills = 'rentalBills';
+  static const rentalAllocations = 'rentalAllocations';
 
   /// Thứ tự đẩy lên server (bảng cha trước).
   static const pushOrder = [
@@ -72,7 +84,33 @@ class E {
     cyclePeriods,
     cycleLogs,
     reminders,
+    rentalProperties,
+    rentalFloors,
+    rentalTenants,
+    rentalMeters,
+    rentalReadings,
+    rentalOccupancies,
+    rentalFeeTemplates,
+    rentalPeriods,
+    rentalStatements,
+    rentalBills,
+    rentalAllocations,
   ];
+
+  /// Bảng nhà cho thuê (lỗi nghiệp vụ khi đồng bộ → giữ bản nháp, báo xung đột).
+  static const rental = {
+    rentalProperties,
+    rentalFloors,
+    rentalTenants,
+    rentalMeters,
+    rentalReadings,
+    rentalOccupancies,
+    rentalFeeTemplates,
+    rentalPeriods,
+    rentalStatements,
+    rentalBills,
+    rentalAllocations,
+  };
 
   /// Bảng chỉ đọc từ server.
   static const pullOnly = {eventParticipants};
@@ -344,6 +382,7 @@ class LocalStore extends ChangeNotifier {
   /// Bản ghi bị server từ chối: với lỗi nghiệp vụ công nợ thì gắn cờ `_syncError` để UI hiển thị & loại khỏi số dư;
   /// các lỗi conflict/forbidden thì bỏ bản local chờ pull; lỗi khác thử lại tối đa 5 lần.
   /// Lý do server từ chối thao tác tiền của hũ (xem SyncService phía server).
+  static const rentalRejections = {'revision_conflict', 'rental_invalid', 'rental_ref', 'rental_total', 'rental_cycle', 'allocation_exceeds'};
   static const ledgerRejections = {'jar_insufficient', 'linked_operation', 'operation_rejected', 'currency_locked', 'currency_mismatch'};
 
   void markRejected(String entity, String id, String reason) {
@@ -370,6 +409,17 @@ class LocalStore extends ChangeNotifier {
       if (jarId != null) setMeta('jarSyncError', jsonEncode({'jarId': jarId, 'reason': reason, 'at': DateTime.now().toIso8601String()}));
       setMeta('needFullPull', '1');
       notifyListeners();
+      return;
+    }
+    // Nhà cho thuê: xung đột phiên bản / dữ liệu không hợp lệ → KHÔNG bỏ bản máy (không LWW mù): gắn cờ để màn hình hiện xung đột,
+    // người dùng chọn giữ bản nháp hoặc lấy bản máy chủ.
+    if (E.rental.contains(entity) && rentalRejections.contains(reason)) {
+      _dirty.delete(key);
+      final existing = _cache[entity]?[id];
+      if (existing != null) {
+        _write(entity, {...existing, '_syncError': reason});
+        notifyListeners();
+      }
       return;
     }
     if (reason == 'conflict' || reason == 'forbidden') {

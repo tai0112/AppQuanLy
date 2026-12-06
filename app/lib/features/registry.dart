@@ -171,6 +171,16 @@ const features = <Feature>[
     keywords: 'dien cong to kwh hoa don dien',
   ),
   Feature(
+    'rental',
+    'Nhà cho thuê',
+    Icons.home_work_rounded,
+    '/rental',
+    perm: Perm.tienDien,
+    color: Color(0xFF12A594),
+    group: FeatureGroup.finance,
+    keywords: 'nha cho thue phong tro tien dien nuoc phieu thu quyet toan cong to nguoi thue',
+  ),
+  Feature(
     'love',
     'Ngày yêu',
     Icons.favorite_rounded,
@@ -412,6 +422,7 @@ class HomeLayout {
     HomeBlockSpec('chart', 'Biểu đồ thu chi', 'Tài chính'),
     HomeBlockSpec('jars', 'Hũ tiết kiệm', 'Tài chính', defaultVisible: false),
     HomeBlockSpec('debts', 'Công nợ', 'Tài chính', defaultVisible: false),
+    HomeBlockSpec('rental', 'Nhà cho thuê', 'Tài chính', defaultVisible: false),
     HomeBlockSpec('rates', 'Tỷ giá', 'Thị trường', defaultVisible: false, marketKind: 'fx'),
     HomeBlockSpec('gold', 'Giá vàng', 'Thị trường', marketKind: 'gold'),
     HomeBlockSpec('fuel', 'Giá xăng dầu', 'Thị trường', marketKind: 'fuel'),
@@ -425,7 +436,7 @@ class HomeLayout {
   static final Map<String, String> labels = {for (final s in specs) s.id: s.label};
 
   /// Khối mới thêm sau này: chèn ngay sau khối anh em (vàng / xăng sau Tỷ giá) thay vì cuối danh sách.
-  static const _insertAfter = {'gold': 'rates', 'fuel': 'gold'};
+  static const _insertAfter = {'gold': 'rates', 'fuel': 'gold', 'rental': 'debts'};
 
   factory HomeLayout.defaults() =>
       HomeLayout(order: [for (final s in specs) s.id], hidden: {for (final s in specs) if (!s.defaultVisible) s.id});

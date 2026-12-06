@@ -17,7 +17,7 @@ namespace LHT.Application.Features.Sync;
 /// - Pull: app lấy mọi bản ghi có UpdatedAt &gt; mốc lần trước (gồm bản ghi đã xoá để app xoá theo).
 /// Lịch trình được chia sẻ: người tham gia cũng pull được, người có quyền sửa cũng push được.
 /// </summary>
-public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier realtime, IFileStorage storage, IPermissionService? perms = null)
+public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier realtime, IFileStorage storage, IPermissionService? perms = null)
 {
     private const decimal MaxDebtAmount = 999_999_999_999_999m;
 
@@ -54,6 +54,18 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
         ("cyclePeriods", typeof(CyclePeriod), false),
         ("cycleLogs", typeof(CycleLog), false),
         ("reminders", typeof(Reminder), false),
+        // Nhà cho thuê (cha trước con)
+        ("rentalProperties", typeof(RentalProperty), false),
+        ("rentalFloors", typeof(RentalFloor), false),
+        ("rentalTenants", typeof(RentalTenant), false),
+        ("rentalMeters", typeof(RentalMeter), false),
+        ("rentalReadings", typeof(RentalReading), false),
+        ("rentalOccupancies", typeof(RentalOccupancy), false),
+        ("rentalFeeTemplates", typeof(RentalFeeTemplate), false),
+        ("rentalPeriods", typeof(RentalPeriod), false),
+        ("rentalStatements", typeof(RentalStatement), false),
+        ("rentalBills", typeof(RentalBill), false),
+        ("rentalAllocations", typeof(RentalAllocation), false),
     ];
 
     private static readonly HashSet<string> NetWorthEntities = ["netWorthItems", "netWorthValuations", "netWorthSnapshots"];
@@ -359,6 +371,13 @@ public class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier
                 if (existing is Transaction exTxn && exTxn.UserId != me) return "forbidden";
                 var txnErr = await PrepareTransactionLinkAsync(me, txn, existing as Transaction, data, ct);
                 if (txnErr is not null) return txnErr;
+                break;
+
+            case RentalProperty or RentalFloor or RentalMeter or RentalReading or RentalTenant or RentalOccupancy
+                or RentalFeeTemplate or RentalPeriod or RentalStatement or RentalBill or RentalAllocation:
+                if (existing is OwnedEntity exRental && exRental.UserId != me) return "forbidden";
+                var rentalErr = await ValidateRentalAsync(me, incoming, existing, ct);
+                if (rentalErr is not null) return rentalErr;
                 break;
 
             case OwnedEntity:

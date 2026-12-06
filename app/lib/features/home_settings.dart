@@ -39,6 +39,7 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
     'today': Icons.calendar_today_outlined,
     'recent': Icons.receipt_long_rounded,
     'debts': Icons.handshake_outlined,
+    'rental': Icons.home_work_outlined,
     'rates': Icons.currency_exchange_rounded,
     'gold': Icons.diamond_outlined,
     'fuel': Icons.local_gas_station_outlined,

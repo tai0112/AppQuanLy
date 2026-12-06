@@ -17,6 +17,10 @@ sealed class NotifyIntent {
       final id = raw.substring(4);
       return _id.hasMatch(id) ? JarIntent(id) : const UnknownIntent();
     }
+    if (raw.startsWith('rental:')) {
+      final id = raw.substring(7);
+      return _id.hasMatch(id) ? RentalIntent(id) : const UnknownIntent();
+    }
     if (raw.startsWith('event:')) {
       final parts = raw.substring(6).split('|');
       if (!_id.hasMatch(parts.first)) return const UnknownIntent();
@@ -61,6 +65,11 @@ class ChatIntent extends NotifyIntent {
 class JarIntent extends NotifyIntent {
   const JarIntent(this.id);
   final String id;
+}
+
+class RentalIntent extends NotifyIntent {
+  const RentalIntent(this.propertyId);
+  final String propertyId;
 }
 
 class EventIntent extends NotifyIntent {
@@ -119,6 +128,8 @@ class NotifyDispatcher {
     switch (intent) {
       case JarIntent(:final id):
         navigate('/jars/detail', {'id': id});
+      case RentalIntent(:final propertyId):
+        navigate('/rental', {'propertyId': propertyId});
       case EventIntent(:final id, :final occurrence):
         navigate('/schedule/detail', {'id': id, 'occurrence': occurrence});
       case ChatIntent():

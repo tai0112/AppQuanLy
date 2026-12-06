@@ -20,6 +20,7 @@ import 'important_dates.dart';
 import 'jars.dart';
 import 'market.dart';
 import 'net_worth.dart';
+import 'rental.dart';
 import 'registry.dart';
 import 'schedule.dart';
 import 'shell.dart';
@@ -275,6 +276,9 @@ if (budgets.isNotEmpty) ...[
     ],
     'jars': <Widget>[
       JarsHomeBlock(hide: homeLayout.hideMoney, limit: homeLayout.detailed ? 6 : 3, interactive: previewLayout == null),
+    ],
+    'rental': <Widget>[
+      if (session.can(Perm.tienDien)) RentalHomeBlock(hide: homeLayout.hideMoney, interactive: previewLayout == null),
     ],
     'debts': <Widget>[
       if (session.can(Perm.congNo)) ...[

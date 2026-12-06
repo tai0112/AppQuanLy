@@ -21,6 +21,7 @@ import 'features/chat.dart';
 import 'features/cycle.dart';
 import 'features/debts.dart';
 import 'features/electricity.dart';
+import 'features/rental.dart';
 import 'features/import_mm.dart';
 import 'features/notify_settings.dart';
 import 'features/jars.dart';
@@ -167,6 +168,10 @@ final router = GoRouter(
       pageBuilder: (c, s) => _page(s, JarDetailPage(id: _extra(s)['id'] as String)),
     ),
     GoRoute(path: '/electricity', pageBuilder: (c, s) => _page(s, const ElectricityPage())),
+    GoRoute(
+      path: '/rental',
+      pageBuilder: (c, s) => _page(s, RentalPage(propertyId: (s.extra as Map?)?['propertyId'] as String?)),
+    ),
     GoRoute(path: '/love', pageBuilder: (c, s) => _page(s, const LovePage())),
     GoRoute(path: '/cycle', pageBuilder: (c, s) => _page(s, const CyclePage())),
     GoRoute(path: '/reminders', pageBuilder: (c, s) => _page(s, const RemindersPage())),

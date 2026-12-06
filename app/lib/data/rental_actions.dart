@@ -1,0 +1,412 @@
+// Nhà cho thuê — thao tác ghi (một nơi duy nhất). Mọi thao tác tiền gồm giao dịch + phân bổ ghi cùng lúc, Id do bên gọi sinh sẵn
+// (mở hộp thoại một lần → bấm lại / thử lại vẫn cùng Id → không nhân đôi). Chốt chỉ số / phát hành phiếu KHÔNG tạo giao dịch.
+import 'dart:convert';
+
+import 'package:uuid/uuid.dart';
+
+import '../core/format.dart';
+
+import 'local_store.dart';
+import 'logic.dart';
+import 'models.dart';
+import 'rental.dart';
+
+class RentalActions {
+  RentalActions(this.store);
+  final LocalStore store;
+
+  String _iso(DateTime d) => isoDay(d);
+
+  // ───────────── Thiết lập ─────────────
+
+  /// Tạo nhà nhanh: [floorNames] tầng (mỗi tầng một công tơ điện nếu [electricMeters]) + mẫu phí [fees] (người dùng sửa được ngay).
+  String createProperty({
+    required String name,
+    required List<String> floorNames,
+    bool electricMeters = true,
+    List<Map<String, dynamic>> fees = const [],
+    String currency = 'VND',
+    int? readingDay,
+    int? dueDay,
+  }) {
+    final id = newId();
+    final order = store.all(E.rentalProperties).length;
+    store.put(E.rentalProperties, {'id': id, 'name': name, 'currencyCode': currency, 'sortOrder': order, 'readingDay': ?readingDay, 'dueDay': ?dueDay});
+    for (final (i, f) in floorNames.indexed) {
+      final fid = newId();
+      store.put(E.rentalFloors, {'id': fid, 'propertyId': id, 'name': f, 'sortOrder': i});
+      if (electricMeters) {
+        store.put(E.rentalMeters, {
+          'id': newId(),
+          'propertyId': id,
+          'floorId': fid,
+          'meterType': RMeter.electric,
+          'name': 'Điện $f',
+          'unit': 'kWh',
+          'precision': 1,
+          'billingSource': true,
+          'sortOrder': i,
+        });
+      }
+    }
+    final start = _iso(monthStart(DateTime.now()));
+    for (final (i, f) in fees.indexed) {
+      store.put(E.rentalFeeTemplates, {'id': newId(), 'propertyId': id, 'startPeriod': start, 'cycleMonths': 1, 'sortOrder': i, ...f});
+    }
+    return id;
+  }
+
+  /// Mẫu phí khởi đầu (theo sổ phổ biến) — chỉ là gợi ý, sửa / xoá được.
+  static List<Map<String, dynamic>> starterFees() => [
+    {'name': 'Tiền điện', 'feeGroup': 1, 'method': RFee.meter, 'meterType': RMeter.electric, 'amount': 4000, 'allocation': RFee.perTenant},
+    {'name': 'Tiền nước', 'feeGroup': 2, 'method': RFee.fixed, 'amount': 400000, 'allocation': RFee.perTenant},
+    {'name': 'Mạng internet', 'feeGroup': 3, 'method': RFee.fixed, 'amount': 231000, 'allocation': RFee.equal},
+    {'name': 'Thang máy', 'feeGroup': 4, 'method': RFee.fixed, 'amount': 400000, 'allocation': RFee.perTenant},
+    {'name': 'Bảo dưỡng', 'feeGroup': 5, 'method': RFee.fixed, 'amount': 600000, 'allocation': RFee.perTenant},
+  ];
+
+  /// Lưu trữ thay vì xoá khi đã được tham chiếu (lịch sử giữ nguyên).
+  void archive(String entity, String id, {bool archived = true}) {
+    final r = store.get(entity, id);
+    if (r != null) store.put(entity, {...r, 'isArchived': archived});
+  }
+
+  /// Đổi đơn giá từ kỳ [from]: thêm mốc vào lịch sử, không sửa hồi tố kỳ trước / phiếu đã chốt.
+  void changeRate(RFee fee, DateTime from, int amountMilli) {
+    final hist = [
+      for (final h in fee.rateHistory)
+        if (monthKey(h.$1) != monthKey(from)) {'from': monthKey(h.$1), 'amount': milliToJson(h.$2)},
+    ];
+    if (fee.rateHistory.isEmpty) hist.add({'from': monthKey(fee.start), 'amount': milliToJson(milliOf(fee.m['amount']))});
+    hist.add({'from': monthKey(from), 'amount': milliToJson(amountMilli)});
+    hist.sort((a, b) => (a['from'] as String).compareTo(b['from'] as String));
+    store.put(E.rentalFeeTemplates, {...fee.m, 'rateHistoryJson': jsonEncode(hist)});
+  }
+
+  // ───────────── Kỳ & chỉ số ─────────────
+
+  /// Tạo kỳ (Id tất định theo nhà + tháng): gọi lại không tạo trùng.
+  RPeriod ensurePeriod(RProperty p, DateTime month) {
+    final id = rentalPeriodId(p.id, month);
+    final cur = store.get(E.rentalPeriods, id);
+    if (cur != null && cur['deletedAt'] == null) return RPeriod(cur);
+    final rec = store.put(E.rentalPeriods, {
+      'id': id,
+      'propertyId': p.id,
+      'period': _iso(monthStart(month)),
+      'startDate': _iso(monthStart(month)),
+      'endDate': _iso(monthEnd(month)),
+      'status': RPeriod.open,
+      'revision': 0,
+    });
+    return RPeriod(rec);
+  }
+
+  /// Ghi chỉ số (giá trị phần nghìn). [existingId] → sửa bản đọc đã có (luồng hiệu chỉnh).
+  String saveReading({required String meterId, required DateTime day, required int milli, int kind = RReading.regular, String? existingId, String? note}) {
+    final id = existingId ?? newId();
+    store.put(E.rentalReadings, {'id': id, 'meterId': meterId, 'readOn': _iso(day), 'readingKind': kind, 'value': milliToJson(milli), 'note': ?note});
+    return id;
+  }
+
+  // ───────────── Phiếu ─────────────
+
+  Map<String, dynamic> _history(List<Map<String, dynamic>> h, String action, {String? reason, int? total}) => {
+    'at': DateTime.now().toUtc().toIso8601String(),
+    'action': action,
+    'reason': ?reason,
+    'total': ?total,
+  };
+
+  /// Lưu nháp (giữ dòng nhập tay / phát sinh). Phiếu đã phát hành không bị ghi đè ở đây.
+  void saveDraft(RPeriod period, StatementPreview sp, {String? note}) {
+    final id = rentalStatementId(period.id, sp.tenant.id);
+    final cur = store.get(E.rentalStatements, id);
+    if (cur != null && RStatement(cur).status == RStatement.issued) return;
+    store.put(E.rentalStatements, {
+      ...?cur,
+      'id': id,
+      'periodId': period.id,
+      'tenantId': sp.tenant.id,
+      'status': RStatement.draft,
+      'revision': cur == null ? 0 : RStatement(cur).revision,
+      'total': sp.total,
+      'linesJson': jsonEncode([for (final l in sp.lines) l.toJson()]),
+      'note': note ?? cur?['note'],
+    });
+  }
+
+  /// Phát hành: khoá snapshot dòng phí. Không tạo giao dịch.
+  RStatement issue(RPeriod period, StatementPreview sp, {DateTime? dueDate, String? note}) {
+    if (sp.blockers.isNotEmpty) throw StateError(sp.blockers.first);
+    final id = rentalStatementId(period.id, sp.tenant.id);
+    final cur = store.get(E.rentalStatements, id);
+    final old = cur == null ? null : RStatement(cur);
+    if (old?.status == RStatement.issued) throw StateError('Phiếu đã phát hành — dùng "Sửa phiếu" (tạo phiên bản mới)');
+    final rec = store.put(E.rentalStatements, {
+      ...?cur,
+      'id': id,
+      'periodId': period.id,
+      'tenantId': sp.tenant.id,
+      'status': RStatement.issued,
+      'revision': (old?.revision ?? 0) + 1,
+      'issuedAt': DateTime.now().toUtc().toIso8601String(),
+      'dueDate': dueDate == null ? null : _iso(dueDate),
+      'total': sp.total,
+      'linesJson': jsonEncode([for (final l in sp.lines) l.toJson()]),
+      'historyJson': jsonEncode([...?old?.history, _history(const [], 'issue', total: sp.total)]),
+      'note': note ?? cur?['note'],
+      'sentAt': null,
+    });
+    return RStatement(rec);
+  }
+
+  /// Sửa phiếu đã phát hành: bắt buộc lý do, tăng phiên bản, giữ lịch sử (tổng cũ → mới). Không sửa âm thầm.
+  RStatement revise(RStatement s, StatementPreview sp, {required String reason, DateTime? dueDate}) {
+    if (reason.trim().isEmpty) throw ArgumentError('Cần lý do sửa phiếu');
+    if (sp.blockers.isNotEmpty) throw StateError(sp.blockers.first);
+    final rec = store.put(E.rentalStatements, {
+      ...s.m,
+      'revision': s.revision + 1,
+      'total': sp.total,
+      'linesJson': jsonEncode([for (final l in sp.lines) l.toJson()]),
+      'dueDate': dueDate == null ? s.m['dueDate'] : _iso(dueDate),
+      'historyJson': jsonEncode([
+        ...s.history,
+        {..._history(const [], 'revise', reason: reason, total: sp.total), 'from': s.total, 'rev': s.revision},
+      ]),
+      // Nội dung đổi → coi như chưa gửi bản mới
+      'sentAt': null,
+    });
+    return RStatement(rec);
+  }
+
+  /// Huỷ phiếu: KHÔNG xoá tiền đã nhận (phân bổ giữ nguyên → hiện là thu thừa cho tới khi hoàn / chuyển).
+  void cancel(RStatement s, {required String reason}) {
+    if (reason.trim().isEmpty) throw ArgumentError('Cần lý do huỷ phiếu');
+    store.put(E.rentalStatements, {
+      ...s.m,
+      'status': RStatement.cancelled,
+      'revision': s.revision + 1,
+      'historyJson': jsonEncode([...s.history, _history(const [], 'cancel', reason: reason)]),
+    });
+  }
+
+  /// Đánh dấu đã gửi — chỉ khi người dùng xác nhận (sao chép / mở chia sẻ không tự đánh dấu).
+  void markSent(RStatement s, {bool sent = true, String? channel}) =>
+      store.put(E.rentalStatements, {...s.m, 'sentAt': sent ? DateTime.now().toUtc().toIso8601String() : null, 'sentChannel': sent ? channel : null});
+
+  // ───────────── Hoá đơn ─────────────
+
+  /// Thêm hoá đơn. [months] > 1: hoá đơn nhiều kỳ chia đều (phần lẻ theo thứ tự) cho [months] kỳ liên tiếp từ kỳ này — mỗi kỳ một phần, không tính trùng.
+  List<String> addBill({
+    required RProperty property,
+    required RPeriod period,
+    required int group,
+    required int amount,
+    bool confirmedNone = false,
+    String? supplier,
+    String? billNo,
+    DateTime? dueDate,
+    String? note,
+    int months = 1,
+    String? existingId,
+  }) {
+    if (confirmedNone) {
+      final id = existingId ?? newId();
+      store.put(E.rentalBills, {'id': id, 'periodId': period.id, 'feeGroup': group, 'amount': 0, 'dataStatus': RBill.confirmedNone, 'note': ?note});
+      return [id];
+    }
+    if (amount <= 0) throw ArgumentError('Số tiền phải lớn hơn 0 (hoặc chọn "Không phát sinh")');
+    final parts = months <= 1 ? [amount] : splitByWeights(amount, List.filled(months, 1))!;
+    final group0 = months > 1 ? newId() : null;
+    final ids = <String>[];
+    for (final (i, part) in parts.indexed) {
+      final p = i == 0 ? period : ensurePeriod(property, DateTime(period.period.year, period.period.month + i));
+      final id = i == 0 && existingId != null ? existingId : newId();
+      store.put(E.rentalBills, {
+        'id': id,
+        'periodId': p.id,
+        'feeGroup': group,
+        'amount': part,
+        'dataStatus': RBill.entered,
+        'supplier': ?supplier,
+        'billNo': ?billNo,
+        'dueDate': dueDate == null ? null : _iso(dueDate),
+        'splitGroupId': ?group0,
+        'note': months > 1 ? 'Phần ${i + 1}/$months của hoá đơn ${fmtVnd(amount)} đ${note == null ? '' : ' · $note'}' : note,
+      });
+      ids.add(id);
+    }
+    return ids;
+  }
+
+  // ───────────── Thu / chi thật ─────────────
+
+  Category? _category(Finance f, int type, List<String> names) {
+    final list = f.categories.where((c) => c.type == type).toList();
+    for (final n in names) {
+      final c = list.where((c) => c.name.toLowerCase() == n.toLowerCase()).firstOrNull;
+      if (c != null) return c;
+    }
+    return null;
+  }
+
+  /// Danh mục mặc định: "Thu tiền dịch vụ nhà" / "Chi dịch vụ nhà cho thuê" (tự tạo một lần nếu chưa có).
+  String categoryFor(Finance f, int txType) {
+    final income = txType == TxType.income;
+    final name = income ? 'Thu tiền dịch vụ nhà' : 'Chi dịch vụ nhà cho thuê';
+    final found = _category(f, income ? 2 : 1, [name]);
+    if (found != null) return found.id;
+    final id = const Uuid().v5(Namespace.oid.value, 'rental-category:$txType');
+    if (store.get(E.categories, id) == null) {
+      store.put(E.categories, {
+        'id': id,
+        'name': name,
+        'type': income ? 2 : 1,
+        'icon': income ? 'home_work' : 'receipt_long',
+        'color': income ? '#30A46C' : '#E5484D',
+      });
+    }
+    return id;
+  }
+
+  /// Ghi nhận thu / chi thật cho phiếu / hoá đơn: tạo giao dịch MỚI (hoặc liên kết giao dịch có sẵn [linkTxId]) + phân bổ.
+  /// [txId] / [allocationId] do hộp thoại sinh một lần → thử lại không nhân đôi. Tiền tệ tài khoản phải trùng tiền tệ nhà (không quy đổi 1:1).
+  void recordPayment({
+    required Finance f,
+    required RProperty property,
+    required RPeriod period,
+    required int targetType,
+    required String targetId,
+    required int amount,
+    required DateTime at,
+    required String allocationId,
+    String? txId,
+    String? accountId,
+    String? linkTxId,
+    String? note,
+  }) {
+    if (amount <= 0) throw ArgumentError('Số tiền phải lớn hơn 0');
+    final income = targetType == RAllocation.toStatement;
+    String useTx;
+    if (linkTxId != null) {
+      final t = store.get(E.transactions, linkTxId);
+      if (t == null) throw StateError('Giao dịch không còn');
+      if ((t['type'] as num?)?.toInt() != (income ? TxType.income : TxType.expense)) throw StateError(income ? 'Cần giao dịch thu' : 'Cần giao dịch chi');
+      if (t['currencyCode'] != property.currency) throw StateError('Giao dịch khác tiền tệ của nhà (${property.currency}) — không quy đổi 1:1');
+      final used = store
+          .all(E.rentalAllocations)
+          .where((a) => a['transactionId'] == linkTxId && a['id'] != allocationId)
+          .fold<int>(0, (s, a) => s + ((a['amount'] as num?)?.round() ?? 0));
+      final txAmount = (t['amount'] as num).round();
+      if (used + amount > txAmount) throw StateError('Vượt số tiền chưa phân bổ của giao dịch (còn ${fmtVnd(txAmount - used)} đ)');
+      useTx = linkTxId;
+    } else {
+      final acc = f.account(accountId) ?? f.defaultAccount();
+      if (acc == null) throw StateError('Chưa có tài khoản');
+      if (acc.currencyCode != property.currency)
+        throw StateError('Tài khoản ${acc.name} dùng ${acc.currencyCode}, nhà dùng ${property.currency} — chọn tài khoản cùng tiền tệ');
+      final cat = categoryFor(f, income ? TxType.income : TxType.expense);
+      useTx = txId ?? newId();
+      store.put(E.transactions, {
+        'id': useTx,
+        'type': income ? TxType.income : TxType.expense,
+        'amount': amount,
+        'currencyCode': acc.currencyCode,
+        'accountId': acc.id,
+        'accountName': acc.name,
+        'categoryId': cat,
+        'categoryName': f.category(cat)?.name ?? (income ? 'Thu tiền dịch vụ nhà' : 'Chi dịch vụ nhà cho thuê'),
+        'occurredAt': toIso8601WithOffset(at),
+        'note': note ?? '',
+      });
+    }
+    store.put(E.rentalAllocations, {
+      'id': allocationId,
+      'transactionId': useTx,
+      'targetType': targetType,
+      'targetId': targetId,
+      'periodId': period.id,
+      'amount': amount,
+    });
+  }
+
+  /// Gỡ phân bổ (giao dịch thật giữ nguyên — chỉ tháo liên kết).
+  void unlink(RAllocation a) => store.remove(E.rentalAllocations, a.id);
+
+  // ───────────── Quyết toán ─────────────
+
+  /// Chốt quyết toán: snapshot số liệu + cách xử lý chênh lệch. Không tạo thu nhập / chi phí (chủ nhà bù, chuyển kỳ chỉ là theo dõi).
+  void settle(RPeriod p, SettlementFigures f, {required int resolution, String? note, Map<String, int> supplements = const {}}) {
+    if (!f.canSettle) throw StateError('Chưa đủ điều kiện quyết toán (thiếu hoá đơn / còn phiếu nháp)');
+    store.put(E.rentalPeriods, {
+      ...p.m,
+      'status': RPeriod.settled,
+      'revision': p.revision + 1,
+      'settledAt': DateTime.now().toUtc().toIso8601String(),
+      'resolution': resolution,
+      'settlementJson': jsonEncode({...f.toJson(), 'resolution': resolution, if (supplements.isNotEmpty) 'supplements': supplements, 'note': ?note}),
+      'historyJson': jsonEncode([...p.history, _history(const [], 'settle', total: f.obligationDiff)]),
+    });
+  }
+
+  /// Mở lại kỳ: cần lý do, tăng phiên bản; lũy kế tự tính lại vì chỉ cộng kỳ đã quyết toán.
+  void reopen(RPeriod p, {required String reason}) {
+    if (reason.trim().isEmpty) throw ArgumentError('Cần lý do mở lại kỳ');
+    store.put(E.rentalPeriods, {
+      ...p.m,
+      'status': RPeriod.open,
+      'revision': p.revision + 1,
+      'settledAt': null,
+      'settlementJson': null,
+      'resolution': null,
+      'historyJson': jsonEncode([...p.history, _history(const [], 'reopen', reason: reason)]),
+    });
+  }
+
+  /// Xung đột đồng bộ: bỏ bản máy, lấy lại bản máy chủ ở lần đồng bộ tới.
+  void takeServerVersion(String entity, String id) {
+    store.discardLocal(entity, id);
+    store.setMeta('needFullPull', '1');
+  }
+
+  /// Giữ bản máy: xoá cờ lỗi và đẩy lại với phiên bản tăng (người dùng đã xem xung đột).
+  void keepLocalVersion(String entity, Map<String, dynamic> rec) {
+    final copy = {...rec}..remove('_syncError');
+    if (copy.containsKey('revision')) copy['revision'] = ((copy['revision'] as num?)?.toInt() ?? 0) + 1;
+    store.put(entity, copy);
+  }
+
+  // ───────────── Chuyển từ Tiền điện cũ ─────────────
+
+  /// Chuyển một công tơ ở màn Tiền điện sang nhà cho thuê: tạo công tơ mới (decimal) với chỉ số đầu = chỉ số mới nhất cũ
+  /// (số nguyên → decimal chính xác). Không tự gán người thuê; tuỳ chọn ngừng theo dõi công tơ cũ để không tạo giao dịch kép.
+  String importLegacyMeter({
+    required Meter legacy,
+    required String propertyId,
+    required String? floorId,
+    required int lastIndex,
+    required DateTime lastDate,
+    bool archiveOld = true,
+  }) {
+    final existing = store.all(E.rentalMeters).where((m) => m['legacyMeterId'] == legacy.id && m['deletedAt'] == null).firstOrNull;
+    if (existing != null) return existing['id'] as String; // chạy lại không nhân bản
+    final id = newId();
+    store.put(E.rentalMeters, {
+      'id': id,
+      'propertyId': propertyId,
+      'floorId': floorId,
+      'meterType': RMeter.electric,
+      'name': legacy.name,
+      'unit': 'kWh',
+      'precision': 1,
+      'billingSource': true,
+      'legacyMeterId': legacy.id,
+      'sortOrder': store.all(E.rentalMeters).length,
+    });
+    saveReading(meterId: id, day: lastDate, milli: lastIndex * 1000, note: 'Chuyển từ Tiền điện');
+    if (archiveOld) store.put(E.meters, {...legacy.m, 'isArchived': true});
+    return id;
+  }
+}
