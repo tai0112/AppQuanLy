@@ -72,14 +72,21 @@ class RentalActions {
   }
 
   /// Đổi đơn giá từ kỳ [from]: thêm mốc vào lịch sử, không sửa hồi tố kỳ trước / phiếu đã chốt.
-  void changeRate(RFee fee, DateTime from, int amountMilli) {
+  void changeRate(RFee fee, DateTime from, int amountMilli, {Map<String, int>? meterPrices}) {
+    final key = monthKey(from);
     final hist = [
-      for (final h in fee.rateHistory)
-        if (monthKey(h.$1) != monthKey(from)) {'from': monthKey(h.$1), 'amount': milliToJson(h.$2)},
+      for (final h in fee.rateHistoryRaw)
+        if (h['from'] != key) h,
     ];
-    if (fee.rateHistory.isEmpty) hist.add({'from': monthKey(fee.start), 'amount': milliToJson(milliOf(fee.m['amount']))});
-    hist.add({'from': monthKey(from), 'amount': milliToJson(amountMilli)});
-    hist.sort((a, b) => (a['from'] as String).compareTo(b['from'] as String));
+    if (hist.isEmpty && monthKey(fee.start) != key) hist.add({'from': monthKey(fee.start), 'amount': milliToJson(milliOf(fee.m['amount']))});
+    // Không truyền đơn giá theo tầng → giữ nguyên đơn giá riêng đang có hiệu lực tại kỳ đó
+    final mp = meterPrices ?? fee.meterPricesFor(from);
+    hist.add({
+      'from': key,
+      'amount': milliToJson(amountMilli),
+      if (mp.isNotEmpty) 'meters': {for (final e in mp.entries) e.key: milliToJson(e.value)},
+    });
+    hist.sort((a, b) => '${a['from']}'.compareTo('${b['from']}'));
     store.put(E.rentalFeeTemplates, {...fee.m, 'rateHistoryJson': jsonEncode(hist)});
   }
 

@@ -215,6 +215,28 @@ void main() {
     expect(p.id, isNotEmpty);
   });
 
+  test('Đơn giá riêng theo tầng: tầng có giá riêng tính theo giá riêng, có lịch sử theo kỳ, không hồi tố', () {
+    final (p, _, meter, _) = seed();
+    final fee = RFee(store.all(E.rentalFeeTemplates).first);
+    final next = DateTime(month.year, month.month + 1);
+    // Từ tháng này tầng 1 giá 3.500 đ/kWh; tháng sau 3.800 — giá chung giữ 4.000
+    a.changeRate(fee, month, 4000 * 1000, meterPrices: {meter: 3500 * 1000});
+    var f2 = RFee(store.get(E.rentalFeeTemplates, fee.id)!);
+    a.changeRate(f2, next, 4000 * 1000, meterPrices: {meter: 3800 * 1000});
+    f2 = RFee(store.get(E.rentalFeeTemplates, fee.id)!);
+    expect(f2.meterPriceFor(month, meter), 3500 * 1000);
+    expect(f2.meterPriceFor(next, meter), 3800 * 1000);
+    expect(f2.meterPriceFor(month, 'khac'), 4000 * 1000);
+    final line = previewPeriod(RentalData.of(store, p.id), month).statements.single.lines.single;
+    expect(line.amount, 2827300, reason: '807,8 × 3.500');
+    expect(((line.detail['meters'] as List).single as Map)['unitPrice'], 3500);
+    // Đổi giá chung từ tháng sau không làm mất giá riêng đang có
+    a.changeRate(f2, next, 4200 * 1000);
+    f2 = RFee(store.get(E.rentalFeeTemplates, fee.id)!);
+    expect(f2.meterPriceFor(next, meter), 3800 * 1000);
+    expect(f2.amountMilliFor(next), 4200 * 1000);
+  });
+
   test('RS-T025/T073/T086: chuyển công tơ Tiền điện cũ — chạy lại không nhân bản, chỉ số nguyên → thập phân, ngừng công tơ cũ', () {
     final pid = a.createProperty(name: 'Nhà C', floorNames: ['Tầng 1'], electricMeters: false);
     final legacy = store.put(E.meters, {'name': 'Công tơ cũ', 'kind': 2, 'priceTableId': 't', 'initialIndex': 500});

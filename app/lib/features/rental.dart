@@ -1077,7 +1077,7 @@ class _StatementCard extends ConsumerWidget {
           ),
           for (final m in meters)
             Text(
-              '   ${m['floor'] ?? m['meter']}: ${fmtMilli(milliOf(m['old']))} → ${fmtMilli(milliOf(m['new']))} = ${fmtMilli(milliOf(m['consumption']))} ${m['unit']} × ${fmtMilli(milliOf(l.detail['unitPrice']), group: true)}',
+              '   ${m['floor'] ?? m['meter']}: ${fmtMilli(milliOf(m['old']))} → ${fmtMilli(milliOf(m['new']))} = ${fmtMilli(milliOf(m['consumption']))} ${m['unit']} × ${fmtMilli(milliOf(m['unitPrice'] ?? l.detail['unitPrice']), group: true)}',
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
           if (l.detail['qty'] != null && l.detail['qty'] != 1)
@@ -1795,12 +1795,32 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
   late bool billing = m?.billing ?? true;
   late String? parentId = m?.parentId;
 
+  /// Mẫu phí "theo công tơ" cùng loại (vd Tiền điện) — nơi lưu đơn giá riêng của tầng.
+  RFee? get _fee => widget.d.fees.where((f) => !f.archived && f.method == RFee.meter && (f.meterType ?? RMeter.electric) == type).firstOrNull;
+  late final price = TextEditingController(
+    text: m == null || _fee?.meterPricesFor(DateTime.now())[m!.id] == null ? '' : fmtMilli(_fee!.meterPricesFor(DateTime.now())[m!.id]!),
+  );
+
   @override
   void dispose() {
     name.dispose();
     serial.dispose();
     rollover.dispose();
+    price.dispose();
     super.dispose();
+  }
+
+  /// Ghi đơn giá riêng của tầng từ kỳ tháng này (kỳ trước giữ giá cũ).
+  void _savePrice(LocalStore store, String meterId) {
+    final fee = _fee;
+    if (fee == null) return;
+    final now = monthStart(DateTime.now());
+    final cur = fee.meterPricesFor(now);
+    final v = parseDec(price.text).milli;
+    if (cur[meterId] == v) return;
+    final next = {...cur}..remove(meterId);
+    if (v != null) next[meterId] = v;
+    RentalActions(store).changeRate(fee, now, fee.amountMilliFor(now), meterPrices: next);
   }
 
   @override
@@ -1808,14 +1828,18 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
     final store = ref.read(storeProvider);
     final rs = m == null ? <RReading>[] : (widget.d.readings.where((r) => r.meterId == m!.id).toList()..sort((a, b) => b.readOn.compareTo(a.readOn)));
     final rv = parseDec(rollover.text);
+    final pv = parseDec(price.text);
+    final fee = _fee;
+    final unit = type == RMeter.water ? 'm³' : 'kWh';
     return FormSheetBody(
       action: FilledButton(
-        onPressed: name.text.trim().isEmpty || rv.error != null
+        onPressed: name.text.trim().isEmpty || rv.error != null || pv.error != null
             ? null
             : () {
+                final id = m?.id ?? newId();
                 store.put(E.rentalMeters, {
                   ...?m?.m,
-                  'id': m?.id ?? newId(),
+                  'id': id,
                   'propertyId': widget.d.property.id,
                   'floorId': floorId,
                   'meterType': type,
@@ -1828,6 +1852,7 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
                   'billingSource': billing,
                   'sortOrder': m?.sortOrder ?? widget.d.meters.length,
                 });
+                if (billing) _savePrice(store, id);
                 Navigator.pop(context);
               },
         child: const Text('Lưu công tơ'),
@@ -1883,6 +1908,21 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(labelText: 'Giới hạn quay vòng (vd 99999,9)', errorText: rv.error),
         ),
+        if (billing)
+          fee == null
+              ? const _Note('Chưa có mẫu phí "Theo công tơ" cho loại này — thêm ở Cài đặt nhà › Mẫu phí để tính tiền.')
+              : TextField(
+                  controller: price,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Đơn giá riêng tầng này (${fee.name})',
+                    hintText: 'Trống = giá chung ${fmtMilli(fee.amountMilliFor(DateTime.now()), group: true)}',
+                    helperText: 'Áp dụng từ ${_month(DateTime.now()).toLowerCase()}; kỳ trước và phiếu đã phát hành giữ giá cũ',
+                    suffixText: 'đ/$unit',
+                    errorText: pv.error,
+                  ),
+                ),
         if (m != null) ...[
           const SectionTitle('Chỉ số'),
           Wrap(
@@ -2496,7 +2536,7 @@ class RentalSettingsPage extends ConsumerWidget {
                   ListTile(
                     title: Text(f.name, style: TextStyle(decoration: f.archived ? TextDecoration.lineThrough : null)),
                     subtitle: Text(
-                      '${RFee.methods[f.method]} · ${_feeAmount(f)} · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
+                      '${RFee.methods[f.method]} · ${_feeAmount(f)}${f.method == RFee.meter && f.meterPricesFor(DateTime.now()).isNotEmpty ? ' (có giá riêng theo tầng)' : ''} · ${RFee.allocations[f.allocation]}${f.cycleMonths > 1 ? ' · ${f.cycleMonths} tháng/lần' : ''}',
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _sheet<void>(context, _FeeSheet(d: d, fee: f)),
@@ -2599,13 +2639,32 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
   };
   DateTime rateFrom = monthStart(DateTime.now());
 
+  /// Đơn giá riêng theo tầng (công tơ) — trống = dùng đơn giá chung.
+  late final Map<String, TextEditingController> meterPrices = {
+    for (final m in widget.d.meters.where((m) => !m.archived && m.billing))
+      m.id: TextEditingController(text: f?.meterPricesFor(DateTime.now())[m.id] == null ? '' : fmtMilli(f!.meterPricesFor(DateTime.now())[m.id]!)),
+  };
+
+  /// null = có ô nhập sai.
+  Map<String, int>? get _meterPriceMap {
+    final out = <String, int>{};
+    for (final m in widget.d.meters.where((m) => m.type == meterType && meterPrices.containsKey(m.id))) {
+      final r = parseDec(meterPrices[m.id]!.text);
+      if (r.error != null) return null;
+      if (r.milli != null) out[m.id] = r.milli!;
+    }
+    return out;
+  }
+
+  bool _sameMap(Map<String, int> a, Map<String, int> b) => a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
   String _amountText(int milli) => method == RFee.fixed || method == RFee.quantity ? fmtVnd(mulDivRound(milli, 1, 1000)) : fmtMilli(milli);
 
   @override
   void dispose() {
     name.dispose();
     amount.dispose();
-    for (final c in ratios.values) {
+    for (final c in [...ratios.values, ...meterPrices.values]) {
       c.dispose();
     }
     super.dispose();
@@ -2624,10 +2683,12 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
   Widget build(BuildContext context) {
     final am = _amountMilli;
     final others = widget.d.fees.where((x) => x.id != f?.id && x.method != RFee.percent && !x.archived).toList();
-    final changedRate = f != null && am != null && am != f!.amountMilliFor(rateFrom);
+    final mp = method == RFee.meter ? _meterPriceMap : const <String, int>{};
+    final changedRate = f != null && am != null && (am != f!.amountMilliFor(rateFrom) || (mp != null && !_sameMap(mp, f!.meterPricesFor(rateFrom))));
+    final unit = meterType == RMeter.water ? 'm³' : 'kWh';
     return FormSheetBody(
       action: FilledButton(
-        onPressed: name.text.trim().isEmpty || am == null || (method == RFee.percent && base.isEmpty) ? null : () => _save(am),
+        onPressed: name.text.trim().isEmpty || am == null || mp == null || (method == RFee.percent && base.isEmpty) ? null : () => _save(am, mp),
         child: const Text('Lưu mẫu phí'),
       ),
       children: [
@@ -2692,6 +2753,26 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
             selected: {meterType},
             onSelectionChanged: (s) => setState(() => meterType = s.first),
           ),
+        if (method == RFee.meter && widget.d.meters.any((m) => m.type == meterType && meterPrices.containsKey(m.id))) ...[
+          const SizedBox(height: 12),
+          const Text('Đơn giá riêng theo tầng', style: TextStyle(fontWeight: FontWeight.w600)),
+          Text(
+            'Để trống = dùng đơn giá chung${am == null ? '' : ' (${fmtMilli(am, group: true)} đ/$unit)'}',
+            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+          for (final m in widget.d.meters.where((m) => m.type == meterType && meterPrices.containsKey(m.id)))
+            TextField(
+              controller: meterPrices[m.id],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '${widget.d.floor(m.floorId)?.name ?? 'Chung'} · ${m.name}',
+                hintText: am == null ? null : fmtMilli(am),
+                suffixText: 'đ/$unit',
+                errorText: parseDec(meterPrices[m.id]!.text).error,
+              ),
+            ),
+        ],
         if (method == RFee.fixed || method == RFee.quantity)
           DropdownButtonFormField<int>(
             initialValue: allocation,
@@ -2743,7 +2824,7 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
     );
   }
 
-  void _save(int am) {
+  void _save(int am, Map<String, int> mp) {
     final store = ref.read(storeProvider);
     final ratioMap = <String, num>{
       for (final e in ratios.entries)
@@ -2765,9 +2846,12 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
       'sortOrder': f?.sortOrder ?? widget.d.fees.length,
       if (f == null) 'amount': milliToJson(am),
     };
-    store.put(E.rentalFeeTemplates, rec);
-    if (f != null && am != f!.amountMilliFor(rateFrom)) {
-      RentalActions(store).changeRate(RFee(store.get(E.rentalFeeTemplates, f!.id)!), rateFrom, am);
+    final saved = RFee(store.put(E.rentalFeeTemplates, rec));
+    if (f == null) {
+      // Mẫu mới có giá riêng theo tầng: ghi mốc giá đầu tiên tại kỳ bắt đầu
+      if (mp.isNotEmpty) RentalActions(store).changeRate(saved, start, am, meterPrices: mp);
+    } else if (am != f!.amountMilliFor(rateFrom) || !_sameMap(mp, f!.meterPricesFor(rateFrom))) {
+      RentalActions(store).changeRate(saved, rateFrom, am, meterPrices: mp);
     }
     Navigator.pop(context);
   }

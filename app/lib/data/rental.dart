@@ -298,6 +298,31 @@ class RFee {
     return applicable.isEmpty ? hist.first.$2 : applicable.last.$2;
   }
 
+  /// Bản lịch sử thô: [{from: 'yyyy-MM', amount, meters?: {meterId: đơn giá}}].
+  List<Map<String, dynamic>> get rateHistoryRaw {
+    try {
+      final v = jsonDecode(m['rateHistoryJson'] as String? ?? '[]') as List;
+      return [for (final e in v) (e as Map).cast<String, dynamic>()]..sort((a, b) => '${a['from']}'.compareTo('${b['from']}'));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Đơn giá riêng theo công tơ (tầng) có hiệu lực cho kỳ: {meterId: phần nghìn}. Công tơ không có trong map dùng đơn giá chung.
+  Map<String, int> meterPricesFor(DateTime period) {
+    final key = monthKey(period);
+    final hist = rateHistoryRaw;
+    if (hist.isEmpty) return const {};
+    final applicable = hist.where((h) => '${h['from']}'.compareTo(key) <= 0).toList();
+    final e = applicable.isEmpty ? hist.first : applicable.last;
+    final mp = e['meters'];
+    if (mp is! Map) return const {};
+    return {for (final x in mp.entries) x.key as String: milliOf(x.value)};
+  }
+
+  /// Đơn giá áp cho một công tơ trong kỳ (riêng nếu có, không thì chung).
+  int meterPriceFor(DateTime period, String meterId) => meterPricesFor(period)[meterId] ?? amountMilliFor(period);
+
   /// [(từ kỳ, giá trị phần nghìn)].
   List<(DateTime, int)> get rateHistory {
     try {
@@ -854,7 +879,8 @@ PeriodPreview previewPeriod(
             }
             if (u.warning != null) warnings.add('${u.meter.name}: ${u.warning}');
             final cons = segs.fold<int>(0, (a, s) => a + s.consumptionMilli);
-            final money = moneyOf(cons, amt);
+            final price = f.meterPriceFor(period, u.meter.id);
+            final money = moneyOf(cons, price);
             sum += money;
             rows.add({
               'meterId': u.meter.id,
@@ -864,6 +890,7 @@ PeriodPreview previewPeriod(
               'old': milliToJson(segs.isEmpty ? (u.opening?.valueMilli ?? 0) : segs.first.startMilli),
               'new': milliToJson(segs.isEmpty ? (u.closing?.valueMilli ?? 0) : segs.last.endMilli),
               'consumption': milliToJson(cons),
+              'unitPrice': milliToJson(price),
               'amount': money,
               if (segs.length > 1) 'segments': segs.length,
             });
@@ -1190,7 +1217,7 @@ String statementShareText(RentalData d, RStatement s, {RPeriod? period}) {
       b.writeln('• ${l.name}:');
       for (final m in meters) {
         b.writeln(
-          '   ${m['floor'] ?? m['meter']}: ${fmtMilli(milliOf(m['old']))} → ${fmtMilli(milliOf(m['new']))} = ${fmtMilli(milliOf(m['consumption']))} ${m['unit']} × ${fmtMilli(milliOf(l.detail['unitPrice']), group: true)} đ = ${fmtVnd((m['amount'] as num).round())} đ',
+          '   ${m['floor'] ?? m['meter']}: ${fmtMilli(milliOf(m['old']))} → ${fmtMilli(milliOf(m['new']))} = ${fmtMilli(milliOf(m['consumption']))} ${m['unit']} × ${fmtMilli(milliOf(m['unitPrice'] ?? l.detail['unitPrice']), group: true)} đ = ${fmtVnd((m['amount'] as num).round())} đ',
         );
       }
       if (meters.length > 1) b.writeln('   Cộng ${l.name.toLowerCase()}: ${fmtVnd(l.amount)} đ');
