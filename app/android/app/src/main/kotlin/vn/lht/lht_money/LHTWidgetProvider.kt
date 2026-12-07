@@ -93,7 +93,9 @@ class LHTWidgetProvider : HomeWidgetProvider() {
     v.setTextViewText(R.id.expense, if (monthValid) d.getString("month_expense", "—") else "—")
     v.setTextViewText(R.id.income, if (monthValid) d.getString("month_income", "—") else "—")
     v.setTextViewText(R.id.chart_title, if (period == MONTH) "Chi kỳ này" else "Chi tuần này")
-    v.setTextViewText(R.id.chart_total, money.full(values.sum()))
+    // Ẩn số tiền (cấu hình riêng tư): app không gửi số theo ngày → không hiện tổng "0" giả
+    val hideAmounts = runCatching { d.getBoolean("hide_amounts", false) }.getOrDefault(false)
+    v.setTextViewText(R.id.chart_total, if (hideAmounts) "••••••" else money.full(values.sum()))
     if (loveDays != null && loveDays > 0) {
       v.setViewVisibility(R.id.love, View.VISIBLE)
       v.setTextViewText(R.id.love, "♥ $loveDays ngày")

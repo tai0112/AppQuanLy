@@ -3,17 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 
-import '../core/format.dart';
 import '../providers.dart';
-import 'local_store.dart';
-import 'important_dates.dart';
-import 'logic.dart';
-import 'models.dart';
 import 'net_worth_snapshotter.dart';
 import 'notify_intent.dart';
 import 'notify_prefs.dart';
 import 'reminder_coordinator.dart';
-import 'time_config.dart';
+import 'widget_snapshot.dart';
 
 /// Việc chạy nền khi app mở:
 ///  - Nhận sự kiện realtime → hiện thông báo, kích hoạt đồng bộ
@@ -45,30 +40,38 @@ void startBackgroundTasks(Services s) {
   )..start();
   s.session.addListener(reminders.onSessionChanged);
 
+  // Widget màn hình chính: gộp thay đổi 3 giây rồi ghi một lần; đăng xuất / đổi tài khoản → xoá ngay dữ liệu cũ.
   Timer? debounce;
+  final widget = kIsWeb ? null : (homeWidgetPublisher = WidgetPublisher(port: HomeWidgetPort(), store: s.store, loggedIn: () => s.session.isLoggedIn));
+  var widgetEpoch = s.store.epoch;
+  var widgetUser = s.session.userId;
   void refresh() {
+    if (widget == null) return;
+    if (s.store.epoch != widgetEpoch) {
+      // Kho vừa bị xoá (đăng xuất / xoá tài khoản / đổi người dùng) → xoá widget trước, rồi mới dựng lại
+      widgetEpoch = s.store.epoch;
+      debounce?.cancel();
+      widget.clear();
+    }
     debounce?.cancel();
-    debounce = Timer(const Duration(seconds: 3), () => _updateHomeWidget(s));
+    debounce = Timer(const Duration(seconds: 3), widget.publish);
   }
 
   s.store.addListener(refresh);
+  s.session.addListener(() {
+    if (s.session.userId == widgetUser) return;
+    final had = widgetUser != null;
+    widgetUser = s.session.userId;
+    if (had) {
+      debounce?.cancel();
+      widget?.clear();
+    }
+    refresh();
+  });
   s.notifier.requestPermission().then((_) => reminders.request(delay: Duration.zero));
   refresh();
   // Mốc tài sản ròng hôm nay (ghi ở nền, gộp thay đổi, tối đa 10 phút / lần)
   NetWorthSnapshotter(s).start();
-}
-
-/// Ngày quan trọng cho widget: "tiêu đề|chế độ|ngày gốc|ngày1,ngày2,ngày3" (3 lần tới để widget tự đếm đúng qua nửa đêm
-/// khi app chưa mở lại). Rỗng = không có. Chọn: ngày người dùng chọn cho widget → ghim → gần nhất.
-String _widgetImportant(Services s, DateTime today, String Function(DateTime) day) {
-  final prefs = ImportantPrefs.of(s.store);
-  final list = ImportantDates.list(s.store, today, pinned: prefs.pinned).where((x) => x.$2.upcoming || x.$2.mode == CountdownMode.up).toList();
-  final pick = list.where((x) => x.$1.id == prefs.widgetEventId).firstOrNull ?? list.firstOrNull;
-  if (pick == null) return '';
-  final e = pick.$1;
-  final next = ImportantDates.forward(e, today).take(3).map(day).join(',');
-  final title = prefs.privateWidget ? 'Ngày quan trọng' : e.title.replaceAll(RegExp(r'[|\n]'), ' ');
-  return '$title|${e.countdownMode}|${day(ImportantDates.origin(e))}|$next';
 }
 
 final _shownMessages = <String>{};
@@ -98,51 +101,22 @@ int chatNotificationId(String conversationId) {
   return 200000 + h % 100000;
 }
 
-Future<void> _updateHomeWidget(Services s) async {
-  if (kIsWeb) return;
-  try {
-    await HomeWidget.setAppGroupId('group.vn.lht.money'); // iOS: App Group dùng chung với Widget Extension
-    final f = Finance(s.store);
-    final (from, to) = f.monthRange(DateTime.now());
-    final t = f.totals(f.inRange(from, to));
-    final love = s.store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
-    final today = dateOnly(DateTime.now());
-    String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-    // Lịch 7 ngày tới (mỗi dòng: ngày|giờ|tiêu đề) → widget tự lọc "hôm nay" kể cả khi app không mở qua ngày mới.
-    final events =
-        s.store
-            .all(E.events)
-            .map(EventRec.new)
-            .expand((e) => Recurrence.occurrences(e, today, today.add(const Duration(days: 7))).map((o) => (o, e.title)))
-            .toList()
-          ..sort((a, b) => a.$1.compareTo(b.$1));
-    final lines = events.take(40).map((x) => '${day(x.$1)}|${Fmt.time(x.$1)}|${x.$2.replaceAll('\n', ' ')}').join('\n');
-    // Chi tiêu từng ngày cho biểu đồ cột (bao trọn kỳ tháng + tuần hiện tại) — widget tự cắt theo Tuần/Tháng.
-    final tc = TimeConfig.of(s.store);
-    final ws = tc.weekStart(today);
-    final cFrom = ws.isBefore(from) ? ws : from;
-    final wEnd = ws.add(const Duration(days: 7));
-    final cTo = wEnd.isAfter(to) ? wEnd : to;
-    final daily = <String, double>{};
-    for (final t in f.inRange(cFrom, cTo)) {
-      if (t.type == TxType.expense) daily.update(day(f.at(t)), (v) => v + f.toBase(t), ifAbsent: () => f.toBase(t));
-    }
-    final cur = f.currency(f.baseCurrency);
-    await HomeWidget.saveWidgetData<String>('daily_expense', daily.entries.map((e) => '${e.key}|${e.value}').join('\n'));
-    await HomeWidget.saveWidgetData<int>('first_day_of_week', tc.firstDayOfWeek);
-    await HomeWidget.saveWidgetData<int>('month_start_day', f.monthStartDay);
-    await HomeWidget.saveWidgetData<String>('cur_symbol', cur?.symbol ?? f.baseCurrency);
-    await HomeWidget.saveWidgetData<bool>('cur_before', cur?.symbolBefore ?? false);
-    await HomeWidget.saveWidgetData<int>('cur_decimals', cur?.decimals ?? 0);
-    await HomeWidget.saveWidgetData<String>('month_label', 'Tháng ${Fmt.month(from)}');
-    await HomeWidget.saveWidgetData<String>('month_end', day(to)); // hết kỳ → widget ẩn số cũ
-    await HomeWidget.saveWidgetData<String>('month_expense', f.money(t.expense));
-    await HomeWidget.saveWidgetData<String>('month_income', f.money(t.income));
-    await HomeWidget.saveWidgetData<String>('love_start', love == null ? '' : day(love.startDate));
-    await HomeWidget.saveWidgetData<String>('events', lines);
-    await HomeWidget.saveWidgetData<String>('important', _widgetImportant(s, today, day));
+/// Bộ ghi widget đang chạy (null trên web / trước khi khởi động) — để màn cài đặt yêu cầu cập nhật ngay.
+WidgetPublisher? homeWidgetPublisher;
+
+/// Cổng thật: App Group UserDefaults (iOS) / SharedPreferences (Android) qua home_widget; reload đúng kind đang dùng.
+class HomeWidgetPort implements WidgetPort {
+  @override
+  Future<void> setGroup(String groupId) async {
+    final ok = await HomeWidget.setAppGroupId(groupId);
+    if (ok == false) throw StateError('app group');
+  }
+
+  @override
+  Future<void> save(String key, Object? value) => HomeWidget.saveWidgetData<Object>(key, value);
+
+  @override
+  Future<void> reload() async {
     await HomeWidget.updateWidget(iOSName: 'LHTWidget', androidName: 'LHTWidgetProvider');
-  } catch (_) {
-    // Widget chưa được thêm vào máy → bỏ qua.
   }
 }

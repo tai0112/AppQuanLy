@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -15,6 +16,8 @@ import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
+import '../data/important_dates.dart' show ImportantPrefs;
+import '../data/widget_snapshot.dart' show WidgetPrefs;
 import '../data/post_location.dart' show PostLocationPrefs;
 import '../data/time_config.dart';
 import '../data/tx_entry.dart';
@@ -330,6 +333,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               keywords: 'chan',
               onTap: () => context.push('/settings/blocked'),
             ),
+          // Widget màn hình chính: không đưa số tiền / tiêu đề vào dữ liệu widget khi bật (máy khác nhìn thấy màn hình chính)
+          if (!kIsWeb) ...[
+            _S(
+              icon: Icons.widgets_outlined,
+              color: const Color(0xFF3E63DD),
+              title: 'Widget: ẩn số tiền',
+              subtitle: WidgetPrefs.homeHidesMoney(store) ? 'Đang ẩn theo trang chủ (ẩn số tiền)' : 'Ẩn chi, thu và biểu đồ trên widget màn hình chính',
+              keywords: 'widget man hinh chinh an so tien rieng tu',
+              switchValue: WidgetPrefs.of(store).hideAmounts,
+              onSwitch: WidgetPrefs.homeHidesMoney(store) ? null : (v) => setState(() => WidgetPrefs.save(store, hideAmounts: v)),
+            ),
+            _S(
+              icon: Icons.event_busy_outlined,
+              color: const Color(0xFF3E63DD),
+              title: 'Widget: ẩn tên lịch trình',
+              subtitle: 'Chỉ hiện giờ, không hiện tiêu đề lịch',
+              keywords: 'widget lich trinh an tieu de rieng tu',
+              switchValue: WidgetPrefs.of(store).hideEvents,
+              onSwitch: (v) => setState(() => WidgetPrefs.save(store, hideEvents: v)),
+            ),
+            _S(
+              icon: Icons.star_outline_rounded,
+              color: const Color(0xFF3E63DD),
+              title: 'Widget: ẩn tên ngày quan trọng',
+              subtitle: 'Hiện "Ngày quan trọng" thay cho tên',
+              keywords: 'widget ngay quan trong an ten rieng tu',
+              switchValue: ImportantPrefs.of(store).privateWidget,
+              onSwitch: (v) => setState(() => ImportantPrefs.of(store).copyWith(privateWidget: v).save(store)),
+            ),
+          ],
           _S(
             icon: Icons.privacy_tip_rounded,
             color: const Color(0xFF30A46C),

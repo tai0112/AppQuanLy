@@ -1,4 +1,41 @@
+# iOS: build + kiểm tra widget + (tuỳ workflow) gửi TestFlight.
+# Ký số: ios_signing lấy profile của bundle id vn.lht.lintin VÀ mọi extension vn.lht.lintin.* (vn.lht.lintin.LHTWidget)
+# từ "Code signing identities" của Codemagic. Chủ app phải tạo/tải profile App Store cho CẢ HAI App ID, cả hai đã bật
+# App Groups = group.vn.lht.money (xem docs/WIDGET_IOS.md). Không commit chứng chỉ / khoá / token vào repo.
+definitions:
+  ios_env: &ios_env
+    ios_signing:
+      distribution_type: app_store
+      bundle_identifier: vn.lht.lintin
+    flutter: stable
+    xcode: latest
+    cocoapods: default
+  ios_build_scripts: &ios_build_scripts
+    - name: Kiểm tra cấu hình widget trong project (target, nhúng, entitlements, phiên bản)
+      script: |
+        python3 ios/scripts/check_widget_project.py
+    - name: Set up code signing settings on Xcode project
+      script: |
+        xcode-project use-profiles
+    - name: Get Flutter packages
+      script: |
+        flutter packages pub get
+    - name: Install pods
+      script: |
+        find . -name "Podfile" -execdir pod install \;
+    - name: Flutter build ipa
+      script: |
+        set -eo pipefail
+        mkdir -p build
+        flutter build ipa --release \
+          --export-options-plist=/Users/builder/export_options.plist 2>&1 | tee build/ios_build.log
+    - name: Kiểm tra IPA (widget nhúng, chữ ký, App Group, phiên bản) — sai thì dừng, không gửi TestFlight
+      script: |
+        set -eo pipefail
+        ios/scripts/verify_ipa.sh 2>&1 | tee build/ipa_verify.log
+
 workflows:
+  # Phát hành: chỉ chạy khi chủ app đồng ý gửi TestFlight. Kiểm tra IPA thất bại → build dừng trước bước publishing.
   ios-release:
     name: iOS Release Build
     working_directory: app
@@ -6,30 +43,28 @@ workflows:
     instance_type: mac_mini_m2
     integrations:
       app_store_connect: AppLinTin
-    environment:
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: vn.lht.lintin
-      flutter: stable
-      xcode: latest
-      cocoapods: default
-    scripts:
-      - name: Set up code signing settings on Xcode project
-        script: |
-          xcode-project use-profiles
-      - name: Get Flutter packages
-        script: |
-          flutter packages pub get
-      - name: Install pods
-        script: |
-          find . -name "Podfile" -execdir pod install \;
-      - name: Flutter build ipa
-        script: |
-          flutter build ipa --release \
-            --export-options-plist=/Users/builder/export_options.plist
+    environment: *ios_env
+    scripts: *ios_build_scripts
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios_build.log
+      - build/ipa_verify.log
     publishing:
       app_store_connect:
         auth: integration
         submit_to_testflight: true
+
+  # Kiểm chứng: build IPA ký thật + kiểm tra, KHÔNG gửi App Store Connect / TestFlight.
+  ios-validate:
+    name: iOS Validate (no publish)
+    working_directory: app
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: AppLinTin
+    environment: *ios_env
+    scripts: *ios_build_scripts
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios_build.log
+      - build/ipa_verify.log
