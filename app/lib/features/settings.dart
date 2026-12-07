@@ -15,6 +15,7 @@ import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
+import '../data/recent_photo.dart';
 import '../data/post_location.dart' show PostLocationPrefs;
 import '../data/time_config.dart';
 import '../data/tx_entry.dart';
@@ -69,6 +70,29 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   final search = TextEditingController();
   String q = '';
+
+  /// Bật gợi ý ảnh gần nhất: chỉ lúc này mới xin quyền đọc ảnh (iOS). Từ chối → giữ tắt, trình chọn ảnh vẫn dùng được.
+  Future<void> _toggleRecentPhoto(LocalStore store, bool on) async {
+    if (!on) {
+      setState(() => RecentPhotoPrefs.setEnabled(store, false));
+      return;
+    }
+    final src = recentPhotoSource;
+    if (!src.inlineSupported) {
+      setState(() => RecentPhotoPrefs.setEnabled(store, true));
+      return;
+    }
+    var p = await src.permission();
+    if (p == PhotoPermission.notDetermined) p = await src.request();
+    if (!mounted) return;
+    if (!p.canRead) {
+      setState(() => RecentPhotoPrefs.setEnabled(store, false));
+      showToast(context, 'Chưa có quyền đọc ảnh nên chưa bật gợi ý. Vẫn chọn ảnh bằng nút Thư viện; muốn bật: Cài đặt → LinTin → Ảnh.', error: true);
+      return;
+    }
+    setState(() => RecentPhotoPrefs.setEnabled(store, true));
+    if (p == PhotoPermission.limited) showToast(context, 'Đã bật — chỉ gợi ý trong những ảnh bạn đã cấp cho LinTin');
+  }
 
   @override
   void dispose() {
@@ -166,6 +190,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             keywords: 'anh hoa don dinh kem quet ocr chung tu',
             switchValue: TxEntry.attachScans(store),
             onSwitch: (v) => setState(() => TxEntry.setAttachScans(store, v)),
+          ),
+          _S(
+            icon: Icons.screenshot_monitor_rounded,
+            color: const Color(0xFF0090FF),
+            title: 'Gợi ý ảnh gần nhất',
+            subtitle: recentPhotoSource.inlineSupported
+                ? 'Khi thêm giao dịch, gợi ý ảnh chụp màn hình vừa chụp (15 phút). Chỉ đọc số tiền khi bạn bấm "Dùng ảnh này"'
+                : 'Khi thêm giao dịch, có nút mở nhanh ảnh gần đây (ảnh mới nhất nằm đầu). Không xin quyền đọc cả thư viện ảnh',
+            keywords: 'anh gan nhat chup man hinh screenshot chuyen khoan quet ocr goi y thu vien',
+            switchValue: RecentPhotoPrefs.enabled(store),
+            onSwitch: (v) => _toggleRecentPhoto(store, v),
           ),
           _S(
             icon: Icons.event_repeat_rounded,

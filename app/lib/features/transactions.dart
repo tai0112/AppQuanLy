@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show File;
 
 import 'package:animations/animations.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ import '../data/logic.dart';
 import '../data/models.dart';
 import '../data/ocr.dart';
 import '../data/receipt_reader.dart';
+import '../data/recent_photo.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
 import '../data/lunar.dart';
@@ -33,6 +35,7 @@ import 'common.dart';
 import 'date_range_sheet.dart';
 import 'holidays_view.dart';
 import 'jars.dart' show JarLinkedTxnPage;
+import 'recent_photo_card.dart';
 import '../core/motion.dart';
 
 Color txColor(int type) => switch (type) {
@@ -2419,6 +2422,14 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   /// Mã phiên quét: kết quả quét về muộn (sau khi lưu / lưu & thêm tiếp / quét lượt mới) bị bỏ qua.
   int _ocrGen = 0;
 
+  /// Gợi ý ảnh gần nhất: người dùng bỏ qua / đã dùng trong lượt nhập này → ẩn thẻ; khoá đổi sau "Lưu và thêm tiếp" để truy vấn lại.
+  bool _recentHidden = false;
+  int _recentRound = 0;
+
+  /// Ảnh gợi ý đang dùng: CHƯA lưu vào kho / chưa xếp hàng tải lên — chỉ lưu & đính kèm khi bấm Lưu (huỷ thì không còn gì).
+  /// [key] là khoá kết quả quét trong [photoOcr]; [bytes] = null khi cài đặt không đính kèm ảnh đã quét.
+  ({String assetId, String key, Uint8List? bytes, bool used})? _recentUse;
+
   /// Người dùng đã tự sửa số tiền / ngày → kết quả quét chỉ gợi ý, không ghi đè.
   int _amountEdits = 0;
   bool _amountUser = false;
@@ -2640,12 +2651,17 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     for (final a in existing.where((a) => !photos.contains(a.fileId))) {
       store.remove(E.attachments, a.id, notify: false);
     }
-    for (final (i, fid) in photos.indexed) {
+    // Ảnh gợi ý chỉ được lưu vào máy / xếp hàng tải lên lúc này (đã xác nhận lưu giao dịch).
+    final recent = widget.id == null ? _recentUse : null;
+    final recentFid = recent?.bytes == null ? null : store.addFile(recent!.bytes!, 'image/jpeg', name: 'anh_gan_nhat.jpg');
+    for (final (i, fid) in [...photos, ?recentFid].indexed) {
       if (existing.any((a) => a.fileId == fid)) continue;
       store.put(E.attachments, {'ownerType': 1, 'ownerId': saved['id'], 'fileId': fid, 'sortOrder': i}, notify: false);
     }
 
     store.setMeta('lastAccountId', account!.id); // nhớ nguồn tiền vừa dùng
+    // Ảnh gợi ý đọc được và giao dịch đã lưu → lần sau xếp ảnh này sau (theo tài khoản). OCR lỗi / gỡ ảnh → không đánh dấu.
+    if (recent != null && photoOcr.containsKey(recent.key)) RecentPhotoPrefs.markUsed(store, ref.read(sessionProvider).userId, recent.assetId);
     // Đã lưu: kết quả quét còn đang chạy (nếu có) không được ghi vào giao dịch / form sau này.
     _ocrGen++;
     ocrBusy = false;
@@ -2704,6 +2720,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         eventId = null; repeatFreq = 'NONE'; photos = []; removedAttachments = [];
         ocrCandidates = []; ocrSuggestedDate = null; photoOcr.clear(); _imageSigs.clear();
         _ocrSum = null; _dirHint = null; _scanNotice = null; _autoCategory = null;
+        _recentUse = null; _recentHidden = false; _recentRound++;
         _typeUser = widget.preset['typeChosen'] == true; _typeEdits = 0;
         _calcLeft = null; _calcOp = null; _expandedParentId = null; _typed = false;
         at = atDay(at); _initialDraft = _draft();
@@ -3192,6 +3209,84 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     }
   }
 
+  /// "Dùng ảnh này" trên thẻ ảnh gần nhất: quét bằng đúng pipeline của máy ảnh / thư viện; không tự tạo giao dịch.
+  Future<void> _useRecentPhoto(String path, RecentPhotoCandidate c) async {
+    if (_recentUse != null) {
+      discardCapturedFile(path);
+      return;
+    }
+    Uint8List? bytes;
+    if (TxEntry.attachScans(ref.read(storeProvider))) {
+      try {
+        bytes = await File(path).readAsBytes();
+      } catch (_) {
+        discardCapturedFile(path);
+        if (mounted) showToast(context, const RecentPhotoError('failed').message, error: true);
+        return;
+      }
+    }
+    if (!mounted) {
+      discardCapturedFile(path);
+      return;
+    }
+    final key = 'tmp:$path';
+    setState(() {
+      _recentUse = (assetId: c.meta.id, key: key, bytes: bytes, used: c.used);
+      _recentHidden = true;
+    });
+    await _scanPhotos(const [], [path], explicit: true).whenComplete(() => discardCapturedFile(path));
+    // Ảnh đã từng dùng cho giao dịch đã lưu: chỉ nhắc nhẹ, không cấm (có thể là giao dịch hợp lệ khác).
+    if (mounted && c.used && _recentUse?.key == key) {
+      setState(() => _scanNotice = [?_scanNotice, 'Ảnh này đã dùng cho một giao dịch trước — kiểm tra kẻo trùng'].join('\n'));
+    }
+  }
+
+  /// Gỡ ảnh gợi ý đã chọn: bỏ gợi ý quét của ảnh đó, KHÔNG đổi số tiền đã có trong form; hiện lại thẻ gợi ý.
+  void _removeRecentPhoto() {
+    final u = _recentUse;
+    if (u == null) return;
+    setState(() {
+      photoOcr.remove(u.key);
+      _imageSigs.removeWhere((_, v) => v == u.key);
+      _rebuildCandidates();
+      _recentUse = null;
+      _recentHidden = false;
+      _recentRound++;
+    });
+  }
+
+  Future<void> _pickRecentGallery() async {
+    final keep = TxEntry.attachScans(ref.read(storeProvider));
+    final paths = <String>[];
+    final ids = await pickGalleryPhotos(context, ref, multiple: false, outPaths: paths, keep: keep);
+    if (!mounted || paths.isEmpty) return;
+    setState(() {
+      photos = [...photos, ...ids];
+      _recentHidden = true;
+    });
+    await _scanPhotos(ids, paths, explicit: true);
+  }
+
+  Widget _recentPhotoSlot() {
+    final store = ref.read(storeProvider);
+    final u = _recentUse;
+    if (u != null) return _RecentPhotoChosen(bytes: u.bytes, onRemove: ocrBusy ? null : _removeRecentPhoto);
+    if (widget.id != null || _recentHidden || kIsWeb || !OcrService.isSupported || !RecentPhotoPrefs.enabled(store)) return const SizedBox.shrink();
+    final uid = ref.watch(sessionProvider.select((s) => s.userId));
+    return RecentPhotoCard(
+      key: ValueKey('recent-$_recentRound'),
+      userId: uid,
+      used: RecentPhotoPrefs.used(store, uid),
+      onUse: _useRecentPhoto,
+      onPickOther: () {
+        setState(() => _recentHidden = true);
+        _pickAndScanReceipt();
+      },
+      onPickGallery: _pickRecentGallery,
+      onDismiss: () => setState(() => _recentHidden = true),
+    );
+  }
+
   Future<void> _addPhotos() async {
     final paths = <String>[];
     final ids = await pickPhotos(context, ref, outPaths: paths);
@@ -3356,6 +3451,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            _recentPhotoSlot(),
             _TypeSwitch(
               value: type,
               onChanged: (v) => setState(() {
@@ -3787,7 +3883,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                   children: [
                     Row(
                       children: [
-                        const Text('Danh mục', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        const Flexible(
+                          child: Text('Danh mục', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        ),
                         const SizedBox(width: 8),
                         if (category == null)
                           Flexible(
@@ -4162,6 +4260,52 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
 }
 
 /// Chọn loại giao dịch: 3 ô, nền trượt đổi màu theo loại.
+/// Ảnh gợi ý đã chọn: chỉ lưu / đính kèm khi bấm Lưu (huỷ màn thì không còn gì trên máy, không tải lên).
+class _RecentPhotoChosen extends StatelessWidget {
+  const _RecentPhotoChosen({required this.bytes, required this.onRemove});
+  final Uint8List? bytes;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final px = (44 * MediaQuery.devicePixelRatioOf(context)).round();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(10)),
+              child: bytes == null
+                  ? Icon(Icons.document_scanner_rounded, color: scheme.onSurfaceVariant)
+                  : Image.memory(bytes!, fit: BoxFit.cover, cacheWidth: px, gaplessPlayback: true, excludeFromSemantics: true),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Đang dùng ảnh gần nhất', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text(
+                    bytes == null ? 'Chỉ dùng để đọc số tiền, không đính kèm' : 'Đính kèm vào giao dịch khi bấm Lưu',
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(onPressed: onRemove, child: const Text('Gỡ')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _TypeSwitch extends StatelessWidget {
   const _TypeSwitch({required this.value, required this.onChanged});
   final int value;

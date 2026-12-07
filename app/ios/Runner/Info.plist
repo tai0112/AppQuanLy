@@ -39,7 +39,9 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>LinTin không ghi âm. Máy ảnh trong ứng dụng chỉ chụp ảnh tĩnh (hoá đơn, ảnh kỷ niệm) và không bao giờ bật micro.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>LinTin cần quyền chọn ảnh để bạn đính kèm ảnh có sẵn (ví dụ ảnh hoá đơn, ảnh chuyến đi) vào giao dịch, lịch trình, bài viết hoặc tin nhắn. Ứng dụng chỉ đọc những ảnh bạn chọn.</string>
+	<string>LinTin dùng ảnh bạn chọn để đính kèm vào giao dịch, lịch trình, bài viết hoặc tin nhắn. Nếu bạn bật "Gợi ý ảnh gần nhất", LinTin xem vài ảnh mới nhất (trong số ảnh bạn cho phép) để gợi ý ảnh chụp màn hình chuyển khoản khi thêm giao dịch; ảnh chỉ được đọc số tiền khi bạn bấm "Dùng ảnh này" và không được tải lên nếu bạn không lưu giao dịch.</string>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>LinTin chỉ thêm ảnh vào Thư viện ảnh khi bạn bấm "Tải ảnh" trong tin nhắn hoặc bài viết. Ứng dụng không đọc hay thay đổi ảnh khác trong thư viện.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
