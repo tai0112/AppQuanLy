@@ -354,6 +354,25 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('STMT-UI: phiếu đã phát hành ở 320 dp — Thu tiền trải ngang, Sao chép / Đánh dấu đã gửi chia đôi, không tràn', (t) async {
+    t.view.physicalSize = const Size(320 * 3, 780 * 3);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final (p, period, _, _) = seed();
+    a.issue(period, previewPeriod(RentalData.of(store, p.id), month).statements.single, dueDate: now.add(const Duration(days: 3)));
+    await t.pumpWidget(app(RentalPeriodPage(propertyId: p.id, periodId: period.id)));
+    await frames(t);
+    await t.dragUntilVisible(find.text('Huỷ phiếu'), find.byType(ListView).first, const Offset(0, -250));
+    await frames(t);
+    expect(t.takeException(), isNull);
+    final pay = t.getSize(find.widgetWithText(FilledButton, 'Thu tiền'));
+    final copy = t.getSize(find.widgetWithText(OutlinedButton, 'Sao chép'));
+    final sent = t.getSize(find.widgetWithText(OutlinedButton, 'Đánh dấu đã gửi'));
+    expect(pay.width, greaterThan(copy.width * 1.8), reason: 'nút chính trải hết chiều ngang');
+    expect(copy.width, moreOrLessEquals(sent.width, epsilon: 0.5), reason: 'nút phụ chia đều');
+    expect(copy.height, sent.height);
+  });
+
   // ═══════════════════════ UX V2 ═══════════════════════
 
   test('RATE: parsePrice đọc giá kiểu Việt Nam — "4.000" là bốn nghìn, không phải 4', () {

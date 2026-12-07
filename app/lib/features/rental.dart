@@ -280,9 +280,28 @@ class _Stepper extends StatelessWidget {
   );
 }
 
+/// Nút hành động phiếu: cao đồng đều, bo góc vừa, padding ngang gọn để 2 nút chia đôi vẫn vừa màn 320dp.
+final ButtonStyle _actStyle = ButtonStyle(
+  minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+  shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+);
+
+/// Nhãn nút co chữ khi thiếu chỗ thay vì tràn / xuống dòng.
+class _Fit extends StatelessWidget {
+  const _Fit(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
+}
+
 class _Kv extends StatelessWidget {
-  const _Kv(this.label, this.value, {this.color, this.bold = false, this.hint});
+  const _Kv(this.label, this.value, {this.color, this.bold = false, this.hint, this.hintEnd = false});
   final String label;
+
+  /// true: hint (vd. số tiền bằng chữ) trải ngang, căn phải dưới con số; false: ghi chú nhỏ dưới nhãn.
+  final bool hintEnd;
   final String value;
   final Color? color;
   final bool bold;
@@ -293,26 +312,42 @@ class _Kv extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5)),
-                if (hint != null) Text(hint!, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 11.5)),
-              ],
-            ),
+          Row(
+            crossAxisAlignment: hintEnd ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5)),
+                    if (hint != null && !hintEnd) Text(hint!, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 11.5)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                flex: 2,
+                child: Text(
+                  value,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: color, fontSize: bold ? 15.5 : 14),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: color, fontSize: bold ? 15.5 : 14),
+          // Số tiền bằng chữ: trải hết chiều ngang, căn phải dưới con số — không bị bó trong cột nhãn hẹp.
+          if (hint != null && hintEnd)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                hint!,
+                textAlign: TextAlign.end,
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 11.5, fontStyle: FontStyle.italic),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -1182,102 +1217,153 @@ class _StatementCard extends ConsumerWidget {
                   label: const Text('Phát sinh / giảm trừ'),
                 ),
               ),
-            const Divider(height: 16),
-            _Kv('Tổng cộng', _vnd(total), bold: true, hint: vndInWords(total)),
-            if (debt > 0) _Kv('Nợ kỳ trước (tính riêng)', _vnd(debt), color: AppColors.expense),
-            if (s != null && s.status != RStatement.draft) ...[
-              _Kv('Đã thu', _vnd(paid), color: AppColors.income),
-              if (s.status == RStatement.issued && paid < s.total) _Kv('Còn phải thu', _vnd(s.total - paid), color: AppColors.expense),
-              if (paid > (s.status == RStatement.issued ? s.total : 0))
-                _Kv('Thu thừa', _vnd(paid - (s.status == RStatement.issued ? s.total : 0)), color: AppColors.warning),
-              if (s.sentAt != null) _Kv('Đã gửi', Fmt.dateTime(s.sentAt!.toLocal())),
-            ],
+            const SizedBox(height: 8),
+            // Khối tổng: nền nhẹ bo góc để tách khỏi danh sách dòng phí phía trên.
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              decoration: BoxDecoration(color: scheme.onSurface.withValues(alpha: 0.04), borderRadius: BorderRadius.circular(12)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _Kv('Tổng cộng', _vnd(total), bold: true, hint: vndInWords(total), hintEnd: true),
+                  if (debt > 0) _Kv('Nợ kỳ trước (tính riêng)', _vnd(debt), color: AppColors.expense),
+                  if (s != null && s.status != RStatement.draft) ...[
+                    Divider(height: 12, color: scheme.outlineVariant.withValues(alpha: 0.5)),
+                    _Kv('Đã thu', _vnd(paid), color: AppColors.income),
+                    if (s.status == RStatement.issued && paid < s.total) _Kv('Còn phải thu', _vnd(s.total - paid), color: AppColors.expense, bold: true),
+                    if (paid > (s.status == RStatement.issued ? s.total : 0))
+                      _Kv('Thu thừa', _vnd(paid - (s.status == RStatement.issued ? s.total : 0)), color: AppColors.warning),
+                    if (s.sentAt != null) _Kv('Đã gửi', Fmt.dateTime(s.sentAt!.toLocal())),
+                  ],
+                ],
+              ),
+            ),
             if (editable)
               if (sp != null && sp!.issues.isNotEmpty)
                 for (final i in sp!.issues) _IssueCard(i, onAction: onFix)
               else
                 for (final b in blockers) _Note(b, error: true),
             if (changed && !p.isLocked) const _Note('Số liệu đã đổi so với phiếu đã phát hành — dùng "Sửa phiếu" để tạo phiên bản mới.'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              alignment: WrapAlignment.end,
-              children: [
-                if (editable && sp != null) ...[
-                  OutlinedButton(
-                    onPressed: () => _run(context, () => a.saveDraft(p, sp!), ok: 'Đã lưu nháp'),
-                    child: const Text('Lưu nháp'),
-                  ),
-                  FilledButton(
-                    onPressed: blockers.isNotEmpty || onIssue == null
-                        ? null
-                        : () async {
-                            if (!await confirm(
-                              context,
-                              'Phát hành phiếu ${_vnd(sp!.total)}?',
-                              message: '${dirtyReadings ? 'Chỉ số đang nhập sẽ được lưu cùng lúc. ' : ''}Phiếu sẽ được khoá số liệu. Không tạo giao dịch.',
-                            )) {
-                              return;
-                            }
-                            await onIssue!(sp!);
+            const SizedBox(height: 12),
+            // Hành động xếp theo thứ bậc: nút chính trải ngang, nút phụ chia đều 2 cột, thao tác nguy hiểm tách riêng nhỏ gọn.
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (editable && sp != null)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            style: _actStyle,
+                            onPressed: () => _run(context, () => a.saveDraft(p, sp!), ok: 'Đã lưu nháp'),
+                            child: const Text('Lưu nháp'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton(
+                            style: _actStyle,
+                            onPressed: blockers.isNotEmpty || onIssue == null
+                                ? null
+                                : () async {
+                                    if (!await confirm(
+                                      context,
+                                      'Phát hành phiếu ${_vnd(sp!.total)}?',
+                                      message:
+                                          '${dirtyReadings ? 'Chỉ số đang nhập sẽ được lưu cùng lúc. ' : ''}Phiếu sẽ được khoá số liệu. Không tạo giao dịch.',
+                                    )) {
+                                      return;
+                                    }
+                                    await onIssue!(sp!);
+                                  },
+                            child: const Text('Phát hành'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (s != null && s.status == RStatement.issued) ...[
+                    if (!p.isLocked && paid < s.total) ...[
+                      FilledButton.icon(
+                        style: _actStyle,
+                        onPressed: () => _sheet<void>(
+                          context,
+                          _PaymentSheet(
+                            property: d.property,
+                            period: p,
+                            targetType: RAllocation.toStatement,
+                            targetId: s.id,
+                            suggested: s.total - paid,
+                            title: 'Thu tiền — ${tenant?.name ?? ''}',
+                          ),
+                        ),
+                        icon: const Icon(Icons.payments_rounded, size: 18),
+                        label: const Text('Thu tiền'),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (!p.isLocked && changed && sp != null) ...[
+                      FilledButton.tonal(
+                        style: _actStyle,
+                        onPressed: sp!.blockers.isNotEmpty || onIssue == null
+                            ? null
+                            : () async {
+                                final r = await _askReason(context, 'Sửa phiếu (${_vnd(s.total)} → ${_vnd(sp!.total)})', ok: 'Tạo phiên bản mới');
+                                if (r != null && context.mounted) await onIssue!(sp!, revise: s, reason: r);
+                              },
+                        child: const Text('Sửa phiếu'),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: _actStyle,
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(text: statementShareText(d, s, period: p)));
+                              if (context.mounted) showToast(context, 'Đã sao chép phiếu — dán vào Zalo / tin nhắn');
+                            },
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            label: const _Fit('Sao chép'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: s.sentAt == null
+                              ? OutlinedButton.icon(
+                                  style: _actStyle,
+                                  onPressed: () => a.markSent(s, channel: 'copy'),
+                                  icon: const Icon(Icons.send_rounded, size: 18),
+                                  label: const _Fit('Đánh dấu đã gửi'),
+                                )
+                              : OutlinedButton.icon(
+                                  style: _actStyle,
+                                  onPressed: () => a.markSent(s, sent: false),
+                                  icon: const Icon(Icons.undo_rounded, size: 18),
+                                  label: const _Fit('Bỏ đã gửi'),
+                                ),
+                        ),
+                      ],
+                    ),
+                    if (!p.isLocked)
+                      Align(
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(foregroundColor: AppColors.expense, visualDensity: VisualDensity.compact),
+                          onPressed: () async {
+                            final r = await _askReason(context, 'Huỷ phiếu', ok: 'Huỷ phiếu', danger: true);
+                            if (r != null && context.mounted) _run(context, () => a.cancel(s, reason: r), ok: 'Đã huỷ phiếu (tiền đã nhận vẫn giữ nguyên)');
                           },
-                    child: const Text('Phát hành'),
-                  ),
-                ],
-                if (s != null && s.status == RStatement.issued) ...[
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: statementShareText(d, s, period: p)));
-                      if (context.mounted) showToast(context, 'Đã sao chép phiếu — dán vào Zalo / tin nhắn');
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('Sao chép'),
-                  ),
-                  if (s.sentAt == null)
-                    OutlinedButton(
-                      onPressed: () => a.markSent(s, channel: 'copy'),
-                      child: const Text('Đánh dấu đã gửi'),
-                    )
-                  else
-                    TextButton(onPressed: () => a.markSent(s, sent: false), child: const Text('Bỏ đã gửi')),
-                  if (!p.isLocked && paid < s.total)
-                    FilledButton.icon(
-                      onPressed: () => _sheet<void>(
-                        context,
-                        _PaymentSheet(
-                          property: d.property,
-                          period: p,
-                          targetType: RAllocation.toStatement,
-                          targetId: s.id,
-                          suggested: s.total - paid,
-                          title: 'Thu tiền — ${tenant?.name ?? ''}',
+                          icon: const Icon(Icons.block_rounded, size: 16),
+                          label: const Text('Huỷ phiếu', style: TextStyle(fontSize: 13)),
                         ),
                       ),
-                      icon: const Icon(Icons.payments_rounded, size: 18),
-                      label: const Text('Thu tiền'),
-                    ),
-                  if (!p.isLocked && changed && sp != null)
-                    FilledButton.tonal(
-                      onPressed: sp!.blockers.isNotEmpty || onIssue == null
-                          ? null
-                          : () async {
-                              final r = await _askReason(context, 'Sửa phiếu (${_vnd(s.total)} → ${_vnd(sp!.total)})', ok: 'Tạo phiên bản mới');
-                              if (r != null && context.mounted) await onIssue!(sp!, revise: s, reason: r);
-                            },
-                      child: const Text('Sửa phiếu'),
-                    ),
-                  if (!p.isLocked)
-                    TextButton(
-                      style: TextButton.styleFrom(foregroundColor: AppColors.expense),
-                      onPressed: () async {
-                        final r = await _askReason(context, 'Huỷ phiếu', ok: 'Huỷ phiếu', danger: true);
-                        if (r != null && context.mounted) _run(context, () => a.cancel(s, reason: r), ok: 'Đã huỷ phiếu (tiền đã nhận vẫn giữ nguyên)');
-                      },
-                      child: const Text('Huỷ phiếu'),
-                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
             if (s != null) _Payments(d: d, targetId: s.id, locked: p.isLocked),
             if (s != null && s.history.isNotEmpty)
@@ -2623,8 +2709,9 @@ class RentalSettingsPage extends ConsumerWidget {
             TextButton(
               style: TextButton.styleFrom(foregroundColor: AppColors.expense),
               onPressed: () async {
-                if (!await confirm(context, 'Lưu trữ nhà "${p.name}"?', message: 'Ẩn khỏi danh sách, giữ toàn bộ lịch sử.', danger: true, ok: 'Lưu trữ'))
+                if (!await confirm(context, 'Lưu trữ nhà "${p.name}"?', message: 'Ẩn khỏi danh sách, giữ toàn bộ lịch sử.', danger: true, ok: 'Lưu trữ')) {
                   return;
+                }
                 a.archive(E.rentalProperties, p.id);
                 if (context.mounted) Navigator.pop(context);
               },
