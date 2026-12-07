@@ -2921,8 +2921,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       }
     }
     if (!isNew) return done;
-    // Ghi chú: nội dung chuyển khoản, hoặc tên cửa hàng / người nhận
-    if (note.text.trim().isEmpty) {
+    // Ghi chú: nội dung chuyển khoản, hoặc tên cửa hàng / người nhận (tắt được trong Cài đặt)
+    if (note.text.trim().isEmpty && TxEntry.scanFillsNote(ref.read(storeProvider))) {
       final transfer = r.kind == ReceiptKind.bankTransfer || r.kind == ReceiptKind.eWallet;
       final text = r.note ?? (r.merchant == null ? null : (transfer ? (r.isIncome ? 'Từ ${r.merchant}' : 'Chuyển cho ${r.merchant}') : r.merchant));
       if (text != null && text.trim().isNotEmpty) {
@@ -3766,37 +3766,28 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Pressable(
-                  onTap: _addPhotos,
-                  child: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: photos.isNotEmpty ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(14),
-                      border: photos.isNotEmpty ? Border.all(color: scheme.primary.withValues(alpha: 0.45)) : null,
-                    ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Icon(Icons.add_a_photo_rounded, size: 21, color: photos.isNotEmpty ? scheme.onPrimaryContainer : scheme.primary),
-                        if (photos.isNotEmpty)
-                          Positioned(
-                            right: 4,
-                            top: 4,
+                // Nút thêm ảnh chỉ khi chưa có ảnh; có ảnh rồi thì dùng ô "+" trong dải ảnh (không lặp biểu tượng máy ảnh).
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: photos.isNotEmpty
+                      ? const SizedBox(height: 48)
+                      : Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Pressable(
+                            onTap: _addPhotos,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                              decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(999)),
-                              child: Text(
-                                '${photos.length}',
-                                style: TextStyle(color: scheme.onPrimary, fontSize: 9, fontWeight: FontWeight.w800),
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
+                              child: Semantics(
+                                button: true,
+                                label: 'Thêm ảnh',
+                                child: Icon(Icons.add_a_photo_rounded, size: 21, color: scheme.primary),
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
+                        ),
                 ),
               ],
             ),

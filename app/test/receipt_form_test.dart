@@ -17,6 +17,7 @@ import 'package:lht_money/data/local_store.dart';
 import 'package:lht_money/data/logic.dart';
 import 'package:lht_money/data/models.dart';
 import 'package:lht_money/data/ocr.dart';
+import 'package:lht_money/data/tx_entry.dart';
 import 'package:lht_money/features/common.dart';
 import 'package:lht_money/features/transactions.dart';
 import 'package:lht_money/providers.dart';
@@ -136,6 +137,22 @@ void main() {
     expect(find.text('TEST NOTE'), findsOneWidget);
     expect(find.textContaining('Lưu khoản chi'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('Có ảnh rồi: chỉ còn một nút thêm ảnh (ô + trong dải ảnh), không lặp biểu tượng máy ảnh', (t) async {
+    await open(t);
+    expect(find.byIcon(Icons.add_a_photo_rounded), findsOneWidget);
+    await scan(t, [await image(t)], (_) async => res(90000));
+    await frames(t, 20);
+    expect(find.byIcon(Icons.add_a_photo_rounded), findsOneWidget);
+  });
+
+  testWidgets('Tắt "Tự điền ghi chú từ ảnh": quét vẫn điền số tiền, ghi chú để trống', (t) async {
+    await t.runAsync(() async => TxEntry.setScanFillsNote(store, false)); // ghi Hive ngoài thời gian giả
+    await open(t);
+    await scan(t, [await image(t)], (_) async => res(90000, note: 'TEST NOTE'));
+    expect(amountField(t), '90.000');
+    expect(find.text('TEST NOTE'), findsNothing);
   });
 
   testWidgets('PASTE02/03 loại còn mặc định + ảnh tiền vào → tự đổi sang khoản thu (đối xứng)', (t) async {

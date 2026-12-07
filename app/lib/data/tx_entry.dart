@@ -15,7 +15,7 @@ enum TxEntryMode {
 }
 
 class TxEntry {
-  static const _modeKey = 'txEntryMode', _lastKey = 'txEntryLast', _attachKey = 'txAttachScan';
+  static const _modeKey = 'txEntryMode', _lastKey = 'txEntryLast', _attachKey = 'txAttachScan', _noteKey = 'txScanNote';
 
   /// Mặc định giữ hành vi cũ (biểu mẫu) cho cả người nâng cấp lẫn cài mới — không tự xin quyền máy ảnh.
   static TxEntryMode mode(LocalStore s) => TxEntryMode.values.where((m) => m.key == s.meta(_modeKey)).firstOrNull ?? TxEntryMode.form;
@@ -24,6 +24,10 @@ class TxEntry {
   /// Ảnh dùng để quét có được đính kèm vào giao dịch không (mặc định có — như trước, không mất chứng từ).
   static bool attachScans(LocalStore s) => s.meta(_attachKey) != 'off';
   static void setAttachScans(LocalStore s, bool v) => s.setMeta(_attachKey, v ? 'on' : 'off');
+
+  /// Quét ảnh có tự điền ghi chú (nội dung chuyển khoản / tên cửa hàng) không — mặc định có, như trước.
+  static bool scanFillsNote(LocalStore s) => s.meta(_noteKey) != 'off';
+  static void setScanFillsNote(LocalStore s, bool v) => s.setMeta(_noteKey, v ? 'on' : 'off');
 
   /// Màn thêm khoản chi MỚI có mở máy ảnh trước không. Sửa / thu / chuyển / mở kèm số tiền sẵn (tiền điện, chi phí lịch) → không.
   static bool opensCamera(LocalStore s, {required String? id, required int type, Map<String, dynamic> preset = const {}}) {

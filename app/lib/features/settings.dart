@@ -192,6 +192,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onSwitch: (v) => setState(() => TxEntry.setAttachScans(store, v)),
           ),
           _S(
+            icon: Icons.notes_rounded,
+            color: const Color(0xFF8E4EC6),
+            title: 'Tự điền ghi chú từ ảnh',
+            subtitle: 'Khi quét ảnh, điền nội dung chuyển khoản / tên cửa hàng vào ghi chú (chỉ khi ghi chú đang trống)',
+            keywords: 'ghi chu noi dung chuyen khoan quet anh ocr tu dien',
+            switchValue: TxEntry.scanFillsNote(store),
+            onSwitch: (v) => setState(() => TxEntry.setScanFillsNote(store, v)),
+          ),
+          _S(
             icon: Icons.screenshot_monitor_rounded,
             color: const Color(0xFF0090FF),
             title: 'Gợi ý ảnh gần nhất',
