@@ -139,12 +139,14 @@ void main() {
     expect(find.byType(BottomSheet), findsNothing);
   });
 
-  testWidgets('Có ảnh rồi: chỉ còn một nút thêm ảnh (ô + trong dải ảnh), không lặp biểu tượng máy ảnh', (t) async {
+  testWidgets('Một lối vào ảnh: chưa có ảnh chỉ "Quét ảnh"; có ảnh rồi chỉ ô + trong dải ảnh', (t) async {
     await open(t);
-    expect(find.byIcon(Icons.add_a_photo_rounded), findsOneWidget);
+    // Chưa có ảnh: chỉ nút "Quét ảnh" (chọn / chụp, đính kèm ảnh) — không thêm nút máy ảnh cạnh ghi chú
+    expect(find.text('Quét ảnh'), findsOneWidget);
+    expect(find.byIcon(Icons.add_a_photo_rounded), findsNothing);
     await scan(t, [await image(t)], (_) async => res(90000));
     await frames(t, 20);
-    expect(find.byIcon(Icons.add_a_photo_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.add_a_photo_rounded), findsOneWidget); // ô "+" trong dải ảnh
   });
 
   testWidgets('Tắt "Tự điền ghi chú từ ảnh": quét vẫn điền số tiền, ghi chú để trống', (t) async {

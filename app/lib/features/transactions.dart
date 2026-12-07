@@ -3766,11 +3766,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                     ),
                   ),
                 ),
-                // Nút thêm ảnh chỉ khi chưa có ảnh; có ảnh rồi thì dùng ô "+" trong dải ảnh (không lặp biểu tượng máy ảnh).
+                // Một lối vào ảnh duy nhất: có nút "Quét ảnh" (đã đính kèm ảnh quét) → không cần nút này; có ảnh rồi → ô "+" trong dải ảnh.
+                // Chỉ hiện khi không quét được (web) hoặc ảnh quét không được đính kèm (cài đặt tắt).
                 AnimatedSize(
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeOutCubic,
-                  child: photos.isNotEmpty
+                  child: photos.isNotEmpty || (OcrService.isSupported && TxEntry.attachScans(ref.read(storeProvider)))
                       ? const SizedBox(height: 48)
                       : Padding(
                           padding: const EdgeInsets.only(left: 8),
