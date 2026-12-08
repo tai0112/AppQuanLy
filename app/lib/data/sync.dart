@@ -360,7 +360,8 @@ class SyncEngine extends ChangeNotifier {
   }
 
   /// Chỉ tải lên các ảnh [ids] còn trong hàng đợi (lỗi mạng → ném lỗi để bài chờ lần sau, giữ nguyên thứ tự ảnh).
-  Future<void> _uploadOnly(Set<String> ids) async {
+  /// Đẩy lên máy chủ các ảnh (trong [ids]) còn chờ tải lên — dùng trước khi gửi nội dung tham chiếu tới ảnh (đăng / sửa bài).
+  Future<void> uploadOnly(Set<String> ids) async {
     if (ids.isEmpty) return;
     for (final f in store.pendingUploads().where((f) => ids.contains(f.id))) {
       final bytes = await store.readFile(f.id);
@@ -514,7 +515,7 @@ class SyncEngine extends ChangeNotifier {
         final Map<String, dynamic> result;
         if (item.kind == 'post') {
           // Ảnh của bài phải lên máy chủ TRƯỚC (kể cả khi tắt tự động đồng bộ), nếu không máy chủ bỏ ảnh chưa có → bài mất ảnh.
-          await _uploadOnly(((item.payload['photoFileIds'] as List?) ?? const []).cast<String>().toSet());
+          await uploadOnly(((item.payload['photoFileIds'] as List?) ?? const []).cast<String>().toSet());
           result = await api.post<Map<String, dynamic>>('/posts', item.payload);
           PostDrafts.onSent(store, item.id);
         } else if (item.kind == 'message') {

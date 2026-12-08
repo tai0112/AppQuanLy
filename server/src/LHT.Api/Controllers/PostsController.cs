@@ -26,6 +26,10 @@ public class PostsController(PostService posts) : BaseApiController
     public async Task<ActionResult<ApiResponse<PostDto>>> Create(CreatePostRequest req, CancellationToken ct)
         => OkResponse(await posts.CreateAsync(CurrentUserId, req, ct));
 
+    [HttpPut("{id:guid}")]
+    public async Task<ActionResult<ApiResponse<PostDto>>> Update(Guid id, UpdatePostRequest req, CancellationToken ct)
+        => OkResponse(await posts.UpdateAsync(CurrentUserId, id, req, ct));
+
     [HttpDelete("{id:guid}")]
     public async Task<ActionResult<ApiResponse<bool>>> Delete(Guid id, CancellationToken ct)
     {

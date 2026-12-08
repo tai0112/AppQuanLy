@@ -507,4 +507,86 @@ public sealed class V5SocialTests : IAsyncLifetime
         var email = (await s.Db.Users.FindAsync(ids[0]))!.Email;
         Assert.Empty(await s.Friends.SearchAsync(me, email, default)); // không tra theo email
     }
+
+    // ============================================================ Sửa bài đã đăng
+
+    private async Task<Guid> FileAsync(Guid owner)
+    {
+        await using var db = CreateDb();
+        var id = Guid.CreateVersion7();
+        db.Set<StoredFile>().Add(new StoredFile { Id = id, UserId = owner, Path = $"t/{id}", MimeType = "image/jpeg", Size = 1 });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    [Fact]
+    public async Task Edit_Post_Updates_Content_Photos_Tags_Keeps_Reactions()
+    {
+        var author = await UserAsync("au");
+        var friend = await UserAsync("fr");
+        var newbie = await UserAsync("nb");
+        var stranger = await UserAsync("st");
+        await FriendsAsync(author, friend, newbie);
+        var f1 = await FileAsync(author);
+        var f2 = await FileAsync(author);
+        var f3 = await FileAsync(author);
+        var foreign = await FileAsync(stranger);
+        var id = Guid.CreateVersion7();
+        await using (var s0 = Make())
+            await s0.Posts.CreateAsync(author, new CreatePostRequest(id, "Bản đầu", PostVisibility.Friends, null, [friend], [f1, f2], null, null, "Hồ Tây", null), default);
+        await using var s = Make();
+        await s.Posts.ReactAsync(friend, id, ReactionKind.Love, default);
+        var countBefore = _rt.Sent.Count(x => x.Method == "Notification" && x.User == friend);
+
+        // Bỏ f1, đổi thứ tự, thêm f3; ảnh của người khác bị bỏ qua. Bỏ thẻ friend, thêm thẻ newbie + stranger (không phải bạn → bỏ qua).
+        var dto = await s.Posts.UpdateAsync(author, id,
+            new UpdatePostRequest("  Đã sửa  ", PostVisibility.Friends, null, [newbie, stranger], [f3, f2, foreign], null, "😄 vui"), default);
+        Assert.Equal("Đã sửa", dto.Content);
+        Assert.Equal([f3, f2], dto.PhotoFileIds);
+        Assert.Equal([newbie], dto.Tagged.Select(t => t.Id));
+        Assert.Null(dto.Location);
+        Assert.Equal("😄 vui", dto.Feeling);
+        Assert.Equal(1, dto.ReactionCount); // cảm xúc giữ nguyên
+
+        await using var v = Make();
+        var fresh = await v.Posts.GetAsync(friend, id, default);
+        Assert.Equal("Đã sửa", fresh.Content);
+        Assert.Equal([f3, f2], fresh.PhotoFileIds);
+        Assert.Equal(ReactionKind.Love, fresh.MyReaction);
+        Assert.Contains(_rt.Sent, x => x.Method == "PostUpdated" && x.User == friend);
+        Assert.Equal(countBefore, _rt.Sent.Count(x => x.Method == "Notification" && x.User == friend)); // người bị bỏ thẻ không bị báo
+
+        // Sửa lần nữa giữ nguyên thẻ newbie → không báo lại
+        var tagNotes = await v.Db.Set<Notification>().CountAsync(n => n.UserId == newbie && n.Type == NotificationType.Tagged);
+        await v.Posts.UpdateAsync(author, id, new UpdatePostRequest("Lần 3", PostVisibility.Friends, null, [newbie], [f2], null, null), default);
+        Assert.Equal(tagNotes, await v.Db.Set<Notification>().CountAsync(n => n.UserId == newbie && n.Type == NotificationType.Tagged));
+        Assert.Equal([f2], (await v.Posts.GetAsync(author, id, default)).PhotoFileIds);
+    }
+
+    [Fact]
+    public async Task Edit_Post_Only_Author_And_Not_Empty_And_Custom_Audience_Round_Trips()
+    {
+        var author = await UserAsync("au");
+        var a = await UserAsync("va");
+        var b = await UserAsync("vb");
+        await FriendsAsync(author, a, b);
+        var id = await PostAsync(author, PostVisibility.Custom, [a]);
+        await using var s = Make();
+        Assert.Equal([a], (await s.Posts.GetAsync(author, id, default)).AudienceIds);
+        Assert.Null((await s.Posts.GetAsync(a, id, default)).AudienceIds); // người xem không thấy danh sách
+
+        var forbidden = await Assert.ThrowsAsync<AppException>(() =>
+            s.Posts.UpdateAsync(a, id, new UpdatePostRequest("Hack", PostVisibility.Friends, null, null, null, null, null), default));
+        Assert.Equal(403, forbidden.StatusCode);
+        await Assert.ThrowsAsync<AppException>(() =>
+            s.Posts.UpdateAsync(author, id, new UpdatePostRequest("   ", PostVisibility.Custom, [a], null, [], null, null), default));
+
+        // Đổi người xem: a → b
+        var dto = await s.Posts.UpdateAsync(author, id, new UpdatePostRequest("Xin chào", PostVisibility.Custom, [b], null, null, null, null), default);
+        Assert.Equal([b], dto.AudienceIds);
+        await using var v = Make();
+        await Assert.ThrowsAsync<AppException>(() => v.Posts.GetAsync(a, id, default));
+        Assert.NotNull(await v.Posts.GetAsync(b, id, default));
+        Assert.Equal("Xin chào", (await v.Posts.GetAsync(author, id, default)).Content);
+    }
 }

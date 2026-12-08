@@ -39,6 +39,17 @@ class _Api implements HttpClientAdapter {
     var status = 200;
     if (path == '/friends' || path == '/friends/requests') {
       data = <Object>[];
+    } else if (o.method == 'PUT' && path.startsWith('/posts/')) {
+      status = postStatus;
+      // Máy chủ trả bài sau khi sửa (giữ cảm xúc / tác giả của bài gốc).
+      final b = (o.data as Map).cast<String, dynamic>();
+      data = {
+        ..._post(),
+        'author': {'id': 'me', 'displayName': 'Tôi', 'username': 'me'},
+        'content': b['content'],
+        'photoFileIds': b['photoFileIds'],
+        'location': b['location'],
+      };
     } else if (path.startsWith('/friends/relation/')) {
       data = {'userId': path.split('/').last, 'relation': relation, 'friendshipId': relation == 'none' ? null : 'f1'};
     } else {
@@ -53,7 +64,9 @@ class _Api implements HttpClientAdapter {
       jsonEncode({
         'success': status == 200,
         'data': data,
-        'error': status == 200 ? null : {'code': 'FORBIDDEN', 'message': 'Không thể gửi lời mời kết bạn cho người này'},
+        'error': status == 200
+            ? null
+            : {'code': 'FORBIDDEN', 'message': o.method == 'PUT' ? 'Bạn không có quyền sửa bài này' : 'Không thể gửi lời mời kết bạn cho người này'},
       }),
       status,
       headers: {
@@ -439,5 +452,79 @@ void main() {
     expect(find.text('Kết bạn'), findsOneWidget);
     expect(find.text('Không thể gửi lời mời kết bạn cho người này'), findsOneWidget);
     expect(api.calls, contains('GET /friends/relation/u9'));
+  });
+
+  // ============================================================ Sửa bài đã đăng
+  Future<List<Map<String, dynamic>>> openOwnPost(WidgetTester t) async {
+    final changed = <Map<String, dynamic>>[];
+    final mine = {
+      ..._post(
+        count: 1,
+        breakdown: [
+          {'kind': 1, 'count': 1},
+        ],
+      ),
+      'author': {'id': 'me', 'displayName': 'Tôi', 'username': 'me'},
+      'location': 'Hồ Tây',
+    };
+    await t.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light, AppColors.seeds.first),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PostCard(post: mine, onChanged: changed.add, onDeleted: () {}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.byTooltip('Tuỳ chọn bài viết'));
+    await settle(t);
+    await t.tap(find.text('Sửa bài viết'));
+    await settle(t);
+    return changed;
+  }
+
+  testWidgets('Sửa bài: điền sẵn nội dung cũ, Lưu gửi PUT đúng dữ liệu, thẻ bài cập nhật ngay', (t) async {
+    final outbox0 = store.outbox().length;
+    final draft0 = store.meta('postDraft.me');
+    final changed = await openOwnPost(t);
+    expect(find.text('Sửa bài viết'), findsOneWidget);
+    expect(find.text('Xin chào'), findsWidgets, reason: 'điền sẵn nội dung cũ');
+    await t.enterText(find.byType(TextField).first, 'Nội dung đã sửa');
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('compose-submit')));
+    await settle(t);
+    expect(api.calls.where((c) => c == 'PUT /posts/p1'), hasLength(1));
+    final body = (api.bodies['PUT /posts/p1'] as Map).cast<String, dynamic>();
+    expect(body['content'], 'Nội dung đã sửa');
+    expect(body['location'], 'Hồ Tây', reason: 'trường không sửa giữ nguyên');
+    expect(find.byType(ComposePostPage), findsNothing);
+    expect(changed.single['content'], 'Nội dung đã sửa');
+    expect(store.outbox().length, outbox0, reason: 'sửa bài không đi qua hàng đợi đăng bài mới');
+    expect(store.meta('postDraft.me'), draft0, reason: 'không đụng bản nháp bài mới');
+  });
+
+  testWidgets('Sửa bài: chưa đổi gì → Lưu chỉ đóng, không gọi máy chủ', (t) async {
+    final changed = await openOwnPost(t);
+    await t.tap(find.byKey(const ValueKey('compose-submit')));
+    await settle(t);
+    expect(api.calls.where((c) => c.startsWith('PUT')), isEmpty);
+    expect(find.byType(ComposePostPage), findsNothing);
+    expect(changed, isEmpty);
+  });
+
+  testWidgets('Sửa bài: máy chủ từ chối → ở lại trang, giữ chữ đã sửa, báo lỗi', (t) async {
+    api.postStatus = 403;
+    final changed = await openOwnPost(t);
+    await t.enterText(find.byType(TextField).first, 'Bản sửa');
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('compose-submit')));
+    await settle(t);
+    expect(find.byType(ComposePostPage), findsOneWidget);
+    expect(find.text('Bản sửa'), findsOneWidget);
+    expect(find.text('Bạn không có quyền sửa bài này'), findsOneWidget);
+    expect(changed, isEmpty);
   });
 }

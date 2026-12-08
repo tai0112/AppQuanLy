@@ -367,6 +367,12 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
     loadPosts(reset: true);
     _sub = ref.read(realtimeProvider).events.listen((e) {
       if (e.method == 'PostCreated' && mounted) prependPost(e.data as Map<String, dynamic>);
+      // Bạn bè sửa bài: thay tại chỗ nếu đang hiện (không chèn bài mới, không nhảy vị trí cuộn).
+      if (e.method == 'PostUpdated' && mounted) {
+        final np = e.data;
+        final at = posts.indexWhere((x) => x['id'] == np['id']);
+        if (at >= 0) setState(() => posts[at] = {...np, if (posts[at]['audienceIds'] != null) 'audienceIds': posts[at]['audienceIds']});
+      }
     });
     _sentSub = ref.read(syncProvider).outboxSent.listen((s) {
       if (s.kind == 'post' && mounted) prependPost(s.result as Map<String, dynamic>);
@@ -941,9 +947,31 @@ class PostCard extends ConsumerWidget {
                   ),
                 ),
                 if (isMe)
-                  PopupMenuButton(
-                    itemBuilder: (_) => [const PopupMenuItem(value: 'del', child: Text('Xoá bài viết'))],
-                    onSelected: (_) async {
+                  PopupMenuButton<String>(
+                    tooltip: 'Tuỳ chọn bài viết',
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Row(children: [Icon(Icons.edit_rounded, size: 20), SizedBox(width: 10), Text('Sửa bài viết')]),
+                      ),
+                      PopupMenuItem(
+                        value: 'del',
+                        child: Row(
+                          children: [Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.expense), SizedBox(width: 10), Text('Xoá bài viết')],
+                        ),
+                      ),
+                    ],
+                    onSelected: (v) async {
+                      if (v == 'edit') {
+                        final updated = await Navigator.of(context).push<Map<String, dynamic>>(
+                          MaterialPageRoute(fullscreenDialog: true, builder: (_) => ComposePostPage(editing: post)),
+                        );
+                        if (updated != null) {
+                          ref.read(reactionStoreProvider).seedAll([updated]);
+                          onChanged(updated);
+                        }
+                        return;
+                      }
                       if (await confirm(context, 'Xoá bài viết?', danger: true, ok: 'Xoá')) {
                         await ref.read(apiProvider).delete('/posts/${post['id']}');
                         onDeleted();
@@ -1332,9 +1360,12 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
 
 /// Soạn bài viết: chữ + ảnh, quyền xem, gắn lịch trình / hũ, tag bạn. Offline → xếp hàng đăng sau.
 class ComposePostPage extends ConsumerStatefulWidget {
-  const ComposePostPage({super.key, this.eventId, this.jarId});
+  const ComposePostPage({super.key, this.eventId, this.jarId, this.editing});
   final String? eventId;
   final String? jarId;
+
+  /// Bài đã đăng cần sửa (PostDto). Có → chế độ sửa: điền sẵn, không dùng bản nháp, "Lưu" gửi PUT, trả bài mới khi đóng.
+  final Map<String, dynamic>? editing;
 
   @override
   ConsumerState<ComposePostPage> createState() => _ComposePostPageState();
@@ -1388,7 +1419,13 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
     feeling: feeling,
   );
 
-  bool get _dirty => !_draft.isEmpty;
+  bool get _isEdit => widget.editing != null;
+
+  /// Chế độ sửa: tóm tắt giá trị ban đầu để biết đã đổi gì chưa.
+  String? _editSig0;
+  String get _editSig => jsonEncode([content.text.trim(), photos, visibility, audience.toList()..sort(), tags.toList()..sort(), location.text.trim(), feeling]);
+
+  bool get _dirty => _isEdit ? _editSig != _editSig0 : !_draft.isEmpty;
 
   void _applyDraft(PostDraft d) {
     content.text = d.content;
@@ -1404,6 +1441,19 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
   void initState() {
     super.initState();
     final store = ref.read(storeProvider);
+    final ed = widget.editing;
+    if (ed != null) {
+      content.text = ed['content'] as String? ?? '';
+      photos = ((ed['photoFileIds'] as List?) ?? const []).cast<String>().toList();
+      visibility = (ed['visibility'] as num?)?.toInt() ?? 1;
+      audience = ((ed['audienceIds'] as List?) ?? const []).cast<String>().toSet();
+      tags = {for (final t in (ed['tagged'] as List?) ?? const []) (t as Map)['id'] as String};
+      location.text = ed['location'] as String? ?? '';
+      feeling = ed['feeling'] as String?;
+      _editSig0 = _editSig;
+      _loadFriends();
+      return;
+    }
     // Bản nháp của đúng tài khoản này (bài tạo từ lịch trình / hũ có nội dung sẵn thì không đè).
     final draft = _hasPrefill ? null : PostDrafts.load(store, _owner);
     if (draft != null) {
@@ -1427,6 +1477,16 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       final j = Jar(jar);
       content.text = 'Hũ "${j.name}" đã được ${f.money(f.jarSaved(j.id), j.currencyCode)} / ${f.money(j.target, j.currencyCode)} 💪';
     }
+    _loadFriends();
+    // Tự gợi ý vị trí: chỉ khi người dùng đã BẬT trong cài đặt, bài MỚI, chưa có địa điểm, và quyền đã cấp sẵn (không tự xin quyền).
+    if (location.text.trim().isEmpty && PostLocationPrefs.autoSuggest(store, _owner)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _locate(auto: true);
+      });
+    }
+  }
+
+  void _loadFriends() {
     ref
         .read(apiProvider)
         .get<List<dynamic>>('/friends')
@@ -1434,12 +1494,6 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
           if (mounted) setState(() => friends = r.cast<Map<String, dynamic>>());
         })
         .catchError((_) {});
-    // Tự gợi ý vị trí: chỉ khi người dùng đã BẬT trong cài đặt, bài MỚI, chưa có địa điểm, và quyền đã cấp sẵn (không tự xin quyền).
-    if (location.text.trim().isEmpty && PostLocationPrefs.autoSuggest(store, _owner)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _locate(auto: true);
-      });
-    }
   }
 
   /// Lấy gợi ý vị trí. [auto] = tự chạy khi mở màn: chưa có quyền thì chỉ giải thích, không bật hộp thoại xin quyền.
@@ -1507,6 +1561,13 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
   Future<void> _close() async {
     if (_sending) return;
     final store = ref.read(storeProvider);
+    if (_isEdit) {
+      // Sửa bài: không có bản nháp — chưa đổi thì đóng, đã đổi thì hỏi bỏ thay đổi.
+      if (_dirty && !await confirm(context, 'Bỏ thay đổi?', message: 'Bài viết giữ nguyên như trước khi sửa.', ok: 'Bỏ thay đổi', danger: true)) return;
+      _editSig0 = _editSig; // cho phép rời trang (PopScope)
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
     if (!_dirty) {
       PostDrafts.clear(store, _owner);
       if (mounted) Navigator.of(context).pop();
@@ -1729,7 +1790,45 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
     setState(() => visibility = v);
   }
 
+  /// Lưu bài đang sửa: đẩy ảnh mới lên trước rồi PUT; thành công → đóng và trả bài mới. Lỗi / offline → ở lại, giữ nội dung.
+  Future<void> _saveEdit() async {
+    if (!_canPost || _sending) return;
+    if (!_dirty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      await ref.read(syncProvider).uploadOnly(photos.toSet());
+      final res = await ref.read(apiProvider).put<Map<String, dynamic>>('/posts/${widget.editing!['id']}', {
+        'content': content.text.trim(),
+        'visibility': visibility,
+        'audienceIds': visibility == 3 ? audience.toList() : <String>[],
+        'tagIds': tags.toList(),
+        'photoFileIds': photos,
+        'location': location.text.trim().isEmpty ? null : location.text.trim(),
+        'feeling': feeling,
+      });
+      if (!mounted) return;
+      Haptic.lightImpact();
+      showToast(context, 'Đã cập nhật bài viết');
+      Navigator.of(context).pop(res);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      showToast(
+        context,
+        e is ApiException ? (e.offline ? 'Đang offline — kết nối mạng rồi lưu lại' : e.message) : 'Chưa lưu được bài viết',
+        error: true,
+      );
+    }
+  }
+
   void _submit() {
+    if (_isEdit) {
+      _saveEdit();
+      return;
+    }
     if (!_canPost || _sending) return;
     setState(() => _sending = true);
     final store = ref.read(storeProvider);
@@ -1883,14 +1982,14 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       appBar: AppBar(
         leadingWidth: 76,
         leading: TextButton(onPressed: _close, child: const Text('Hủy')),
-        title: const Text('Tạo bài viết'),
+        title: Text(_isEdit ? 'Sửa bài viết' : 'Tạo bài viết'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Semantics(
               button: true,
               enabled: canPost,
-              label: 'Đăng',
+              label: _isEdit ? 'Lưu' : 'Đăng',
               excludeSemantics: true,
               child: Pressable(
               key: const ValueKey('compose-submit'),
@@ -1908,10 +2007,12 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.send_rounded, size: 16, color: canPost ? scheme.onPrimary : scheme.onSurfaceVariant),
+                    _sending
+                        ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSurfaceVariant))
+                        : Icon(_isEdit ? Icons.check_rounded : Icons.send_rounded, size: 16, color: canPost ? scheme.onPrimary : scheme.onSurfaceVariant),
                     const SizedBox(width: 6),
                     Text(
-                      'Đăng',
+                      _isEdit ? 'Lưu' : 'Đăng',
                       style: TextStyle(fontWeight: FontWeight.w800, color: canPost ? scheme.onPrimary : scheme.onSurfaceVariant),
                     ),
                   ],

@@ -111,6 +111,73 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         return (await MapAsync(me, [existing], ct))[0];
     }
 
+    /// <summary>
+    /// Sửa bài đã đăng (chỉ tác giả): nội dung, ảnh (thêm / bỏ / đổi thứ tự), quyền xem, người xem, gắn thẻ, địa điểm, cảm xúc.
+    /// Cảm xúc / bình luận giữ nguyên. Chỉ gắn thẻ / cho xem bạn bè hiện tại; chỉ người MỚI được gắn thẻ nhận thông báo.
+    /// </summary>
+    public async Task<PostDto> UpdateAsync(Guid me, Guid postId, UpdatePostRequest req, CancellationToken ct)
+    {
+        var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound("Bài viết không còn tồn tại");
+        if (post.AuthorId != me) throw AppException.Forbidden();
+        if (string.IsNullOrWhiteSpace(req.Content) && (req.PhotoFileIds?.Count ?? 0) == 0)
+            throw AppException.Validation(new { content = "Bài viết cần có nội dung hoặc ảnh" });
+
+        var blocked = await lookup.BlockedIdsAsync(me, ct);
+        var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
+        post.Content = req.Content?.Trim();
+        post.Visibility = req.Visibility;
+        post.Location = string.IsNullOrWhiteSpace(req.Location) ? null : req.Location.Trim();
+        post.Feeling = req.Feeling;
+
+        // Người xem (bài "chọn người"): so khác biệt — giữ dòng còn dùng, bỏ dòng thừa, thêm dòng mới.
+        var audience = req.Visibility == PostVisibility.Custom ? (req.AudienceIds ?? []).Where(friends.Contains).Distinct().ToList() : [];
+        var oldAudience = await db.Set<PostAudience>().Where(a => a.PostId == postId).ToListAsync(ct);
+        db.Set<PostAudience>().RemoveRange(oldAudience.Where(a => !audience.Contains(a.ViewerUserId)));
+        foreach (var a in audience.Except(oldAudience.Select(x => x.ViewerUserId)))
+            db.Set<PostAudience>().Add(new PostAudience { Id = Guid.CreateVersion7(), PostId = postId, ViewerUserId = a });
+
+        // Gắn thẻ: người đã gắn mà vẫn còn trong danh sách thì giữ (kể cả không còn là bạn), người mới phải là bạn hiện tại.
+        var oldTags = await db.Set<PostTag>().Where(t => t.PostId == postId).ToListAsync(ct);
+        var wanted = (req.TagIds ?? []).Distinct().ToList();
+        db.Set<PostTag>().RemoveRange(oldTags.Where(t => !wanted.Contains(t.TaggedUserId)));
+        var newTags = wanted.Except(oldTags.Select(t => t.TaggedUserId)).Where(friends.Contains).ToList();
+        foreach (var t in newTags)
+            db.Set<PostTag>().Add(new PostTag { Id = Guid.CreateVersion7(), PostId = postId, TaggedUserId = t });
+
+        // Ảnh: chỉ ảnh của chính mình; ảnh cũ bị bỏ thì gỡ khỏi bài (file vẫn còn trong kho), thứ tự theo danh sách gửi lên.
+        var reqPhotos = (req.PhotoFileIds ?? []).Distinct().ToList();
+        var oldPhotos = await db.Set<Attachment>().Where(a => a.OwnerType == AttachmentOwnerType.Post && a.OwnerId == postId).ToListAsync(ct);
+        var myFiles = await db.Set<StoredFile>().Where(f => f.UserId == me && reqPhotos.Contains(f.Id)).Select(f => f.Id).ToListAsync(ct);
+        var keep = reqPhotos.Where(id => myFiles.Contains(id) || oldPhotos.Any(o => o.FileId == id)).ToList();
+        db.Set<Attachment>().RemoveRange(oldPhotos.Where(o => !keep.Contains(o.FileId)));
+        var order = 0;
+        foreach (var fid in keep)
+        {
+            var existing = oldPhotos.FirstOrDefault(o => o.FileId == fid);
+            if (existing is not null) existing.SortOrder = order++;
+            else
+                db.Set<Attachment>().Add(new Attachment
+                {
+                    Id = Guid.CreateVersion7(), UserId = me, OwnerType = AttachmentOwnerType.Post, OwnerId = postId, FileId = fid, SortOrder = order++,
+                });
+        }
+        await db.SaveChangesAsync(ct);
+
+        var dto = (await MapAsync(me, [post], ct))[0];
+        var viewers = post.Visibility switch
+        {
+            PostVisibility.Friends => friends,
+            PostVisibility.Custom => audience,
+            _ => [],
+        };
+        // Người đang xem bài cập nhật ngay; bản gửi cho người khác không kèm danh sách người xem.
+        await realtime.ToUsersAsync(viewers, "PostUpdated", dto with { AudienceIds = null }, ct);
+        foreach (var t in newTags)
+            await notifications.NotifyAsync(t, NotificationType.Tagged, me, "Bạn được gắn thẻ",
+                $"{dto.Author.DisplayName} đã gắn thẻ bạn trong một bài viết", new { postId = post.Id }, ct);
+        return dto;
+    }
+
     public async Task DeleteAsync(Guid me, Guid postId, CancellationToken ct)
     {
         var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
@@ -359,6 +426,9 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         var events = await db.Set<Event>().AsNoTracking().IgnoreQueryFilters().Where(e => eventIds.Contains(e.Id))
             .ToDictionaryAsync(e => e.Id, e => new EventBrief(e.Id, e.Title, e.StartAt, e.Location, e.CoverFileId), ct);
         var users = await lookup.UsersAsync(posts.Select(p => p.AuthorId).Concat(tags.Select(t => t.TaggedUserId)), ct);
+        var customMine = posts.Where(p => p.AuthorId == me && p.Visibility == PostVisibility.Custom).Select(p => p.Id).ToList();
+        var audiences = customMine.Count == 0 ? [] : await db.Set<PostAudience>().AsNoTracking()
+            .Where(a => customMine.Contains(a.PostId)).Select(a => new { a.PostId, a.ViewerUserId }).ToListAsync(ct);
 
         return posts.Select(p =>
         {
@@ -368,7 +438,8 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
                 tags.Where(t => t.PostId == p.Id && users.ContainsKey(t.TaggedUserId)).Select(t => users[t.TaggedUserId]).ToList(),
                 p.EventId is { } e && events.TryGetValue(e, out var ev) ? ev : null,
                 p.Location, p.Feeling, breakdown.Sum(b => b.Count), p.CommentCount,
-                mine.TryGetValue(p.Id, out var k) ? k : null, p.CreatedAt, breakdown);
+                mine.TryGetValue(p.Id, out var k) ? k : null, p.CreatedAt, breakdown,
+                customMine.Contains(p.Id) ? audiences.Where(a => a.PostId == p.Id).Select(a => a.ViewerUserId).ToList() : null);
         }).ToList();
     }
 }
