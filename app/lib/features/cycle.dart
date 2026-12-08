@@ -873,7 +873,13 @@ class _CyclePageState extends ConsumerState<CyclePage> {
                 ],
                 Expanded(
                   child: FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: c, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
+                    // Giữ màu nhấn của module chu kỳ; kích thước / bo góc / chữ theo nút lưu chuẩn (FormSaveButton).
+                    style: FilledButton.styleFrom(
+                      backgroundColor: c,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+                    ),
                     onPressed: () {
                       ref.read(storeProvider).put(E.cyclePeriods, {
                         if (x != null) 'id': x.id,
@@ -1015,19 +1021,13 @@ class _CyclePageState extends ConsumerState<CyclePage> {
                     ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: FormTokens.fieldGap),
               TextField(
                 controller: note,
                 minLines: 1,
                 maxLines: 3,
                 onChanged: (_) => set(() {}),
-                decoration: InputDecoration(
-                  hintText: 'Ghi chú thêm…',
-                  prefixIcon: const Icon(Icons.edit_note_rounded),
-                  filled: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                ),
+                decoration: const InputDecoration(labelText: 'Ghi chú', hintText: 'Ghi chú thêm…', prefixIcon: Icon(Icons.edit_note_rounded)),
               ),
             ],
           );
@@ -1049,7 +1049,8 @@ class _CyclePageState extends ConsumerState<CyclePage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => FormSheetBody(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          action: FilledButton(
+          action: FormSaveButton(
+            label: 'Lưu',
             onPressed: () {
               ref.read(storeProvider).put(E.cycleSettings, {
                 ...s.m,
@@ -1064,7 +1065,6 @@ class _CyclePageState extends ConsumerState<CyclePage> {
               });
               Navigator.pop(ctx);
             },
-            child: const Text('Lưu'),
           ),
           children: [
             Row(

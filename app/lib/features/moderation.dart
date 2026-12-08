@@ -167,15 +167,8 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
       _ => 'người dùng',
     };
     return FormSheetBody(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      action: FilledButton.icon(
-        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), backgroundColor: AppColors.expense),
-        onPressed: reason == null || sending ? null : _send,
-        icon: sending
-            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-            : const Icon(Icons.flag_rounded),
-        label: const Text('Gửi báo cáo'),
-      ),
+      padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
+      action: FormSaveButton(label: 'Gửi báo cáo', icon: Icons.flag_rounded, danger: true, onPressed: reason == null || sending ? null : _send),
       children: [
         Text('Báo cáo $what', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
@@ -197,13 +190,13 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
               ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: FormTokens.fieldGap),
         TextField(
           controller: note,
           maxLines: 3,
           minLines: 1,
           maxLength: 1000,
-          decoration: const InputDecoration(hintText: 'Mô tả thêm (không bắt buộc)', counterText: ''),
+          decoration: const InputDecoration(labelText: 'Ghi chú', hintText: 'Mô tả thêm (không bắt buộc)', counterText: ''),
         ),
         if (widget.userName != null && widget.type != ReportTarget.user)
           CheckboxListTile(

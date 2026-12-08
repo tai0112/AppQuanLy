@@ -164,13 +164,17 @@ class BudgetsPage extends ConsumerWidget {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.expense,
                       side: BorderSide(color: AppColors.expense.withValues(alpha: 0.4)),
+                      minimumSize: const Size(0, FormTokens.ctaHeight),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
                     ),
                     icon: const Icon(Icons.delete_outline_rounded, size: 18),
                     label: const Text('Xoá'),
                   ),
                 if (b != null) const SizedBox(width: 10),
                 Expanded(
-                  child: FilledButton.icon(
+                  child: FormSaveButton(
+                    label: 'Lưu định mức',
+                    icon: Icons.check_rounded,
                     onPressed: () {
                       final v = parseAmount(limit.text);
                       if (v <= 0 || (scope != 1 && refId == null)) return showToast(ctx, 'Nhập đủ thông tin', error: true);
@@ -187,8 +191,6 @@ class BudgetsPage extends ConsumerWidget {
                       });
                       Navigator.pop(ctx);
                     },
-                    icon: const Icon(Icons.check_rounded, size: 18),
-                    label: const Text('Lưu định mức'),
                   ),
                 ),
               ],
@@ -199,11 +201,12 @@ class BudgetsPage extends ConsumerWidget {
               TextField(
                 controller: name,
                 decoration: const InputDecoration(
+                  labelText: 'Tên định mức',
                   hintText: 'Tên định mức (VD: Ăn uống tháng)',
                   prefixIcon: Icon(Icons.label_outline_rounded),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: FormTokens.fieldGap),
               AmountField(controller: limit, label: 'Hạn mức', suffix: f.currency(f.baseCurrency)?.symbol),
               const SizedBox(height: 8),
               SizedBox(
@@ -220,14 +223,17 @@ class BudgetsPage extends ConsumerWidget {
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                             alignment: Alignment.center,
                             decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(999)),
-                            child: Text('+${Fmt.compact(add)}', style: TextStyle(color: scheme.primary, fontSize: 12, fontWeight: FontWeight.w700)),
+                            child: Text(
+                              '+${Fmt.compact(add)}',
+                              style: TextStyle(color: scheme.primary, fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ),
                       ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: FormTokens.fieldGap),
               const Text('Áp dụng cho', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
               const SizedBox(height: 6),
               Container(
@@ -250,10 +256,7 @@ class BudgetsPage extends ConsumerWidget {
                             duration: const Duration(milliseconds: 200),
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: scope == e.key ? scheme.primary : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                            decoration: BoxDecoration(color: scope == e.key ? scheme.primary : Colors.transparent, borderRadius: BorderRadius.circular(10)),
                             child: Text(
                               e.value,
                               style: TextStyle(
@@ -286,26 +289,21 @@ class BudgetsPage extends ConsumerWidget {
                                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                                 suffixIcon: scopeQuery.isEmpty
                                     ? null
-                                    : IconButton(tooltip: 'Xoá', 
+                                    : IconButton(
+                                        tooltip: 'Xoá',
                                         icon: const Icon(Icons.close_rounded, size: 18),
                                         onPressed: () => set(() {
                                           scopeSearch.clear();
                                           scopeQuery = '';
                                         }),
                                       ),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                               ),
                             ),
                             const SizedBox(height: 8),
                             Builder(
                               builder: (_) {
                                 final q = scopeQuery.toLowerCase();
-                                final visibleCats = q.isEmpty
-                                    ? rootCats
-                                    : f.categories.where((c) => c.type == 1 && c.name.toLowerCase().contains(q)).toList();
+                                final visibleCats = q.isEmpty ? rootCats : f.categories.where((c) => c.type == 1 && c.name.toLowerCase().contains(q)).toList();
                                 if (visibleCats.isEmpty) {
                                   return Padding(
                                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -352,7 +350,11 @@ class BudgetsPage extends ConsumerWidget {
                                                     const SizedBox(width: 6),
                                                     Text(
                                                       c.name,
-                                                      style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? cc : scheme.onSurface),
+                                                      style: TextStyle(
+                                                        fontSize: 12.5,
+                                                        fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                                                        color: on ? cc : scheme.onSurface,
+                                                      ),
                                                     ),
                                                     if (hasSub) ...[
                                                       const SizedBox(width: 2),
@@ -434,7 +436,10 @@ class BudgetsPage extends ConsumerWidget {
                                               if (pickedCat?.parentId == parentCat.id)
                                                 GestureDetector(
                                                   onTap: () => set(() => refId = parentCat.id),
-                                                  child: Text('Chọn cả mục cha', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: scheme.primary)),
+                                                  child: Text(
+                                                    'Chọn cả mục cha',
+                                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: scheme.primary),
+                                                  ),
                                                 ),
                                             ],
                                           ),
@@ -455,7 +460,10 @@ class BudgetsPage extends ConsumerWidget {
                                                       decoration: BoxDecoration(
                                                         color: subOn ? sc.withValues(alpha: 0.16) : scheme.surfaceContainerLowest,
                                                         borderRadius: BorderRadius.circular(999),
-                                                        border: Border.all(color: subOn ? sc : scheme.outlineVariant.withValues(alpha: 0.6), width: subOn ? 1.5 : 1),
+                                                        border: Border.all(
+                                                          color: subOn ? sc : scheme.outlineVariant.withValues(alpha: 0.6),
+                                                          width: subOn ? 1.5 : 1,
+                                                        ),
                                                       ),
                                                       child: Row(
                                                         mainAxisSize: MainAxisSize.min,
@@ -464,7 +472,11 @@ class BudgetsPage extends ConsumerWidget {
                                                           const SizedBox(width: 5),
                                                           Text(
                                                             sub.name,
-                                                            style: TextStyle(fontSize: 12, fontWeight: subOn ? FontWeight.w700 : FontWeight.w500, color: subOn ? sc : scheme.onSurface),
+                                                            style: TextStyle(
+                                                              fontSize: 12,
+                                                              fontWeight: subOn ? FontWeight.w700 : FontWeight.w500,
+                                                              color: subOn ? sc : scheme.onSurface,
+                                                            ),
                                                           ),
                                                         ],
                                                       ),
@@ -494,26 +506,21 @@ class BudgetsPage extends ConsumerWidget {
                                 prefixIcon: const Icon(Icons.search_rounded, size: 18),
                                 suffixIcon: scopeQuery.isEmpty
                                     ? null
-                                    : IconButton(tooltip: 'Xoá', 
+                                    : IconButton(
+                                        tooltip: 'Xoá',
                                         icon: const Icon(Icons.close_rounded, size: 18),
                                         onPressed: () => set(() {
                                           scopeSearch.clear();
                                           scopeQuery = '';
                                         }),
                                       ),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                               ),
                             ),
                             const SizedBox(height: 8),
                             Builder(
                               builder: (_) {
                                 final q = scopeQuery.toLowerCase();
-                                final visibleAccs = q.isEmpty
-                                    ? accounts
-                                    : accounts.where((a) => a.name.toLowerCase().contains(q)).toList();
+                                final visibleAccs = q.isEmpty ? accounts : accounts.where((a) => a.name.toLowerCase().contains(q)).toList();
                                 if (visibleAccs.isEmpty) {
                                   return Padding(
                                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -549,7 +556,11 @@ class BudgetsPage extends ConsumerWidget {
                                                     const SizedBox(width: 6),
                                                     Text(
                                                       a.name,
-                                                      style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? ac : scheme.onSurface),
+                                                      style: TextStyle(
+                                                        fontSize: 12.5,
+                                                        fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                                                        color: on ? ac : scheme.onSurface,
+                                                      ),
                                                     ),
                                                   ],
                                                 ),
@@ -567,7 +578,7 @@ class BudgetsPage extends ConsumerWidget {
                       )
                     : const SizedBox(width: double.infinity),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: FormTokens.fieldGap),
               const Text('Chu kỳ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
               const SizedBox(height: 6),
               Container(
@@ -583,10 +594,7 @@ class BudgetsPage extends ConsumerWidget {
                             duration: const Duration(milliseconds: 200),
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: period == e.key ? scheme.primary : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                            decoration: BoxDecoration(color: period == e.key ? scheme.primary : Colors.transparent, borderRadius: BorderRadius.circular(10)),
                             child: Text(
                               e.value,
                               style: TextStyle(
@@ -609,7 +617,10 @@ class BudgetsPage extends ConsumerWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
-                    child: Text('${warn.toStringAsFixed(0)}%', style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w800, fontSize: 12)),
+                    child: Text(
+                      '${warn.toStringAsFixed(0)}%',
+                      style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w800, fontSize: 12),
+                    ),
                   ),
                 ],
               ),

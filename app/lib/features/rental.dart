@@ -938,42 +938,36 @@ class _RentalPeriodPageState extends ConsumerState<RentalPeriodPage> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: hasOpen
-                                ? InputDecorator(
-                                    decoration: InputDecoration(
-                                      labelText: 'Số cũ',
-                                      isDense: true,
-                                      helperText: u?.opening == null ? null : Fmt.date(u!.opening!.readOn),
-                                    ),
-                                    child: Text(u?.opening == null ? '—' : fmtMilli(u!.opening!.valueMilli)),
-                                  )
-                                : TextField(
-                                    controller: _open[m.id],
-                                    focusNode: _openFocus[m.id],
-                                    enabled: !settled,
-                                    textInputAction: TextInputAction.next,
-                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                    onChanged: (_) => setState(() {}),
-                                    decoration: InputDecoration(labelText: 'Số đầu (cuối kỳ trước)', isDense: true, errorText: oe),
-                                  ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: _close[m.id],
-                              focusNode: _closeFocus[m.id],
-                              enabled: !settled,
-                              textInputAction: TextInputAction.next,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(labelText: 'Số mới', isDense: true, suffixText: m.unit, errorText: ce),
-                            ),
-                          ),
-                        ],
+                      FieldPair(
+                        gap: 10,
+                        minWidth: 240,
+                        first: hasOpen
+                            ? InputDecorator(
+                                decoration: InputDecoration(
+                                  labelText: 'Số cũ',
+                                  isDense: true,
+                                  helperText: u?.opening == null ? null : Fmt.date(u!.opening!.readOn),
+                                ),
+                                child: Text(u?.opening == null ? '—' : fmtMilli(u!.opening!.valueMilli)),
+                              )
+                            : TextField(
+                                controller: _open[m.id],
+                                focusNode: _openFocus[m.id],
+                                enabled: !settled,
+                                textInputAction: TextInputAction.next,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(labelText: 'Số đầu (cuối kỳ trước)', isDense: true, errorText: oe),
+                              ),
+                        second: TextField(
+                          controller: _close[m.id],
+                          focusNode: _closeFocus[m.id],
+                          enabled: !settled,
+                          textInputAction: TextInputAction.next,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(labelText: 'Số mới', isDense: true, suffixText: m.unit, errorText: ce),
+                        ),
                       ),
                       const SizedBox(height: 4),
                       // Thành tiền ngay dưới ô nhập (tính bằng engine phần nghìn, chưa lưu gì)
@@ -1635,7 +1629,8 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
           ..sort((a, b) => '${b['occurredAt']}'.compareTo('${a['occurredAt']}'));
     final v = parseVnd(amount.text) ?? 0;
     return FormSheetBody(
-      action: FilledButton(
+      action: FormSaveButton(
+        label: linkTx == null ? (income ? 'Ghi thu' : 'Ghi chi') : 'Liên kết',
         onPressed: v <= 0
             ? null
             : () {
@@ -1660,7 +1655,6 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
                   showToast(context, e is StateError ? e.message : '$e', error: true);
                 }
               },
-        child: Text(linkTx == null ? (income ? 'Ghi thu' : 'Ghi chi') : 'Liên kết'),
       ),
       children: [
         Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
@@ -1669,15 +1663,15 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
           'Tạo giao dịch ${income ? 'thu' : 'chi'} thật trong sổ (không tính trùng thu nhập / chi phí).',
           style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: FormTokens.fieldGap),
         TextField(
           controller: amount,
           keyboardType: TextInputType.number,
           inputFormatters: const [ThousandsInputFormatter()],
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ'),
+          decoration: _field('Số tiền', suffix: 'đ'),
         ),
-        const SizedBox(height: 12),
+        _fieldGap,
         SegmentedButton<bool>(
           segments: const [
             ButtonSegment(value: false, label: Text('Giao dịch mới')),
@@ -1686,7 +1680,7 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
           selected: {linkTx != null},
           onSelectionChanged: (s) => setState(() => linkTx = s.first ? (candidates.firstOrNull?['id'] as String?) : null),
         ),
-        const SizedBox(height: 12),
+        _fieldGap,
         if (linkTx == null) ...[
           AccountChips(selected: accountId ?? f.defaultAccount()?.id, onChanged: (a) => setState(() => accountId = a.id)),
           ListTile(
@@ -1698,10 +1692,8 @@ class _PaymentSheetState extends ConsumerState<_PaymentSheet> {
               if (r != null) setState(() => at = r);
             },
           ),
-          TextField(
-            controller: note,
-            decoration: const InputDecoration(labelText: 'Ghi chú'),
-          ),
+          const SizedBox(height: FormTokens.labelGap),
+          TextField(controller: note, decoration: _field('Ghi chú')),
         ] else if (candidates.isEmpty)
           const Text('Không có giao dịch phù hợp còn số tiền chưa phân bổ.')
         else
@@ -1864,7 +1856,8 @@ class _BillSheetState extends ConsumerState<_BillSheet> {
     return _DraftGuard(
       dirty: dirty,
       child: FormSheetBody(
-        action: FilledButton(
+        action: FormSaveButton(
+          label: 'Lưu hoá đơn',
           onPressed: () {
             if (!none && v <= 0) {
               // Lỗi hiện ngay tại ô + đưa con trỏ tới ô sai
@@ -1890,11 +1883,10 @@ class _BillSheetState extends ConsumerState<_BillSheet> {
               showToast(context, e is ArgumentError ? '${e.message}' : '$e', error: true);
             }
           },
-          child: const Text('Lưu hoá đơn'),
         ),
         children: [
           Text('Hoá đơn ${_month(widget.p.period).toLowerCase()}', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
+          const SizedBox(height: FormTokens.fieldGap),
           DropdownButtonFormField<int>(
             isExpanded: true,
             initialValue: group,
@@ -1915,7 +1907,9 @@ class _BillSheetState extends ConsumerState<_BillSheet> {
             child: none
                 ? const SizedBox(width: double.infinity)
                 : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      const SizedBox(height: FormTokens.labelGap),
                       TextField(
                         controller: amount,
                         focusNode: _amountFocus,
@@ -1929,14 +1923,11 @@ class _BillSheetState extends ConsumerState<_BillSheet> {
                           error: _tried && v <= 0 ? 'Nhập số tiền > 0, hoặc bật "Không phát sinh kỳ này"' : null,
                         ),
                       ),
-                      TextField(
-                        controller: supplier,
-                        decoration: const InputDecoration(labelText: 'Nhà cung cấp (tuỳ chọn)'),
-                      ),
-                      TextField(
-                        controller: billNo,
-                        decoration: const InputDecoration(labelText: 'Số hoá đơn (tuỳ chọn)'),
-                      ),
+                      _fieldGap,
+                      TextField(controller: supplier, textInputAction: TextInputAction.next, decoration: _field('Nhà cung cấp (tuỳ chọn)')),
+                      _fieldGap,
+                      TextField(controller: billNo, decoration: _field('Số hoá đơn (tuỳ chọn)')),
+                      const SizedBox(height: FormTokens.labelGap),
                       _Stepper(label: 'Hoá đơn cho số kỳ (chia đều)', value: months, min: 1, max: 12, onChanged: (x) => setState(() => months = x)),
                       if (months > 1 && v > 0) _Note('Mỗi kỳ ${fmtVnd(v ~/ months)} đ (phần lẻ cộng vào kỳ đầu theo thứ tự) — không tính trùng ở các kỳ sau'),
                       ListTile(
@@ -2285,23 +2276,49 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
     if (mounted) Navigator.pop(context);
   }
 
+  // Giá trị ban đầu — để hỏi trước khi bỏ form còn thay đổi chưa lưu.
+  late final String _name0, _serial0, _rollover0, _price0;
+  late final String? _floor0, _parent0;
+  late final int _type0;
+  late final bool _billing0;
+  bool get _dirty =>
+      name.text != _name0 ||
+      serial.text != _serial0 ||
+      rollover.text != _rollover0 ||
+      price.text != _price0 ||
+      floorId != _floor0 ||
+      parentId != _parent0 ||
+      type != _type0 ||
+      billing != _billing0;
+
   @override
-  Widget build(BuildContext context) {
+  void initState() {
+    super.initState();
+    _name0 = name.text;
+    _serial0 = serial.text;
+    _rollover0 = rollover.text;
+    _price0 = price.text;
+    _floor0 = floorId;
+    _parent0 = parentId;
+    _type0 = type;
+    _billing0 = billing;
+  }
+
+  @override
+  Widget build(BuildContext context) => _DraftGuard(dirty: _dirty, child: _form(context));
+
+  Widget _form(BuildContext context) {
     final rv = parseDec(rollover.text);
     final pv = parsePrice(price.text);
     final fee = _fee;
     final unit = type == RMeter.water ? 'm³' : 'kWh';
     return FormSheetBody(
-      action: FilledButton(onPressed: name.text.trim().isEmpty || rv.error != null || pv.error != null ? null : _save, child: const Text('Lưu công tơ')),
+      action: FormSaveButton(label: 'Lưu công tơ', onPressed: name.text.trim().isEmpty || rv.error != null || pv.error != null ? null : _save),
       children: [
         Text(m == null ? 'Công tơ mới' : 'Sửa công tơ', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        TextField(
-          controller: name,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Tên công tơ'),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: FormTokens.fieldGap),
+        TextField(controller: name, onChanged: (_) => setState(() {}), decoration: _field('Tên công tơ', required: true)),
+        _fieldGap,
         SegmentedButton<int>(
           segments: const [
             ButtonSegment(value: RMeter.electric, label: Text('Điện'), icon: Icon(Icons.bolt_rounded)),
@@ -2310,16 +2327,18 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
           selected: {type},
           onSelectionChanged: (s) => setState(() => type = s.first),
         ),
+        _fieldGap,
         DropdownButtonFormField<String?>(
           initialValue: floorId,
-          decoration: const InputDecoration(labelText: 'Tầng'),
+          decoration: _field('Tầng'),
           items: [
             const DropdownMenuItem(value: null, child: Text('Công tơ chung / tổng')),
             for (final f in widget.d.floors.where((f) => !f.archived)) DropdownMenuItem(value: f.id, child: Text(f.name)),
           ],
           onChanged: (v) => setState(() => floorId = v),
         ),
-        if (billing)
+        if (billing) ...[
+          if (fee != null) _fieldGap,
           fee == null
               ? const _Note('Chưa có khoản phí "Theo công tơ" cho loại này — thêm ở Quản lý › Đơn giá & khoản phí để tính tiền.')
               : TextField(
@@ -2339,6 +2358,8 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
                         : IconButton(tooltip: 'Dùng giá chung', icon: const Icon(Icons.undo_rounded), onPressed: () => setState(price.clear)),
                   ),
                 ),
+        ],
+        const SizedBox(height: FormTokens.labelGap),
         Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
@@ -2349,7 +2370,7 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
             children: [
               DropdownButtonFormField<String?>(
                 initialValue: parentId,
-                decoration: const InputDecoration(labelText: 'Thuộc công tơ tổng'),
+                decoration: _field('Thuộc công tơ tổng'),
                 items: [
                   const DropdownMenuItem(value: null, child: Text('Không')),
                   for (final x in widget.d.meters.where((x) => x.id != m?.id && x.floorId == null)) DropdownMenuItem(value: x.id, child: Text(x.name)),
@@ -2363,16 +2384,15 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
                 title: const Text('Dùng để tính tiền'),
                 subtitle: const Text('Tắt cho công tơ tổng chỉ để đối chiếu (tránh cộng hai lần)'),
               ),
-              TextField(
-                controller: serial,
-                decoration: const InputDecoration(labelText: 'Số seri (tuỳ chọn)'),
-              ),
+              TextField(controller: serial, textInputAction: TextInputAction.next, onChanged: (_) => setState(() {}), decoration: _field('Số seri (tuỳ chọn)')),
+              _fieldGap,
               TextField(
                 controller: rollover,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(labelText: 'Giới hạn quay vòng (vd 99999,9)', errorText: rv.error),
+                decoration: _field('Giới hạn quay vòng', hint: 'vd 99999,9', error: rv.error),
               ),
+              const SizedBox(height: FormTokens.labelGap),
             ],
           ),
         ),
@@ -2475,7 +2495,8 @@ class _OccupancySheetState extends ConsumerState<_OccupancySheet> {
         : occupancyConflict(widget.d.occupancies, tenantId: widget.tenantId, floorId: floorId!, from: from, to: to, ignoreId: widget.occ?.id);
     final bad = to != null && to!.isBefore(from);
     return FormSheetBody(
-      action: FilledButton(
+      action: FormSaveButton(
+        label: 'Lưu',
         onPressed: floorId == null || conflict != null || bad
             ? null
             : () {
@@ -2491,17 +2512,17 @@ class _OccupancySheetState extends ConsumerState<_OccupancySheet> {
                 });
                 Navigator.pop(context);
               },
-        child: const Text('Lưu'),
       ),
       children: [
         Text('Phạm vi thuê — ${widget.d.tenants[widget.tenantId]?.name ?? ''}', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
+        const SizedBox(height: FormTokens.fieldGap),
         DropdownButtonFormField<String?>(
           initialValue: floorId,
-          decoration: const InputDecoration(labelText: 'Tầng'),
+          decoration: _field('Tầng', required: true),
           items: [for (final f in widget.d.floors.where((f) => !f.archived)) DropdownMenuItem(value: f.id, child: Text(f.name))],
           onChanged: (v) => setState(() => floorId = v),
         ),
+        const SizedBox(height: FormTokens.labelGap),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.login_rounded),
@@ -2972,31 +2993,30 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
         : const <RFee>[];
     final amountErr = method == RFee.meter ? parsePrice(amount.text).error : null;
     return FormSheetBody(
-      action: FilledButton(
+      action: FormSaveButton(
+        label: 'Lưu mẫu phí',
         onPressed: name.text.trim().isEmpty || am == null || mp == null || (method == RFee.percent && base.isEmpty) || _startError != null
             ? null
             : () => _save(am, mp),
-        child: const Text('Lưu mẫu phí'),
       ),
       children: [
         Text(f == null ? 'Mẫu phí mới' : 'Sửa mẫu phí', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        TextField(
-          controller: name,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Tên khoản phí'),
-        ),
+        const SizedBox(height: FormTokens.fieldGap),
+        const _FormGroupTitle('Thông tin chung', first: true),
+        TextField(controller: name, onChanged: (_) => setState(() {}), decoration: _field('Tên khoản phí', required: true)),
+        _fieldGap,
         DropdownButtonFormField<int>(
           isExpanded: true,
           initialValue: group,
-          decoration: const InputDecoration(labelText: 'Nhóm (đối chiếu hoá đơn)'),
+          decoration: _field('Nhóm (đối chiếu hoá đơn)'),
           items: [for (final e in RFee.groups.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
           onChanged: (v) => setState(() => group = v ?? group),
         ),
+        const _FormGroupTitle('Cách tính & đơn giá'),
         DropdownButtonFormField<int>(
           isExpanded: true,
           initialValue: method,
-          decoration: const InputDecoration(labelText: 'Cách tính'),
+          decoration: _field('Cách tính'),
           items: [for (final e in RFee.methods.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
           onChanged: f != null
               ? null // đổi cách tính làm sai lịch sử → tạo mẫu mới
@@ -3005,7 +3025,8 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
                   amount.clear();
                 }),
         ),
-        if (method != RFee.manual)
+        if (method != RFee.manual) ...[
+          _fieldGap,
           TextField(
             controller: amount,
             keyboardType: method == RFee.fixed || method == RFee.quantity ? TextInputType.number : const TextInputType.numberWithOptions(decimal: true),
@@ -3023,6 +3044,7 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
               errorText: amountErr ?? (amount.text.isNotEmpty && am == null ? 'Số không hợp lệ' : null),
             ),
           ),
+        ],
         if (method != RFee.manual && amount.text.trim().isEmpty) const _Note('Chưa nhập = chưa cấu hình (không coi là 0 đ). Muốn miễn phí hãy nhập 0.'),
         if (overlap.isNotEmpty)
           _Note(
@@ -3040,7 +3062,8 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
               if (r != null) setState(() => rateFrom = monthStart(r));
             },
           ),
-        if (method == RFee.meter || allocation == RFee.byConsumption)
+        if (method == RFee.meter || allocation == RFee.byConsumption) ...[
+          const SizedBox(height: FormTokens.fieldGap - 4),
           SegmentedButton<int>(
             segments: const [
               ButtonSegment(value: RMeter.electric, label: Text('Công tơ điện')),
@@ -3049,14 +3072,16 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
             selected: {meterType},
             onSelectionChanged: (s) => setState(() => meterType = s.first),
           ),
+        ],
         if (method == RFee.meter && widget.d.meters.any((m) => m.type == meterType && meterPrices.containsKey(m.id))) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: FormTokens.fieldGap),
           const Text('Đơn giá riêng theo tầng', style: TextStyle(fontWeight: FontWeight.w600)),
           Text(
             'Để trống = dùng đơn giá chung${am == null ? '' : ' (${fmtMilli(am, group: true)} đ/$unit)'}',
             style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
-          for (final m in widget.d.meters.where((m) => m.type == meterType && meterPrices.containsKey(m.id)))
+          for (final m in widget.d.meters.where((m) => m.type == meterType && meterPrices.containsKey(m.id))) ...[
+            const SizedBox(height: FormTokens.labelGap + 4),
             TextField(
               controller: meterPrices[m.id],
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -3068,12 +3093,14 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
                 errorText: parsePrice(meterPrices[m.id]!.text).error,
               ),
             ),
+          ],
         ],
+        if (method == RFee.fixed || method == RFee.quantity || method == RFee.percent) const _FormGroupTitle('Chia cho người thuê'),
         if (method == RFee.fixed || method == RFee.quantity)
           DropdownButtonFormField<int>(
             isExpanded: true,
             initialValue: allocation,
-            decoration: const InputDecoration(labelText: 'Phân bổ'),
+            decoration: _field('Phân bổ'),
             items: [
               for (final e in RFee.allocations.entries.where((e) => method == RFee.fixed || [RFee.perTenant, RFee.perFloor, RFee.byHeadcount].contains(e.key)))
                 DropdownMenuItem(value: e.key, child: Text(e.value)),
@@ -3081,14 +3108,15 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
             onChanged: (v) => setState(() => allocation = v ?? allocation),
           ),
         if (method == RFee.fixed && allocation == RFee.byRatio)
-          for (final e in ratios.entries)
+          for (final e in ratios.entries) ...[
+            _fieldGap,
             TextField(
               controller: e.value,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(labelText: 'Tỷ lệ ${widget.d.tenants[e.key]?.name ?? ''}', suffixText: '%'),
             ),
+          ],
         if (method == RFee.percent) ...[
-          const SizedBox(height: 8),
           const Text('Tính trên các khoản', style: TextStyle(fontWeight: FontWeight.w600)),
           Wrap(
             spacing: 6,
@@ -3098,6 +3126,7 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
             ],
           ),
         ],
+        const _FormGroupTitle('Thời gian & chu kỳ'),
         _Stepper(label: 'Chu kỳ (tháng / lần)', value: cycle, min: 1, max: 12, onChanged: (v) => setState(() => cycle = v)),
         // Tháng bắt đầu áp dụng — sửa được cả khi đã tạo (không muộn hơn kỳ đã phát hành phiếu có khoản này)
         ListTile(
@@ -3146,7 +3175,7 @@ class _FeeSheetState extends ConsumerState<_FeeSheet> {
             ),
         ],
         if (f != null) ...[
-          const SizedBox(height: 4),
+          const SizedBox(height: FormTokens.labelGap),
           Wrap(
             spacing: 8,
             runSpacing: 4,

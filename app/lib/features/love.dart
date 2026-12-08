@@ -146,8 +146,9 @@ class LovePage extends ConsumerWidget {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => FormSheetBody(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          action: FilledButton(
+          padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
+          action: FormSaveButton(
+            label: 'Lưu',
             onPressed: () {
               if (name.text.trim().isEmpty) return;
               ref.read(storeProvider).put(E.loveCounters, {
@@ -161,11 +162,9 @@ class LovePage extends ConsumerWidget {
               });
               Navigator.pop(ctx);
             },
-            child: const Text('Lưu'),
           ),
           children: [
-            const Text('Thiết lập ngày yêu', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 12),
+            const FormSheetHeader(title: 'Thiết lập ngày yêu', icon: Icons.favorite_rounded, color: AppColors.love),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
@@ -185,11 +184,12 @@ class LovePage extends ConsumerWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: FormTokens.fieldGap),
             TextField(
               controller: name,
               decoration: const InputDecoration(labelText: 'Tên người ấy'),
             ),
+            const SizedBox(height: FormTokens.labelGap),
             InfoTile(
               icon: Icons.favorite,
               label: 'Ngày bắt đầu',

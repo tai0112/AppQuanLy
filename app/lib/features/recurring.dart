@@ -306,9 +306,9 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.expense,
                     side: const BorderSide(color: AppColors.expense),
-                    minimumSize: const Size(0, 50),
+                    minimumSize: const Size(0, FormTokens.ctaHeight),
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
                   ),
                   icon: const Icon(Icons.delete_outline_rounded),
                   label: const Text('Xoá'),
@@ -320,11 +320,8 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
                 const SizedBox(width: 12),
               ],
               Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
+                child: FormSaveButton(
+                  label: 'Lưu quy tắc',
                   onPressed: () {
                     final amt = parseAmount(amount.text);
                     if (amt <= 0) return showToast(ctx, 'Nhập số tiền hợp lệ', error: true);
@@ -353,7 +350,6 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
                     Haptic.lightImpact();
                     Navigator.pop(ctx);
                   },
-                  child: const Text('Lưu quy tắc', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                 ),
               ),
             ],
@@ -375,13 +371,13 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
             ),
             const SizedBox(height: 18),
             AmountField(controller: amount, label: 'Số tiền', suffix: sym),
-            const SizedBox(height: 12),
+            const SizedBox(height: FormTokens.fieldGap),
             TextField(
               controller: name,
               decoration: InputDecoration(
-                labelText: 'Tên quy tắc (VD: Tiền nhà, Lương)',
+                labelText: 'Tên quy tắc',
+                hintText: 'Tên quy tắc (VD: Tiền nhà, Lương)',
                 prefixIcon: const Icon(Icons.label_outline_rounded),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               ),
             ),
             const _Section('Tài khoản & danh mục'),
@@ -497,11 +493,7 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
             const SizedBox(height: 8),
             TextField(
               controller: note,
-              decoration: InputDecoration(
-                labelText: 'Ghi chú (tuỳ chọn)',
-                prefixIcon: const Icon(Icons.notes_rounded),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-              ),
+              decoration: InputDecoration(labelText: 'Ghi chú (tuỳ chọn)', prefixIcon: const Icon(Icons.notes_rounded)),
             ),
             if (existing != null)
               SwitchListTile(

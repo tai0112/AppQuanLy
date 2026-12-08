@@ -34,6 +34,27 @@ InputDecoration _field(String label, {bool required = false, String? suffix, Str
   errorMaxLines: 3,
 );
 
+/// Khoảng cách chuẩn giữa hai trường trong form nhà cho thuê (UI 2.0).
+const _fieldGap = SizedBox(height: FormTokens.fieldGap);
+
+/// Tiêu đề nhóm nhỏ trong form dài — chia form thành từng phần dễ quét mắt (chỉ trình bày, không đổi logic).
+class _FormGroupTitle extends StatelessWidget {
+  const _FormGroupTitle(this.text, {this.first = false});
+  final String text;
+
+  /// Nhóm đầu tiên ngay dưới tiêu đề form → không cần khoảng cách nhóm phía trên.
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(top: first ? 0 : FormTokens.sectionGap, bottom: FormTokens.labelGap + 4),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 0.2, color: Theme.of(context).colorScheme.onSurfaceVariant),
+    ),
+  );
+}
+
 // ═══════════════════════════════ Cảnh báo có hành động ═══════════════════════════════
 
 /// Cách xử lý khi cảnh báo không có thao tác trực tiếp.

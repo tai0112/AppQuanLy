@@ -471,8 +471,9 @@ Future<void> editCategory(BuildContext context, WidgetRef ref, {required int typ
                     // Nhóm cha
                     if (!hasChildren && roots.isNotEmpty) ...[
                       const _Label('Thuộc nhóm'),
+                      // Cao theo cỡ chữ hệ thống: chữ lớn không bị cắt (40dp ở cỡ chữ mặc định)
                       SizedBox(
-                        height: 40,
+                        height: MediaQuery.textScalerOf(ctx).scale(22) + 18,
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [

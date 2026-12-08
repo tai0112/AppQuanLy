@@ -458,11 +458,10 @@ class _RuleEditorState extends State<_RuleEditor> {
     return FormSheetBody(
       action: ValueListenableBuilder(
         valueListenable: name,
-        builder: (_, v, _) => FilledButton(onPressed: v.text.trim().isEmpty ? null : submit, child: Text(widget.initial == null ? 'Thêm' : 'Lưu')),
+        builder: (_, v, _) => FormSaveButton(label: widget.initial == null ? 'Thêm' : 'Lưu', onPressed: v.text.trim().isEmpty ? null : submit),
       ),
       children: [
-        Text(widget.initial == null ? 'Thêm ngày nghỉ' : 'Sửa ngày nghỉ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 12),
+        FormSheetHeader(title: widget.initial == null ? 'Thêm ngày nghỉ' : 'Sửa ngày nghỉ', icon: Icons.beach_access_rounded),
         TextField(
           controller: name,
           autofocus: widget.initial == null,

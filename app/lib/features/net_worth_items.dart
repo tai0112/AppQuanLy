@@ -107,14 +107,7 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
     final isAsset = _kind == NwItemKind.asset;
     return FormSheetBody(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      action: FilledButton(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(52),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-        onPressed: _save,
-        child: Text(editing ? 'Lưu thay đổi' : (isAsset ? 'Thêm tài sản' : 'Thêm nghĩa vụ'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-      ),
+      action: FormSaveButton(label: editing ? 'Lưu thay đổi' : (isAsset ? 'Thêm tài sản' : 'Thêm nghĩa vụ'), onPressed: _save),
       children: [
         Row(
           children: [
@@ -178,21 +171,17 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
                   ),
                 ),
         ),
-        Row(
+        FieldPair(
+          flex: (3, 2),
           crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: AmountField(controller: _value, label: editing ? 'Giá trị ban đầu' : 'Giá trị hiện tại'),
-            ),
-            const SizedBox(width: 12),
-            DropdownButton<String>(
-              value: f.currencies.any((c) => c.code == _currency) ? _currency : null,
-              hint: Text(_currency),
-              underline: const SizedBox(),
-              items: [for (final c in f.currencies) DropdownMenuItem(value: c.code, child: Text(c.code))],
-              onChanged: editing && NetWorthItems(f.store).valuationsOf(widget.item!.id).isNotEmpty ? null : (v) => setState(() => _currency = v!),
-            ),
-          ],
+          first: AmountField(controller: _value, label: editing ? 'Giá trị ban đầu' : 'Giá trị hiện tại'),
+          second: DropdownButtonFormField<String>(
+            initialValue: f.currencies.any((c) => c.code == _currency) ? _currency : null,
+            hint: Text(_currency),
+            decoration: const InputDecoration(labelText: 'Tiền tệ'),
+            items: [for (final c in f.currencies) DropdownMenuItem(value: c.code, child: Text(c.code))],
+            onChanged: editing && NetWorthItems(f.store).valuationsOf(widget.item!.id).isNotEmpty ? null : (v) => setState(() => _currency = v!),
+          ),
         ),
         if (editing)
           Padding(
@@ -229,11 +218,8 @@ Future<void> showValuationForm(BuildContext context, WidgetRef ref, NwItem item)
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => FormSheetBody(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        action: FilledButton(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(52),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
+        action: FormSaveButton(
+          label: 'Lưu giá trị',
           onPressed: () {
             final v = parseAmount(value.text);
             final err = NetWorthActions.validateValuation(value: v, date: date);
@@ -242,7 +228,6 @@ Future<void> showValuationForm(BuildContext context, WidgetRef ref, NwItem item)
             Haptic.mediumImpact();
             Navigator.pop(ctx);
           },
-          child: const Text('Lưu giá trị', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
         ),
         children: [
           Row(
@@ -316,11 +301,8 @@ Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem 
         }
         return FormSheetBody(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          action: FilledButton(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            ),
+          action: FormSaveButton(
+            label: 'Thêm lần định giá này',
             onPressed: value == null
                 ? null
                 : () {
@@ -339,7 +321,6 @@ Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem 
                     Haptic.mediumImpact();
                     Navigator.pop(ctx);
                   },
-            child: const Text('Thêm lần định giá này', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
           ),
           children: [
             Row(
@@ -370,29 +351,24 @@ Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem 
                 ],
                 onChanged: (v) => set(() => id = v),
               ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: qty,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Khối lượng'),
-                    onChanged: (_) => set(() {}),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: SegmentTabs<String>(
-                    value: unit,
-                    values: GoldMath.units,
-                    labels: [for (final u in GoldMath.units) marketUnitLabel(u)],
-                    icons: const [Icons.scale_rounded, Icons.scale_outlined, Icons.grain_rounded],
-                    height: 44,
-                    onChanged: (u) => set(() => unit = u),
-                  ),
-                ),
-              ],
+            const SizedBox(height: FormTokens.fieldGap),
+            FieldPair(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              minWidth: 300,
+              first: TextField(
+                controller: qty,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Khối lượng'),
+                onChanged: (_) => set(() {}),
+              ),
+              second: SegmentTabs<String>(
+                value: unit,
+                values: GoldMath.units,
+                labels: [for (final u in GoldMath.units) marketUnitLabel(u)],
+                icons: const [Icons.scale_rounded, Icons.scale_outlined, Icons.grain_rounded],
+                height: 44,
+                onChanged: (u) => set(() => unit = u),
+              ),
             ),
             const SizedBox(height: 14),
             AnimatedSwitcher(

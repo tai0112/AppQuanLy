@@ -379,16 +379,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                     color: scheme.surface,
                     border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.35))),
                   ),
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
+                  child: FormSaveButton(
+                    label: 'Lưu phân quyền (${selected.length} chức năng)',
                     onPressed: () {
                       Navigator.pop(ctx);
                       _run(() => api.put('/admin/roles/${r['id']}/operations', {'ids': selected.toList()}), 'Đã cập nhật quyền');
                     },
-                    child: Text('Lưu phân quyền (${selected.length} chức năng)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                   ),
                 ),
               ],
@@ -411,17 +407,13 @@ class _AdminPageState extends ConsumerState<AdminPage> {
         builder: (ctx, set) {
           final scheme = Theme.of(ctx).colorScheme;
           return FormSheetBody(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
+            padding: FormTokens.sheetPadding,
+            action: FormSaveButton(
+              label: 'Lưu vai trò',
               onPressed: () {
                 Navigator.pop(ctx);
                 _run(() => api.put('/admin/users/${u['id']}/roles', {'ids': selected.toList()}), 'Đã cập nhật vai trò');
               },
-              child: const Text('Lưu vai trò', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             ),
             children: [
               Center(
@@ -432,27 +424,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                   decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
-                    child: Icon(Icons.badge_rounded, color: scheme.primary),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Phân vai trò', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                        Text('${u['displayName']} · @${u['username']}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                      ],
-                    ),
-                  ),
-                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
-                ],
-              ),
-              const SizedBox(height: 16),
+              FormSheetHeader(title: 'Phân vai trò', subtitle: '${u['displayName']} · @${u['username']}', icon: Icons.badge_rounded),
               for (final r in roles)
                 Builder(
                   builder: (_) {
@@ -773,19 +745,15 @@ class _AdminPageState extends ConsumerState<AdminPage> {
         builder: (ctx, set) {
           final scheme = Theme.of(ctx).colorScheme;
           return FormSheetBody(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
+            padding: FormTokens.sheetPadding,
+            action: FormSaveButton(
+              label: 'Tạo người dùng',
               onPressed: () {
                 if (name.text.trim().isEmpty) return set(() => error = 'Vui lòng nhập tên hiển thị');
                 if (username.text.trim().isEmpty) return set(() => error = 'Vui lòng nhập tên đăng nhập');
                 if (password.text.length < 6) return set(() => error = 'Mật khẩu tối thiểu 6 ký tự');
                 Navigator.pop(ctx, true);
               },
-              child: const Text('Tạo người dùng', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             ),
             children: [
               Center(
@@ -796,62 +764,34 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                   decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
-                    child: Icon(Icons.person_add_alt_1_rounded, color: scheme.primary),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Thêm người dùng mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                        Text('Tạo tài khoản và phân quyền ban đầu', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                      ],
-                    ),
-                  ),
-                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-                ],
+              FormSheetHeader(
+                title: 'Thêm người dùng mới',
+                subtitle: 'Tạo tài khoản và phân quyền ban đầu',
+                icon: Icons.person_add_alt_1_rounded,
+                onClose: () => Navigator.pop(ctx, false),
               ),
-              const SizedBox(height: 16),
               TextField(
                 controller: name,
                 textCapitalization: TextCapitalization.words,
-                decoration: InputDecoration(
-                  labelText: 'Tên hiển thị',
-                  prefixIcon: const Icon(Icons.person_outline_rounded),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+                decoration: const InputDecoration(labelText: 'Tên hiển thị', prefixIcon: Icon(Icons.person_outline_rounded)),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: FormTokens.fieldGap),
               TextField(
                 controller: username,
-                decoration: InputDecoration(
-                  labelText: 'Tên đăng nhập (chữ thường, số, _ .)',
-                  prefixIcon: const Icon(Icons.alternate_email_rounded),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+                decoration: const InputDecoration(labelText: 'Tên đăng nhập (chữ thường, số, _ .)', prefixIcon: Icon(Icons.alternate_email_rounded)),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: FormTokens.fieldGap),
               TextField(
                 controller: email,
                 keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  labelText: 'Email',
-                  prefixIcon: const Icon(Icons.email_outlined),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+                decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email_outlined)),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: FormTokens.fieldGap),
               TextField(
                 controller: password,
                 decoration: InputDecoration(
                   labelText: 'Mật khẩu ban đầu',
                   prefixIcon: const Icon(Icons.lock_outline_rounded),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   suffixIcon: IconButton(
                     tooltip: 'Tạo ngẫu nhiên',
                     onPressed: () => set(() => password.text = _randomPassword()),
@@ -859,9 +799,9 @@ class _AdminPageState extends ConsumerState<AdminPage> {
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: FormTokens.sectionGap),
               const Text('Vai trò', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              const SizedBox(height: 8),
+              const SizedBox(height: FormTokens.labelGap),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,

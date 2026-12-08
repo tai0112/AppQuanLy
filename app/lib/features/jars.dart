@@ -670,7 +670,8 @@ Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categ
         final currencies = f.currencies;
         return FormSheetBody(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          action: FilledButton(
+          action: FormSaveButton(
+            label: 'Lưu',
             onPressed: () {
               if (name.text.trim().isEmpty) return showToast(ctx, 'Nhập tên hũ', error: true);
               final t = parseAmount(target.text);
@@ -703,7 +704,6 @@ Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categ
               });
               Navigator.pop(ctx);
             },
-            child: const Text('Lưu'),
           ),
           children: [
             Text(j == null ? 'Tạo hũ tiết kiệm' : 'Sửa hũ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
@@ -716,9 +716,9 @@ Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categ
             TextField(
               controller: name,
               maxLength: 100,
-              decoration: const InputDecoration(labelText: 'Tên hũ (VD: Laptop mới, Du lịch Nhật)', counterText: ''),
+              decoration: const InputDecoration(labelText: 'Tên hũ', hintText: 'VD: Laptop mới, Du lịch Nhật', counterText: ''),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: FormTokens.fieldGap),
             Text(
               'Danh mục',
               style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
@@ -757,31 +757,47 @@ Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categ
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: AmountField(controller: target, label: 'Mục tiêu (để trống nếu không đặt)', suffix: f.currency(currency)?.symbol),
+            const SizedBox(height: FormTokens.fieldGap),
+            if (currencies.length > 1)
+              FieldPair(
+                flex: (3, 2),
+                first: AmountField(controller: target, label: 'Mục tiêu (tuỳ chọn)', suffix: f.currency(currency)?.symbol),
+                second: DropdownButtonFormField<String>(
+                  initialValue: currency,
+                  decoration: const InputDecoration(labelText: 'Tiền tệ'),
+                  // Đã có lịch sử nạp/rút thì giữ tiền tệ (đổi sẽ làm sai nghĩa số dư cũ)
+                  onChanged: hasHistory ? null : (v) => set(() => currency = v ?? currency),
+                  items: [for (final c in currencies) DropdownMenuItem(value: c.code, child: Text(c.code))],
                 ),
-                if (currencies.length > 1) ...[
-                  const SizedBox(width: 8),
-                  DropdownButton<String>(
-                    value: currency,
-                    // Đã có lịch sử nạp/rút thì giữ tiền tệ (đổi sẽ làm sai nghĩa số dư cũ)
-                    onChanged: hasHistory ? null : (v) => set(() => currency = v ?? currency),
-                    items: [for (final c in currencies) DropdownMenuItem(value: c.code, child: Text(c.code))],
-                  ),
-                ],
-              ],
-            ),
-            InfoTile(
-              icon: Icons.flag_rounded,
-              label: 'Hạn hoàn thành',
-              value: deadline == null ? 'Không đặt' : Fmt.date(deadline!),
+              )
+            else
+              AmountField(controller: target, label: 'Mục tiêu (tuỳ chọn)', suffix: f.currency(currency)?.symbol),
+            // Nhãn trên, giá trị dưới: màn hẹp / chữ lớn giá trị xuống dòng thay vì bị cắt "…".
+            Pressable(
               onTap: () async {
                 final d = await pickDateTime(ctx, deadline ?? DateTime.now().add(const Duration(days: 180)), withTime: false);
                 set(() => deadline = d);
               },
+              scale: 0.98,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.flag_rounded, color: scheme.primary),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Hạn hoàn thành', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                          Text(deadline == null ? 'Không đặt' : Fmt.date(deadline!), style: const TextStyle(fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 8),
             ColorPickerRow(

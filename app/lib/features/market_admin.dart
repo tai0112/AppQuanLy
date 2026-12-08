@@ -274,27 +274,31 @@ class _MarketAdminPageState extends ConsumerState<MarketAdminPage> {
                     ),
                     if (p.active) ...[
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          for (final (k, s) in p.sides.indexed) ...[
-                            if (k > 0) const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: _c(p, s),
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                inputFormatters: const [ThousandsInputFormatter()],
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  labelText: marketSideLabel(s),
-                                  helperText: p.last[s] == null
-                                      ? 'Chưa có giá'
-                                      : 'Trước: ${amountText(p.last[s]!.value)}${p.last[s]!.at == null ? '' : ' · ${Fmt.date(p.last[s]!.at!)}'}',
-                                  helperMaxLines: 2,
-                                ),
-                              ),
+                      // Hai giá (mua / bán) cạnh nhau; màn hẹp hoặc chữ lớn → xếp dọc thay vì bóp ô.
+                      Builder(
+                        builder: (_) {
+                          Widget field(String s) => TextField(
+                            controller: _c(p, s),
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: const [ThousandsInputFormatter()],
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText: marketSideLabel(s),
+                              helperText: p.last[s] == null
+                                  ? 'Chưa có giá'
+                                  : 'Trước: ${amountText(p.last[s]!.value)}${p.last[s]!.at == null ? '' : ' · ${Fmt.date(p.last[s]!.at!)}'}',
+                              helperMaxLines: 2,
                             ),
-                          ],
-                        ],
+                          );
+                          final sides = p.sides.toList();
+                          if (sides.length == 2) return FieldPair(gap: 10, first: field(sides[0]), second: field(sides[1]));
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final (k, s) in sides.indexed) ...[if (k > 0) const SizedBox(width: 10), Expanded(child: field(s))],
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ],

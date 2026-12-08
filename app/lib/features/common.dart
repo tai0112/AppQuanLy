@@ -565,36 +565,50 @@ class FirstDayPicker extends ConsumerWidget {
     final store = ref.watchTables(const [E.appSettings]);
     final cfg = TimeConfig.of(store);
     final scheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        for (var wd = 1; wd <= 7; wd++)
-          Tooltip(
-            message: Fmt.weekdays[wd - 1],
-            child: Pressable(
-              onTap: () {
-                if (wd == cfg.firstDayOfWeek) return;
-                Haptic.selectionClick();
-                cfg.copyWith(firstDayOfWeek: wd).save(store);
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: wd == cfg.firstDayOfWeek ? scheme.primary : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-                ),
-                child: Text(
-                  Fmt.weekdaysShort[wd - 1],
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: wd == cfg.firstDayOfWeek ? scheme.onPrimary : scheme.onSurfaceVariant),
+    // 7 ô tròn chia đều bề ngang: màn hẹp thu nhỏ ô (tối đa 40) + chữ co theo ô → không tràn ở 320dp / chữ lớn
+    return LayoutBuilder(
+      builder: (context, c) {
+        final d = ((c.maxWidth - 6 * 4) / 7).clamp(28.0, 40.0);
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (var wd = 1; wd <= 7; wd++)
+              Tooltip(
+                message: Fmt.weekdays[wd - 1],
+                child: Pressable(
+                  onTap: () {
+                    if (wd == cfg.firstDayOfWeek) return;
+                    Haptic.selectionClick();
+                    cfg.copyWith(firstDayOfWeek: wd).save(store);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    width: d,
+                    height: d,
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: wd == cfg.firstDayOfWeek ? scheme.primary : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        Fmt.weekdaysShort[wd - 1],
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: wd == cfg.firstDayOfWeek ? scheme.onPrimary : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

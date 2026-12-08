@@ -115,28 +115,21 @@ class _ElectricityPageState extends ConsumerState<ElectricityPage> {
                       : Column(
                           key: const ValueKey('k'),
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: oldIdx,
-                                    keyboardType: TextInputType.number,
-                                    onChanged: (_) => setState(() {}),
-                                    decoration: const InputDecoration(labelText: 'Chỉ số cũ'),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: TextField(
-                                    controller: newIdx,
-                                    keyboardType: TextInputType.number,
-                                    onChanged: (_) => setState(() {}),
-                                    decoration: const InputDecoration(labelText: 'Chỉ số mới'),
-                                  ),
-                                ),
-                              ],
+                            FieldPair(
+                              first: TextField(
+                                controller: oldIdx,
+                                keyboardType: TextInputType.number,
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(labelText: 'Chỉ số cũ'),
+                              ),
+                              second: TextField(
+                                controller: newIdx,
+                                keyboardType: TextInputType.number,
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(labelText: 'Chỉ số mới'),
+                              ),
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: FormTokens.fieldGap),
                             TextField(
                               controller: kwh,
                               keyboardType: TextInputType.number,
@@ -313,10 +306,10 @@ class _ElectricityPageState extends ConsumerState<ElectricityPage> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => FormSheetBody(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
           action: Row(
             children: [
-              if (table != null && store.all(E.priceTables).length > 1)
+              if (table != null && store.all(E.priceTables).length > 1) ...[
                 TextButton(
                   onPressed: () {
                     store.remove(E.priceTables, table.id);
@@ -324,108 +317,80 @@ class _ElectricityPageState extends ConsumerState<ElectricityPage> {
                   },
                   child: const Text('Xoá bảng', style: TextStyle(color: AppColors.expense)),
                 ),
-              const Spacer(),
-              FilledButton(
-                onPressed: () {
-                  final saved = store.put(E.priceTables, {
-                    if (table != null) ...table.m,
-                    'name': name.text.trim(),
-                    'vatPercent': double.tryParse(vat.text) ?? 0,
-                    'fixedFee': parseAmount(fee.text),
-                    'isDefault': table?.isDefault ?? store.all(E.priceTables).isEmpty,
-                  });
-                  for (final id in removed) {
-                    store.remove(E.tiers, id);
-                  }
-                  for (final (i, r) in rows.indexed) {
-                    store.put(E.tiers, {
-                      if (r.id != null) 'id': r.id,
-                      'priceTableId': saved['id'],
-                      'tierOrder': i + 1,
-                      'fromKwh': int.tryParse(r.from.text) ?? 0,
-                      'toKwh': int.tryParse(r.to.text),
-                      'price': parseAmount(r.price.text),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: FormSaveButton(
+                  label: 'Lưu',
+                  onPressed: () {
+                    final saved = store.put(E.priceTables, {
+                      if (table != null) ...table.m,
+                      'name': name.text.trim(),
+                      'vatPercent': double.tryParse(vat.text) ?? 0,
+                      'fixedFee': parseAmount(fee.text),
+                      'isDefault': table?.isDefault ?? store.all(E.priceTables).isEmpty,
                     });
-                  }
-                  setState(() => tableId = saved['id'] as String);
-                  Navigator.pop(ctx);
-                },
-                child: const Text('Lưu'),
+                    for (final id in removed) {
+                      store.remove(E.tiers, id);
+                    }
+                    for (final (i, r) in rows.indexed) {
+                      store.put(E.tiers, {
+                        if (r.id != null) 'id': r.id,
+                        'priceTableId': saved['id'],
+                        'tierOrder': i + 1,
+                        'fromKwh': int.tryParse(r.from.text) ?? 0,
+                        'toKwh': int.tryParse(r.to.text),
+                        'price': parseAmount(r.price.text),
+                      });
+                    }
+                    setState(() => tableId = saved['id'] as String);
+                    Navigator.pop(ctx);
+                  },
+                ),
               ),
             ],
           ),
           children: [
-            Text(table == null ? 'Bảng giá mới' : 'Sửa bảng giá', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 12),
+            FormSheetHeader(
+              title: table == null ? 'Bảng giá mới' : 'Sửa bảng giá',
+              icon: Icons.receipt_long_rounded,
+              subtitle: 'Bảng giá điện bậc thang',
+              onClose: () => Navigator.pop(ctx),
+            ),
             TextField(
               controller: name,
               decoration: const InputDecoration(labelText: 'Tên bảng giá'),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: vat,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'VAT (%)'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: fee,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: const [ThousandsInputFormatter()],
-                    decoration: const InputDecoration(labelText: 'Phí cố định'),
-                  ),
-                ),
-              ],
+            const SizedBox(height: FormTokens.fieldGap),
+            FieldPair(
+              first: TextField(
+                controller: vat,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'VAT (%)'),
+              ),
+              second: TextField(
+                controller: fee,
+                keyboardType: TextInputType.number,
+                inputFormatters: const [ThousandsInputFormatter()],
+                decoration: const InputDecoration(labelText: 'Phí cố định'),
+              ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: FormTokens.sectionGap),
             const Text('Các bậc (để trống "Đến" ở bậc cuối = không giới hạn)', style: TextStyle(fontWeight: FontWeight.w600)),
             for (final (i, r) in rows.indexed)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    SizedBox(width: 48, child: Text('Bậc ${i + 1}')),
-                    Expanded(
-                      child: TextField(
-                        controller: r.from,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Từ', isDense: true),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: TextField(
-                        controller: r.to,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Đến', isDense: true),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: r.price,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: const [ThousandsInputFormatter()],
-                        decoration: const InputDecoration(labelText: 'Đơn giá', isDense: true),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Xoá',
-                      onPressed: rows.length == 1
-                          ? null
-                          : () => set(() {
-                              if (r.id != null) removed.add(r.id!);
-                              rows.removeAt(i);
-                            }),
-                      icon: const Icon(Icons.remove_circle_outline),
-                    ),
-                  ],
+                padding: const EdgeInsets.only(top: FormTokens.labelGap + 4),
+                child: _TierRow(
+                  index: i,
+                  from: r.from,
+                  to: r.to,
+                  price: r.price,
+                  onRemove: rows.length == 1
+                      ? null
+                      : () => set(() {
+                          if (r.id != null) removed.add(r.id!);
+                          rows.removeAt(i);
+                        }),
                 ),
               ),
             TextButton.icon(
@@ -444,6 +409,81 @@ class _ElectricityPageState extends ConsumerState<ElectricityPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Một bậc giá trong bảng sửa giá điện. Màn rộng: một dòng (Bậc · Từ · Đến · Đơn giá · xoá).
+/// Màn hẹp / chữ lớn: nhãn bậc + nút xoá một dòng, ô nhập xuống dòng dưới (không bóp ô / tràn).
+class _TierRow extends StatelessWidget {
+  const _TierRow({required this.index, required this.from, required this.to, required this.price, required this.onRemove});
+  final int index;
+  final TextEditingController from, to, price;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final fromField = TextField(
+      controller: from,
+      keyboardType: TextInputType.number,
+      decoration: const InputDecoration(labelText: 'Từ', isDense: true),
+    );
+    final toField = TextField(
+      controller: to,
+      keyboardType: TextInputType.number,
+      decoration: const InputDecoration(labelText: 'Đến', isDense: true),
+    );
+    final priceField = TextField(
+      controller: price,
+      keyboardType: TextInputType.number,
+      inputFormatters: const [ThousandsInputFormatter()],
+      decoration: const InputDecoration(labelText: 'Đơn giá', isDense: true),
+    );
+    final remove = IconButton(tooltip: 'Xoá', onPressed: onRemove, icon: const Icon(Icons.remove_circle_outline));
+    return LayoutBuilder(
+      builder: (context, c) {
+        final scale = MediaQuery.textScalerOf(context).scale(1);
+        if (c.maxWidth / scale >= 380) {
+          return Row(
+            children: [
+              SizedBox(width: 48, child: Text('Bậc ${index + 1}')),
+              Expanded(child: fromField),
+              const SizedBox(width: 6),
+              Expanded(child: toField),
+              const SizedBox(width: 6),
+              Expanded(flex: 2, child: priceField),
+              remove,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Bậc ${index + 1}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                remove,
+              ],
+            ),
+            FieldPair(
+              gap: 8,
+              minWidth: 200,
+              first: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: fromField),
+                  const SizedBox(width: 8),
+                  Expanded(child: toField),
+                ],
+              ),
+              second: priceField,
+            ),
+          ],
+        );
+      },
     );
   }
 }

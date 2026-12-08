@@ -237,11 +237,18 @@ class _AdvancedColorPickerState extends ConsumerState<AdvancedColorPicker> {
       action: Row(
         children: [
           Expanded(
-            child: OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Huỷ')),
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+              ),
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Huỷ'),
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: FilledButton(onPressed: _apply, child: const Text('Áp dụng')),
+            child: FormSaveButton(label: 'Áp dụng', onPressed: _apply),
           ),
         ],
       ),

@@ -211,14 +211,10 @@ Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
     useSafeArea: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) {
-        final scheme = Theme.of(ctx).colorScheme;
         return FormSheetBody(
-          padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-          action: FilledButton(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            ),
+          padding: FormTokens.sheetPadding,
+          action: FormSaveButton(
+            label: 'Xác nhận đổi mật khẩu',
             onPressed: () {
               if (current.text.isEmpty) {
                 return set(() => error = 'Vui lòng nhập mật khẩu hiện tại');
@@ -231,24 +227,9 @@ Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
               }
               Navigator.pop(ctx, true);
             },
-            child: const Text('Xác nhận đổi mật khẩu', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
           ),
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-                  child: Icon(Icons.lock_reset_rounded, color: scheme.primary, size: 24),
-                ),
-                const SizedBox(width: 14),
-                const Expanded(
-                  child: Text('Đổi mật khẩu', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                ),
-                IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-              ],
-            ),
-            const SizedBox(height: 20),
+            FormSheetHeader(title: 'Đổi mật khẩu', icon: Icons.lock_reset_rounded, onClose: () => Navigator.pop(ctx, false)),
             TextField(
               controller: current,
               obscureText: hideCurrent,
@@ -262,7 +243,7 @@ Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
                 ),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             TextField(
               controller: next,
               obscureText: hideNext,
@@ -276,7 +257,7 @@ Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
                 ),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             TextField(
               controller: again,
               obscureText: hideAgain,
@@ -319,12 +300,15 @@ Future<void> _serverUrl(BuildContext context, WidgetRef ref) async {
     isScrollControlled: true,
     useSafeArea: true,
     builder: (ctx) => FormSheetBody(
-      padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
+      padding: FormTokens.sheetPadding,
       action: Row(
         children: [
           Expanded(
             child: OutlinedButton(
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+              ),
               onPressed: () {
                 c.text = '';
                 Navigator.pop(ctx, true);
@@ -335,30 +319,12 @@ Future<void> _serverUrl(BuildContext context, WidgetRef ref) async {
           const SizedBox(width: 12),
           Expanded(
             flex: 2,
-            child: FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Lưu kết nối'),
-            ),
+            child: FormSaveButton(label: 'Lưu kết nối', onPressed: () => Navigator.pop(ctx, true)),
           ),
         ],
       ),
       children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-              child: Icon(Icons.dns_rounded, color: Theme.of(ctx).colorScheme.primary, size: 24),
-            ),
-            const SizedBox(width: 14),
-            const Expanded(
-              child: Text('Địa chỉ máy chủ', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            ),
-            IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-          ],
-        ),
-        const SizedBox(height: 20),
+        FormSheetHeader(title: 'Địa chỉ máy chủ', icon: Icons.dns_rounded, onClose: () => Navigator.pop(ctx, false)),
         TextField(
           controller: c,
           keyboardType: TextInputType.url,
@@ -398,31 +364,11 @@ Future<void> _editProfile(BuildContext context, WidgetRef ref) async {
       builder: (ctx, set) {
         final scheme = Theme.of(ctx).colorScheme;
         return FormSheetBody(
-          padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-          action: FilledButton(
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Lưu thay đổi', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-          ),
+          padding: FormTokens.sheetPadding,
+          action: FormSaveButton(label: 'Lưu thay đổi', onPressed: () => Navigator.pop(ctx, true)),
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-                  child: Icon(Icons.person_rounded, color: scheme.primary, size: 24),
-                ),
-                const SizedBox(width: 14),
-                const Expanded(
-                  child: Text('Hồ sơ cá nhân', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                ),
-                IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-              ],
-            ),
-            const SizedBox(height: 20),
+            FormSheetHeader(title: 'Hồ sơ cá nhân', icon: Icons.person_rounded, onClose: () => Navigator.pop(ctx, false)),
+            const SizedBox(height: 4),
             // Avatar đổi ảnh
             Center(
               child: Stack(
@@ -462,14 +408,14 @@ Future<void> _editProfile(BuildContext context, WidgetRef ref) async {
               controller: name,
               decoration: const InputDecoration(labelText: 'Tên hiển thị', prefixIcon: Icon(Icons.badge_outlined)),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             TextField(
               controller: bio,
               maxLines: 3,
               minLines: 1,
               decoration: const InputDecoration(labelText: 'Giới thiệu bản thân', prefixIcon: Icon(Icons.edit_note_rounded)),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             AppCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
@@ -670,8 +616,9 @@ class _SettingRow extends StatelessWidget {
     final row = LayoutBuilder(
       builder: (context, c) {
         final scale = MediaQuery.textScalerOf(context).scale(1);
-        // Giá trị ngắn → bên phải; dài / hẹp / chữ lớn → dưới tiêu đề (đọc đủ, không đè)
-        final inline = s.value != null && s.value!.length * 7.5 * scale <= (c.maxWidth - 62) * 0.38;
+        // Giá trị bên phải chỉ khi dòng không có mô tả và tên + giá trị vừa một hàng; còn lại → dưới tiêu đề (đọc đủ, không ép tên)
+        final avail = c.maxWidth - 62 - 40;
+        final inline = s.value != null && s.subtitle == null && (s.title.length * 8.2 + s.value!.length * 7.5 + 16) * scale <= avail;
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
@@ -707,8 +654,9 @@ class _SettingRow extends StatelessWidget {
                 ),
                 if (s.value != null && inline) ...[
                   const SizedBox(width: 8),
-                  Flexible(
-                    child: Align(alignment: AlignmentDirectional.centerEnd, child: valueText(1)),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: avail * 0.5),
+                    child: valueText(1),
                   ),
                 ],
                 if (isSwitch)
@@ -1567,19 +1515,22 @@ class TimeSettingsPage extends ConsumerWidget {
         builder: (c) => StatefulBuilder(
           builder: (c, set) => AlertDialog(
             title: const Text('Thêm mốc nhắc'),
-            content: Row(
+            // Xếp dọc (ô số + đơn vị có nhãn): không tràn ở màn 320dp / chữ lớn. AlertDialog đo bề rộng nội tại nên không dùng FieldPair (LayoutBuilder).
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: value,
-                    autofocus: true,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Trước'),
-                  ),
+                TextField(
+                  controller: value,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Trước'),
                 ),
-                const SizedBox(width: 8),
-                DropdownButton<int>(
-                  value: unit,
+                const SizedBox(height: FormTokens.fieldGap),
+                DropdownButtonFormField<int>(
+                  initialValue: unit,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Đơn vị'),
                   items: const [
                     DropdownMenuItem(value: 1, child: Text('phút')),
                     DropdownMenuItem(value: 60, child: Text('giờ')),

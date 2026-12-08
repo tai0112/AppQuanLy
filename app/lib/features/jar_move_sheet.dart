@@ -204,7 +204,7 @@ class _JarMoveSheetState extends ConsumerState<JarMoveSheet> {
             ),
           ),
         const SizedBox(height: 10),
-        AmountField(controller: amount, autofocus: true, suffix: f.currency(jar.currencyCode)?.symbol ?? jar.currencyCode),
+        AmountField(controller: amount, autofocus: true, label: 'Số tiền', suffix: f.currency(jar.currencyCode)?.symbol ?? jar.currencyCode),
         if (!deposit) ...[
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 6, children: [pct('25%', 25), pct('50%', 50), pct('75%', 75), pct('Rút tất cả', 100)]),

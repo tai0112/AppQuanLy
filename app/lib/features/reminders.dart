@@ -99,59 +99,58 @@ class _TodayCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BannerBuilder(builder: (context, t) => AppCard(
-      gradient: t.gradient,
-      child: DefaultTextStyle.merge(
-        style: TextStyle(color: t.foreground),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.today_rounded, color: t.foreground),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text('Hôm nay', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                ),
-                Text(items.isEmpty ? 'Không còn lần nhắc' : 'Còn ${items.length} lần nhắc', style: const TextStyle(fontWeight: FontWeight.w600)),
-              ],
-            ),
-            if (items.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 64,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final (at, r) = items[i];
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: i == 0 ? t.border : t.insetSurface,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(Fmt.time(at), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 120),
-                            child: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+    return BannerBuilder(
+      builder: (context, t) => AppCard(
+        gradient: t.gradient,
+        child: DefaultTextStyle.merge(
+          style: TextStyle(color: t.foreground),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.today_rounded, color: t.foreground),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('Hôm nay', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  ),
+                  Text(items.isEmpty ? 'Không còn lần nhắc' : 'Còn ${items.length} lần nhắc', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ],
               ),
+              if (items.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 64,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final (at, r) = items[i];
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(color: i == 0 ? t.border : t.insetSurface, borderRadius: BorderRadius.circular(14)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(Fmt.time(at), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 120),
+                              child: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -257,6 +256,11 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
   Set<String> _dates = {};
   bool _active = true;
   DateTime _focused = DateTime.now();
+  final _guard = GlobalKey<DirtyGuardState>();
+
+  /// Tóm tắt giá trị form — để hỏi "Bỏ thay đổi?" khi rời trang lúc đang sửa dở.
+  String _signature() =>
+      [_title.text, _note.text, _icon, _color.toARGB32(), _mode, _times, _weekdays.toList()..sort(), _dates.toList()..sort(), _active].join('|');
 
   @override
   void initState() {
@@ -304,7 +308,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
     final title = _title.text.trim();
     String? err;
     if (title.isEmpty) {
@@ -331,230 +335,236 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
       'isActive': _active,
       'sortOrder': _orig?.sortOrder ?? store.all(E.reminders).length,
     });
-    context.pop();
+    await _guard.currentState?.release();
+    if (mounted) context.pop();
   }
 
   Future<void> _delete() async {
     if (!await confirm(context, 'Xoá nhắc nhở này?', ok: 'Xoá', danger: true)) return;
     ref.read(storeProvider).remove(E.reminders, _orig!.id);
+    await _guard.currentState?.release();
     if (mounted) context.pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_orig == null ? 'Thêm nhắc nhở' : 'Sửa nhắc nhở'),
-        actions: [
-          if (_orig != null) IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline_rounded), tooltip: 'Xoá'),
-        ],
-      ),
-      bottomNavigationBar: KeyboardAvoidBottomBar(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Pressable(
-          onTap: _save,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 250),
-            height: 52,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              gradient: LinearGradient(colors: [heroOf(_color), accentOf(heroOf(_color), hue: 18)]),
-              boxShadow: [BoxShadow(color: _color.withValues(alpha: 0.32), blurRadius: 14, offset: const Offset(0, 6))],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.check_rounded, color: Colors.white),
-                const SizedBox(width: 8),
-                Text(
-                  _orig == null ? 'Lưu nhắc nhở' : 'Cập nhật nhắc nhở',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
-                ),
-              ],
-            ),
-          ),
+    return DirtyGuard(
+      key: _guard,
+      signature: _signature,
+      listen: [_title, _note],
+      message: 'Nhắc nhở chưa được lưu.',
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_orig == null ? 'Thêm nhắc nhở' : 'Sửa nhắc nhở'),
+          actions: [if (_orig != null) IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline_rounded), tooltip: 'Xoá')],
         ),
-      ),
-      body: ListView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-        children: [
-          FormSection(
-            title: 'Nội dung',
-            children: [
-              SectionField(controller: _title, hint: 'VD: Uống nước, Uống thuốc', icon: iconOf(_icon)),
-              SectionField(controller: _note, hint: 'Ghi chú (tuỳ chọn)', icon: Icons.notes_rounded, maxLines: 3),
-            ],
-          ),
-          FormSection(
-            title: 'Biểu tượng & màu',
-            padding: const EdgeInsets.all(14),
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final ic in _icons)
-                    Pressable(
-                      onTap: () {
-                        Haptic.selectionClick();
-                        setState(() => _icon = ic);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(color: ic == _icon ? _color : _color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(13)),
-                        child: Icon(iconOf(ic), color: ic == _icon ? Colors.white : _color, size: 21),
-                      ),
-                    ),
-                ],
+        bottomNavigationBar: KeyboardAvoidBottomBar(
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Pressable(
+            onTap: _save,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              height: 52,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: LinearGradient(colors: [heroOf(_color), accentOf(heroOf(_color), hue: 18)]),
+                boxShadow: [BoxShadow(color: _color.withValues(alpha: 0.32), blurRadius: 14, offset: const Offset(0, 6))],
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final c in AppColors.palette)
-                    Pressable(
-                      onTap: () {
-                        Haptic.selectionClick();
-                        setState(() => _color = c);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        width: c.toARGB32() == _color.toARGB32() ? 32 : 28,
-                        height: c.toARGB32() == _color.toARGB32() ? 32 : 28,
-                        decoration: BoxDecoration(
-                          color: c,
-                          shape: BoxShape.circle,
-                          boxShadow: c.toARGB32() == _color.toARGB32() ? [BoxShadow(color: c.withValues(alpha: 0.45), blurRadius: 8)] : null,
-                        ),
-                        child: c.toARGB32() == _color.toARGB32() ? const Icon(Icons.check_rounded, color: Colors.white, size: 17) : null,
-                      ),
-                    ),
-                  // Màu tuỳ chỉnh (bộ chọn nâng cao)
-                  CustomColorButton(
-                    value: _color,
-                    size: 28,
-                    selected: !AppColors.palette.any((c) => c.toARGB32() == _color.toARGB32()),
-                    onChanged: (c) => setState(() => _color = c),
+                  const Icon(Icons.check_rounded, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Text(
+                    _orig == null ? 'Lưu nhắc nhở' : 'Cập nhật nhắc nhở',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
                   ),
                 ],
               ),
-            ],
+            ),
           ),
-          FormSection(
-            title: 'Giờ nhắc',
-            padding: const EdgeInsets.all(14),
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (i, t) in _times.indexed)
-                    InputChip(
-                      key: ValueKey(t),
-                      avatar: Icon(Icons.schedule_rounded, size: 18, color: _color),
-                      label: Text(timeStr(t), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                      onPressed: () => _pickTime(i),
-                      onDeleted: () => setState(() => _times.removeAt(i)),
-                    ).fx().fadeIn(duration: 200.ms).scaleXY(begin: 0.8, end: 1, duration: 260.ms, curve: Curves.easeOutBack),
-                  ActionChip(avatar: const Icon(Icons.add_rounded, size: 18), label: const Text('Thêm giờ'), onPressed: _pickTime),
-                ],
-              ),
-            ],
-          ),
-          FormSection(
-            title: 'Lặp lại',
-            padding: const EdgeInsets.all(14),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
-                child: Row(
+        ),
+        body: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+          children: [
+            FormSection(
+              title: 'Nội dung',
+              children: [
+                SectionField(controller: _title, hint: 'VD: Uống nước, Uống thuốc', icon: iconOf(_icon)),
+                SectionField(controller: _note, hint: 'Ghi chú (tuỳ chọn)', icon: Icons.notes_rounded, maxLines: 3),
+              ],
+            ),
+            FormSection(
+              title: 'Biểu tượng & màu',
+              padding: const EdgeInsets.all(14),
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    for (final (m, ic, lbl) in const [
-                      (ReminderRepeat.daily, Icons.repeat_rounded, 'Hằng ngày'),
-                      (ReminderRepeat.weekdays, Icons.view_week_rounded, 'Theo thứ'),
-                      (ReminderRepeat.dates, Icons.event_available_rounded, 'Chọn ngày'),
-                    ])
-                      Expanded(
-                        child: Pressable(
-                          onTap: () {
-                            if (_mode == m) return;
-                            Haptic.selectionClick();
-                            setState(() => _mode = m);
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-                            decoration: BoxDecoration(
-                              color: _mode == m ? _color : Colors.transparent,
-                              borderRadius: BorderRadius.circular(12),
-                              boxShadow: _mode == m ? [BoxShadow(color: _color.withValues(alpha: 0.28), blurRadius: 8, offset: const Offset(0, 2))] : null,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(ic, size: 15, color: _mode == m ? Colors.white : scheme.onSurfaceVariant),
-                                const SizedBox(width: 5),
-                                Flexible(
-                                  child: Text(
-                                    lbl,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: _mode == m ? FontWeight.w700 : FontWeight.w600,
-                                      color: _mode == m ? Colors.white : scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                    for (final ic in _icons)
+                      Pressable(
+                        onTap: () {
+                          Haptic.selectionClick();
+                          setState(() => _icon = ic);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(color: ic == _icon ? _color : _color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(13)),
+                          child: Icon(iconOf(ic), color: ic == _icon ? Colors.white : _color, size: 21),
                         ),
                       ),
                   ],
                 ),
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  transitionBuilder: (c, a) => FadeTransition(
-                    opacity: a,
-                    child: SlideTransition(
-                      position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(a),
-                      child: c,
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final c in AppColors.palette)
+                      Pressable(
+                        onTap: () {
+                          Haptic.selectionClick();
+                          setState(() => _color = c);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          width: c.toARGB32() == _color.toARGB32() ? 32 : 28,
+                          height: c.toARGB32() == _color.toARGB32() ? 32 : 28,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            boxShadow: c.toARGB32() == _color.toARGB32() ? [BoxShadow(color: c.withValues(alpha: 0.45), blurRadius: 8)] : null,
+                          ),
+                          child: c.toARGB32() == _color.toARGB32() ? const Icon(Icons.check_rounded, color: Colors.white, size: 17) : null,
+                        ),
+                      ),
+                    // Màu tuỳ chỉnh (bộ chọn nâng cao)
+                    CustomColorButton(
+                      value: _color,
+                      size: 28,
+                      selected: !AppColors.palette.any((c) => c.toARGB32() == _color.toARGB32()),
+                      onChanged: (c) => setState(() => _color = c),
                     ),
-                  ),
-                  child: KeyedSubtree(key: ValueKey(_mode), child: _repeatPanel(scheme)),
+                  ],
                 ),
-              ),
-            ],
-          ),
-          FormSection(
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _active,
-                onChanged: (v) => setState(() => _active = v),
-                title: const Text('Đang bật'),
-                secondary: Icon(Icons.notifications_active_rounded, color: _color),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+            FormSection(
+              title: 'Giờ nhắc',
+              padding: const EdgeInsets.all(14),
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (i, t) in _times.indexed)
+                      InputChip(
+                        key: ValueKey(t),
+                        avatar: Icon(Icons.schedule_rounded, size: 18, color: _color),
+                        label: Text(timeStr(t), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                        onPressed: () => _pickTime(i),
+                        onDeleted: () => setState(() => _times.removeAt(i)),
+                      ).fx().fadeIn(duration: 200.ms).scaleXY(begin: 0.8, end: 1, duration: 260.ms, curve: Curves.easeOutBack),
+                    ActionChip(avatar: const Icon(Icons.add_rounded, size: 18), label: const Text('Thêm giờ'), onPressed: _pickTime),
+                  ],
+                ),
+              ],
+            ),
+            FormSection(
+              title: 'Lặp lại',
+              padding: const EdgeInsets.all(14),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+                  child: Row(
+                    children: [
+                      for (final (m, ic, lbl) in const [
+                        (ReminderRepeat.daily, Icons.repeat_rounded, 'Hằng ngày'),
+                        (ReminderRepeat.weekdays, Icons.view_week_rounded, 'Theo thứ'),
+                        (ReminderRepeat.dates, Icons.event_available_rounded, 'Chọn ngày'),
+                      ])
+                        Expanded(
+                          child: Pressable(
+                            onTap: () {
+                              if (_mode == m) return;
+                              Haptic.selectionClick();
+                              setState(() => _mode = m);
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+                              decoration: BoxDecoration(
+                                color: _mode == m ? _color : Colors.transparent,
+                                borderRadius: BorderRadius.circular(12),
+                                boxShadow: _mode == m ? [BoxShadow(color: _color.withValues(alpha: 0.28), blurRadius: 8, offset: const Offset(0, 2))] : null,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(ic, size: 15, color: _mode == m ? Colors.white : scheme.onSurfaceVariant),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      lbl,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: _mode == m ? FontWeight.w700 : FontWeight.w600,
+                                        color: _mode == m ? Colors.white : scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    transitionBuilder: (c, a) => FadeTransition(
+                      opacity: a,
+                      child: SlideTransition(
+                        position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(a),
+                        child: c,
+                      ),
+                    ),
+                    child: KeyedSubtree(key: ValueKey(_mode), child: _repeatPanel(scheme)),
+                  ),
+                ),
+              ],
+            ),
+            FormSection(
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _active,
+                  onChanged: (v) => setState(() => _active = v),
+                  title: const Text('Đang bật'),
+                  secondary: Icon(Icons.notifications_active_rounded, color: _color),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -680,10 +690,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
           padding: const EdgeInsets.only(top: 12),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: _color.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-            ),
+            decoration: BoxDecoration(color: _color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
             child: Row(
               children: [
                 Icon(Icons.event_repeat_rounded, size: 18, color: _color),

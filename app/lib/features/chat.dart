@@ -73,15 +73,8 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
         builder: (c, set) {
           final scheme = Theme.of(c).colorScheme;
           return FormSheetBody(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Tạo nhóm', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-            ),
+            padding: FormTokens.sheetPadding,
+            action: FormSaveButton(label: 'Tạo nhóm', onPressed: () => Navigator.pop(c, true)),
             children: [
               Center(
                 child: Container(
@@ -91,30 +84,12 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
                   decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
-                    child: Icon(Icons.group_add_rounded, color: scheme.primary),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text('Tạo nhóm chat', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                  ),
-                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(c, false), icon: const Icon(Icons.close_rounded)),
-                ],
-              ),
-              const SizedBox(height: 14),
+              FormSheetHeader(title: 'Tạo nhóm chat', icon: Icons.group_add_rounded, onClose: () => Navigator.pop(c, false)),
               TextField(
                 controller: name,
-                decoration: InputDecoration(
-                  labelText: 'Tên nhóm',
-                  prefixIcon: const Icon(Icons.groups_outlined),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+                decoration: const InputDecoration(labelText: 'Tên nhóm', prefixIcon: Icon(Icons.groups_outlined)),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: FormTokens.fieldGap),
               Text('Chọn thành viên (${selected.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
               const SizedBox(height: 6),
               ConstrainedBox(
@@ -387,7 +362,9 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
                           height: 52,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            gradient: LinearGradient(colors: [whiteReadable(avatarColor(title)), Color.lerp(whiteReadable(avatarColor(title)), Colors.black, 0.35)!]),
+                            gradient: LinearGradient(
+                              colors: [whiteReadable(avatarColor(title)), Color.lerp(whiteReadable(avatarColor(title)), Colors.black, 0.35)!],
+                            ),
                           ),
                           child: const Icon(Icons.groups_rounded, color: Colors.white),
                         )
@@ -635,6 +612,9 @@ class _ChatRoomResolverState extends ConsumerState<ChatRoomResolver> {
         ),
       );
     }
-    return Scaffold(appBar: AppBar(title: const Text('Trò chuyện')), body: body);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Trò chuyện')),
+      body: body,
+    );
   }
 }

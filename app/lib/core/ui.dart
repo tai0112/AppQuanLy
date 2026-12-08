@@ -737,41 +737,319 @@ class FormSection extends StatelessWidget {
 }
 
 /// Ô nhập không nền, dùng bên trong FormSection.
+/// [label] (tuỳ chọn): nhãn nổi giữ nghĩa sau khi đã nhập (mặc định chỉ có gợi ý như trước).
+/// Không viền ở mọi trạng thái (kể cả khi focus) — thẻ FormSection đã là bề mặt của trường, tránh viền kép.
 class SectionField extends StatelessWidget {
   const SectionField({
     super.key,
     required this.controller,
     required this.hint,
+    this.label,
     this.icon,
     this.keyboardType,
     this.maxLines = 1,
     this.style,
     this.inputFormatters,
+    this.textInputAction,
+    this.focusNode,
+    this.onSubmitted,
   });
   final List<TextInputFormatter>? inputFormatters;
   final TextEditingController controller;
   final String hint;
+  final String? label;
   final IconData? icon;
   final TextInputType? keyboardType;
   final int maxLines;
   final TextStyle? style;
+  final TextInputAction? textInputAction;
+  final FocusNode? focusNode;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller,
+    focusNode: focusNode,
     keyboardType: keyboardType,
     inputFormatters: inputFormatters,
+    textInputAction: textInputAction,
+    onSubmitted: onSubmitted,
     maxLines: maxLines,
     minLines: 1,
     style: style,
     decoration: InputDecoration(
       hintText: hint,
+      labelText: label,
       filled: false,
       border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
       contentPadding: const EdgeInsets.symmetric(vertical: 14),
       prefixIcon: icon == null ? null : Icon(icon, size: 22),
     ),
   );
+}
+
+/// Hỏi "Bỏ thay đổi?" khi rời form đang sửa dở (back / vuốt / nút đóng) — chỉ khi THẬT SỰ đã đổi (FM32/FM33).
+/// [signature]: chuỗi tóm tắt giá trị form; khác lúc mở = đang sửa. [listen]: các controller ô nhập (gõ chữ không rebuild trang).
+/// Chưa đổi gì → không chặn (vẫn vuốt về được). Lưu xong: `await key.currentState!.release()` rồi mới pop.
+class DirtyGuard extends StatefulWidget {
+  const DirtyGuard({super.key, required this.signature, required this.child, this.listen = const [], this.message = 'Thay đổi chưa được lưu.'});
+  final String Function() signature;
+  final List<Listenable> listen;
+  final String message;
+  final Widget child;
+
+  @override
+  State<DirtyGuard> createState() => DirtyGuardState();
+}
+
+class DirtyGuardState extends State<DirtyGuard> {
+  late final String _initial = widget.signature();
+  late bool _dirty = false;
+  bool _released = false;
+
+  bool get dirty => !_released && widget.signature() != _initial;
+
+  void _recheck() {
+    final d = dirty;
+    if (d != _dirty && mounted) setState(() => _dirty = d);
+  }
+
+  /// Gỡ chặn (sau khi lưu / xoá) và đợi khung hình áp dụng — sau đó pop không bị hỏi.
+  Future<void> release() async {
+    if (!mounted) return;
+    setState(() => _released = true);
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    for (final l in widget.listen) {
+      l.addListener(_recheck);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final l in widget.listen) {
+      l.removeListener(_recheck);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _dirty = dirty; // trang cha rebuild (đổi chip / ngày…) → tính lại
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final discard = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Bỏ thay đổi?'),
+            content: Text(widget.message),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ở lại')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Bỏ thay đổi')),
+            ],
+          ),
+        );
+        if (discard == true && mounted) {
+          await release();
+          if (mounted) Navigator.of(context).maybePop();
+        }
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Token khoảng cách / kích thước form dùng chung (UI 2.0, SE20). Là giá trị mặc định, không phải chiều cao cố định.
+abstract final class FormTokens {
+  /// Lề ngang của bảng / trang form.
+  static const double hPad = 20;
+
+  /// Nhãn → trường.
+  static const double labelGap = 8;
+
+  /// Khoảng cách giữa hai trường (bên ngoài ô nhập).
+  static const double fieldGap = 16;
+
+  /// Khoảng cách giữa hai nhóm thông tin.
+  static const double sectionGap = 24;
+
+  /// Chiều cao tối thiểu nút lưu.
+  static const double ctaHeight = 52;
+
+  /// Bo góc nút lưu / thẻ form.
+  static const double radius = 16;
+
+  /// Padding chuẩn của nội dung bảng có nút dính đáy.
+  static const EdgeInsets sheetPadding = EdgeInsets.fromLTRB(hPad, 8, hPad, 24);
+}
+
+/// Hai trường cạnh nhau (vd. số tiền + tiền tệ). Màn hẹp hoặc chữ lớn → tự xếp dọc thay vì bóp nhỏ / tràn (SE29).
+/// [flex]: tỉ lệ chiều ngang khi nằm cạnh nhau. [minWidth]: bề ngang (đã chia theo cỡ chữ) dưới mức này thì xếp dọc.
+class FieldPair extends StatelessWidget {
+  const FieldPair({
+    super.key,
+    required this.first,
+    required this.second,
+    this.flex = const (1, 1),
+    this.gap = 12,
+    this.minWidth = 260,
+    this.crossAxisAlignment = CrossAxisAlignment.start,
+    this.secondShrinkWrap = false,
+  });
+  final Widget first;
+  final Widget second;
+  final (int, int) flex;
+  final double gap;
+  final double minWidth;
+  final CrossAxisAlignment crossAxisAlignment;
+
+  /// Trường thứ hai giữ bề rộng tự nhiên (vd. nút chọn tiền tệ ngắn) thay vì chia theo [flex].
+  final bool secondShrinkWrap;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final scale = MediaQuery.textScalerOf(context).scale(1);
+      if (c.maxWidth / scale < minWidth) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            first,
+            SizedBox(height: gap),
+            second,
+          ],
+        );
+      }
+      return Row(
+        crossAxisAlignment: crossAxisAlignment,
+        children: [
+          Expanded(flex: flex.$1, child: first),
+          SizedBox(width: gap),
+          if (secondShrinkWrap) second else Expanded(flex: flex.$2, child: second),
+        ],
+      );
+    },
+  );
+}
+
+/// Tiêu đề bảng nhập thống nhất: (biểu tượng) · tiêu đề tự xuống dòng · nút đóng. Dùng ở đầu `FormSheetBody.children`.
+class FormSheetHeader extends StatelessWidget {
+  const FormSheetHeader({super.key, required this.title, this.icon, this.subtitle, this.onClose, this.color});
+  final String title;
+  final IconData? icon;
+  final String? subtitle;
+  final Color? color;
+
+  /// null → đóng bảng (Navigator.pop).
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tint = color ?? scheme.primary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: FormTokens.fieldGap),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: tint.withValues(alpha: 0.12), shape: BoxShape.circle),
+              child: Icon(icon, color: tint, size: 22),
+            ),
+            const SizedBox(width: 14),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                if (subtitle != null) Text(subtitle!, style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          IconButton(tooltip: 'Đóng', onPressed: onClose ?? () => Navigator.maybePop(context), icon: const Icon(Icons.close_rounded)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Nút lưu chuẩn của form: cao 52, bo 16, chữ đậm. [onPressed] có thể async — trong lúc chạy nút bị khoá
+/// (chống bấm liên tục tạo bản ghi trùng) và hiện vòng xoay nhỏ; lỗi → mở khoá để thử lại (SE27).
+class FormSaveButton extends StatefulWidget {
+  const FormSaveButton({super.key, required this.label, required this.onPressed, this.icon, this.danger = false, this.tonal = false});
+  final String label;
+  final FutureOr<void> Function()? onPressed;
+  final IconData? icon;
+  final bool danger;
+  final bool tonal;
+
+  @override
+  State<FormSaveButton> createState() => _FormSaveButtonState();
+}
+
+class _FormSaveButtonState extends State<FormSaveButton> {
+  bool _busy = false;
+
+  Future<void> _run() async {
+    if (_busy || widget.onPressed == null) return;
+    final r = widget.onPressed!();
+    if (r is! Future) return;
+    setState(() => _busy = true);
+    try {
+      await r;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = FilledButton.styleFrom(
+      minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+      backgroundColor: widget.danger ? AppColors.expense : null,
+      foregroundColor: widget.danger ? Colors.white : null,
+    ); // kiểu chữ theo filledButtonTheme của app (đậm 16)
+    final child = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      child: _busy
+          ? SizedBox(
+              key: const ValueKey('busy'),
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2.2, color: widget.tonal ? scheme.onSecondaryContainer : scheme.onPrimary),
+            )
+          : Row(
+              key: const ValueKey('idle'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.icon != null) ...[Icon(widget.icon, size: 20), const SizedBox(width: 8)],
+                Flexible(child: Text(widget.label, textAlign: TextAlign.center)),
+              ],
+            ),
+    );
+    final onPressed = widget.onPressed == null || _busy ? null : _run;
+    return Semantics(
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: widget.tonal
+          ? FilledButton.tonal(style: style, onPressed: onPressed, child: child)
+          : FilledButton(style: style, onPressed: onPressed, child: child),
+    );
+  }
 }
 
 /// Chọn icon trong bộ icon.

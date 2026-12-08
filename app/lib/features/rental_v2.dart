@@ -1084,6 +1084,7 @@ Future<(DateTime, int)?> _meterValueDialog(BuildContext context, String title, {
                 onChanged: (_) => set(() {}),
                 decoration: InputDecoration(labelText: 'Chỉ số', suffixText: unit, helperText: 'Dấu phẩy là phần thập phân (vd 807,8)', errorText: v.error),
               ),
+              const SizedBox(height: FormTokens.labelGap),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.event_rounded),
@@ -1341,24 +1342,22 @@ class _TenantSheetState extends ConsumerState<_TenantSheet> {
     final free = _active.where((f) => !busy.containsKey(f.id)).map((f) => f.id).toSet();
     String names(Iterable<String> ids) => ids.map((id) => d.floor(id)?.name ?? '?').join(', ');
     return FormSheetBody(
-      action: FilledButton(
+      action: FormSaveButton(
+        label: isNew ? (floors.isEmpty ? 'Lưu' : 'Lưu · ${floors.length} tầng') : 'Lưu thay đổi',
         onPressed: _saving || name.text.trim().isEmpty || bad || blocked.isNotEmpty || (isNew && floors.isEmpty) ? null : _save,
-        child: Text(isNew ? (floors.isEmpty ? 'Lưu' : 'Lưu · ${floors.length} tầng') : 'Lưu thay đổi'),
       ),
       children: [
         Text(isNew ? 'Người thuê mới' : 'Sửa người thuê', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
+        const SizedBox(height: FormTokens.fieldGap),
         TextField(
           controller: name,
           textInputAction: TextInputAction.next,
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Tên người thuê'),
+          decoration: _field('Tên người thuê', required: true),
         ),
-        TextField(
-          controller: phone,
-          keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(labelText: 'Số điện thoại (tuỳ chọn)'),
-        ),
+        _fieldGap,
+        TextField(controller: phone, keyboardType: TextInputType.phone, onChanged: (_) => setState(() {}), decoration: _field('Số điện thoại (tuỳ chọn)')),
+        const SizedBox(height: FormTokens.labelGap),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.login_rounded),

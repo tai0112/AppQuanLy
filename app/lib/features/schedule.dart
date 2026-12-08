@@ -1027,6 +1027,36 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
   List<Category> _eventCategories() => ref.read(financeProvider).categories.where((c) => c.type == 3).toList();
 
   bool _saving = false;
+  final _guard = GlobalKey<DirtyGuardState>();
+
+  /// Tóm tắt giá trị form — để hỏi "Bỏ thay đổi?" khi rời trang lúc đang sửa dở (không hỏi khi chưa đổi gì).
+  String _signature() => [
+    title.text,
+    location.text,
+    note.text,
+    cost.text,
+    start,
+    end,
+    allDay,
+    kind,
+    categoryId,
+    color.toARGB32(),
+    freq,
+    weekdays.toList()..sort(),
+    until,
+    remind,
+    cover,
+    important,
+    calType,
+    cdMode,
+    lunar?.day,
+    lunar?.month,
+    lunar?.year,
+    lunar?.leap,
+    leapPolicy,
+    rspec.encode(),
+    pinned,
+  ].join('|');
 
   void _save() {
     if (_saving) return; // chặn bấm lưu 2 lần (tạo trùng lịch khi đang chuyển màn)
@@ -1082,28 +1112,46 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
     final prefs = ImportantPrefs.of(store);
     if (prefs.pinned.contains(saved['id']) != (pinned && important)) prefs.togglePin(saved['id'] as String).save(store);
     Haptic.lightImpact();
-    if (widget.id == null) {
-      context.pushReplacement('/schedule/detail', extra: {'id': saved['id'], 'occurrence': start});
-    } else {
-      Navigator.of(context).maybePop();
-    }
+    // Đã lưu → gỡ chặn "Bỏ thay đổi?" rồi mới rời trang
+    _guard.currentState?.release().then((_) {
+      if (!mounted) return;
+      if (widget.id == null) {
+        context.pushReplacement('/schedule/detail', extra: {'id': saved['id'], 'occurrence': start});
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    });
   }
 
   String _remindLabel(int? m) => TimeConfig.remindLabel(m);
 
   String _short(DateTime d) => '${Fmt.weekdaysShort[d.weekday - 1]}, ${Fmt.dateShort(d)}${d.year == DateTime.now().year ? '' : '/${d.year}'}';
 
+  /// Tiêu đề nhóm của form: cách nhóm trước [FormTokens.sectionGap], cách nội dung [FormTokens.labelGap] (UI 2.0).
   Widget _head(IconData icon, String text, {Widget? trailing}) => Padding(
-    padding: const EdgeInsets.fromLTRB(2, 22, 2, 10),
-    child: Row(
-      children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-        ),
-        ?trailing,
-      ],
+    padding: const EdgeInsets.fromLTRB(2, FormTokens.sectionGap, 2, FormTokens.labelGap),
+    // Wrap: đủ chỗ → phần phụ (gợi ý / nút / công tắc) nằm cuối dòng; màn hẹp / chữ lớn → xuống dòng dưới tiêu đề, không dính chữ.
+    child: SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 2,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              ),
+            ],
+          ),
+          ?trailing,
+        ],
+      ),
     ),
   );
 
@@ -1166,6 +1214,12 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         ),
       ),
     );
+  }
+
+  /// Chiều cao dải chip cuộn ngang: giữ [base] ở cỡ chữ thường, cao thêm theo cỡ chữ hệ thống để chữ không bị cắt.
+  double _stripH(double base) {
+    final h = MediaQuery.textScalerOf(context).scale(13) * 1.3 + 20;
+    return h < base ? base : h;
   }
 
   Widget _chip(String label, bool on, VoidCallback onTap, {IconData? icon}) {
@@ -1273,7 +1327,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
-                      height: 38,
+                      height: _stripH(38),
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         children: [
@@ -1301,7 +1355,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                         Text('Năm không có tháng ${lunar!.month} nhuận:', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
                         const SizedBox(height: 6),
                         SizedBox(
-                          height: 38,
+                          height: _stripH(38),
                           child: ListView(
                             scrollDirection: Axis.horizontal,
                             children: [
@@ -1319,7 +1373,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                     ],
                     const SizedBox(height: 10),
                     SizedBox(
-                      height: 38,
+                      height: _stripH(38),
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         children: [
@@ -1391,533 +1445,544 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
     final mins = end == null ? null : end!.difference(start).inMinutes;
     final remindOpts = [-1, ...TimeConfig.of(ref.read(storeProvider)).remindOptions];
 
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.id == null ? 'Lịch trình mới' : 'Sửa lịch trình')),
-      bottomNavigationBar: KeyboardAvoidBottomBar(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Pressable(
-          onTap: _save,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            height: 56,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              gradient: LinearGradient(colors: [heroOf(color), accentOf(heroOf(color), hue: 20)]),
-              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.check_rounded, color: Colors.white),
-                const SizedBox(width: 8),
-                Text(
-                  widget.id == null ? 'Tạo lịch trình' : 'Lưu thay đổi',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
-                ),
-              ],
+    return DirtyGuard(
+      key: _guard,
+      signature: _signature,
+      listen: [title, location, note, cost],
+      message: 'Lịch trình chưa được lưu.',
+      child: Scaffold(
+        appBar: AppBar(title: Text(widget.id == null ? 'Lịch trình mới' : 'Sửa lịch trình')),
+        bottomNavigationBar: KeyboardAvoidBottomBar(
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Pressable(
+            onTap: _save,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              // Cao tối thiểu chuẩn (FormTokens.ctaHeight), giãn theo cỡ chữ thay vì cố định — chữ lớn không tràn.
+              constraints: const BoxConstraints(minHeight: FormTokens.ctaHeight),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: LinearGradient(colors: [heroOf(color), accentOf(heroOf(color), hue: 20)]),
+                boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))],
+              ),
+              // Không dùng alignment (sẽ giãn hết chiều cao thanh đáy); Row nhận minHeight từ constraints nên tự căn giữa.
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.check_rounded, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      widget.id == null ? 'Tạo lịch trình' : 'Lưu thay đổi',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-      body: ListView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        children: [
-          // ---------- Bìa + tên (gõ thẳng trên bìa)
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 350),
-            curve: Curves.easeOutCubic,
-            height: cover == null ? 116 : 168,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppRadius.xl),
-              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [heroOf(color), accentOf(heroOf(color), hue: 25)]),
-              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 8))],
+        body: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: [
+            // ---------- Bìa + tên (gõ thẳng trên bìa)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOutCubic,
+              height: cover == null ? 116 : 168,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppRadius.xl),
+                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [heroOf(color), accentOf(heroOf(color), hue: 25)]),
+                boxShadow: [BoxShadow(color: color.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 8))],
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (cover != null) FileImage2(cover!, radius: 0),
+                  // Lớp tối phía dưới cho chữ dễ đọc
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.05),
+                          Colors.black.withValues(alpha: cover == null ? 0.15 : 0.55),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (cover == null) Positioned(right: -16, top: -16, child: Icon(iconOf(cat?.icon), size: 112, color: Colors.white.withValues(alpha: 0.12))),
+                  Positioned(
+                    left: 12,
+                    top: 10,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child: Container(
+                        key: ValueKey(cat?.id),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(14)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(iconOf(cat?.icon), size: 14, color: Colors.white),
+                            const SizedBox(width: 5),
+                            Text(
+                              cat?.name ?? 'Lịch trình',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 10,
+                    top: 10,
+                    child: Pressable(
+                      onTap: () async {
+                        final ids = await pickPhotos(context, ref, multiple: false);
+                        if (ids.isNotEmpty) setState(() => cover = ids.first);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(14)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.add_photo_alternate_rounded, color: Colors.white, size: 15),
+                            const SizedBox(width: 5),
+                            Text(
+                              cover == null ? 'Ảnh bìa' : 'Đổi ảnh',
+                              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 14,
+                    right: 14,
+                    bottom: 8,
+                    child: TextField(
+                      controller: title,
+                      autofocus: widget.id == null,
+                      cursorColor: Colors.white,
+                      maxLines: 2,
+                      minLines: 1,
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white, height: 1.15),
+                      decoration: InputDecoration(
+                        hintText: 'Tên lịch trình…',
+                        hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 22, fontWeight: FontWeight.w900),
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            child: Stack(
-              fit: StackFit.expand,
+
+            // ---------- Danh mục (cuộn ngang dạng thẻ gọn, nhấn giữ để sửa)
+            _head(
+              Icons.category_rounded,
+              'Loại lịch trình',
+              trailing: Text('Nhấn giữ để sửa', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+            ),
+            SizedBox(
+              height: _stripH(40),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final (i, c) in cats.indexed)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onLongPress: () => editCategory(context, ref, type: 3, existing: c),
+                        child: Pressable(
+                          onTap: () {
+                            Haptic.selectionClick();
+                            setState(() {
+                              categoryId = c.id;
+                              color = hexColor(c.color, color);
+                            });
+                          },
+                          child: Builder(
+                            builder: (_) {
+                              final on = categoryId == c.id;
+                              final cc = hexColor(c.color, color);
+                              return AnimatedContainer(
+                                duration: const Duration(milliseconds: 220),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(
+                                  color: on ? cc.withValues(alpha: 0.18) : scheme.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: on ? cc : Colors.transparent, width: 1.5),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    CircleIcon(icon: c.icon, color: cc, size: 24),
+                                    const SizedBox(width: 6),
+                                    Text(c.name, style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w800 : FontWeight.w500)),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ).stagger(i),
+                    ),
+                  Pressable(
+                    onTap: () async {
+                      final before = cats.map((c) => c.id).toSet();
+                      await editCategory(context, ref, type: 3);
+                      final added = _eventCategories().where((c) => !before.contains(c.id)).firstOrNull;
+                      if (added != null) {
+                        setState(() {
+                          categoryId = added.id;
+                          color = hexColor(added.color, color);
+                        });
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: scheme.outlineVariant),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.add_rounded, size: 16, color: scheme.onSurfaceVariant),
+                          const SizedBox(width: 4),
+                          Text('Thêm', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // ---------- Thời gian
+            _head(
+              Icons.schedule_rounded,
+              'Thời gian',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Cả ngày', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  const SizedBox(width: 6),
+                  Transform.scale(
+                    scale: 0.85,
+                    child: Switch(value: allDay, onChanged: (v) => setState(() => allDay = v)),
+                  ),
+                ],
+              ),
+            ),
+            Row(
               children: [
-                if (cover != null) FileImage2(cover!, radius: 0),
-                // Lớp tối phía dưới cho chữ dễ đọc
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withValues(alpha: 0.05),
-                        Colors.black.withValues(alpha: cover == null ? 0.15 : 0.55),
+                _timeBlock('Bắt đầu', start, () async {
+                  final d = await pickDateTime(context, start, withTime: !allDay, title: 'Bắt đầu');
+                  if (d != null) {
+                    setState(() {
+                      // Dời cả giờ kết thúc theo để giữ nguyên thời lượng
+                      if (end != null) end = d.add(end!.difference(start));
+                      start = d;
+                      if (calType == CalendarKind.lunar) lunar = LunarCalendar.fromSolar(d);
+                    });
+                  }
+                }),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(Icons.arrow_forward_rounded, size: 18, color: scheme.onSurfaceVariant),
+                ),
+                _timeBlock(
+                  'Kết thúc',
+                  end,
+                  () async {
+                    final d = await pickDateTime(
+                      context,
+                      end ?? start.add(const Duration(hours: 1)),
+                      withTime: !allDay,
+                      firstDate: dateOnly(start),
+                      title: 'Kết thúc',
+                    );
+                    if (d != null) setState(() => end = d);
+                  },
+                  onClear: () => setState(() => end = null),
+                  duration: mins != null && mins > 0 ? (allDay ? '${(mins / 1440).ceil()} ngày' : ScheduleTime.durationLabel(mins)) : null,
+                ),
+              ],
+            ),
+            // Kết thúc sớm hơn bắt đầu cùng ngày: gợi ý chuyển sang hôm sau, người dùng tự xác nhận (không tự suy diễn).
+            AnimatedSize(
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: switch (allDay ? null : ScheduleTime.overnightSuggestion(start, end)) {
+                final DateTime next => Padding(
+                  key: const ValueKey('overnight'),
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    decoration: BoxDecoration(color: scheme.errorContainer.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(14)),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.nightlight_round, size: 18, color: scheme.onErrorContainer),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                'Giờ kết thúc sớm hơn giờ bắt đầu. Kết thúc vào hôm sau (${_short(next)})? '
+                                'Thời lượng sẽ là ${ScheduleTime.durationLabel(next.difference(start).inMinutes)}.',
+                                style: TextStyle(fontSize: 12.5, color: scheme.onErrorContainer),
+                              ),
+                            ),
+                          ],
+                        ),
+                        FilledButton.tonal(
+                          style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+                          onPressed: () {
+                            Haptic.selectionClick();
+                            setState(() => end = next);
+                          },
+                          child: const Text('Chuyển sang hôm sau'),
+                        ),
                       ],
                     ),
                   ),
                 ),
-                if (cover == null) Positioned(right: -16, top: -16, child: Icon(iconOf(cat?.icon), size: 112, color: Colors.white.withValues(alpha: 0.12))),
-                Positioned(
-                  left: 12,
-                  top: 10,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: Container(
-                      key: ValueKey(cat?.id),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(14)),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(iconOf(cat?.icon), size: 14, color: Colors.white),
-                          const SizedBox(width: 5),
-                          Text(
-                            cat?.name ?? 'Lịch trình',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  right: 10,
-                  top: 10,
-                  child: Pressable(
-                    onTap: () async {
-                      final ids = await pickPhotos(context, ref, multiple: false);
-                      if (ids.isNotEmpty) setState(() => cover = ids.first);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(14)),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.add_photo_alternate_rounded, color: Colors.white, size: 15),
-                          const SizedBox(width: 5),
-                          Text(
-                            cover == null ? 'Ảnh bìa' : 'Đổi ảnh',
-                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 14,
-                  right: 14,
-                  bottom: 8,
-                  child: TextField(
-                    controller: title,
-                    autofocus: widget.id == null,
-                    cursorColor: Colors.white,
-                    maxLines: 2,
-                    minLines: 1,
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white, height: 1.15),
-                    decoration: InputDecoration(
-                      hintText: 'Tên lịch trình…',
-                      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 22, fontWeight: FontWeight.w900),
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                ),
-              ],
+                _ => const SizedBox(width: double.infinity),
+              },
             ),
-          ),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: _stripH(38),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final (label, d)
+                      in allDay
+                          ? [
+                              ('1 ngày', const Duration(days: 0)),
+                              ('2 ngày', const Duration(days: 1)),
+                              ('3 ngày', const Duration(days: 2)),
+                              ('1 tuần', const Duration(days: 6)),
+                            ]
+                          : [
+                              ('30 phút', const Duration(minutes: 30)),
+                              ('1 giờ', const Duration(hours: 1)),
+                              ('2 giờ', const Duration(hours: 2)),
+                              ('Nửa ngày', const Duration(hours: 4)),
+                            ])
+                    _chip(label, end != null && end!.difference(start) == d, () => setState(() => end = start.add(d))),
+                  // Lịch qua đêm: dời giờ kết thúc sang hôm sau (giữ nguyên giờ, phút).
+                  if (!allDay && end != null)
+                    _chip('+1 ngày', false, () => setState(() => end = DateTime(end!.year, end!.month, end!.day + 1, end!.hour, end!.minute))),
+                ],
+              ),
+            ),
 
-          // ---------- Danh mục (cuộn ngang dạng thẻ gọn, nhấn giữ để sửa)
-          _head(
-            Icons.category_rounded,
-            'Loại lịch trình',
-            trailing: Text('Nhấn giữ để sửa', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-          ),
-          SizedBox(
-            height: 40,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final (i, c) in cats.indexed)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: GestureDetector(
-                      onLongPress: () => editCategory(context, ref, type: 3, existing: c),
-                      child: Pressable(
-                        onTap: () {
-                          Haptic.selectionClick();
-                          setState(() {
-                            categoryId = c.id;
-                            color = hexColor(c.color, color);
-                          });
-                        },
-                        child: Builder(
-                          builder: (_) {
-                            final on = categoryId == c.id;
-                            final cc = hexColor(c.color, color);
-                            return AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              decoration: BoxDecoration(
-                                color: on ? cc.withValues(alpha: 0.18) : scheme.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: on ? cc : Colors.transparent, width: 1.5),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  CircleIcon(icon: c.icon, color: cc, size: 24),
-                                  const SizedBox(width: 6),
-                                  Text(c.name, style: TextStyle(fontSize: 12.5, fontWeight: on ? FontWeight.w800 : FontWeight.w500)),
-                                ],
-                              ),
-                            );
+            // ---------- Ngày quan trọng
+            _importantSection(scheme),
+
+            // ---------- Nhắc
+            _head(
+              Icons.notifications_active_rounded,
+              important ? 'Nhắc ngày quan trọng' : 'Nhắc trước',
+              trailing: important && _multiMode
+                  ? TextButton.icon(
+                      onPressed: () async {
+                        final t = await showModernTimePicker(
+                          context,
+                          initial: TimeOfDay(hour: rspec.hour, minute: rspec.minute),
+                          title: 'Giờ nhắc',
+                        );
+                        if (t != null) _touch(ReminderSpec(days: rspec.days, hour: t.hour, minute: t.minute));
+                      },
+                      icon: const Icon(Icons.schedule_rounded, size: 16),
+                      label: Text('Lúc ${rspec.timeText}'),
+                    )
+                  : TextButton(onPressed: () => context.push('/settings/time'), child: const Text('Sửa mốc')),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOutCubic,
+              child: important && !_multiMode ? _legacyReminderNote(scheme) : const SizedBox(width: double.infinity),
+            ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: SizedBox(
+                key: ValueKey(important && _multiMode),
+                height: _stripH(38),
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: important && rspecStatus != SpecStatus.ok && !_multiMode && rspecStatus != SpecStatus.absent
+                      ? const []
+                      : important && _multiMode
+                      ? [
+                          _chip(
+                            'Không nhắc',
+                            rspec.days.isEmpty,
+                            () => _touch(ReminderSpec(days: const [], hour: rspec.hour, minute: rspec.minute)),
+                            icon: Icons.notifications_off_rounded,
+                          ),
+                          // Mốc cho chọn theo cấu hình chung + mốc đang lưu (nếu cấu hình đổi, mốc cũ vẫn thấy để bỏ chọn).
+                          for (final d in ({...ReminderConfig.of(ref.read(storeProvider)).dayOptions, ...rspec.days}.toList()..sort()))
+                            _chip(d == 0 ? 'Đúng ngày' : 'Trước $d ngày', rspec.days.contains(d), () {
+                              final days = {...rspec.days};
+                              final max = ReminderConfig.of(ref.read(storeProvider)).maxMarks;
+                              if (!days.contains(d) && days.length >= max) return showToast(context, 'Tối đa $max mốc nhắc', error: true);
+                              days.contains(d) ? days.remove(d) : days.add(d);
+                              _touch(ReminderSpec(days: (days.toList()..sort()), hour: rspec.hour, minute: rspec.minute));
+                            }),
+                        ]
+                      : [
+                          for (final m in remindOpts)
+                            _chip(
+                              m == -1 ? 'Không nhắc' : _remindLabel(m).replaceFirst('Trước ', ''),
+                              m == -1 ? remind == null : remind == m,
+                              () => setState(() => remind = m == -1 ? null : m),
+                              icon: m == -1 ? Icons.notifications_off_rounded : null,
+                            ),
+                        ],
+                ),
+              ),
+            ),
+
+            // ---------- Lặp lại
+            _head(Icons.repeat_rounded, 'Lặp lại'),
+            SizedBox(
+              height: _stripH(38),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final e in {'NONE': 'Không lặp', 'DAILY': 'Mỗi ngày', 'WEEKLY': 'Mỗi tuần', 'MONTHLY': 'Mỗi tháng', 'YEARLY': 'Mỗi năm'}.entries)
+                    if (!important || e.key == 'NONE' || e.key == 'YEARLY' || (e.key == 'MONTHLY' && calType == CalendarKind.solar))
+                      _chip(e.value, freq == e.key, () => setState(() => freq = e.key)),
+                ],
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              child: Column(
+                children: [
+                  if (freq == 'WEEKLY')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          for (var i = 1; i <= 7; i++)
+                            _Pill(
+                              label: Fmt.weekdaysShort[i - 1],
+                              round: true,
+                              color: color,
+                              selected: weekdays.contains(i),
+                              onTap: () => setState(() => weekdays.contains(i) ? weekdays.remove(i) : weekdays.add(i)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (freq == 'MONTHLY')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          important && start.day > 28
+                              ? 'Lặp vào ngày ${start.day} hằng tháng — tháng không có ngày ${start.day} thì dùng ngày cuối tháng'
+                              : 'Lặp vào ngày ${start.day} hằng tháng',
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
+                  if (freq != 'NONE')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: AppCard(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                        child: InfoTile(
+                          icon: Icons.event_busy_rounded,
+                          label: 'Lặp đến',
+                          value: until == null ? 'Mãi mãi' : Fmt.date(until!),
+                          color: color,
+                          onTap: () async {
+                            final d = await pickDateTime(context, until ?? start.add(const Duration(days: 30)), withTime: false, title: 'Lặp đến ngày');
+                            setState(() => until = d);
                           },
                         ),
                       ),
-                    ).stagger(i),
-                  ),
-                Pressable(
-                  onTap: () async {
-                    final before = cats.map((c) => c.id).toSet();
-                    await editCategory(context, ref, type: 3);
-                    final added = _eventCategories().where((c) => !before.contains(c.id)).firstOrNull;
-                    if (added != null) {
-                      setState(() {
-                        categoryId = added.id;
-                        color = hexColor(added.color, color);
-                      });
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: scheme.outlineVariant),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.add_rounded, size: 16, color: scheme.onSurfaceVariant),
-                        const SizedBox(width: 4),
-                        Text('Thêm', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
-                      ],
+                ],
+              ),
+            ),
+
+            // ---------- Chi tiết
+            _head(Icons.notes_rounded, 'Chi tiết'),
+            FormSection(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: SectionField(controller: location, hint: 'Địa điểm', icon: Icons.place_rounded),
                     ),
-                  ),
+                    GpsIconButton(onPicked: (addr) => setState(() => location.text = addr)),
+                  ],
                 ),
-              ],
-            ),
-          ),
-
-          // ---------- Thời gian
-          _head(
-            Icons.schedule_rounded,
-            'Thời gian',
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Cả ngày', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-                const SizedBox(width: 6),
-                Transform.scale(
-                  scale: 0.85,
-                  child: Switch(value: allDay, onChanged: (v) => setState(() => allDay = v)),
+                SectionField(
+                  controller: cost,
+                  hint: 'Chi phí dự kiến',
+                  icon: Icons.payments_rounded,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: const [ThousandsInputFormatter()],
                 ),
+                SectionField(controller: note, hint: 'Ghi chú', icon: Icons.edit_note_rounded, maxLines: 4),
               ],
             ),
-          ),
-          Row(
-            children: [
-              _timeBlock('Bắt đầu', start, () async {
-                final d = await pickDateTime(context, start, withTime: !allDay, title: 'Bắt đầu');
-                if (d != null) {
-                  setState(() {
-                    // Dời cả giờ kết thúc theo để giữ nguyên thời lượng
-                    if (end != null) end = d.add(end!.difference(start));
-                    start = d;
-                    if (calType == CalendarKind.lunar) lunar = LunarCalendar.fromSolar(d);
-                  });
-                }
-              }),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(Icons.arrow_forward_rounded, size: 18, color: scheme.onSurfaceVariant),
-              ),
-              _timeBlock(
-                'Kết thúc',
-                end,
-                () async {
-                  final d = await pickDateTime(
-                    context,
-                    end ?? start.add(const Duration(hours: 1)),
-                    withTime: !allDay,
-                    firstDate: dateOnly(start),
-                    title: 'Kết thúc',
-                  );
-                  if (d != null) setState(() => end = d);
-                },
-                onClear: () => setState(() => end = null),
-                duration: mins != null && mins > 0 ? (allDay ? '${(mins / 1440).ceil()} ngày' : ScheduleTime.durationLabel(mins)) : null,
-              ),
-            ],
-          ),
-          // Kết thúc sớm hơn bắt đầu cùng ngày: gợi ý chuyển sang hôm sau, người dùng tự xác nhận (không tự suy diễn).
-          AnimatedSize(
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: switch (allDay ? null : ScheduleTime.overnightSuggestion(start, end)) {
-              final DateTime next => Padding(
-                key: const ValueKey('overnight'),
-                padding: const EdgeInsets.only(top: 10),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-                  decoration: BoxDecoration(color: scheme.errorContainer.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(14)),
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.nightlight_round, size: 18, color: scheme.onErrorContainer),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              'Giờ kết thúc sớm hơn giờ bắt đầu. Kết thúc vào hôm sau (${_short(next)})? '
-                              'Thời lượng sẽ là ${ScheduleTime.durationLabel(next.difference(start).inMinutes)}.',
-                              style: TextStyle(fontSize: 12.5, color: scheme.onErrorContainer),
-                            ),
-                          ),
-                        ],
-                      ),
-                      FilledButton.tonal(
-                        style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
-                        onPressed: () {
-                          Haptic.selectionClick();
-                          setState(() => end = next);
-                        },
-                        child: const Text('Chuyển sang hôm sau'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              _ => const SizedBox(width: double.infinity),
-            },
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final (label, d)
-                    in allDay
-                        ? [
-                            ('1 ngày', const Duration(days: 0)),
-                            ('2 ngày', const Duration(days: 1)),
-                            ('3 ngày', const Duration(days: 2)),
-                            ('1 tuần', const Duration(days: 6)),
-                          ]
-                        : [
-                            ('30 phút', const Duration(minutes: 30)),
-                            ('1 giờ', const Duration(hours: 1)),
-                            ('2 giờ', const Duration(hours: 2)),
-                            ('Nửa ngày', const Duration(hours: 4)),
-                          ])
-                  _chip(label, end != null && end!.difference(start) == d, () => setState(() => end = start.add(d))),
-                // Lịch qua đêm: dời giờ kết thúc sang hôm sau (giữ nguyên giờ, phút).
-                if (!allDay && end != null)
-                  _chip('+1 ngày', false, () => setState(() => end = DateTime(end!.year, end!.month, end!.day + 1, end!.hour, end!.minute))),
-              ],
-            ),
-          ),
 
-          // ---------- Ngày quan trọng
-          _importantSection(scheme),
-
-          // ---------- Nhắc
-          _head(
-            Icons.notifications_active_rounded,
-            important ? 'Nhắc ngày quan trọng' : 'Nhắc trước',
-            trailing: important && _multiMode
-                ? TextButton.icon(
-                    onPressed: () async {
-                      final t = await showModernTimePicker(
-                        context,
-                        initial: TimeOfDay(hour: rspec.hour, minute: rspec.minute),
-                        title: 'Giờ nhắc',
-                      );
-                      if (t != null) _touch(ReminderSpec(days: rspec.days, hour: t.hour, minute: t.minute));
-                    },
-                    icon: const Icon(Icons.schedule_rounded, size: 16),
-                    label: Text('Lúc ${rspec.timeText}'),
-                  )
-                : TextButton(onPressed: () => context.push('/settings/time'), child: const Text('Sửa mốc')),
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOutCubic,
-            child: important && !_multiMode ? _legacyReminderNote(scheme) : const SizedBox(width: double.infinity),
-          ),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 250),
-            child: SizedBox(
-              key: ValueKey(important && _multiMode),
-              height: 38,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: important && rspecStatus != SpecStatus.ok && !_multiMode && rspecStatus != SpecStatus.absent
-                    ? const []
-                    : important && _multiMode
-                    ? [
-                        _chip(
-                          'Không nhắc',
-                          rspec.days.isEmpty,
-                          () => _touch(ReminderSpec(days: const [], hour: rspec.hour, minute: rspec.minute)),
-                          icon: Icons.notifications_off_rounded,
-                        ),
-                        // Mốc cho chọn theo cấu hình chung + mốc đang lưu (nếu cấu hình đổi, mốc cũ vẫn thấy để bỏ chọn).
-                        for (final d in ({...ReminderConfig.of(ref.read(storeProvider)).dayOptions, ...rspec.days}.toList()..sort()))
-                          _chip(d == 0 ? 'Đúng ngày' : 'Trước $d ngày', rspec.days.contains(d), () {
-                            final days = {...rspec.days};
-                            final max = ReminderConfig.of(ref.read(storeProvider)).maxMarks;
-                            if (!days.contains(d) && days.length >= max) return showToast(context, 'Tối đa $max mốc nhắc', error: true);
-                            days.contains(d) ? days.remove(d) : days.add(d);
-                            _touch(ReminderSpec(days: (days.toList()..sort()), hour: rspec.hour, minute: rspec.minute));
-                          }),
-                      ]
-                    : [
-                        for (final m in remindOpts)
-                          _chip(
-                            m == -1 ? 'Không nhắc' : _remindLabel(m).replaceFirst('Trước ', ''),
-                            m == -1 ? remind == null : remind == m,
-                            () => setState(() => remind = m == -1 ? null : m),
-                            icon: m == -1 ? Icons.notifications_off_rounded : null,
-                          ),
-                      ],
-              ),
+            _head(Icons.palette_rounded, 'Màu'),
+            AppCard(
+              padding: const EdgeInsets.all(14),
+              child: ColorPickerRow(value: color, onChanged: (c) => setState(() => color = c)),
             ),
-          ),
 
-          // ---------- Lặp lại
-          _head(Icons.repeat_rounded, 'Lặp lại'),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final e in {'NONE': 'Không lặp', 'DAILY': 'Mỗi ngày', 'WEEKLY': 'Mỗi tuần', 'MONTHLY': 'Mỗi tháng', 'YEARLY': 'Mỗi năm'}.entries)
-                  if (!important || e.key == 'NONE' || e.key == 'YEARLY' || (e.key == 'MONTHLY' && calType == CalendarKind.solar))
-                    _chip(e.value, freq == e.key, () => setState(() => freq = e.key)),
-              ],
-            ),
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-            child: Column(
-              children: [
-                if (freq == 'WEEKLY')
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        for (var i = 1; i <= 7; i++)
-                          _Pill(
-                            label: Fmt.weekdaysShort[i - 1],
-                            round: true,
-                            color: color,
-                            selected: weekdays.contains(i),
-                            onTap: () => setState(() => weekdays.contains(i) ? weekdays.remove(i) : weekdays.add(i)),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (freq == 'MONTHLY')
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
+            if (widget.id == null)
+              Container(
+                margin: const EdgeInsets.only(top: 16),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(16)),
+                child: Row(
+                  children: [
+                    Icon(Icons.tips_and_updates_rounded, color: color, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: Text(
-                        important && start.day > 28
-                            ? 'Lặp vào ngày ${start.day} hằng tháng — tháng không có ngày ${start.day} thì dùng ngày cuối tháng'
-                            : 'Lặp vào ngày ${start.day} hằng tháng',
-                        style: TextStyle(color: scheme.onSurfaceVariant),
+                        'Tạo xong bạn có thể thêm các hoạt động theo giờ trong ngày (ăn sáng, di chuyển, tham quan…)',
+                        style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
                       ),
                     ),
-                  ),
-                if (freq != 'NONE')
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: AppCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                      child: InfoTile(
-                        icon: Icons.event_busy_rounded,
-                        label: 'Lặp đến',
-                        value: until == null ? 'Mãi mãi' : Fmt.date(until!),
-                        color: color,
-                        onTap: () async {
-                          final d = await pickDateTime(context, until ?? start.add(const Duration(days: 30)), withTime: false, title: 'Lặp đến ngày');
-                          setState(() => until = d);
-                        },
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-
-          // ---------- Chi tiết
-          _head(Icons.notes_rounded, 'Chi tiết'),
-          FormSection(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: SectionField(controller: location, hint: 'Địa điểm', icon: Icons.place_rounded),
-                  ),
-                  GpsIconButton(onPicked: (addr) => setState(() => location.text = addr)),
-                ],
+                  ],
+                ),
               ),
-              SectionField(
-                controller: cost,
-                hint: 'Chi phí dự kiến',
-                icon: Icons.payments_rounded,
-                keyboardType: TextInputType.number,
-                inputFormatters: const [ThousandsInputFormatter()],
-              ),
-              SectionField(controller: note, hint: 'Ghi chú', icon: Icons.edit_note_rounded, maxLines: 4),
-            ],
-          ),
-
-          _head(Icons.palette_rounded, 'Màu'),
-          AppCard(
-            padding: const EdgeInsets.all(14),
-            child: ColorPickerRow(value: color, onChanged: (c) => setState(() => color = c)),
-          ),
-
-          if (widget.id == null)
-            Container(
-              margin: const EdgeInsets.only(top: 16),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(16)),
-              child: Row(
-                children: [
-                  Icon(Icons.tips_and_updates_rounded, color: color, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Tạo xong bạn có thể thêm các hoạt động theo giờ trong ngày (ăn sáng, di chuyển, tham quan…)',
-                      style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1980,7 +2045,7 @@ Future<void> editEventItem(
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => FormSheetBody(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
         action: Row(
           children: [
             if (item != null)
@@ -1997,53 +2062,55 @@ Future<void> editEventItem(
                 icon: const Icon(Icons.delete_outline_rounded),
                 label: const Text('Xoá'),
               ),
-            const Spacer(),
-            FilledButton(
-              onPressed: () {
-                if (saving) return;
-                if (title.text.trim().isEmpty) return showToast(ctx, 'Nhập tên hoạt động', error: true);
-                final ea = endAbs();
-                if (ea != null && ea <= startAbs()) {
-                  return showToast(ctx, 'Kết thúc phải sau bắt đầu — chọn "Kết thúc hôm sau" nếu hoạt động qua đêm', error: true);
-                }
-                saving = true;
-                final store = ref.read(storeProvider);
-                store.put(E.eventItems, {
-                  ...?item?.m,
-                  'id': itemId,
-                  'eventId': event.id,
-                  'occurrenceDate': Fmt.isoDate(day),
-                  'startTime': timeIso(start),
-                  'endTime': end == null ? null : timeIso(end!),
-                  'endDayOffset': end == null ? 0 : endOff,
-                  'title': title.text.trim(),
-                  'location': location.text.trim().isEmpty ? null : location.text.trim(),
-                  'note': note.text.trim().isEmpty ? null : note.text.trim(),
-                  'cost': cost.text.trim().isEmpty ? null : parseAmount(cost.text),
-                  'icon': icon,
-                  'isDone': item?.isDone ?? false,
-                  'sortOrder': 0,
-                  'addedByUserId': item?.m['addedByUserId'] ?? ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
-                });
-                for (final p in oldPhotos) {
-                  if (!photoIds.contains(p.fileId)) store.remove(E.eventPhotos, p.id);
-                }
-                final had = {for (final p in oldPhotos) p.fileId};
-                for (final (i, fid) in photoIds.indexed) {
-                  if (had.contains(fid)) continue;
-                  store.put(E.eventPhotos, {
+            if (item != null) const SizedBox(width: 8),
+            Expanded(
+              child: FormSaveButton(
+                label: item == null ? 'Thêm' : 'Lưu',
+                onPressed: () {
+                  if (saving) return;
+                  if (title.text.trim().isEmpty) return showToast(ctx, 'Nhập tên hoạt động', error: true);
+                  final ea = endAbs();
+                  if (ea != null && ea <= startAbs()) {
+                    return showToast(ctx, 'Kết thúc phải sau bắt đầu — chọn "Kết thúc hôm sau" nếu hoạt động qua đêm', error: true);
+                  }
+                  saving = true;
+                  final store = ref.read(storeProvider);
+                  store.put(E.eventItems, {
+                    ...?item?.m,
+                    'id': itemId,
                     'eventId': event.id,
-                    'eventItemId': itemId,
-                    'fileId': fid,
                     'occurrenceDate': Fmt.isoDate(day),
-                    'addedByUserId': ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
-                    'sortOrder': i,
+                    'startTime': timeIso(start),
+                    'endTime': end == null ? null : timeIso(end!),
+                    'endDayOffset': end == null ? 0 : endOff,
+                    'title': title.text.trim(),
+                    'location': location.text.trim().isEmpty ? null : location.text.trim(),
+                    'note': note.text.trim().isEmpty ? null : note.text.trim(),
+                    'cost': cost.text.trim().isEmpty ? null : parseAmount(cost.text),
+                    'icon': icon,
+                    'isDone': item?.isDone ?? false,
+                    'sortOrder': 0,
+                    'addedByUserId': item?.m['addedByUserId'] ?? ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
                   });
-                }
-                Haptic.lightImpact();
-                Navigator.pop(ctx);
-              },
-              child: Text(item == null ? 'Thêm' : 'Lưu'),
+                  for (final p in oldPhotos) {
+                    if (!photoIds.contains(p.fileId)) store.remove(E.eventPhotos, p.id);
+                  }
+                  final had = {for (final p in oldPhotos) p.fileId};
+                  for (final (i, fid) in photoIds.indexed) {
+                    if (had.contains(fid)) continue;
+                    store.put(E.eventPhotos, {
+                      'eventId': event.id,
+                      'eventItemId': itemId,
+                      'fileId': fid,
+                      'occurrenceDate': Fmt.isoDate(day),
+                      'addedByUserId': ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
+                      'sortOrder': i,
+                    });
+                  }
+                  Haptic.lightImpact();
+                  Navigator.pop(ctx);
+                },
+              ),
             ),
           ],
         ),
@@ -2114,16 +2181,17 @@ Future<void> editEventItem(
                 ),
               ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: FormTokens.fieldGap),
           TextField(
             controller: title,
             autofocus: item == null,
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            decoration: const InputDecoration(hintText: 'Làm gì? (VD: Ăn sáng phở)'),
+            decoration: const InputDecoration(labelText: 'Tên hoạt động', hintText: 'Làm gì? (VD: Ăn sáng phở)'),
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 36,
+            // Cao thêm theo cỡ chữ hệ thống để nhãn chip không bị cắt (36 ở cỡ chữ thường).
+            height: (MediaQuery.textScalerOf(ctx).scale(14) * 1.3 + 18).clamp(36.0, double.infinity),
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
@@ -2148,7 +2216,7 @@ Future<void> editEventItem(
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: FormTokens.fieldGap),
           FormSection(
             children: [
               Row(
@@ -2169,7 +2237,7 @@ Future<void> editEventItem(
               SectionField(controller: note, hint: 'Ghi chú', icon: Icons.notes_rounded, maxLines: 3),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: FormTokens.sectionGap),
           Row(
             children: [
               Icon(Icons.photo_library_rounded, size: 18, color: color),

@@ -482,17 +482,11 @@ Future<void> editMeter(BuildContext context, WidgetRef ref, Meter? meter) async 
     sheetAnimationStyle: kSheetAnim,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) {
-        final scheme = Theme.of(ctx).colorScheme;
         final txType = kind == Meter.rented ? TxType.income : TxType.expense;
         final cats = f.categories.where((c) => c.type == txType).toList();
         if (categoryId != null && !cats.any((c) => c.id == categoryId)) categoryId = null;
-        InputDecoration dec(String label, IconData icon, {String? helper, String? suffix}) => InputDecoration(
-          labelText: label,
-          helperText: helper,
-          suffixText: suffix,
-          prefixIcon: Icon(icon),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-        );
+        InputDecoration dec(String label, IconData icon, {String? helper, String? suffix}) =>
+            InputDecoration(labelText: label, helperText: helper, suffixText: suffix, prefixIcon: Icon(icon));
         return FormSheetBody(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           action: Row(
@@ -531,11 +525,8 @@ Future<void> editMeter(BuildContext context, WidgetRef ref, Meter? meter) async 
                 const SizedBox(width: 12),
               ],
               Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  ),
+                child: FormSaveButton(
+                  label: meter == null ? 'Thêm công tơ' : 'Lưu thay đổi',
                   onPressed: tableId == null || name.text.trim().isEmpty
                       ? null
                       : () {
@@ -554,87 +545,70 @@ Future<void> editMeter(BuildContext context, WidgetRef ref, Meter? meter) async 
                           });
                           Navigator.pop(ctx);
                         },
-                  child: Text(meter == null ? 'Thêm công tơ' : 'Lưu thay đổi', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                 ),
               ),
             ],
           ),
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: _bolt.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14)),
-                  child: const Icon(Icons.electric_meter_rounded, color: _bolt),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(meter == null ? 'Thêm công tơ' : 'Sửa công tơ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                      Text(
-                        kind == Meter.rented ? 'Theo dõi tiền điện thu hộ' : 'Theo dõi điện tiêu thụ',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                PillToggle<int>(
-                  value: kind,
-                  values: const [Meter.selfUse, Meter.rented],
-                  icons: const [Icons.home_rounded, Icons.key_rounded],
-                  labels: const ['Nhà', 'Thuê'],
-                  colors: const [_bolt, AppColors.income],
-                  onChanged: (v) => set(() => kind = v),
-                ),
-              ],
+            FormSheetHeader(
+              title: meter == null ? 'Thêm công tơ' : 'Sửa công tơ',
+              subtitle: kind == Meter.rented ? 'Theo dõi tiền điện thu hộ' : 'Theo dõi điện tiêu thụ',
+              icon: Icons.electric_meter_rounded,
+              color: _bolt,
+              onClose: () => Navigator.pop(ctx),
             ),
-            const SizedBox(height: 18),
-            TextField(controller: name, onChanged: (_) => set(() {}), decoration: dec('Tên công tơ (VD: Tầng 3)', Icons.label_outline_rounded)),
+            // Loại công tơ: hàng riêng, trải hết bề ngang — không chèn ép tiêu đề trên màn hẹp / chữ lớn.
+            LayoutBuilder(
+              builder: (_, c) => PillToggle<int>(
+                value: kind,
+                values: const [Meter.selfUse, Meter.rented],
+                icons: const [Icons.home_rounded, Icons.key_rounded],
+                labels: const ['Nhà', 'Thuê'],
+                colors: const [_bolt, AppColors.income],
+                itemWidth: (c.maxWidth - 6) / 2,
+                onChanged: (v) => set(() => kind = v),
+              ),
+            ),
+            const SizedBox(height: FormTokens.sectionGap),
+            TextField(
+              controller: name,
+              onChanged: (_) => set(() {}),
+              decoration: dec('Tên công tơ', Icons.label_outline_rounded).copyWith(hintText: 'VD: Tầng 3'),
+            ),
             AnimatedSize(
               duration: const Duration(milliseconds: 250),
               curve: Curves.easeOutCubic,
               child: kind == Meter.rented
                   ? Padding(
-                      padding: const EdgeInsets.only(top: 14),
+                      padding: const EdgeInsets.only(top: FormTokens.fieldGap),
                       child: TextField(controller: tenant, decoration: dec('Người thuê (tuỳ chọn)', Icons.person_outline_rounded)),
                     )
                   : const SizedBox(width: double.infinity),
             ),
-            const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: tableId,
-                    isExpanded: true,
-                    decoration: dec('Bảng giá', Icons.receipt_long_rounded),
-                    items: [
-                      for (final t in lg.tables)
-                        DropdownMenuItem(
-                          value: t.id,
-                          child: Text(t.name, overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: (v) => set(() => tableId = v),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: TextField(
-                    controller: initial,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: dec('Số ban đầu', Icons.speed_rounded, suffix: 'kWh'),
-                  ),
-                ),
-              ],
+            const SizedBox(height: FormTokens.fieldGap),
+            FieldPair(
+              flex: (3, 2),
+              first: DropdownButtonFormField<String>(
+                initialValue: tableId,
+                isExpanded: true,
+                decoration: dec('Bảng giá', Icons.receipt_long_rounded),
+                items: [
+                  for (final t in lg.tables)
+                    DropdownMenuItem(
+                      value: t.id,
+                      child: Text(t.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => set(() => tableId = v),
+              ),
+              second: TextField(
+                controller: initial,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: dec('Số ban đầu', Icons.speed_rounded, suffix: 'kWh'),
+              ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             DropdownButtonFormField<String?>(
               initialValue: categoryId,
               isExpanded: true,
@@ -649,7 +623,7 @@ Future<void> editMeter(BuildContext context, WidgetRef ref, Meter? meter) async 
               ],
               onChanged: (v) => set(() => categoryId = v),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             DropdownButtonFormField<String?>(
               initialValue: accountId,
               isExpanded: true,
@@ -664,10 +638,10 @@ Future<void> editMeter(BuildContext context, WidgetRef ref, Meter? meter) async 
               ],
               onChanged: (v) => set(() => accountId = v),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
             TextField(controller: note, decoration: dec('Ghi chú (tuỳ chọn)', Icons.notes_rounded)),
             if (meter != null) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: FormTokens.fieldGap),
               AppCard(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 child: SwitchListTile(
@@ -865,30 +839,23 @@ class _MeterReadingPageState extends ConsumerState<MeterReadingPage> {
                       ? const SizedBox(width: double.infinity)
                       : Column(
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  flex: 3,
-                                  child: TextField(
-                                    controller: evnAmount,
-                                    keyboardType: TextInputType.number,
-                                    inputFormatters: const [ThousandsInputFormatter()],
-                                    onChanged: (_) => setState(() {}),
-                                    decoration: const InputDecoration(labelText: 'Số tiền EVN', suffixText: '₫'),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: evnKwh,
-                                    keyboardType: TextInputType.number,
-                                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                    onChanged: (_) => setState(() {}),
-                                    decoration: const InputDecoration(labelText: 'Số kWh', suffixText: 'kWh'),
-                                  ),
-                                ),
-                              ],
+                            FieldPair(
+                              flex: (3, 2),
+                              gap: 10,
+                              first: TextField(
+                                controller: evnAmount,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: const [ThousandsInputFormatter()],
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(labelText: 'Số tiền EVN', suffixText: '₫'),
+                              ),
+                              second: TextField(
+                                controller: evnKwh,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(labelText: 'Số kWh', suffixText: 'kWh'),
+                              ),
                             ),
                             if (evnK != null && filled == meters.length && evnK != kwhSum)
                               Padding(
@@ -934,13 +901,10 @@ class _MeterReadingPageState extends ConsumerState<MeterReadingPage> {
                 ],
               ),
               const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: invalid || (filled == 0 && !useEvn) ? null : _save,
-                  icon: const Icon(Icons.check_rounded),
-                  label: Text(invalid ? 'Có chỉ số mới nhỏ hơn chỉ số cũ' : 'Lưu $filled công tơ + tạo thu/chi'),
-                ),
+              FormSaveButton(
+                onPressed: invalid || (filled == 0 && !useEvn) ? null : _save,
+                icon: Icons.check_rounded,
+                label: invalid ? 'Có chỉ số mới nhỏ hơn chỉ số cũ' : 'Lưu $filled công tơ + tạo thu/chi',
               ),
             ],
           ),
@@ -1055,36 +1019,36 @@ class _MeterReadingPageState extends ConsumerState<MeterReadingPage> {
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                     child: Icon(Icons.arrow_forward_rounded, color: scheme.onSurfaceVariant, size: 20),
                   ),
+                  // Nhãn "Số mới" là nhãn thật của ô (đọc được bằng trình đọc màn hình), luôn nổi phía trên;
+                  // gợi ý = số cũ. Không viền / không nền riêng — khung tô màu bao ngoài đã là bề mặt của ô (tránh viền kép).
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Số mới',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
-                        ),
-                        TextField(
-                          controller: newIdx[m.id],
-                          focusNode: focus[m.id],
-                          keyboardType: TextInputType.number,
-                          textInputAction: last ? TextInputAction.done : TextInputAction.next,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          onChanged: (_) => setState(() {}),
-                          onSubmitted: (_) => last ? FocusManager.instance.primaryFocus?.unfocus() : focus[meters[index + 1].id]!.requestFocus(),
-                          style: digits.copyWith(color: bad ? AppColors.expense : null),
-                          cursorColor: color,
-                          decoration: InputDecoration(
-                            hintText: '${oldIdx[m.id]}',
-                            hintStyle: digits.copyWith(color: scheme.onSurfaceVariant.withValues(alpha: 0.25)),
-                            isDense: true,
-                            filled: false,
-                            contentPadding: const EdgeInsets.only(top: 2),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                          ),
-                        ),
-                      ],
+                    child: TextField(
+                      controller: newIdx[m.id],
+                      focusNode: focus[m.id],
+                      keyboardType: TextInputType.number,
+                      textInputAction: last ? TextInputAction.done : TextInputAction.next,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => last ? FocusManager.instance.primaryFocus?.unfocus() : focus[meters[index + 1].id]!.requestFocus(),
+                      style: digits.copyWith(color: bad ? AppColors.expense : null),
+                      cursorColor: color,
+                      decoration: InputDecoration(
+                        labelText: 'Số mới',
+                        floatingLabelBehavior: FloatingLabelBehavior.always,
+                        floatingLabelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
+                        labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
+                        hintText: '${oldIdx[m.id]}',
+                        hintStyle: digits.copyWith(color: scheme.onSurfaceVariant.withValues(alpha: 0.25)),
+                        isDense: true,
+                        filled: false,
+                        contentPadding: const EdgeInsets.only(top: 2),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                      ),
                     ),
                   ),
                 ],

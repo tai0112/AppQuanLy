@@ -426,6 +426,20 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
   bool includeInTotal = true;
   bool archived = false;
 
+  /// Đã lưu / xoá → cho phép thoát không hỏi.
+  bool _saved = false;
+  late String _initialSig;
+
+  String _signature() => '${name.text}|${balance.text}|$type|$icon|${color.toARGB32()}|$currency|$includeInTotal|$archived';
+
+  /// Thoát màn sau khi đã lưu / xoá (bỏ qua hỏi "Bỏ thay đổi?").
+  void _leaveAfterCommit() {
+    setState(() => _saved = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).maybePop();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -443,125 +457,148 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
     } else {
       currency = ref.read(financeProvider).baseCurrency;
     }
+    _initialSig = _signature();
+    name.addListener(_onTextChanged);
+    balance.addListener(_onTextChanged);
   }
+
+  void _onTextChanged() {
+    // Chỉ dựng lại khi trạng thái "có thay đổi" đổi chiều (PopScope.canPop), không dựng lại mỗi lần gõ.
+    final dirty = _signature() != _initialSig;
+    if (dirty != _dirty) setState(() => _dirty = dirty);
+  }
+
+  bool _dirty = false;
 
   @override
   Widget build(BuildContext context) {
     final f = ref.watch(financeProvider);
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.id == null ? 'Thêm tài khoản' : 'Sửa tài khoản')),
-      bottomNavigationBar: KeyboardAvoidBottomBar(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.35))),
-          ),
-          child: Row(
-            children: [
-              if (widget.id != null) ...[
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.expense,
-                    side: const BorderSide(color: AppColors.expense),
-                    minimumSize: const Size(0, 50),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  onPressed: () => _deleteAccount(context, ref, f),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  label: const Text('Xoá', style: TextStyle(fontWeight: FontWeight.w700)),
-                ),
-                const SizedBox(width: 12),
-              ],
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  onPressed: () {
-                    if (name.text.trim().isEmpty) return showToast(context, 'Nhập tên tài khoản', error: true);
-                    ref.read(storeProvider).put(E.accounts, {
-                      if (widget.id != null) 'id': widget.id,
-                      'name': name.text.trim(),
-                      'type': type,
-                      'icon': icon,
-                      'color': colorHex(color),
-                      'currencyCode': currency,
-                      'openingBalance': parseAmount(balance.text),
-                      'includeInTotal': includeInTotal,
-                      'isArchived': archived,
-                      'sortOrder': widget.id == null ? f.accounts.length + 1 : Account(ref.read(storeProvider).get(E.accounts, widget.id)!).sortOrder,
-                    });
-                    Navigator.of(context).maybePop();
-                  },
-                  icon: const Icon(Icons.check_rounded),
-                  label: const Text('Lưu', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                ),
-              ),
+    return PopScope(
+      canPop: _saved || _signature() == _initialSig,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final discard = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Bỏ thay đổi?'),
+            content: const Text('Thông tin tài khoản chưa được lưu.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ở lại')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Bỏ thay đổi')),
             ],
+          ),
+        );
+        if (discard == true && mounted) _leaveAfterCommit();
+      },
+      child: Scaffold(
+        appBar: AppBar(title: Text(widget.id == null ? 'Thêm tài khoản' : 'Sửa tài khoản')),
+        bottomNavigationBar: KeyboardAvoidBottomBar(
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.35))),
+            ),
+            child: Row(
+              children: [
+                if (widget.id != null) ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.expense,
+                      side: const BorderSide(color: AppColors.expense),
+                      minimumSize: const Size(0, FormTokens.ctaHeight),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+                    ),
+                    onPressed: () => _deleteAccount(context, ref, f),
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    label: const Text('Xoá', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: FormSaveButton(
+                    label: 'Lưu',
+                    icon: Icons.check_rounded,
+                    onPressed: () {
+                      if (name.text.trim().isEmpty) return showToast(context, 'Nhập tên tài khoản', error: true);
+                      ref.read(storeProvider).put(E.accounts, {
+                        if (widget.id != null) 'id': widget.id,
+                        'name': name.text.trim(),
+                        'type': type,
+                        'icon': icon,
+                        'color': colorHex(color),
+                        'currencyCode': currency,
+                        'openingBalance': parseAmount(balance.text),
+                        'includeInTotal': includeInTotal,
+                        'isArchived': archived,
+                        'sortOrder': widget.id == null ? f.accounts.length + 1 : Account(ref.read(storeProvider).get(E.accounts, widget.id)!).sortOrder,
+                      });
+                      _leaveAfterCommit();
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        children: [
-          Center(
-            child: CircleIcon(icon: icon, color: color, size: 72),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: name,
-            decoration: const InputDecoration(labelText: 'Tên tài khoản'),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final e in AccType.names.entries)
-                ChoiceChip(
-                  label: Text(e.value),
-                  selected: type == e.key,
-                  onSelected: (_) => setState(() {
-                    type = e.key;
-                    icon = AccType.icons[e.key]!;
-                  }),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: balance,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: const [ThousandsInputFormatter()],
-                  decoration: const InputDecoration(labelText: 'Số dư ban đầu'),
-                ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          children: [
+            Center(
+              child: CircleIcon(icon: icon, color: color, size: 72),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Tên tài khoản'),
+            ),
+            const SizedBox(height: FormTokens.fieldGap),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final e in AccType.names.entries)
+                  ChoiceChip(
+                    label: Text(e.value),
+                    selected: type == e.key,
+                    onSelected: (_) => setState(() {
+                      type = e.key;
+                      icon = AccType.icons[e.key]!;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FormTokens.fieldGap),
+            FieldPair(
+              flex: (3, 2),
+              first: TextField(
+                controller: balance,
+                keyboardType: TextInputType.number,
+                inputFormatters: const [ThousandsInputFormatter()],
+                decoration: const InputDecoration(labelText: 'Số dư ban đầu'),
               ),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: f.currencies.any((c) => c.code == currency) ? currency : null,
+              second: DropdownButtonFormField<String>(
+                initialValue: f.currencies.any((c) => c.code == currency) ? currency : null,
+                decoration: const InputDecoration(labelText: 'Tiền tệ'),
                 items: [for (final c in f.currencies) DropdownMenuItem(value: c.code, child: Text(c.code))],
                 onChanged: (v) => setState(() => currency = v ?? currency),
               ),
-            ],
-          ),
-          SwitchListTile(value: includeInTotal, onChanged: (v) => setState(() => includeInTotal = v), title: const Text('Tính vào tổng tài sản')),
-          if (widget.id != null)
-            SwitchListTile(value: archived, onChanged: (v) => setState(() => archived = v), title: const Text('Lưu trữ (ẩn khỏi danh sách)')),
-          const SizedBox(height: 8),
-          const Text('Màu', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          ColorPickerRow(value: color, onChanged: (c) => setState(() => color = c)),
-          const SizedBox(height: 16),
-          const Text('Biểu tượng', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          IconPickerGrid(value: icon, color: color, onChanged: (i) => setState(() => icon = i)),
-          const SizedBox(height: 12),
-        ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(value: includeInTotal, onChanged: (v) => setState(() => includeInTotal = v), title: const Text('Tính vào tổng tài sản')),
+            if (widget.id != null)
+              SwitchListTile(value: archived, onChanged: (v) => setState(() => archived = v), title: const Text('Lưu trữ (ẩn khỏi danh sách)')),
+            const SizedBox(height: 8),
+            const Text('Màu', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            ColorPickerRow(value: color, onChanged: (c) => setState(() => color = c)),
+            const SizedBox(height: 16),
+            const Text('Biểu tượng', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            IconPickerGrid(value: icon, color: color, onChanged: (i) => setState(() => icon = i)),
+            const SizedBox(height: 12),
+          ],
+        ),
       ),
     );
   }
@@ -588,7 +625,7 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
       final ok = await confirm(context, 'Xoá tài khoản "$accName"?', message: 'Tài khoản này sẽ bị xoá khỏi danh sách.', danger: true, ok: 'Xoá');
       if (ok) {
         _performDelete(store, accId);
-        if (context.mounted) Navigator.of(context).maybePop();
+        if (context.mounted) _leaveAfterCommit();
       }
       return;
     }
@@ -627,7 +664,7 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
           }
           _performDelete(store, accId);
           Navigator.of(ctx).pop();
-          if (context.mounted) Navigator.of(context).maybePop();
+          if (context.mounted) _leaveAfterCommit();
         },
       ),
     );
@@ -678,19 +715,26 @@ class _DeleteAccountSheetState extends State<_DeleteAccountSheet> {
       action: Row(
         children: [
           Expanded(
-            child: OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Huỷ')),
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+              ),
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Huỷ'),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+            child: FormSaveButton(
+              label: 'Xác nhận xoá',
+              danger: true,
               onPressed: () {
                 if (_mode == 0 && _targetAccountId == null) {
                   return;
                 }
                 widget.onConfirm(_mode == 0 ? _targetAccountId : null);
               },
-              child: const Text('Xác nhận xoá'),
             ),
           ),
         ],
@@ -724,11 +768,7 @@ class _DeleteAccountSheetState extends State<_DeleteAccountSheet> {
             padding: const EdgeInsets.only(left: 32, bottom: 8),
             child: DropdownButtonFormField<String>(
               value: _targetAccountId,
-              decoration: const InputDecoration(
-                labelText: 'Tài khoản đích nhận giao dịch',
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Tài khoản đích nhận giao dịch'),
               items: [
                 for (final a in widget.otherAccounts)
                   DropdownMenuItem(
@@ -784,20 +824,27 @@ class CurrenciesPage extends ConsumerWidget {
                   ListTile(
                     leading: CircleAvatar(child: Text(c.symbol)),
                     title: Text('${c.code} · ${c.name}'),
-                    subtitle: Text(
-                      c.code == f.baseCurrency || !c.autoRate
-                          ? 'Ví dụ: ${f.money(1234567.89, c.code)}'
-                          : 'Ví dụ: ${f.money(1234567.89, c.code)} · tỷ giá tự động',
-                    ),
-                    trailing: c.code == f.baseCurrency
-                        ? const Chip(label: Text('Chính'))
-                        : TextButton(
+                    // "Đặt làm chính" nằm dưới mô tả (không ép bên phải) → màn hẹp / chữ lớn không tràn
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.code == f.baseCurrency || !c.autoRate
+                              ? 'Ví dụ: ${f.money(1234567.89, c.code)}'
+                              : 'Ví dụ: ${f.money(1234567.89, c.code)} · tỷ giá tự động',
+                        ),
+                        if (c.code != f.baseCurrency)
+                          TextButton(
+                            style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36), visualDensity: VisualDensity.compact),
                             onPressed: () {
                               final s = store.all(E.appSettings).firstOrNull ?? {};
                               store.put(E.appSettings, {...s, 'baseCurrencyCode': c.code});
                             },
                             child: const Text('Đặt làm chính'),
                           ),
+                      ],
+                    ),
+                    trailing: c.code == f.baseCurrency ? const Chip(label: Text('Chính')) : null,
                     onTap: () => _editCurrency(context, ref, c),
                   ),
               ],
@@ -840,11 +887,8 @@ class CurrenciesPage extends ConsumerWidget {
 
           return FormSheetBody(
             padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
+            action: FormSaveButton(
+              label: 'Lưu tiền tệ',
               onPressed: () {
                 if (code.text.trim().isEmpty) return;
                 ref.read(storeProvider).put(E.currencies, {
@@ -859,7 +903,6 @@ class CurrenciesPage extends ConsumerWidget {
                 });
                 Navigator.pop(ctx);
               },
-              child: const Text('Lưu tiền tệ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             ),
             children: [
               Row(
@@ -908,59 +951,50 @@ class CurrenciesPage extends ConsumerWidget {
                 enabled: c == null,
                 textCapitalization: TextCapitalization.characters,
                 onChanged: (_) => set(() {}),
-                decoration: const InputDecoration(labelText: 'Mã tiền tệ (VD: JPY, USD, EUR)', prefixIcon: Icon(Icons.code_rounded)),
+                decoration: const InputDecoration(labelText: 'Mã tiền tệ', hintText: 'VD: JPY, USD, EUR', prefixIcon: Icon(Icons.code_rounded)),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: FormTokens.fieldGap),
               TextField(
                 controller: name,
                 onChanged: (_) => set(() {}),
-                decoration: const InputDecoration(labelText: 'Tên tiền tệ (VD: Yên Nhật)', prefixIcon: Icon(Icons.badge_outlined)),
+                decoration: const InputDecoration(labelText: 'Tên tiền tệ', hintText: 'VD: Yên Nhật', prefixIcon: Icon(Icons.badge_outlined)),
               ),
-              const SizedBox(height: 14),
-              Row(
+              const SizedBox(height: FormTokens.fieldGap),
+              FieldPair(
+                first: TextField(
+                  controller: symbol,
+                  onChanged: (_) => set(() {}),
+                  decoration: const InputDecoration(labelText: 'Ký hiệu', hintText: r'VD: ¥, $, €', prefixIcon: Icon(Icons.monetization_on_outlined)),
+                ),
+                second: TextField(
+                  controller: decimals,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => set(() {}),
+                  decoration: const InputDecoration(labelText: 'Chữ số thập phân', prefixIcon: Icon(Icons.pin_outlined)),
+                ),
+              ),
+              const SizedBox(height: FormTokens.fieldGap),
+              // Hai công tắc chung một bề mặt (không xếp chồng nhiều thẻ).
+              FormSection(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: symbol,
-                      onChanged: (_) => set(() {}),
-                      decoration: const InputDecoration(labelText: r'Ký hiệu (VD: ¥, $, €)', prefixIcon: Icon(Icons.monetization_on_outlined)),
-                    ),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    value: before,
+                    onChanged: (v) => set(() => before = v),
+                    title: const Text('Ký hiệu đứng trước số', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(before ? 'Ví dụ: \$ 100' : 'Ví dụ: 100 ₫'),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: decimals,
-                      keyboardType: TextInputType.number,
-                      onChanged: (_) => set(() {}),
-                      decoration: const InputDecoration(labelText: 'Chữ số thập phân', prefixIcon: Icon(Icons.pin_outlined)),
+                  if (!isBaseCur)
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                      value: autoRate,
+                      onChanged: (v) => set(() => autoRate = v),
+                      title: const Text('Tự động cập nhật tỷ giá', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(autoRate ? 'Máy chủ lấy tỷ giá so với tiền chính mỗi 3 giờ' : 'Chỉ dùng tỷ giá bạn nhập tay'),
                     ),
-                  ),
                 ],
               ),
-              const SizedBox(height: 14),
-              AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                  value: before,
-                  onChanged: (v) => set(() => before = v),
-                  title: const Text('Ký hiệu đứng trước số', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(before ? 'Ví dụ: \$ 100' : 'Ví dụ: 100 ₫'),
-                ),
-              ),
-              if (!isBaseCur) ...[
-                const SizedBox(height: 10),
-                AppCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                    value: autoRate,
-                    onChanged: (v) => set(() => autoRate = v),
-                    title: const Text('Tự động cập nhật tỷ giá', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(autoRate ? 'Máy chủ lấy tỷ giá so với tiền chính mỗi 3 giờ' : 'Chỉ dùng tỷ giá bạn nhập tay'),
-                  ),
-                ),
-              ],
             ],
           );
         },
@@ -987,11 +1021,8 @@ class CurrenciesPage extends ConsumerWidget {
           final scheme = Theme.of(ctx).colorScheme;
           return FormSheetBody(
             padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
+            action: FormSaveButton(
+              label: 'Lưu tỷ giá',
               onPressed: () {
                 final r = double.tryParse(rate.text.replaceAll(',', '.'));
                 if (r == null || r <= 0 || from == to) {
@@ -1008,7 +1039,6 @@ class CurrenciesPage extends ConsumerWidget {
                 store.put(E.exchangeRates, {...?same, 'fromCode': from, 'toCode': to, 'rate': r, 'effectiveDate': day, 'source': 0});
                 Navigator.pop(ctx);
               },
-              child: const Text('Lưu tỷ giá', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             ),
             children: [
               Row(
@@ -1025,58 +1055,41 @@ class CurrenciesPage extends ConsumerWidget {
                   IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
                 ],
               ),
-              const SizedBox(height: 20),
-              AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text('1 ', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                      decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: from,
-                          items: [
-                            for (final c in codes)
-                              DropdownMenuItem(
-                                value: c,
-                                child: Text(c, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              ),
-                          ],
-                          onChanged: (v) => set(() => from = v!),
-                        ),
+              const SizedBox(height: 8),
+              FieldPair(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                first: DropdownButtonFormField<String>(
+                  initialValue: from,
+                  decoration: const InputDecoration(labelText: 'Từ tiền tệ'),
+                  items: [
+                    for (final c in codes)
+                      DropdownMenuItem(
+                        value: c,
+                        child: Text(c, style: const TextStyle(fontWeight: FontWeight.w700)),
                       ),
-                    ),
-                    const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Icon(Icons.arrow_forward_rounded)),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                      decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: to,
-                          items: [
-                            for (final c in codes)
-                              DropdownMenuItem(
-                                value: c,
-                                child: Text(c, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              ),
-                          ],
-                          onChanged: (v) => set(() => to = v!),
-                        ),
-                      ),
-                    ),
                   ],
+                  onChanged: (v) => set(() => from = v!),
+                ),
+                second: DropdownButtonFormField<String>(
+                  initialValue: to,
+                  decoration: const InputDecoration(labelText: 'Sang tiền tệ', prefixIcon: Icon(Icons.arrow_forward_rounded)),
+                  items: [
+                    for (final c in codes)
+                      DropdownMenuItem(
+                        value: c,
+                        child: Text(c, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                  ],
+                  onChanged: (v) => set(() => to = v!),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: FormTokens.fieldGap),
               TextField(
                 controller: rate,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(labelText: 'Tỷ giá (1 $from bằng bao nhiêu $to)', prefixIcon: const Icon(Icons.calculate_outlined)),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: FormTokens.fieldGap),
               AppCard(
                 onTap: () async {
                   final d = await pickDateTime(ctx, date, withTime: false);

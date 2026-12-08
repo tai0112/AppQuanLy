@@ -62,8 +62,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
     final byCur = f.debtSummaryByCurrency();
     final allDebts = f.allDebtsIncludingErrors;
     final errorCount =
-        allDebts.where((d) => d.syncError != null).length +
-        ref.read(storeProvider).all(E.debtPayments).where((p) => p['_syncError'] != null).length;
+        allDebts.where((d) => d.syncError != null).length + ref.read(storeProvider).all(E.debtPayments).where((p) => p['_syncError'] != null).length;
 
     final filtered = allDebts.where((d) {
       final status = f.debtStatus(d);
@@ -103,62 +102,50 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
           children: [
             // Thẻ tổng hợp Phải thu / Phải trả / Chênh lệch
-            BannerBuilder(builder: (context, t) => AppCard(
-              gradient: t.gradient,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        'Chênh lệch công nợ (${f.baseCurrency})',
-                        style: TextStyle(color: t.mutedForeground, fontSize: 13),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: t.insetSurface,
-                          borderRadius: BorderRadius.circular(999),
+            BannerBuilder(
+              builder: (context, t) => AppCard(
+                gradient: t.gradient,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Chênh lệch công nợ (${f.baseCurrency})', style: TextStyle(color: t.mutedForeground, fontSize: 13)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(999)),
+                          child: Text(
+                            '${summary.openCount} khoản mở${summary.overdueCount > 0 ? ' · ${summary.overdueCount} quá hạn' : ''}',
+                            style: TextStyle(color: t.foreground, fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
                         ),
-                        child: Text(
-                          '${summary.openCount} khoản mở${summary.overdueCount > 0 ? ' · ${summary.overdueCount} quá hạn' : ''}',
-                          style: TextStyle(color: t.foreground, fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${summary.net >= 0 ? '+' : ''}${f.money(summary.net)}',
+                      style: TextStyle(color: t.foreground, fontSize: 26, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _DebtStatBox(label: 'Phải thu (Cho vay)', value: f.money(summary.receivable), icon: Icons.south_west_rounded),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${summary.net >= 0 ? '+' : ''}${f.money(summary.net)}',
-                    style: TextStyle(color: t.foreground, fontSize: 26, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _DebtStatBox(
-                          label: 'Phải thu (Cho vay)',
-                          value: f.money(summary.receivable),
-                          icon: Icons.south_west_rounded,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _DebtStatBox(label: 'Phải trả (Đi vay)', value: f.money(summary.payable), icon: Icons.north_east_rounded),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _DebtStatBox(
-                          label: 'Phải trả (Đi vay)',
-                          value: f.money(summary.payable),
-                          icon: Icons.north_east_rounded,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            )),
+            ),
 
             // Cảnh báo nếu có tiền tệ thiếu tỷ giá (không giả định 1:1)
             if (summary.missingRateCurrencies.isNotEmpty) ...[
@@ -223,7 +210,8 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _query.isEmpty
                     ? null
-                    : IconButton(tooltip: 'Xoá', 
+                    : IconButton(
+                        tooltip: 'Xoá',
                         icon: const Icon(Icons.close_rounded, size: 18),
                         onPressed: () {
                           _search.clear();
@@ -253,11 +241,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
                   ])
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(label),
-                        selected: _filter == flt,
-                        onSelected: (_) => setState(() => _filter = flt),
-                      ),
+                      child: ChoiceChip(label: Text(label), selected: _filter == flt, onSelected: (_) => setState(() => _filter = flt)),
                     ),
                 ],
               ),
@@ -268,9 +252,7 @@ class _DebtsPageState extends ConsumerState<DebtsPage> {
               EmptyState(
                 icon: Icons.handshake_outlined,
                 title: _query.isNotEmpty ? 'Không tìm thấy khoản nợ nào' : 'Chưa có khoản công nợ nào',
-                subtitle: _query.isNotEmpty
-                    ? 'Thử đổi từ khoá hoặc bộ lọc khác.'
-                    : 'Bấm "Thêm khoản nợ" để theo dõi khoản cho vay hoặc đi vay.',
+                subtitle: _query.isNotEmpty ? 'Thử đổi từ khoá hoặc bộ lọc khác.' : 'Bấm "Thêm khoản nợ" để theo dõi khoản cho vay hoặc đi vay.',
               )
             else
               for (final d in filtered)
@@ -293,39 +275,38 @@ class _DebtStatBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BannerBuilder(builder: (context, t) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: t.insetSurface,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 14, color: t.mutedForeground),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: t.mutedForeground, fontSize: 11.5),
+    return BannerBuilder(
+      builder: (context, t) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(12)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 14, color: t.mutedForeground),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: t.mutedForeground, fontSize: 11.5),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: t.foreground, fontWeight: FontWeight.w800, fontSize: 14.5),
-          ),
-        ],
+              ],
+            ),
+            const SizedBox(height: 3),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: t.foreground, fontWeight: FontWeight.w800, fontSize: 14.5),
+            ),
+          ],
+        ),
       ),
-    ));
+    );
   }
 }
 
@@ -361,11 +342,7 @@ class _DebtCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              CircleIcon(
-                icon: debt.isLend ? 'south_west' : 'north_east',
-                color: kindColor,
-                size: 38,
-              ),
+              CircleIcon(icon: debt.isLend ? 'south_west' : 'north_east', color: kindColor, size: 38),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -384,10 +361,7 @@ class _DebtCard extends ConsumerWidget {
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: statusColor.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
+                          decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
                           child: Text(
                             statusLabel,
                             style: TextStyle(color: statusColor, fontSize: 11, fontWeight: FontWeight.w700),
@@ -470,7 +444,8 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
   bool _hasPayments = false;
   late String _initialSig;
 
-  String _signature() => '$_kind|${_person.text}|${_amount.text}|$_currency|$_linkAccount|$_accountId|${_occurredAt.millisecondsSinceEpoch}|${_dueDate?.millisecondsSinceEpoch}|${_note.text}';
+  String _signature() =>
+      '$_kind|${_person.text}|${_amount.text}|$_currency|$_linkAccount|$_accountId|${_occurredAt.millisecondsSinceEpoch}|${_dueDate?.millisecondsSinceEpoch}|${_note.text}';
 
   @override
   void initState() {
@@ -494,6 +469,16 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
       }
     }
     _initialSig = _signature();
+    // Gõ tên / ghi chú không rebuild trang → tự tính lại trạng thái "đang sửa" để back hỏi "Bỏ thay đổi?" đúng lúc
+    for (final c in [_person, _note]) {
+      c.addListener(_recheckDirty);
+    }
+  }
+
+  bool _wasDirty = false;
+  void _recheckDirty() {
+    final d = _signature() != _initialSig;
+    if (d != _wasDirty && mounted) setState(() => _wasDirty = d);
   }
 
   @override
@@ -588,14 +573,16 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
       },
       child: Scaffold(
         appBar: AppBar(title: Text(widget.id == null ? 'Thêm khoản công nợ' : 'Sửa khoản công nợ')),
-        bottomNavigationBar: SafeArea(
+        bottomNavigationBar: KeyboardAvoidBottomBar(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+              ),
               onPressed: _saving ? null : _save,
-              icon: _saving
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.check_rounded),
+              icon: _saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_rounded),
               label: Text(widget.id == null ? 'Lưu khoản công nợ' : 'Cập nhật'),
             ),
           ),
@@ -632,7 +619,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
               selected: {_kind},
               onSelectionChanged: _hasPayments ? null : (s) => setState(() => _kind = s.first),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.fieldGap),
 
             // Người liên quan
             TextField(
@@ -644,46 +631,33 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
                 prefixIcon: const Icon(Icons.person_outline_rounded),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: FormTokens.fieldGap),
 
             // Số tiền + Loại tiền
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _amount,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Số tiền gốc',
-                      hintText: '0',
-                      prefixIcon: Icon(Icons.payments_outlined),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _currency,
-                    decoration: const InputDecoration(labelText: 'Tiền tệ'),
-                    items: [for (final c in currencies) DropdownMenuItem(value: c, child: Text(c))],
-                    onChanged: _hasPayments
-                        ? null
-                        : (v) {
-                            if (v == null) return;
-                            setState(() {
-                              _currency = v;
-                              _accountId = null;
-                            });
-                          },
-                  ),
-                ),
-              ],
+            FieldPair(
+              flex: (3, 2),
+              first: TextField(
+                controller: _amount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Số tiền gốc', hintText: '0', prefixIcon: Icon(Icons.payments_outlined)),
+              ),
+              second: DropdownButtonFormField<String>(
+                initialValue: _currency,
+                decoration: const InputDecoration(labelText: 'Tiền tệ'),
+                items: [for (final c in currencies) DropdownMenuItem(value: c, child: Text(c))],
+                onChanged: _hasPayments
+                    ? null
+                    : (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _currency = v;
+                          _accountId = null;
+                        });
+                      },
+              ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.sectionGap),
 
             // Phương thức: Chỉ theo dõi vs Liên kết tài khoản
             const Text('Ảnh hưởng số dư tài khoản', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -723,10 +697,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
                 DropdownButtonFormField<String>(
                   initialValue: _accountId,
                   decoration: const InputDecoration(labelText: 'Tài khoản liên kết', prefixIcon: Icon(Icons.account_balance_rounded)),
-                  items: [
-                    for (final a in matchingAccounts)
-                      DropdownMenuItem(value: a.id, child: Text('${a.name} (${f.money(f.balance(a), a.currencyCode)})')),
-                  ],
+                  items: [for (final a in matchingAccounts) DropdownMenuItem(value: a.id, child: Text('${a.name} (${f.money(f.balance(a), a.currencyCode)})'))],
                   onChanged: _hasPayments ? null : (v) => setState(() => _accountId = v),
                 ),
                 if (selectedAcc != null && parsedAmount > 0 && widget.id == null) ...[
@@ -742,7 +713,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
               ],
             ],
 
-            const SizedBox(height: 14),
+            const SizedBox(height: FormTokens.sectionGap),
 
             // Ngày phát sinh & Hạn trả
             Row(
@@ -775,12 +746,9 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
             if (_dueDate != null)
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => setState(() => _dueDate = null),
-                  child: const Text('Bỏ hạn trả'),
-                ),
+                child: TextButton(onPressed: () => setState(() => _dueDate = null), child: const Text('Bỏ hạn trả')),
               ),
-            const SizedBox(height: 12),
+            const SizedBox(height: FormTokens.fieldGap),
 
             // Ghi chú
             TextField(
@@ -788,11 +756,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
               maxLines: 3,
               minLines: 1,
               textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Ghi chú',
-                hintText: 'Lý do vay, thoả thuận...',
-                prefixIcon: Icon(Icons.edit_note_rounded),
-              ),
+              decoration: const InputDecoration(labelText: 'Ghi chú', hintText: 'Lý do vay, thoả thuận...', prefixIcon: Icon(Icons.edit_note_rounded)),
             ),
           ],
         ),
@@ -802,13 +766,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
 }
 
 class _BalanceImpactPreview extends StatelessWidget {
-  const _BalanceImpactPreview({
-    required this.accountName,
-    required this.currencyCode,
-    required this.before,
-    required this.delta,
-    required this.f,
-  });
+  const _BalanceImpactPreview({required this.accountName, required this.currencyCode, required this.before, required this.delta, required this.f});
 
   final String accountName;
   final String currencyCode;
@@ -873,9 +831,7 @@ class DebtDetailPage extends ConsumerWidget {
     final originAcc = debt.accountId == null ? null : f.account(debt.accountId);
     final originLabel = debt.accountId == null
         ? 'Chỉ theo dõi (không liên kết tài khoản)'
-        : (originAcc == null
-            ? 'Tài khoản đã xoá'
-            : '${originAcc.name}${originAcc.isArchived ? ' (đã lưu trữ)' : ''}');
+        : (originAcc == null ? 'Tài khoản đã xoá' : '${originAcc.name}${originAcc.isArchived ? ' (đã lưu trữ)' : ''}');
 
     return Scaffold(
       appBar: AppBar(
@@ -963,11 +919,11 @@ class DebtDetailPage extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(debt.isLend ? 'Cho vay (Phải thu)' : 'Đi vay (Phải trả)', style: TextStyle(color: kindColor, fontWeight: FontWeight.w700, fontSize: 13)),
                           Text(
-                            f.money(remaining, debt.currencyCode),
-                            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                            debt.isLend ? 'Cho vay (Phải thu)' : 'Đi vay (Phải trả)',
+                            style: TextStyle(color: kindColor, fontWeight: FontWeight.w700, fontSize: 13),
                           ),
+                          Text(f.money(remaining, debt.currencyCode), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
                           Text('Còn lại trên gốc ${f.money(debt.amount, debt.currencyCode)}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                         ],
                       ),
@@ -1070,7 +1026,9 @@ class _DetailRow extends StatelessWidget {
             width: 112,
             child: Text(label, style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ),
-          Expanded(child: Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+          Expanded(
+            child: Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
         ],
       ),
     );
@@ -1111,12 +1069,8 @@ class _PaymentTile extends ConsumerWidget {
                       '${debt.isLend ? 'Thu nợ' : 'Trả nợ'} · ${f.money(payment.amount, debt.currencyCode)}',
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
-                    Text(
-                      '${Fmt.dateTime(payment.occurredAt)} · $accLabel',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                    ),
-                    if (payment.note?.isNotEmpty == true)
-                      Text(payment.note!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    Text('${Fmt.dateTime(payment.occurredAt)} · $accLabel', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    if (payment.note?.isNotEmpty == true) Text(payment.note!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                   ],
                 ),
               ),
@@ -1272,113 +1226,96 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
     final selectedAcc = _linkAccount && _accountId != null ? f.account(_accountId) : null;
     final val = parseAmount(_amount.text);
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return FormSheetBody(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      action: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+        ),
+        onPressed: _saving ? null : _save,
+        icon: _saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_rounded),
+        label: Text(widget.debt.isLend ? 'Xác nhận thu nợ' : 'Xác nhận trả nợ'),
+      ),
+      children: [
+        Text(
+          widget.existing == null ? (widget.debt.isLend ? 'Ghi nhận thu nợ' : 'Ghi nhận trả nợ') : 'Sửa lần thanh toán',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: FormTokens.fieldGap),
+        TextField(
+          controller: _amount,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'Số tiền (${widget.debt.currencyCode})',
+            helperText: 'Dư nợ tối đa: ${f.money(remain, widget.debt.currencyCode)}',
+            prefixIcon: const Icon(Icons.payments_outlined),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
           children: [
-            Text(
-              widget.existing == null
-                  ? (widget.debt.isLend ? 'Ghi nhận thu nợ' : 'Ghi nhận trả nợ')
-                  : 'Sửa lần thanh toán',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ActionChip(
+              label: Text('Trả hết (${f.money(remain, widget.debt.currencyCode)})'),
+              onPressed: () => setState(() => _amount.text = amountText(remain)),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _amount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: 'Số tiền (${widget.debt.currencyCode})',
-                helperText: 'Dư nợ tối đa: ${f.money(remain, widget.debt.currencyCode)}',
-                prefixIcon: const Icon(Icons.payments_outlined),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                ActionChip(
-                  label: Text('Trả hết (${f.money(remain, widget.debt.currencyCode)})'),
-                  onPressed: () => setState(() => _amount.text = amountText(remain)),
-                ),
-                if (remain >= 2)
-                  ActionChip(
-                    label: const Text('50%'),
-                    onPressed: () => setState(() => _amount.text = amountText((remain / 2).floorToDouble())),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Không liên kết')),
-                ButtonSegment(value: true, label: Text('Liên kết tài khoản')),
-              ],
-              selected: {_linkAccount},
-              onSelectionChanged: (s) => setState(() {
-                _linkAccount = s.first;
-                if (_linkAccount && _accountId == null) _accountId = matchingAccounts.firstOrNull?.id;
-              }),
-            ),
-            if (_linkAccount && matchingAccounts.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _accountId,
-                decoration: InputDecoration(
-                  labelText: widget.debt.isLend ? 'Tài khoản nhận tiền' : 'Tài khoản trả tiền',
-                  prefixIcon: const Icon(Icons.account_balance_rounded),
-                ),
-                items: [
-                  for (final a in matchingAccounts)
-                    DropdownMenuItem(value: a.id, child: Text('${a.name} (${f.money(f.balance(a), a.currencyCode)})')),
-                ],
-                onChanged: (v) => setState(() => _accountId = v),
-              ),
-              if (selectedAcc != null && val > 0 && widget.existing == null) ...[
-                const SizedBox(height: 8),
-                _BalanceImpactPreview(
-                  accountName: selectedAcc.name,
-                  currencyCode: selectedAcc.currencyCode,
-                  before: f.balance(selectedAcc),
-                  delta: widget.debt.isLend ? val : -val,
-                  f: f,
-                ),
-              ],
-            ],
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final d = await showModernDatePicker(context, initial: _occurredAt, title: 'Ngày thanh toán');
-                if (d != null && mounted) {
-                  setState(() => _occurredAt = DateTime(d.year, d.month, d.day, _occurredAt.hour, _occurredAt.minute));
-                }
-              },
-              icon: const Icon(Icons.calendar_today_rounded, size: 17),
-              label: Text('Ngày thanh toán: ${Fmt.dateShort(_occurredAt)}'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _note,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Ghi chú',
-                prefixIcon: Icon(Icons.edit_note_rounded),
-              ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: _saving
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.check_rounded),
-              label: Text(widget.debt.isLend ? 'Xác nhận thu nợ' : 'Xác nhận trả nợ'),
-            ),
+            if (remain >= 2) ActionChip(label: const Text('50%'), onPressed: () => setState(() => _amount.text = amountText((remain / 2).floorToDouble()))),
           ],
         ),
-      ),
+        const SizedBox(height: 12),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Không liên kết')),
+            ButtonSegment(value: true, label: Text('Liên kết tài khoản')),
+          ],
+          selected: {_linkAccount},
+          onSelectionChanged: (s) => setState(() {
+            _linkAccount = s.first;
+            if (_linkAccount && _accountId == null) _accountId = matchingAccounts.firstOrNull?.id;
+          }),
+        ),
+        if (_linkAccount && matchingAccounts.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue: _accountId,
+            decoration: InputDecoration(
+              labelText: widget.debt.isLend ? 'Tài khoản nhận tiền' : 'Tài khoản trả tiền',
+              prefixIcon: const Icon(Icons.account_balance_rounded),
+            ),
+            items: [for (final a in matchingAccounts) DropdownMenuItem(value: a.id, child: Text('${a.name} (${f.money(f.balance(a), a.currencyCode)})'))],
+            onChanged: (v) => setState(() => _accountId = v),
+          ),
+          if (selectedAcc != null && val > 0 && widget.existing == null) ...[
+            const SizedBox(height: 8),
+            _BalanceImpactPreview(
+              accountName: selectedAcc.name,
+              currencyCode: selectedAcc.currencyCode,
+              before: f.balance(selectedAcc),
+              delta: widget.debt.isLend ? val : -val,
+              f: f,
+            ),
+          ],
+        ],
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () async {
+            final d = await showModernDatePicker(context, initial: _occurredAt, title: 'Ngày thanh toán');
+            if (d != null && mounted) {
+              setState(() => _occurredAt = DateTime(d.year, d.month, d.day, _occurredAt.hour, _occurredAt.minute));
+            }
+          },
+          icon: const Icon(Icons.calendar_today_rounded, size: 17),
+          label: Text('Ngày thanh toán: ${Fmt.dateShort(_occurredAt)}'),
+        ),
+        const SizedBox(height: FormTokens.fieldGap),
+        TextField(
+          controller: _note,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.edit_note_rounded)),
+        ),
+      ],
     );
   }
 }

@@ -203,7 +203,7 @@ class _ScenarioPageState extends State<ScenarioPage> {
     final run = sc.isBaseline ? base : fe.run(days: days, scenario: sc, includeDebtCollect: collect);
     final cmp = ScenarioComparison(base, run);
     final scheme = Theme.of(context).colorScheme;
-    InputDecoration dec(String l, String h) => InputDecoration(labelText: l, helperText: h, isDense: true, border: const OutlineInputBorder());
+    InputDecoration dec(String l, String h) => InputDecoration(labelText: l, helperText: h);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Mô phỏng dòng tiền'),
@@ -266,14 +266,14 @@ class _ScenarioPageState extends State<ScenarioPage> {
                   decoration: dec('Khoản chi một lần (ngày mai)', 'vd 2000000'),
                   onChanged: (_) => _apply(),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: FormTokens.fieldGap),
                 TextField(
                   controller: monthly,
                   keyboardType: const TextInputType.numberWithOptions(signed: true),
                   decoration: dec('Thu (+) / chi (−) thêm mỗi tháng', 'vd -1500000 cho tiền thuê mới'),
                   onChanged: (_) => _apply(),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: FormTokens.fieldGap),
                 TextField(
                   controller: goal,
                   keyboardType: TextInputType.number,
