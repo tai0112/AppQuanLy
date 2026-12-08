@@ -138,3 +138,9 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# iPhone 17 / 17 Pro / Air: camera trước bị xoay 90° và méo từ camera_avfoundation 0.11.0+2 (đổi sang videoRotationAngle
+# với góc cố định, sai với cảm biến trước mới đặt ngang). Lỗi gốc: github.com/flutter/flutter/issues/196204 (chưa sửa).
+# Ghim bản ngay trước lỗi; bỏ dòng này khi bản mới có bản sửa (PR flutter/packages#13858).
+dependency_overrides:
+  camera_avfoundation: 0.11.0+1
