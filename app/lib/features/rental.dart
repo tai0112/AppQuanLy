@@ -2230,6 +2230,9 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
     serial.dispose();
     rollover.dispose();
     price.dispose();
+    _priceFocus.dispose();
+    _rolloverFocus.dispose();
+    _advanced.dispose();
     super.dispose();
   }
 
@@ -2244,6 +2247,25 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
     final next = {...cur}..remove(meterId);
     if (v != null) next[meterId] = v;
     RentalActions(store).changeRate(fee, now, fee.amountMilliFor(now), meterPrices: next);
+  }
+
+  final _nameKey = GlobalKey(), _priceKey = GlobalKey(), _rolloverKey = GlobalKey();
+  final _priceFocus = FocusNode(), _rolloverFocus = FocusNode();
+  final _advanced = ExpansibleController();
+
+  /// Lỗi nhập → đưa tới đúng trường; lỗi quay vòng nằm trong nhóm "Nâng cao" đang đóng thì mở nhóm trước (FM21/FM22).
+  void _trySave(String? rolloverError, String? priceError) {
+    if (priceError != null) {
+      showToast(context, priceError, error: true);
+      revealField(_priceKey, focus: _priceFocus);
+      return;
+    }
+    if (rolloverError != null) {
+      showToast(context, rolloverError, error: true);
+      revealField(_rolloverKey, focus: _rolloverFocus, expand: _advanced.isExpanded ? null : _advanced.expand);
+      return;
+    }
+    _save();
   }
 
   Future<void> _save() async {
@@ -2313,11 +2335,17 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
     final fee = _fee;
     final unit = type == RMeter.water ? 'm³' : 'kWh';
     return FormSheetBody(
-      action: FormSaveButton(label: 'Lưu công tơ', onPressed: name.text.trim().isEmpty || rv.error != null || pv.error != null ? null : _save),
+      action: FormSaveButton(label: 'Lưu công tơ', onPressed: name.text.trim().isEmpty ? null : () => _trySave(rv.error, pv.error)),
       children: [
         Text(m == null ? 'Công tơ mới' : 'Sửa công tơ', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: FormTokens.fieldGap),
-        TextField(controller: name, onChanged: (_) => setState(() {}), decoration: _field('Tên công tơ', required: true)),
+        TextField(
+          key: _nameKey,
+          controller: name,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => setState(() {}),
+          decoration: _field('Tên công tơ', required: true),
+        ),
         _fieldGap,
         SegmentedButton<int>(
           segments: const [
@@ -2342,6 +2370,8 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
           fee == null
               ? const _Note('Chưa có khoản phí "Theo công tơ" cho loại này — thêm ở Quản lý › Đơn giá & khoản phí để tính tiền.')
               : TextField(
+                  key: _priceKey,
+                  focusNode: _priceFocus,
                   controller: price,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   onChanged: (_) => setState(() {}),
@@ -2363,6 +2393,8 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
         Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
+            controller: _advanced,
+            initiallyExpanded: rollover.text.isNotEmpty && rv.error != null,
             tilePadding: EdgeInsets.zero,
             childrenPadding: EdgeInsets.zero,
             title: const Text('Nâng cao', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -2387,6 +2419,8 @@ class _MeterSheetState extends ConsumerState<_MeterSheet> {
               TextField(controller: serial, textInputAction: TextInputAction.next, onChanged: (_) => setState(() {}), decoration: _field('Số seri (tuỳ chọn)')),
               _fieldGap,
               TextField(
+                key: _rolloverKey,
+                focusNode: _rolloverFocus,
                 controller: rollover,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) => setState(() {}),

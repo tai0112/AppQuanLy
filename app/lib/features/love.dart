@@ -146,6 +146,9 @@ class LovePage extends ConsumerWidget {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => FormSheetBody(
+          dirty: () => [name.text, start, bd, reminder, myPhoto, partnerPhoto].join('|'),
+          listen: [name],
+          dirtyMessage: 'Thông tin chưa được lưu.',
           padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
           action: FormSaveButton(
             label: 'Lưu',

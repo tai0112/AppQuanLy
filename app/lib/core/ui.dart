@@ -862,9 +862,30 @@ class DirtyGuardState extends State<DirtyGuard> {
           if (mounted) Navigator.of(context).maybePop();
         }
       },
-      child: widget.child,
+      // Bảng dưới: vuốt xuống đóng gọi thẳng Navigator.pop (bỏ qua PopScope) → khi đang có thay đổi, nhận cử chỉ kéo dọc
+      // ở thân bảng (danh sách cuộn bên trong vẫn ưu tiên cuộn). Back / chạm nền vẫn hỏi như thường.
+      // Luôn giữ GestureDetector (chỉ bật/tắt callback) để cây con không bị dựng lại khi đổi trạng thái.
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragStart: _dirty && ModalRoute.of(context) is ModalBottomSheetRoute ? (_) {} : null,
+        child: widget.child,
+      ),
     );
   }
+}
+
+/// Báo lỗi nhập tại chỗ (FM21/FM22): mở nhóm đang đóng chứa trường lỗi ([expand]), đợi khung hình, cuộn trường vào giữa màn
+/// rồi đặt con trỏ ([focus]). Dùng cùng `GlobalKey` gắn trên trường (hoặc khối bao trường). Không đổi giá trị đang nhập.
+Future<void> revealField(GlobalKey key, {FocusNode? focus, VoidCallback? expand}) async {
+  if (expand != null) {
+    expand();
+    await WidgetsBinding.instance.endOfFrame;
+    await Future<void>.delayed(const Duration(milliseconds: 220)); // đợi nhóm mở xong (AnimatedSize / ExpansionTile)
+  }
+  final ctx = key.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  await Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic, alignment: 0.3);
+  focus?.requestFocus();
 }
 
 /// Token khoảng cách / kích thước form dùng chung (UI 2.0, SE20). Là giá trị mặc định, không phải chiều cao cố định.
@@ -1657,9 +1678,18 @@ class FormSheetBody extends StatelessWidget {
     this.action,
     this.padding = const EdgeInsets.fromLTRB(20, 0, 20, 16),
     this.crossAxisAlignment = CrossAxisAlignment.stretch,
+    this.dirty,
+    this.listen = const [],
+    this.dirtyMessage = 'Thay đổi chưa được lưu.',
   });
 
   final List<Widget> children;
+
+  /// Tuỳ chọn: tóm tắt giá trị form — có thay đổi chưa lưu thì vuốt/back/chạm nền sẽ hỏi "Bỏ thay đổi?" ([DirtyGuard]).
+  /// Nút lưu dùng `Navigator.pop` nên không bị hỏi. [listen]: các ô nhập để cập nhật trạng thái khi đang gõ.
+  final String Function()? dirty;
+  final List<Listenable> listen;
+  final String dirtyMessage;
 
   /// Nút xác nhận (hoặc một Row nhiều nút) dính đáy bảng.
   final Widget? action;
@@ -1667,7 +1697,13 @@ class FormSheetBody extends StatelessWidget {
   final CrossAxisAlignment crossAxisAlignment;
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    final body = _body(context);
+    final sig = dirty;
+    return sig == null ? body : DirtyGuard(signature: sig, listen: listen, message: dirtyMessage, child: body);
+  }
+
+  Widget _body(BuildContext context) => Padding(
     padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
     child: Column(
       mainAxisSize: MainAxisSize.min,

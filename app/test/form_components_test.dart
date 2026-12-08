@@ -86,4 +86,140 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.byTooltip('Đóng').hitTestable(), findsOneWidget);
   });
+
+  // Bảng dưới có thay đổi chưa lưu (FM32 cho form ngắn): back / chạm nền / vuốt xuống đều không làm mất dữ liệu.
+  group('FormSheetBody dirty', () {
+    late TextEditingController ctl;
+    Future<void> openSheet(WidgetTester t) async {
+      ctl = TextEditingController();
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light, AppColors.seeds.first),
+          home: Builder(
+            builder: (c) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: c,
+                    isScrollControlled: true,
+                    builder: (ctx) => FormSheetBody(
+                      dirty: () => ctl.text,
+                      listen: [ctl],
+                      action: FormSaveButton(label: 'Lưu', onPressed: () => Navigator.pop(ctx)),
+                      children: [
+                        const SizedBox(height: 120, child: Center(child: Text('THÂN'))),
+                        TextField(
+                          controller: ctl,
+                          decoration: const InputDecoration(labelText: 'Tên'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  child: const Text('MỞ'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('MỞ'));
+      await t.pumpAndSettle();
+    }
+
+    bool open() => find.text('THÂN').evaluate().isNotEmpty;
+
+    testWidgets('chưa đổi gì → back đóng ngay', (t) async {
+      await openSheet(t);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('Bỏ thay đổi?'), findsNothing);
+      expect(open(), isFalse);
+    });
+
+    testWidgets('đã gõ → back hỏi, Ở lại giữ chữ + giữ con trỏ (không dựng lại ô nhập); Bỏ thay đổi đóng', (t) async {
+      await openSheet(t);
+      await t.tap(find.byType(TextField));
+      await t.enterText(find.byType(TextField), 'abc');
+      await t.pump();
+      final state = t.state(find.byType(EditableText));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('Bỏ thay đổi?'), findsOneWidget);
+      await t.tap(find.text('Ở lại'));
+      await t.pumpAndSettle();
+      expect(open(), isTrue);
+      expect(find.text('abc'), findsOneWidget);
+      expect(identical(t.state(find.byType(EditableText)), state), isTrue, reason: 'bật guard không được dựng lại cây con');
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Bỏ thay đổi'));
+      await t.pumpAndSettle();
+      expect(open(), isFalse);
+    });
+
+    testWidgets('đã gõ → vuốt xuống ở thân bảng không đóng; chưa gõ thì vuốt đóng', (t) async {
+      await openSheet(t);
+      await t.enterText(find.byType(TextField), 'abc');
+      await t.pump();
+      await t.fling(find.text('THÂN'), const Offset(0, 400), 2000);
+      await t.pumpAndSettle();
+      expect(open(), isTrue);
+      await t.enterText(find.byType(TextField), '');
+      await t.pump();
+      await t.fling(find.text('THÂN'), const Offset(0, 400), 2000);
+      await t.pumpAndSettle();
+      expect(open(), isFalse);
+    });
+
+    testWidgets('lưu (Navigator.pop) đóng không hỏi', (t) async {
+      await openSheet(t);
+      await t.enterText(find.byType(TextField), 'abc');
+      await t.pump();
+      await t.tap(find.text('Lưu'));
+      await t.pumpAndSettle();
+      expect(find.text('Bỏ thay đổi?'), findsNothing);
+      expect(open(), isFalse);
+    });
+  });
+
+  testWidgets('FM21/FM22 revealField: mở nhóm "Nâng cao" đang đóng, cuộn tới ô lỗi và đặt con trỏ', (t) async {
+    final key = GlobalKey();
+    final focus = FocusNode();
+    final ctl = ExpansibleController();
+    await t.pumpWidget(
+      _app(
+        SizedBox(
+          height: 500,
+          child: ListView(
+            children: [
+              for (var i = 0; i < 9; i++) SizedBox(height: 60, child: Text('Dòng $i')),
+              ExpansionTile(
+                controller: ctl,
+                title: const Text('Nâng cao'),
+                children: [
+                  TextField(
+                    key: key,
+                    focusNode: focus,
+                    decoration: const InputDecoration(labelText: 'Quay vòng'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Quay vòng'), findsNothing);
+    var finished = false;
+    revealField(key, focus: focus, expand: ctl.expand).then((_) => finished = true);
+    for (var i = 0; i < 60 && !finished; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(finished, isTrue);
+    await t.pumpAndSettle();
+    expect(ctl.isExpanded, isTrue);
+    final list = t.getRect(find.byType(ListView)), field = t.getRect(find.byKey(key));
+    expect(field.top >= list.top && field.bottom <= list.bottom, isTrue, reason: 'ô lỗi phải nằm trong vùng nhìn thấy: $field / $list');
+    expect(focus.hasFocus, isTrue);
+  });
 }

@@ -900,6 +900,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
     location.dispose();
     note.dispose();
     cost.dispose();
+    _titleFocus.dispose();
     super.dispose();
   }
 
@@ -1028,6 +1029,8 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
 
   bool _saving = false;
   final _guard = GlobalKey<DirtyGuardState>();
+  final _titleKey = GlobalKey(), _timeKey = GlobalKey();
+  final _titleFocus = FocusNode();
 
   /// Tóm tắt giá trị form — để hỏi "Bỏ thay đổi?" khi rời trang lúc đang sửa dở (không hỏi khi chưa đổi gì).
   String _signature() => [
@@ -1060,8 +1063,13 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
 
   void _save() {
     if (_saving) return; // chặn bấm lưu 2 lần (tạo trùng lịch khi đang chuyển màn)
-    if (title.text.trim().isEmpty) return showToast(context, 'Nhập tên lịch trình', error: true);
+    if (title.text.trim().isEmpty) {
+      showToast(context, 'Nhập tên lịch trình', error: true);
+      revealField(_titleKey, focus: _titleFocus);
+      return;
+    }
     if (end != null && (allDay ? end!.isBefore(start) : !end!.isAfter(start))) {
+      revealField(_timeKey);
       return showToast(
         context,
         ScheduleTime.overnightSuggestion(start, end) != null
@@ -1570,7 +1578,9 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                     right: 14,
                     bottom: 8,
                     child: TextField(
+                      key: _titleKey,
                       controller: title,
+                      focusNode: _titleFocus,
                       autofocus: widget.id == null,
                       cursorColor: Colors.white,
                       maxLines: 2,
@@ -1674,6 +1684,7 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
             ),
 
             // ---------- Thời gian
+            SizedBox(key: _timeKey), // mốc cuộn tới khi lỗi giờ kết thúc
             _head(
               Icons.schedule_rounded,
               'Thời gian',
@@ -2045,6 +2056,9 @@ Future<void> editEventItem(
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => FormSheetBody(
+        dirty: () => [title.text, location.text, note.text, cost.text, start, end, endOff, icon, photoIds.length].join('|'),
+        listen: [title, location, note, cost],
+        dirtyMessage: 'Hoạt động chưa được lưu.',
         padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
         action: Row(
           children: [

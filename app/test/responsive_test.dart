@@ -89,7 +89,7 @@ void main() {
     'Tin nhắn': () => const ChatListPage(),
   };
 
-  testWidgets('không tràn ở 320dp chữ 1.0 / 2.0, 360dp chữ 1.3, 390dp chữ 1.5', (t) async {
+  testWidgets('không tràn ở 320dp chữ 1.0 / 2.0, 360dp chữ 1.3, 390dp chữ 1.5, xoay ngang, máy tính bảng', (t) async {
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
     final problems = <String, List<String>>{};
@@ -127,11 +127,21 @@ void main() {
         ),
       ),
     );
-    for (final (w, k) in const [(320.0, 1.0), (360.0, 1.3), (320.0, 2.0), (390.0, 1.5)]) {
-      t.view.physicalSize = Size(w * 3, 780 * 3);
+    // Dọc điện thoại nhỏ / chữ lớn + xoay ngang (FM43) + máy tính bảng dọc / ngang.
+    for (final (w, h, k) in const [
+      (320.0, 780.0, 1.0),
+      (360.0, 780.0, 1.3),
+      (320.0, 780.0, 2.0),
+      (390.0, 780.0, 1.5),
+      (667.0, 375.0, 1.0),
+      (844.0, 390.0, 1.3),
+      (820.0, 1180.0, 1.0),
+      (1180.0, 820.0, 1.0),
+    ]) {
+      t.view.physicalSize = Size(w * 3, h * 3);
       scale.value = k;
       for (final e in screens.entries) {
-        current = '${e.key} [${w.toInt()}dp ×$k]';
+        current = '${e.key} [${w.toInt()}×${h.toInt()}dp ×$k]';
         page.value = KeyedSubtree(key: UniqueKey(), child: e.value());
         for (var i = 0; i < 90; i++) {
           await t.pump(const Duration(milliseconds: 16));

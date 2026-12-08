@@ -129,4 +129,64 @@ void main() {
       await _close(t, r);
     });
   }
+
+  // FM21: bấm lưu khi thiếu trường bắt buộc → báo lỗi, cuộn tới và đặt con trỏ vào đúng ô lỗi (không chỉ hiện thông báo).
+  final saves = <(String, Widget Function(), String, String)>[
+    ('Nhắc nhở', () => const ReminderEditPage(), 'Lưu nhắc nhở', 'VD: Uống nước, Uống thuốc'),
+    ('Lịch trình', () => const EventEditPage(), 'Tạo lịch trình', 'Tên lịch trình…'),
+    ('Tài khoản', () => const AccountEditPage(), 'Lưu', 'Tên tài khoản'),
+    ('Công nợ', () => const DebtEditPage(), 'Lưu khoản công nợ', 'Người vay'),
+  ];
+  for (final (name, form, save, field) in saves) {
+    testWidgets('FM21 $name: lưu khi trống → con trỏ về ô lỗi đầu tiên, không ghi dữ liệu', (t) async {
+      final before = {
+        for (final e in [E.reminders, E.events, E.accounts, E.debts]) e: store.all(e).length,
+      };
+      final r = await _open(t, form());
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _frames(t, 10);
+      await t.tap(find.text(save).last);
+      await _frames(t, 60);
+      final ef = find.ancestor(of: find.text(field).first, matching: find.byType(EditableText)).evaluate().isNotEmpty
+          ? find.ancestor(of: find.text(field).first, matching: find.byType(EditableText))
+          : find.descendant(
+              of: find.ancestor(of: find.text(field).first, matching: find.byType(TextField)),
+              matching: find.byType(EditableText),
+            );
+      final focused = t.widget<EditableText>(ef.first).focusNode.hasFocus;
+      expect(focused, isTrue, reason: '$name: ô "$field" phải được focus');
+      expect(_onForm(t), isTrue);
+      for (final e in before.entries) {
+        expect(store.all(e.key).length, e.value);
+      }
+      await _close(t, r);
+    });
+  }
+
+  // FM41/FM42 (gần đúng tự động — chưa thay được TalkBack/VoiceOver thật): mọi ô nhập có nhãn hoặc gợi ý để trình đọc màn hình
+  // đọc được, mọi nút chỉ có biểu tượng có tooltip (= nhãn ngữ nghĩa), nút lưu là "button" có nhãn; ô đầu tiên một dòng
+  // dùng phím Next để chuyển tiếp thay vì đóng bàn phím.
+  for (final (name, form, save, _) in saves) {
+    testWidgets('FM41/FM42 $name: nhãn ngữ nghĩa ô nhập / nút biểu tượng / nút lưu, phím Next ở ô đầu', (t) async {
+      final sem = t.ensureSemantics();
+      final r = await _open(t, form());
+      for (final e in find.byType(TextField).evaluate()) {
+        final d = (e.widget as TextField).decoration;
+        final named = (d?.labelText ?? d?.hintText ?? d?.label?.toString() ?? '').trim().isNotEmpty;
+        expect(named, isTrue, reason: '$name: ô nhập thiếu nhãn/gợi ý');
+      }
+      for (final e in find.byType(IconButton).evaluate()) {
+        final b = e.widget as IconButton;
+        expect((b.tooltip ?? '').isNotEmpty, isTrue, reason: '$name: nút biểu tượng thiếu tooltip (${b.icon})');
+      }
+      final node = t.getSemantics(find.text(save).last);
+      expect(node.label.contains(save) || node.getSemanticsData().label.contains(save), isTrue);
+      final first = t.widget<TextField>(find.byType(TextField).first);
+      if ((first.maxLines ?? 1) == 1) {
+        expect(first.textInputAction, TextInputAction.next, reason: '$name: ô đầu nên dùng Next');
+      }
+      await _close(t, r);
+      sem.dispose();
+    });
+  }
 }

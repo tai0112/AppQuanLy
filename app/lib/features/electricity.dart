@@ -306,6 +306,15 @@ class _ElectricityPageState extends ConsumerState<ElectricityPage> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => FormSheetBody(
+          dirty: () => [
+            name.text,
+            vat.text,
+            fee.text,
+            [for (final r in rows) '${r.from.text}-${r.to.text}-${r.price.text}'].join(','),
+            removed.length,
+          ].join('|'),
+          listen: [name, vat, fee],
+          dirtyMessage: 'Bảng giá chưa được lưu.',
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
           action: Row(
             children: [

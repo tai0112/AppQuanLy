@@ -669,6 +669,10 @@ Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categ
         final scheme = Theme.of(ctx).colorScheme;
         final currencies = f.currencies;
         return FormSheetBody(
+          dirty: () =>
+              [name.text, target.text, monthly.text, url.text, note.text, cat, color.toARGB32(), icon, currency, deadline, hasGoal, priority, remind].join('|'),
+          listen: [name, target, monthly, url, note],
+          dirtyMessage: 'Hũ chưa được lưu.',
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           action: FormSaveButton(
             label: 'Lưu',

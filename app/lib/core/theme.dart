@@ -204,7 +204,7 @@ ThemeData _themeFrom(ColorScheme scheme, Color bg, bool dark, AppStyleTokens tok
       surfaceTintColor: Colors.transparent,
       // Có phong cách: thanh trạng thái theo độ sáng nền thực tế (nền có thể trong suốt trên trang trí)
       systemOverlayStyle: styled ? overlayStyleFor(brightness) : null,
-      titleTextStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: scheme.onSurface),
+      titleTextStyle: TextStyle(fontFamily: 'BeVietnamPro', fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: scheme.onSurface),
     ),
     cardTheme: CardThemeData(elevation: 0, margin: EdgeInsets.zero, color: scheme.surfaceContainerLowest, shape: r(AppRadius.lg)),
     inputDecorationTheme: InputDecorationTheme(
@@ -222,7 +222,7 @@ ThemeData _themeFrom(ColorScheme scheme, Color bg, bool dark, AppStyleTokens tok
       style: FilledButton.styleFrom(
         minimumSize: const Size(64, 50),
         shape: r(AppRadius.md),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+        textStyle: const TextStyle(fontFamily: 'BeVietnamPro', fontWeight: FontWeight.w700, fontSize: 16),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(

@@ -298,6 +298,22 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
         final color = txColor(type);
         final sym = f.currency(account?.currencyCode ?? f.baseCurrency)?.symbol ?? '';
         return FormSheetBody(
+          dirty: () => [
+            type,
+            name.text,
+            amount.text,
+            note.text,
+            account?.id,
+            toAccount?.id,
+            category?.id,
+            freq,
+            interval,
+            weekdays.toList()..sort(),
+            nextRun,
+            isActive,
+          ].join('|'),
+          listen: [name, amount, note],
+          dirtyMessage: 'Quy tắc định kỳ chưa được lưu.',
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           action: Row(
             children: [

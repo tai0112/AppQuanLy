@@ -437,6 +437,8 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
   String _currency = 'VND';
   bool _linkAccount = false;
   String? _accountId;
+  final _personKey = GlobalKey(), _amountKey = GlobalKey(), _accountKey = GlobalKey();
+  final _personFocus = FocusNode(), _amountFocus = FocusNode();
   DateTime _occurredAt = DateTime.now();
   DateTime? _dueDate;
   bool _saving = false;
@@ -485,6 +487,8 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
   void dispose() {
     _person.dispose();
     _amount.dispose();
+    _personFocus.dispose();
+    _amountFocus.dispose();
     _note.dispose();
     super.dispose();
   }
@@ -498,6 +502,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
       final accId = _linkAccount ? _accountId : null;
       if (_linkAccount && accId == null) {
         showToast(context, 'Vui lòng chọn tài khoản liên kết', error: true);
+        revealField(_accountKey);
         return;
       }
       final err = DebtActions.validateDebt(
@@ -513,6 +518,14 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
       );
       if (err != null) {
         showToast(context, err, error: true);
+        // Đưa người dùng tới đúng trường lỗi (FM21)
+        if (err.contains('người') || err.contains('Tên')) {
+          revealField(_personKey, focus: _personFocus);
+        } else if (err.contains('Số tiền')) {
+          revealField(_amountKey, focus: _amountFocus);
+        } else if (err.contains('tài khoản') || err.contains('Tài khoản')) {
+          revealField(_accountKey);
+        }
         return;
       }
       DebtActions.saveDebt(
@@ -623,7 +636,10 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
 
             // Người liên quan
             TextField(
+              key: _personKey,
               controller: _person,
+              focusNode: _personFocus,
+              textInputAction: TextInputAction.next,
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
                 labelText: _kind == DebtKind.lend ? 'Người vay' : 'Người cho vay',
@@ -637,7 +653,9 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
             FieldPair(
               flex: (3, 2),
               first: TextField(
+                key: _amountKey,
                 controller: _amount,
+                focusNode: _amountFocus,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Số tiền gốc', hintText: '0', prefixIcon: Icon(Icons.payments_outlined)),
@@ -679,6 +697,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
             ),
             const SizedBox(height: 8),
 
+            SizedBox(key: _accountKey), // mốc cuộn tới khi lỗi tài khoản liên kết
             if (!_linkAccount)
               Text(
                 'Không cộng/trừ số dư tài khoản (phù hợp ghi nhận khoản nợ cũ đã giao nhận tiền trước đó).',
@@ -1227,6 +1246,9 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
     final val = parseAmount(_amount.text);
 
     return FormSheetBody(
+      dirty: () => [_amount.text, _note.text, _linkAccount, _accountId, _occurredAt].join('|'),
+      listen: [_amount, _note],
+      dirtyMessage: 'Khoản trả chưa được lưu.',
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       action: FilledButton.icon(
         style: FilledButton.styleFrom(

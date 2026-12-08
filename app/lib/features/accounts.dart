@@ -429,6 +429,8 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
   /// Đã lưu / xoá → cho phép thoát không hỏi.
   bool _saved = false;
   late String _initialSig;
+  final _nameKey = GlobalKey();
+  final _nameFocus = FocusNode();
 
   String _signature() => '${name.text}|${balance.text}|$type|$icon|${color.toARGB32()}|$currency|$includeInTotal|$archived';
 
@@ -521,7 +523,11 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
                     label: 'Lưu',
                     icon: Icons.check_rounded,
                     onPressed: () {
-                      if (name.text.trim().isEmpty) return showToast(context, 'Nhập tên tài khoản', error: true);
+                      if (name.text.trim().isEmpty) {
+                        showToast(context, 'Nhập tên tài khoản', error: true);
+                        revealField(_nameKey, focus: _nameFocus);
+                        return;
+                      }
                       ref.read(storeProvider).put(E.accounts, {
                         if (widget.id != null) 'id': widget.id,
                         'name': name.text.trim(),
@@ -550,7 +556,10 @@ class _AccountEditPageState extends ConsumerState<AccountEditPage> {
             ),
             const SizedBox(height: 16),
             TextField(
+              key: _nameKey,
               controller: name,
+              focusNode: _nameFocus,
+              textInputAction: TextInputAction.next,
               decoration: const InputDecoration(labelText: 'Tên tài khoản'),
             ),
             const SizedBox(height: FormTokens.fieldGap),
@@ -886,6 +895,9 @@ class CurrenciesPage extends ConsumerWidget {
           final preview = before ? '$sym $sampleNumber' : '$sampleNumber $sym';
 
           return FormSheetBody(
+            dirty: () => [code.text, name.text, symbol.text, decimals.text, before, autoRate].join('|'),
+            listen: [code, name, symbol, decimals],
+            dirtyMessage: 'Tiền tệ chưa được lưu.',
             padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
             action: FormSaveButton(
               label: 'Lưu tiền tệ',
@@ -1020,6 +1032,9 @@ class CurrenciesPage extends ConsumerWidget {
         builder: (ctx, set) {
           final scheme = Theme.of(ctx).colorScheme;
           return FormSheetBody(
+            dirty: () => [from, to, rate.text, date].join('|'),
+            listen: [rate],
+            dirtyMessage: 'Tỷ giá chưa được lưu.',
             padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
             action: FormSaveButton(
               label: 'Lưu tỷ giá',

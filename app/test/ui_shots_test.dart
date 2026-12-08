@@ -98,8 +98,8 @@ void _seed(LocalStore store) {
   ).save(store);
 }
 
-/// Theme của app; chữ KHÔNG đặt font (tiêu đề AppBar, chữ nút) trên máy thật rơi về font hệ thống (Roboto trên Android),
-/// còn trong test rơi về font ô vuông → chỉ trong công cụ chụp, gán Roboto cho các kiểu chữ đó.
+/// Theme của app. Từ UI 2.0 tiêu đề AppBar / chữ nút đã đặt BeVietnamPro; kiểu chữ nào còn thiếu font (trên máy thật rơi về
+/// font hệ thống) thì trong test rơi về font ô vuông → chỉ trong công cụ chụp, gán Roboto cho các kiểu chữ đó.
 ThemeData _theme(Brightness b) {
   final t = buildTheme(b, AppColors.seeds.first);
   TextStyle? rb(TextStyle? s) => s?.fontFamily == null ? s?.copyWith(fontFamily: 'Roboto') : s;

@@ -456,6 +456,9 @@ class _RuleEditorState extends State<_RuleEditor> {
         ? '${lunarDate.day}/${lunarDate.month}${lunarDate.leap ? ' nhuận' : ''}${repeats ? '' : '/${lunarDate.year}'} âm lịch'
         : (repeats ? '${solar.day}/${solar.month} hằng năm' : Fmt.date(solar));
     return FormSheetBody(
+      dirty: () => [name.text, kind, lunar, repeats, days, solar, lunarDate].join('|'),
+      listen: [name],
+      dirtyMessage: 'Ngày lễ chưa được lưu.',
       action: ValueListenableBuilder(
         valueListenable: name,
         builder: (_, v, _) => FormSaveButton(label: widget.initial == null ? 'Thêm' : 'Lưu', onPressed: v.text.trim().isEmpty ? null : submit),

@@ -247,6 +247,8 @@ class ReminderEditPage extends ConsumerStatefulWidget {
 class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
   Reminder? _orig;
   final _title = TextEditingController();
+  final _titleKey = GlobalKey(), _timesKey = GlobalKey(), _repeatKey = GlobalKey();
+  final _titleFocus = FocusNode();
   final _note = TextEditingController();
   String _icon = 'alarm';
   Color _color = _accent;
@@ -288,6 +290,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
   @override
   void dispose() {
     _title.dispose();
+    _titleFocus.dispose();
     _note.dispose();
     super.dispose();
   }
@@ -311,16 +314,21 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
   Future<void> _save() async {
     final title = _title.text.trim();
     String? err;
+    GlobalKey? at;
     if (title.isEmpty) {
-      err = 'Nhập nội dung nhắc';
+      (err, at) = ('Nhập nội dung nhắc', _titleKey);
     } else if (_times.isEmpty) {
-      err = 'Thêm ít nhất một giờ nhắc';
+      (err, at) = ('Thêm ít nhất một giờ nhắc', _timesKey);
     } else if (_mode == ReminderRepeat.weekdays && _weekdays.isEmpty) {
-      err = 'Chọn ít nhất một thứ trong tuần';
+      (err, at) = ('Chọn ít nhất một thứ trong tuần', _repeatKey);
     } else if (_mode == ReminderRepeat.dates && _dates.isEmpty) {
-      err = 'Chọn ít nhất một ngày';
+      (err, at) = ('Chọn ít nhất một ngày', _repeatKey);
     }
-    if (err != null) return showToast(context, err, error: true);
+    if (err != null) {
+      showToast(context, err, error: true);
+      revealField(at!, focus: at == _titleKey ? _titleFocus : null);
+      return;
+    }
     final store = ref.read(storeProvider);
     store.put(E.reminders, {
       if (_orig != null) ..._orig!.m,
@@ -393,7 +401,14 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
             FormSection(
               title: 'Nội dung',
               children: [
-                SectionField(controller: _title, hint: 'VD: Uống nước, Uống thuốc', icon: iconOf(_icon)),
+                SectionField(
+                  key: _titleKey,
+                  controller: _title,
+                  focusNode: _titleFocus,
+                  textInputAction: TextInputAction.next,
+                  hint: 'VD: Uống nước, Uống thuốc',
+                  icon: iconOf(_icon),
+                ),
                 SectionField(controller: _note, hint: 'Ghi chú (tuỳ chọn)', icon: Icons.notes_rounded, maxLines: 3),
               ],
             ),
@@ -459,6 +474,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
               ],
             ),
             FormSection(
+              key: _timesKey,
               title: 'Giờ nhắc',
               padding: const EdgeInsets.all(14),
               children: [
@@ -480,6 +496,7 @@ class _ReminderEditPageState extends ConsumerState<ReminderEditPage> {
               ],
             ),
             FormSection(
+              key: _repeatKey,
               title: 'Lặp lại',
               padding: const EdgeInsets.all(14),
               children: [

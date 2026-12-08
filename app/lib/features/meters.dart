@@ -488,6 +488,9 @@ Future<void> editMeter(BuildContext context, WidgetRef ref, Meter? meter) async 
         InputDecoration dec(String label, IconData icon, {String? helper, String? suffix}) =>
             InputDecoration(labelText: label, helperText: helper, suffixText: suffix, prefixIcon: Icon(icon));
         return FormSheetBody(
+          dirty: () => [name.text, tenant.text, initial.text, note.text, kind, tableId, categoryId, accountId, archived].join('|'),
+          listen: [name, tenant, initial, note],
+          dirtyMessage: 'Công tơ chưa được lưu.',
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           action: Row(
             children: [

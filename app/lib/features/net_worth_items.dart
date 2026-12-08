@@ -106,6 +106,9 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
     final editing = widget.item != null;
     final isAsset = _kind == NwItemKind.asset;
     return FormSheetBody(
+      dirty: () => [_kind, _group, _name.text, _value.text, _note.text, _currency, _include].join('|'),
+      listen: [_name, _value, _note],
+      dirtyMessage: 'Khoản này chưa được lưu.',
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       action: FormSaveButton(label: editing ? 'Lưu thay đổi' : (isAsset ? 'Thêm tài sản' : 'Thêm nghĩa vụ'), onPressed: _save),
       children: [
@@ -217,6 +220,9 @@ Future<void> showValuationForm(BuildContext context, WidgetRef ref, NwItem item)
     sheetAnimationStyle: kSheetAnim,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => FormSheetBody(
+        dirty: () => [value.text, note.text, date].join('|'),
+        listen: [value, note],
+        dirtyMessage: 'Giá trị mới chưa được lưu.',
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
         action: FormSaveButton(
           label: 'Lưu giá trị',

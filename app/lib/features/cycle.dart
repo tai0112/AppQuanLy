@@ -851,6 +851,9 @@ class _CyclePageState extends ConsumerState<CyclePage> {
           }
 
           return FormSheetBody(
+            dirty: () => [s, flow, note.text].join('|'),
+            listen: [note],
+            dirtyMessage: 'Kỳ này chưa được lưu.',
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             action: Row(
               children: [
@@ -1048,6 +1051,9 @@ class _CyclePageState extends ConsumerState<CyclePage> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => FormSheetBody(
+          dirty: () => [cycle, period, luteal, before, after, sync, daily, remindAt].join('|'),
+          listen: const [],
+          dirtyMessage: 'Cài đặt chu kỳ chưa được lưu.',
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           action: FormSaveButton(
             label: 'Lưu',

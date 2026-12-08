@@ -152,6 +152,9 @@ class BudgetsPage extends ConsumerWidget {
           final parentCat = expandedParentId == null ? null : f.category(expandedParentId);
           final subCats = parentCat == null ? const <Category>[] : f.categories.where((x) => x.parentId == parentCat.id).toList();
           return FormSheetBody(
+            dirty: () => [name.text, limit.text, scope, refId, period, warn, active].join('|'),
+            listen: [name, limit],
+            dirtyMessage: 'Định mức chưa được lưu.',
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             action: Row(
               children: [
