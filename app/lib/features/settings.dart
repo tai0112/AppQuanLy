@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -32,9 +31,13 @@ import '../data/banner_style.dart' show parseHex;
 import '../core/app_style.dart' show presetAccent;
 import 'schedule.dart' show ScheduleRangeToggle;
 
-/// Một dòng cài đặt (dữ liệu) — để lọc theo ô tìm kiếm.
+part 'settings_groups.dart';
+
+/// Một mục cài đặt (dữ liệu registry). [id] ổn định — không đổi theo nhãn hiển thị.
+/// Biến thể: điều hướng (onTap), công tắc (switchValue/onSwitch), giá trị (value), nguy hiểm (danger), khối tuỳ biến (builder).
 class _S {
   const _S({
+    required this.id,
     required this.icon,
     required this.color,
     required this.title,
@@ -45,7 +48,14 @@ class _S {
     this.onSwitch,
     this.danger = false,
     this.keywords = '',
+    this.section,
+    this.builder,
+    this.route,
+    this.anchor,
+    this.searchable = true,
+    this.searchOnly = false,
   });
+  final String id;
   final IconData icon;
   final Color color;
   final String title;
@@ -55,9 +65,25 @@ class _S {
   final bool? switchValue;
   final ValueChanged<bool>? onSwitch;
   final bool danger;
+
+  /// Từ khoá tìm kiếm (không dấu) — gồm cả TÊN CŨ của mục để người quen tên cũ vẫn tìm được.
   final String keywords;
 
-  bool matches(String q) => q.isEmpty || Fmt.fold('$title ${subtitle ?? ''} ${value ?? ''} $keywords').contains(q);
+  /// Tiểu mục trong trang nhóm (vd. "Quét hoá đơn").
+  final String? section;
+
+  /// Khối tuỳ biến thay cho dòng (vd. thẻ Sáng / Tối).
+  final WidgetBuilder? builder;
+
+  /// Màn con chứa mục (mục chỉ để tìm kiếm trỏ vào màn sẵn có).
+  final String? route;
+
+  /// Mục khác để cuộn tới khi mở từ tìm kiếm (vd. "Màu nhấn" nằm trong thẻ Sáng / Tối).
+  final String? anchor;
+  final bool searchable;
+
+  /// Chỉ xuất hiện trong kết quả tìm kiếm, không vẽ trong trang nhóm.
+  final bool searchOnly;
 }
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -71,29 +97,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final search = TextEditingController();
   String q = '';
 
-  /// Bật gợi ý ảnh gần nhất: chỉ lúc này mới xin quyền đọc ảnh (iOS). Từ chối → giữ tắt, trình chọn ảnh vẫn dùng được.
-  Future<void> _toggleRecentPhoto(LocalStore store, bool on) async {
-    if (!on) {
-      setState(() => RecentPhotoPrefs.setEnabled(store, false));
-      return;
-    }
-    final src = recentPhotoSource;
-    if (!src.inlineSupported) {
-      setState(() => RecentPhotoPrefs.setEnabled(store, true));
-      return;
-    }
-    var p = await src.permission();
-    if (p == PhotoPermission.notDetermined) p = await src.request();
-    if (!mounted) return;
-    if (!p.canRead) {
-      setState(() => RecentPhotoPrefs.setEnabled(store, false));
-      showToast(context, 'Chưa có quyền đọc ảnh nên chưa bật gợi ý. Vẫn chọn ảnh bằng nút Thư viện; muốn bật: Cài đặt → LinTin → Ảnh.', error: true);
-      return;
-    }
-    setState(() => RecentPhotoPrefs.setEnabled(store, true));
-    if (p == PhotoPermission.limited) showToast(context, 'Đã bật — chỉ gợi ý trong những ảnh bạn đã cấp cho LinTin');
-  }
-
   @override
   void dispose() {
     search.dispose();
@@ -102,413 +105,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watchTables(const [E.appSettings]);
+    // Trang chính chỉ phụ thuộc phiên đăng nhập (nhóm theo quyền); chi tiết từng mục nằm ở trang con.
     final session = ref.watch(sessionProvider);
-    final f = ref.watch(financeProvider);
-    final settings = AppSettingsRec(store.all(E.appSettings).firstOrNull ?? {});
-    void update(Map<String, dynamic> v) => store.put(E.appSettings, {...settings.m, ...v});
-    final seed = hexColor(settings.primaryColor, AppColors.seeds.first);
-    final homeStyle = ref.watch(homeStyleProvider);
-    final styleAccentColor = homeStyle.isClassic ? null : presetAccent(homeStyle.preset, Theme.of(context).brightness == Brightness.dark);
     final scheme = Theme.of(context).colorScheme;
-    final host = Uri.tryParse(ref.read(apiProvider).baseUrl)?.authority ?? ref.read(apiProvider).baseUrl;
-
-    final groups = <(String, List<_S>)>[
-      (
-        'Tài chính',
-        [
-          _S(
-            icon: Icons.currency_exchange_rounded,
-            color: const Color(0xFF30A46C),
-            title: 'Tiền tệ & tỷ giá',
-            value: f.baseCurrency,
-            keywords: 'tien te ty gia currency',
-            onTap: () => context.push('/currencies'),
-          ),
-          _S(
-            icon: Icons.category_rounded,
-            color: const Color(0xFFF76B15),
-            title: 'Danh mục thu / chi',
-            keywords: 'danh muc',
-            onTap: () => context.push('/categories'),
-          ),
-          _S(
-            icon: Icons.account_balance_wallet_rounded,
-            color: const Color(0xFF0090FF),
-            title: 'Nguồn tiền mặc định',
-            subtitle: 'Chọn sẵn khi thêm giao dịch',
-            value: f.account(settings.defaultAccountId)?.name ?? 'Tài khoản đầu tiên',
-            keywords: 'tai khoan tien mat vi',
-            onTap: () async {
-              final v = await pickFromList<String>(
-                context,
-                title: 'Nguồn tiền mặc định',
-                selected: settings.defaultAccountId ?? '',
-                items: [
-                  ('', 'Tài khoản đầu tiên', Icons.looks_one_rounded),
-                  for (final a in f.accounts.where((a) => !a.isArchived)) (a.id, a.name, a.isCash ? Icons.payments_rounded : Icons.account_balance_rounded),
-                ],
-              );
-              if (v != null) update({'defaultAccountId': v.isEmpty ? null : v});
-            },
-          ),
-          _S(
-            icon: Icons.history_rounded,
-            color: const Color(0xFF8E4EC6),
-            title: 'Nhớ nguồn tiền lần trước',
-            subtitle: 'Tự chọn tài khoản / tiền mặt vừa dùng',
-            keywords: 'nho tai khoan',
-            switchValue: settings.rememberLastAccount,
-            onSwitch: (v) => update({'rememberLastAccount': v}),
-          ),
-          _S(
-            icon: Icons.photo_camera_rounded,
-            color: const Color(0xFF3E63DD),
-            title: 'Khi thêm khoản chi',
-            subtitle: TxEntry.mode(store).hint,
-            value: TxEntry.mode(store).label,
-            keywords: 'may anh camera chup hoa don quet ocr nhap nhanh them chi tieu',
-            onTap: () async {
-              final v = await pickFromList<TxEntryMode>(
-                context,
-                title: 'Khi thêm khoản chi',
-                selected: TxEntry.mode(store),
-                items: [
-                  (TxEntryMode.form, TxEntryMode.form.label, Icons.edit_note_rounded),
-                  (TxEntryMode.camera, TxEntryMode.camera.label, Icons.photo_camera_rounded),
-                  (TxEntryMode.last, TxEntryMode.last.label, Icons.history_rounded),
-                ],
-              );
-              if (v != null) setState(() => TxEntry.setMode(store, v));
-            },
-          ),
-          _S(
-            icon: Icons.attach_file_rounded,
-            color: const Color(0xFF12A594),
-            title: 'Đính kèm ảnh đã quét',
-            subtitle: 'Tắt = ảnh hoá đơn chỉ dùng để đọc số tiền, không lưu vào giao dịch',
-            keywords: 'anh hoa don dinh kem quet ocr chung tu',
-            switchValue: TxEntry.attachScans(store),
-            onSwitch: (v) => setState(() => TxEntry.setAttachScans(store, v)),
-          ),
-          _S(
-            icon: Icons.notes_rounded,
-            color: const Color(0xFF8E4EC6),
-            title: 'Tự điền ghi chú từ ảnh',
-            subtitle: 'Khi quét ảnh, điền nội dung chuyển khoản / tên cửa hàng vào ghi chú (chỉ khi ghi chú đang trống)',
-            keywords: 'ghi chu noi dung chuyen khoan quet anh ocr tu dien',
-            switchValue: TxEntry.scanFillsNote(store),
-            onSwitch: (v) => setState(() => TxEntry.setScanFillsNote(store, v)),
-          ),
-          _S(
-            icon: Icons.screenshot_monitor_rounded,
-            color: const Color(0xFF0090FF),
-            title: 'Gợi ý ảnh gần nhất',
-            subtitle: recentPhotoSource.inlineSupported
-                ? 'Khi thêm giao dịch, gợi ý ảnh chụp màn hình vừa chụp (15 phút). Chỉ đọc số tiền khi bạn bấm "Dùng ảnh này"'
-                : 'Khi thêm giao dịch, có nút mở nhanh ảnh gần đây (ảnh mới nhất nằm đầu). Không xin quyền đọc cả thư viện ảnh',
-            keywords: 'anh gan nhat chup man hinh screenshot chuyen khoan quet ocr goi y thu vien',
-            switchValue: RecentPhotoPrefs.enabled(store),
-            onSwitch: (v) => _toggleRecentPhoto(store, v),
-          ),
-          _S(
-            icon: Icons.event_repeat_rounded,
-            color: const Color(0xFFE5484D),
-            title: 'Ngày bắt đầu tháng',
-            subtitle: 'Ví dụ: ngày nhận lương',
-            value: 'Ngày ${settings.monthStartDay}',
-            keywords: 'thang tai chinh luong ky',
-            onTap: () async {
-              final v = await pickFromList<int>(
-                context,
-                title: 'Tháng tài chính bắt đầu từ',
-                selected: settings.monthStartDay,
-                items: [for (var i = 1; i <= 28; i++) (i, 'Ngày $i hằng tháng', null)],
-              );
-              if (v != null) update({'financeMonthStartDay': v});
-            },
-          ),
-        ],
-      ),
-      (
-        'Lịch trình & thông báo',
-        [
-          _S(
-            icon: Icons.schedule_rounded,
-            color: const Color(0xFF0090FF),
-            title: 'Thời gian & nhắc nhở',
-            subtitle: 'Mốc nhắc, khung giờ, ngày đầu tuần, màu lịch',
-            keywords: 'gio nhac nho tuan lich vien mau',
-            onTap: () => context.push('/settings/time'),
-          ),
-          _S(
-            icon: Icons.celebration_rounded,
-            color: const Color(0xFFC2410C),
-            title: 'Ngày nghỉ lễ',
-            subtitle: 'Ngày lễ Việt Nam, ngày nghỉ riêng trên lịch',
-            keywords: 'ngay le nghi le tet quoc khanh nghi bu holiday am lich',
-            onTap: () => context.push('/settings/holidays'),
-          ),
-          _S(
-            icon: Icons.label_rounded,
-            color: const Color(0xFF12A594),
-            title: 'Danh mục lịch trình',
-            subtitle: 'Loại lịch trình & mẫu hoạt động',
-            keywords: 'danh muc mau hoat dong',
-            onTap: () => context.push('/categories', extra: {'type': 3}),
-          ),
-          _S(
-            icon: Icons.notifications_active_rounded,
-            color: const Color(0xFFFFB224),
-            title: 'Âm thanh thông báo',
-            subtitle: 'Âm từng loại, rung, giờ yên lặng',
-            keywords: 'thong bao am thanh rung',
-            onTap: () => context.push('/settings/notifications'),
-          ),
-        ],
-      ),
-      (
-        'Trải nghiệm',
-        [
-          _S(
-            icon: Icons.animation_rounded,
-            color: const Color(0xFF8E4EC6),
-            title: 'Giảm chuyển động',
-            subtitle: Motion.system
-                ? 'Máy đang bật Giảm chuyển động — app tự giảm theo'
-                : 'Bỏ hiệu ứng trượt, đếm số, xuất hiện lần lượt; chuyển màn nhanh gọn',
-            keywords: 'hieu ung animation chuyen dong nhanh tre giat',
-            switchValue: Motion.reducedIn(store),
-            onSwitch: (v) => setState(() => Motion.setReduced(store, v)),
-          ),
-          _S(
-            icon: Icons.vibration_rounded,
-            color: const Color(0xFF0090FF),
-            title: 'Rung phản hồi',
-            subtitle: 'Rung nhẹ khi bấm, lưu, chọn',
-            keywords: 'rung haptic phan hoi',
-            switchValue: Motion.hapticsIn(store),
-            onSwitch: (v) => setState(() => Motion.setHaptics(store, v)),
-          ),
-        ],
-      ),
-      (
-        'Ứng dụng',
-        [
-          _S(
-            icon: Icons.location_on_outlined,
-            color: const Color(0xFF168C78),
-            title: 'Tự động lấy vị trí giao dịch',
-            subtitle: 'Chỉ lấy khi mở màn hình thêm giao dịch',
-            keywords: 'vi tri giao dich gps',
-            switchValue: store.meta('txAutoLocation') != 'off',
-            onSwitch: (v) => setState(() => store.setMeta('txAutoLocation', v ? 'on' : 'off')),
-          ),
-          if (session.isLoggedIn)
-            _S(
-              icon: Icons.add_location_alt_outlined,
-              color: const Color(0xFFF0605D),
-              title: 'Tự lấy vị trí khi tạo bài',
-              subtitle: 'Mặc định tắt · chỉ gợi ý tên khu vực khi mở màn tạo bài mới, bạn chọn mới thêm vào bài',
-              keywords: 'vi tri bai viet dang bai gps dia diem',
-              switchValue: PostLocationPrefs.autoSuggest(store, session.userId),
-              onSwitch: (v) => setState(() => PostLocationPrefs.setAutoSuggest(store, session.userId, v)),
-            ),
-          _S(
-            icon: Icons.palette_outlined,
-            color: const Color(0xFF8E4EC6),
-            title: 'Giao diện & phong cách',
-            subtitle: 'Bảng màu, nền, kiểu thẻ cho toàn ứng dụng',
-            keywords: 'phong cach nen hinh nen anh aurora midnight sunset nature minimal giao dien style',
-            onTap: () => context.push('/settings/style'),
-          ),
-          _S(
-            icon: Icons.home_outlined,
-            color: const Color(0xFF168C78),
-            title: 'Cấu hình trang chủ',
-            subtitle: 'Bật tắt và sắp xếp các khối nội dung',
-            keywords: 'home trang chu giao dien',
-            onTap: () => context.push('/settings/home'),
-          ),
-          _S(
-            icon: Icons.dashboard_customize_rounded,
-            color: const Color(0xFF3E63DD),
-            title: 'Tuỳ chỉnh menu',
-            subtitle: 'Thanh điều hướng & lối tắt trang chủ',
-            keywords: 'menu tab loi tat',
-            onTap: () => context.push('/settings/menu'),
-          ),
-          _S(
-            icon: Icons.cloud_sync_rounded,
-            color: const Color(0xFF12A594),
-            title: 'Đồng bộ & bộ nhớ đệm',
-            keywords: 'dong bo sync offline',
-            onTap: () => context.push('/settings/sync'),
-          ),
-          _S(
-            icon: Icons.move_to_inbox_rounded,
-            color: const Color(0xFFF76B15),
-            title: 'Nhập từ Money Manager',
-            subtitle: 'Giao dịch, tài khoản, danh mục & ảnh từ file .mmbackup',
-            keywords: 'nhap import money manager mmbackup sao luu khoi phuc chuyen du lieu',
-            onTap: () => context.push('/settings/import-mm'),
-          ),
-          _S(
-            icon: Icons.dns_rounded,
-            color: const Color(0xFF6F6E77),
-            title: 'Địa chỉ máy chủ',
-            value: host,
-            keywords: 'server may chu',
-            onTap: () => _serverUrl(context, ref),
-          ),
-        ],
-      ),
-      (
-        'Quyền riêng tư',
-        [
-          if (session.isLoggedIn)
-            _S(
-              icon: Icons.block_rounded,
-              color: const Color(0xFFE5484D),
-              title: 'Người đã chặn',
-              keywords: 'chan',
-              onTap: () => context.push('/settings/blocked'),
-            ),
-          _S(
-            icon: Icons.privacy_tip_rounded,
-            color: const Color(0xFF30A46C),
-            title: 'Chính sách quyền riêng tư',
-            keywords: 'rieng tu privacy',
-            onTap: () => context.push('/legal/privacy'),
-          ),
-          _S(
-            icon: Icons.gavel_rounded,
-            color: const Color(0xFF6F6E77),
-            title: 'Điều khoản sử dụng',
-            keywords: 'dieu khoan terms',
-            onTap: () => context.push('/legal/terms'),
-          ),
-        ],
-      ),
-      if (session.isAdmin)
-        (
-          'Quản trị',
-          [
-            if (session.can(Perm.qtVaiTro) || session.can(Perm.qtNguoiDung))
-              _S(
-                icon: Icons.admin_panel_settings_rounded,
-                color: const Color(0xFF3E63DD),
-                title: 'Người dùng & phân quyền',
-                subtitle: 'Tạo tài khoản, vai trò, quyền, khoá / mở khoá',
-                keywords: 'quan tri admin nguoi dung vai tro phan quyen role',
-                onTap: () => context.push('/admin'),
-              ),
-            if (session.can(Perm.qtGiaThiTruong))
-              _S(
-                icon: Icons.price_change_rounded,
-                color: const Color(0xFFD6409F),
-                title: 'Nhập giá vàng, xăng dầu',
-                subtitle: 'Nhập bảng giá theo công bố chính thức cho tiện ích Thị trường',
-                keywords: 'gia vang xang dau thi truong nhap gia sjc petrolimex quan tri',
-                onTap: () => context.push('/admin/market'),
-              ),
-            if (session.can(Perm.qtBaoCao))
-              _S(
-                icon: Icons.flag_rounded,
-                color: AppColors.warning,
-                title: 'Báo cáo vi phạm',
-                subtitle: 'Xử lý trong vòng 24 giờ',
-                keywords: 'bao cao vi pham quan tri',
-                onTap: () => context.push('/admin/reports'),
-              ),
-            if (session.can(Perm.qtNhatKy) || session.isAdmin)
-              _S(
-                icon: Icons.history_rounded,
-                color: const Color(0xFF10B981),
-                title: 'Nhật ký hệ thống & API',
-                subtitle: 'Xem lịch sử gọi API, thời gian xử lý, lỗi và IP',
-                keywords: 'nhat ky he thong log api audit system',
-                onTap: () => context.push('/admin/logs'),
-              ),
-            if (session.can(Perm.qtNhatKy) || session.isAdmin)
-              _S(
-                icon: Icons.bug_report_rounded,
-                color: const Color(0xFFDC2626),
-                title: 'Log hệ thống (máy chủ)',
-                subtitle: 'Đọc file log lỗi trên máy chủ: lỗi khởi động, tác vụ nền, CSDL',
-                keywords: 'log he thong loi file server may chu error',
-                onTap: () => context.push('/admin/system-logs'),
-              ),
-          ],
-        ),
-      if (session.isLoggedIn)
-        (
-          'Tài khoản',
-          [
-            _S(
-              icon: Icons.password_rounded,
-              color: const Color(0xFF0090FF),
-              title: 'Đổi mật khẩu',
-              subtitle: 'Các thiết bị khác sẽ bị đăng xuất',
-              keywords: 'doi mat khau password',
-              onTap: () => _changePassword(context, ref),
-            ),
-            _S(
-              icon: Icons.logout_rounded,
-              color: AppColors.expense,
-              title: 'Đăng xuất',
-              subtitle: 'Đẩy dữ liệu lên máy chủ rồi xoá khỏi máy này',
-              keywords: 'dang xuat',
-              onTap: () async {
-                if (await confirm(
-                  context,
-                  'Đăng xuất?',
-                  message: 'Thay đổi chưa đồng bộ sẽ được đẩy lên trước khi xoá dữ liệu trên máy.',
-                  ok: 'Đăng xuất',
-                  danger: true,
-                )) {
-                  final router = GoRouter.of(context);
-                  await ref.read(sessionProvider).logout();
-                  // Về thẳng trang Tổng quan (đóng các màn đang mở chồng lên)
-                  router.go('/');
-                  final ctx = router.routerDelegate.navigatorKey.currentContext;
-                  if (ctx != null && ctx.mounted) showToast(ctx, 'Đã đăng xuất');
-                }
-              },
-            ),
-            _S(
-              icon: Icons.delete_forever_rounded,
-              color: AppColors.expense,
-              title: 'Xoá tài khoản',
-              subtitle: 'Xoá vĩnh viễn tài khoản và toàn bộ dữ liệu',
-              keywords: 'xoa tai khoan delete',
-              danger: true,
-              onTap: () => context.push('/settings/delete-account'),
-            ),
-          ],
-        ),
-    ];
-
-    final key = Fmt.fold(q.trim());
-    final showLook = key.isEmpty || Fmt.fold('giao dien sang toi mau chu dao theme').contains(key);
-    final visible = [
-      for (final (title, items) in groups)
-        if (items.where((s) => s.matches(key)).toList() case final list when list.isNotEmpty) (title, list),
-    ];
+    final groups = _settingGroups(context, ref, () {
+      if (mounted) setState(() {});
+    });
+    final hits = q.trim().isEmpty ? null : _searchSettings(groups, q);
+    final version = appVersionLabel;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Cài đặt')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
-          _ProfileCard(onEdit: () => _editProfile(context, ref)),
+          _ProfileCard(onOpen: () => context.push('/settings/g/account')),
           const SizedBox(height: 12),
-          const LiveSyncBanner(),
-          const SizedBox(height: 4),
-          // Tìm nhanh một cài đặt
+          const _CompactSync(),
+          // Tìm nhanh một cài đặt (mọi trang con, không dấu, nhiều từ)
           TextField(
             controller: search,
             onChanged: (v) => setState(() => q = v),
+            textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               hintText: 'Tìm cài đặt',
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
@@ -525,97 +143,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               isDense: true,
               filled: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             ),
           ),
+          const SizedBox(height: 16),
           AnimatedSize(
             duration: const Duration(milliseconds: 280),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (showLook) ...[
-                  const _GroupTitle('Giao diện'),
-                  AppCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            for (final (i, (v, label)) in const [('system', 'Tự động'), ('light', 'Sáng'), ('dark', 'Tối')].indexed) ...[
-                              if (i > 0) const SizedBox(width: 10),
-                              Expanded(
-                                child: _ThemeOption(mode: v, label: label, selected: settings.theme == v, accent: seed, onTap: () => update({'theme': v})),
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'Màu chủ đạo',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                        ),
-                        // Màu nhấn: theo phong cách (preset) hoặc màu riêng — một nguồn với "Giao diện & phong cách"
-                        if (styleAccentColor != null) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              ChoiceChip(
-                                avatar: CircleAvatar(backgroundColor: styleAccentColor, radius: 8),
-                                label: const Text('Theo phong cách'),
-                                selected: homeStyle.styleAccent,
-                                onSelected: (_) => ref.read(homeStyleProvider.notifier).apply(homeStyle.copyWith(styleAccent: true)),
-                              ),
-                              ChoiceChip(
-                                avatar: CircleAvatar(backgroundColor: seed, radius: 8),
-                                label: const Text('Màu riêng'),
-                                selected: !homeStyle.styleAccent,
-                                onSelected: (_) => ref.read(homeStyleProvider.notifier).apply(homeStyle.copyWith(styleAccent: false)),
-                              ),
-                            ],
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        ColorPickerRow(
-                          value: seed,
-                          onChanged: (c) {
-                            update({'primaryColor': colorHex(c)});
-                            // Chọn màu riêng khi đang theo phong cách → chuyển sang màu riêng (nếu không, màu chọn không có tác dụng)
-                            if (styleAccentColor != null && homeStyle.styleAccent) {
-                              ref.read(homeStyleProvider.notifier).apply(homeStyle.copyWith(styleAccent: false));
-                            }
-                          },
-                        ),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
+              child: hits == null
+                  ? _SettingsBlock(
+                      key: const ValueKey('groups'),
+                      rows: [
+                        for (final g in groups)
+                          if (g.id != 'account' && (g.items.isNotEmpty || g.route != null)) _GroupRow(g),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  BannerLinkCard(onTap: () => context.push('/settings/banner')),
-                ],
-                for (final (title, items) in visible) ...[
-                  _GroupTitle(title),
-                  AppCard(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Column(
-                      children: [
-                        for (final (i, s) in items.indexed) ...[
-                          if (i > 0) Divider(height: 1, indent: 62, color: scheme.outlineVariant.withValues(alpha: 0.35)),
-                          _SettingRow(s),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-                if (!showLook && visible.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 24),
-                    child: EmptyState(icon: Icons.search_off_rounded, title: 'Không tìm thấy cài đặt'),
-                  ),
-              ],
+                    )
+                  : hits.isEmpty
+                  ? const Padding(
+                      key: ValueKey('empty'),
+                      padding: EdgeInsets.only(top: 12),
+                      child: EmptyState(
+                        icon: Icons.search_off_rounded,
+                        title: 'Không tìm thấy cài đặt',
+                        subtitle: 'Thử từ khác, ví dụ "ảnh", "ngày lễ", "màu"',
+                        compact: true,
+                      ),
+                    )
+                  : _SettingsBlock(key: const ValueKey('hits'), rows: [for (final h in hits) _HitRow(h)]),
             ),
           ),
           const SizedBox(height: 24),
@@ -626,7 +185,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   AppConfig.appName,
                   style: TextStyle(fontWeight: FontWeight.w800, color: scheme.onSurfaceVariant),
                 ),
-                Text('Lưu trên máy · đồng bộ khi có mạng', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                Text(
+                  [if (version != null) 'Phiên bản $version', session.isLoggedIn ? 'Lưu trên máy · đồng bộ khi có mạng' : 'Lưu trên máy'].join(' · '),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
               ],
             ),
           ),
@@ -634,317 +197,317 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     );
   }
+}
 
-  Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
-    final current = TextEditingController(), next = TextEditingController(), again = TextEditingController();
-    var hideCurrent = true, hideNext = true, hideAgain = true;
-    String? error;
+Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
+  final current = TextEditingController(), next = TextEditingController(), again = TextEditingController();
+  var hideCurrent = true, hideNext = true, hideAgain = true;
+  String? error;
 
-    final ok = await showModalBottomSheet<bool>(
-      sheetAnimationStyle: kSheetAnim,
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) {
-          final scheme = Theme.of(ctx).colorScheme;
-          return FormSheetBody(
-            padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              onPressed: () {
-                if (current.text.isEmpty) {
-                  return set(() => error = 'Vui lòng nhập mật khẩu hiện tại');
-                }
-                if (next.text.length < 6) {
-                  return set(() => error = 'Mật khẩu mới tối thiểu 6 ký tự');
-                }
-                if (next.text != again.text) {
-                  return set(() => error = 'Mật khẩu nhập lại không khớp');
-                }
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Xác nhận đổi mật khẩu', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+  final ok = await showModalBottomSheet<bool>(
+    sheetAnimationStyle: kSheetAnim,
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return FormSheetBody(
+          padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
+          action: FilledButton(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             ),
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-                    child: Icon(Icons.lock_reset_rounded, color: scheme.primary, size: 24),
-                  ),
-                  const SizedBox(width: 14),
-                  const Expanded(
-                    child: Text('Đổi mật khẩu', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                  ),
-                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-                ],
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: current,
-                obscureText: hideCurrent,
-                decoration: InputDecoration(
-                  labelText: 'Mật khẩu hiện tại',
-                  prefixIcon: const Icon(Icons.lock_outline_rounded),
-                  suffixIcon: IconButton(
-                    tooltip: 'Hiện / ẩn mật khẩu',
-                    icon: Icon(hideCurrent ? Icons.visibility_off_rounded : Icons.visibility_rounded),
-                    onPressed: () => set(() => hideCurrent = !hideCurrent),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: next,
-                obscureText: hideNext,
-                decoration: InputDecoration(
-                  labelText: 'Mật khẩu mới (tối thiểu 6 ký tự)',
-                  prefixIcon: const Icon(Icons.key_rounded),
-                  suffixIcon: IconButton(
-                    tooltip: 'Hiện / ẩn mật khẩu',
-                    icon: Icon(hideNext ? Icons.visibility_off_rounded : Icons.visibility_rounded),
-                    onPressed: () => set(() => hideNext = !hideNext),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: again,
-                obscureText: hideAgain,
-                decoration: InputDecoration(
-                  labelText: 'Nhập lại mật khẩu mới',
-                  errorText: error,
-                  prefixIcon: const Icon(Icons.check_circle_outline_rounded),
-                  suffixIcon: IconButton(
-                    tooltip: 'Hiện / ẩn mật khẩu',
-                    icon: Icon(hideAgain ? Icons.visibility_off_rounded : Icons.visibility_rounded),
-                    onPressed: () => set(() => hideAgain = !hideAgain),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (ok == true) {
-      final api = ref.read(apiProvider);
-      try {
-        await api.post('/me/password', {'currentPassword': current.text, 'newPassword': next.text, 'refreshToken': api.refreshToken});
-        if (context.mounted) showToast(context, 'Đã đổi mật khẩu');
-      } on ApiException catch (e) {
-        if (context.mounted) showToast(context, e.message, error: true);
-      }
-    }
-    for (final c in [current, next, again]) {
-      c.dispose();
-    }
-  }
-
-  Future<void> _serverUrl(BuildContext context, WidgetRef ref) async {
-    final api = ref.read(apiProvider);
-    final c = TextEditingController(text: api.baseUrl);
-    final ok = await showModalBottomSheet<bool>(
-      sheetAnimationStyle: kSheetAnim,
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => FormSheetBody(
-        padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-        action: Row(
+            onPressed: () {
+              if (current.text.isEmpty) {
+                return set(() => error = 'Vui lòng nhập mật khẩu hiện tại');
+              }
+              if (next.text.length < 6) {
+                return set(() => error = 'Mật khẩu mới tối thiểu 6 ký tự');
+              }
+              if (next.text != again.text) {
+                return set(() => error = 'Mật khẩu nhập lại không khớp');
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Xác nhận đổi mật khẩu', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          ),
           children: [
-            Expanded(
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                onPressed: () {
-                  c.text = '';
-                  Navigator.pop(ctx, true);
-                },
-                child: const Text('Mặc định'),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
+                  child: Icon(Icons.lock_reset_rounded, color: scheme.primary, size: 24),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Text('Đổi mật khẩu', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
+                IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
+              ],
+            ),
+            const SizedBox(height: 20),
+            TextField(
+              controller: current,
+              obscureText: hideCurrent,
+              decoration: InputDecoration(
+                labelText: 'Mật khẩu hiện tại',
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: IconButton(
+                  tooltip: 'Hiện / ẩn mật khẩu',
+                  icon: Icon(hideCurrent ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+                  onPressed: () => set(() => hideCurrent = !hideCurrent),
+                ),
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Lưu kết nối'),
+            const SizedBox(height: 14),
+            TextField(
+              controller: next,
+              obscureText: hideNext,
+              decoration: InputDecoration(
+                labelText: 'Mật khẩu mới (tối thiểu 6 ký tự)',
+                prefixIcon: const Icon(Icons.key_rounded),
+                suffixIcon: IconButton(
+                  tooltip: 'Hiện / ẩn mật khẩu',
+                  icon: Icon(hideNext ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+                  onPressed: () => set(() => hideNext = !hideNext),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: again,
+              obscureText: hideAgain,
+              decoration: InputDecoration(
+                labelText: 'Nhập lại mật khẩu mới',
+                errorText: error,
+                prefixIcon: const Icon(Icons.check_circle_outline_rounded),
+                suffixIcon: IconButton(
+                  tooltip: 'Hiện / ẩn mật khẩu',
+                  icon: Icon(hideAgain ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+                  onPressed: () => set(() => hideAgain = !hideAgain),
+                ),
               ),
             ),
           ],
-        ),
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-                child: Icon(Icons.dns_rounded, color: Theme.of(ctx).colorScheme.primary, size: 24),
-              ),
-              const SizedBox(width: 14),
-              const Expanded(
-                child: Text('Địa chỉ máy chủ', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              ),
-              IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-            ],
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            controller: c,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'URL API Máy chủ',
-              hintText: AppConfig.prodApiUrl,
-              helperText: 'Để trống = dùng máy chủ mặc định',
-              prefixIcon: Icon(Icons.link_rounded),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      if (c.text.trim().isEmpty) {
-        ref.read(storeProvider).setMeta('apiUrl', null); // về địa chỉ mặc định của bản build
-      } else {
-        api.baseUrl = c.text.trim();
-      }
-      final alive = await api.ping();
-      if (context.mounted) showToast(context, alive ? 'Kết nối máy chủ thành công' : 'Không kết nối được máy chủ', error: !alive);
-    }
-  }
-
-  Future<void> _editProfile(BuildContext context, WidgetRef ref) async {
-    final session = ref.read(sessionProvider);
-    final user = session.user ?? {};
-    final name = TextEditingController(text: user['displayName'] as String?);
-    final bio = TextEditingController(text: user['bio'] as String?);
-
-    final ok = await showModalBottomSheet<bool>(
-      sheetAnimationStyle: kSheetAnim,
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) {
-          final scheme = Theme.of(ctx).colorScheme;
-          return FormSheetBody(
-            padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
-            action: FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Lưu thay đổi', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            ),
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
-                    child: Icon(Icons.person_rounded, color: scheme.primary, size: 24),
-                  ),
-                  const SizedBox(width: 14),
-                  const Expanded(
-                    child: Text('Hồ sơ cá nhân', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                  ),
-                  IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
-                ],
-              ),
-              const SizedBox(height: 20),
-              // Avatar đổi ảnh
-              Center(
-                child: Stack(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: scheme.primary.withValues(alpha: 0.3), width: 2),
-                      ),
-                      child: UserAvatar(session.user ?? user, radius: 40),
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: GestureDetector(
-                        onTap: () async {
-                          await editAvatar(ctx, ref);
-                          if (ctx.mounted) set(() {});
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: scheme.primary,
-                            shape: BoxShape.circle,
-                            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 6, offset: const Offset(0, 2))],
-                          ),
-                          child: const Icon(Icons.camera_alt_rounded, size: 18, color: Colors.white),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Tên hiển thị', prefixIcon: Icon(Icons.badge_outlined)),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: bio,
-                maxLines: 3,
-                minLines: 1,
-                decoration: const InputDecoration(labelText: 'Giới thiệu bản thân', prefixIcon: Icon(Icons.edit_note_rounded)),
-              ),
-              const SizedBox(height: 14),
-              AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    const Icon(Icons.alternate_email_rounded, size: 20),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text('${user['username']} · ${user['email']}', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-                    ),
-                    Icon(Icons.verified_user_rounded, size: 18, color: scheme.primary),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-
-    if (ok != true) return;
+        );
+      },
+    ),
+  );
+  if (ok == true) {
+    final api = ref.read(apiProvider);
     try {
-      final u = await ref.read(apiProvider).put<Map<String, dynamic>>('/me', {
-        'displayName': name.text.trim().isEmpty ? user['displayName'] : name.text.trim(),
-        'bio': bio.text.trim(),
-        'avatarFileId': session.user?['avatarFileId'],
-        'birthday': session.user?['birthday'],
-      });
-      session.updateUser(u);
-      if (context.mounted) showToast(context, 'Đã cập nhật hồ sơ');
+      await api.post('/me/password', {'currentPassword': current.text, 'newPassword': next.text, 'refreshToken': api.refreshToken});
+      if (context.mounted) showToast(context, 'Đã đổi mật khẩu');
     } on ApiException catch (e) {
       if (context.mounted) showToast(context, e.message, error: true);
     }
   }
+  for (final c in [current, next, again]) {
+    c.dispose();
+  }
 }
 
-/// Thẻ hồ sơ đầu trang: đã đăng nhập → tên, tài khoản, nút sửa; chưa → lời mời đăng nhập.
+Future<void> _serverUrl(BuildContext context, WidgetRef ref) async {
+  final api = ref.read(apiProvider);
+  final c = TextEditingController(text: api.baseUrl);
+  final ok = await showModalBottomSheet<bool>(
+    sheetAnimationStyle: kSheetAnim,
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => FormSheetBody(
+      padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
+      action: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              onPressed: () {
+                c.text = '';
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Mặc định'),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 2,
+            child: FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Lưu kết nối'),
+            ),
+          ),
+        ],
+      ),
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: Theme.of(ctx).colorScheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
+              child: Icon(Icons.dns_rounded, color: Theme.of(ctx).colorScheme.primary, size: 24),
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Text('Địa chỉ máy chủ', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            ),
+            IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
+          ],
+        ),
+        const SizedBox(height: 20),
+        TextField(
+          controller: c,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            labelText: 'URL API Máy chủ',
+            hintText: AppConfig.prodApiUrl,
+            helperText: 'Để trống = dùng máy chủ mặc định',
+            prefixIcon: Icon(Icons.link_rounded),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) {
+    if (c.text.trim().isEmpty) {
+      ref.read(storeProvider).setMeta('apiUrl', null); // về địa chỉ mặc định của bản build
+    } else {
+      api.baseUrl = c.text.trim();
+    }
+    final alive = await api.ping();
+    if (context.mounted) showToast(context, alive ? 'Kết nối máy chủ thành công' : 'Không kết nối được máy chủ', error: !alive);
+  }
+}
+
+Future<void> _editProfile(BuildContext context, WidgetRef ref) async {
+  final session = ref.read(sessionProvider);
+  final user = session.user ?? {};
+  final name = TextEditingController(text: user['displayName'] as String?);
+  final bio = TextEditingController(text: user['bio'] as String?);
+
+  final ok = await showModalBottomSheet<bool>(
+    sheetAnimationStyle: kSheetAnim,
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return FormSheetBody(
+          padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 24),
+          action: FilledButton(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Lưu thay đổi', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          ),
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
+                  child: Icon(Icons.person_rounded, color: scheme.primary, size: 24),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Text('Hồ sơ cá nhân', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
+                IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close_rounded)),
+              ],
+            ),
+            const SizedBox(height: 20),
+            // Avatar đổi ảnh
+            Center(
+              child: Stack(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: scheme.primary.withValues(alpha: 0.3), width: 2),
+                    ),
+                    child: UserAvatar(session.user ?? user, radius: 40),
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: GestureDetector(
+                      onTap: () async {
+                        await editAvatar(ctx, ref);
+                        if (ctx.mounted) set(() {});
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          shape: BoxShape.circle,
+                          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 6, offset: const Offset(0, 2))],
+                        ),
+                        child: const Icon(Icons.camera_alt_rounded, size: 18, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Tên hiển thị', prefixIcon: Icon(Icons.badge_outlined)),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: bio,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(labelText: 'Giới thiệu bản thân', prefixIcon: Icon(Icons.edit_note_rounded)),
+            ),
+            const SizedBox(height: 14),
+            AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(Icons.alternate_email_rounded, size: 20),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text('${user['username']} · ${user['email']}', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  ),
+                  Icon(Icons.verified_user_rounded, size: 18, color: scheme.primary),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  if (ok != true) return;
+  try {
+    final u = await ref.read(apiProvider).put<Map<String, dynamic>>('/me', {
+      'displayName': name.text.trim().isEmpty ? user['displayName'] : name.text.trim(),
+      'bio': bio.text.trim(),
+      'avatarFileId': session.user?['avatarFileId'],
+      'birthday': session.user?['birthday'],
+    });
+    session.updateUser(u);
+    if (context.mounted) showToast(context, 'Đã cập nhật hồ sơ');
+  } on ApiException catch (e) {
+    if (context.mounted) showToast(context, e.message, error: true);
+  }
+}
+
+/// Thẻ hồ sơ đầu trang: đã đăng nhập → tên, tài khoản, mở nhóm Tài khoản; chưa → lời mời đăng nhập.
 class _ProfileCard extends ConsumerWidget {
-  const _ProfileCard({required this.onEdit});
-  final VoidCallback onEdit;
+  const _ProfileCard({required this.onOpen});
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1014,7 +577,7 @@ class _ProfileCard extends ConsumerWidget {
     return AppCard(
       gradient: gradient,
       padding: const EdgeInsets.all(16),
-      onTap: onEdit,
+      onTap: onOpen,
       child: Row(
         children: [
           Container(
@@ -1063,7 +626,7 @@ class _ProfileCard extends ConsumerWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(color: t.insetSurface, borderRadius: BorderRadius.circular(10)),
-            child: Icon(Icons.edit_rounded, color: t.foreground, size: 18),
+            child: Icon(Icons.chevron_right_rounded, color: t.foreground, size: 22),
           ),
         ],
       ),
@@ -1086,6 +649,8 @@ class _GroupTitle extends StatelessWidget {
 }
 
 /// Dòng cài đặt: ô icon màu · tiêu đề (+ mô tả) · giá trị / công tắc / mũi tên.
+/// Cao tối thiểu 48dp, tự giãn theo chữ; tiêu đề / mô tả xuống dòng (không cắt); giá trị dài hoặc màn hẹp / chữ lớn
+/// → giá trị xuống dưới tiêu đề thay vì ép bên phải đè công tắc.
 class _SettingRow extends StatelessWidget {
   const _SettingRow(this.s);
   final _S s;
@@ -1094,69 +659,78 @@ class _SettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isSwitch = s.switchValue != null;
-    final row = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color.lerp(s.color, Colors.white, 0.1)!, Color.lerp(s.color, Colors.black, 0.15)!],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Icon(s.icon, size: 19, color: Colors.white),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final navigable = s.onTap != null;
+    final valueStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary);
+    Widget valueText(int? lines) => AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
+      layoutBuilder: (cur, prev) => Stack(alignment: AlignmentDirectional.centerStart, children: [...prev, ?cur]),
+      child: Text(s.value!, key: ValueKey(s.value), maxLines: lines, overflow: lines == null ? null : TextOverflow.ellipsis, style: valueStyle),
+    );
+    final row = LayoutBuilder(
+      builder: (context, c) {
+        final scale = MediaQuery.textScalerOf(context).scale(1);
+        // Giá trị ngắn → bên phải; dài / hẹp / chữ lớn → dưới tiêu đề (đọc đủ, không đè)
+        final inline = s.value != null && s.value!.length * 7.5 * scale <= (c.maxWidth - 62) * 0.38;
+        return ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+            child: Row(
               children: [
-                Text(
-                  s.title,
-                  style: TextStyle(fontSize: 15, fontWeight: s.danger ? FontWeight.w800 : FontWeight.w600, color: s.danger ? AppColors.expense : null),
-                ),
-                if (s.subtitle != null)
-                  Text(
-                    s.subtitle!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color.lerp(s.color, Colors.white, 0.1)!, Color.lerp(s.color, Colors.black, 0.15)!],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(9),
                   ),
+                  child: Icon(s.icon, size: 19, color: Colors.white),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.title,
+                        style: TextStyle(fontSize: 15, fontWeight: s.danger ? FontWeight.w800 : FontWeight.w600, color: s.danger ? AppColors.expense : null),
+                      ),
+                      if (s.value != null && !inline) Padding(padding: const EdgeInsets.only(top: 1), child: valueText(null)),
+                      if (s.subtitle != null) Text(s.subtitle!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                if (s.value != null && inline) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Align(alignment: AlignmentDirectional.centerEnd, child: valueText(1)),
+                  ),
+                ],
+                if (isSwitch)
+                  Switch(value: s.switchValue!, onChanged: s.onSwitch)
+                else if (navigable)
+                  Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant.withValues(alpha: 0.7))
+                else
+                  const SizedBox(width: 8),
               ],
             ),
           ),
-          if (s.value != null) ...[
-            const SizedBox(width: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 130),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
-                transitionBuilder: (c, a) => FadeTransition(opacity: a, child: c),
-                child: Text(
-                  s.value!,
-                  key: ValueKey(s.value),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary),
-                ),
-              ),
-            ),
-          ],
-          if (isSwitch)
-            Switch(value: s.switchValue!, onChanged: s.onSwitch)
-          else
-            Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant.withValues(alpha: 0.7)),
-        ],
-      ),
+        );
+      },
     );
     if (isSwitch) {
-      return GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => s.onSwitch?.call(!s.switchValue!), child: row);
+      return Semantics(
+        toggled: s.switchValue,
+        label: s.title,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => s.onSwitch?.call(!s.switchValue!), child: row),
+      );
     }
+    if (!navigable) return row;
     return Pressable(scale: 0.98, onTap: s.onTap, child: row);
   }
 }

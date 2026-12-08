@@ -311,22 +311,6 @@ class HolidaySettingsPage extends ConsumerWidget {
                 value: p.showStats,
                 onChanged: (v) => save(p.copyWith(showStats: v)),
               ),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                title: const Text('Phần dưới lịch giao dịch'),
-                subtitle: const Text('Mặc định khi mở; lựa chọn gần nhất trên máy này được nhớ'),
-                trailing: DropdownButton<String>(
-                  value: p.defaultPanel,
-                  underline: const SizedBox.shrink(),
-                  items: const [
-                    DropdownMenuItem(value: HolidayPrefs.panelRecent, child: Text('Gần đây')),
-                    DropdownMenuItem(value: HolidayPrefs.panelHolidays, child: Text('Ngày nghỉ lễ')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) save(p.copyWith(defaultPanel: v));
-                  },
-                ),
-              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
                 child: Text(

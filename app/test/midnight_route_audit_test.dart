@@ -190,6 +190,7 @@ final _cases = <(String path, String location, Map<String, dynamic>? Function() 
   ('/settings/notifications', '/settings/notifications', () => null, ''),
   ('/settings/time', '/settings/time', () => null, ''),
   ('/settings/holidays', '/settings/holidays', () => null, ''),
+  ('/settings/g/:id', '/settings/g/tx', () => null, 'nhóm Giao dịch'),
   ('/admin', '/admin', () => null, 'ngoại tuyến'),
   ('/admin/market', '/admin/market', () => null, ''),
   ('/admin/reports', '/admin/reports', () => null, 'ngoại tuyến'),

@@ -238,6 +238,10 @@ final router = GoRouter(
     GoRoute(path: '/settings/notifications', pageBuilder: (c, s) => _page(s, const NotifySettingsPage())),
     GoRoute(path: '/settings/time', pageBuilder: (c, s) => _page(s, const TimeSettingsPage())),
     GoRoute(path: '/settings/holidays', pageBuilder: (c, s) => _page(s, const HolidaySettingsPage())),
+    GoRoute(
+      path: '/settings/g/:id',
+      pageBuilder: (c, s) => _page(s, SettingsGroupPage(id: s.pathParameters['id']!, focus: s.uri.queryParameters['focus'])),
+    ),
     GoRoute(path: '/admin', pageBuilder: (c, s) => _page(s, const AdminPage())),
     GoRoute(path: '/admin/market', pageBuilder: (c, s) => _page(s, const MarketAdminPage())),
     GoRoute(path: '/admin/reports', pageBuilder: (c, s) => _page(s, const AdminReportsPage())),

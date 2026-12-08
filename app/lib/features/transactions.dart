@@ -23,7 +23,6 @@ import '../data/receipt_reader.dart';
 import '../data/recent_photo.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
-import '../data/lunar.dart';
 import '../data/time_config.dart';
 import '../data/notify_prefs.dart';
 import '../data/session.dart';
@@ -372,10 +371,6 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   String? accountFilter;
   DateTime month = DateTime.now();
   DateTime selectedDay = dateOnly(DateTime.now());
-
-  /// Phần dưới lịch: 'recent' (giao dịch gần đây) | 'holidays' (ngày nghỉ lễ của tháng). Nhớ lựa chọn gần nhất trên máy;
-  /// chưa chọn lần nào → theo mặc định trong Cài đặt › Ngày nghỉ lễ.
-  late String calPanel = ref.read(storeProvider).meta('txCalPanel') ?? HolidayPrefs.of(ref.read(storeProvider)).defaultPanel;
 
   /// Khoảng ngày tự chọn (từ ngày → đến ngày, tính cả hai đầu); null = xem theo tháng.
   DateTimeRange? range;
@@ -1407,26 +1402,9 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
             ],
           ),
         ],
+        // Phần dưới lịch luôn là giao dịch gần đây (UI 2.0 bỏ panel ngày lễ riêng: ngày lễ chỉ là dấu trên lịch + tên trong chi tiết ngày;
+        // xem đầy đủ ở Lịch trình / Cài đặt › Lịch & nhắc nhở › Ngày nghỉ lễ). Meta cũ 'txCalPanel' / defaultPanel được giữ nguyên, không còn đọc.
         const SizedBox(height: 12),
-        // Chuyển phần dưới lịch: Gần đây ↔ Ngày nghỉ lễ (không đổi tháng, bộ lọc, chế độ lịch / danh sách).
-        Align(
-          alignment: Alignment.centerLeft,
-          child: SegmentedButton<String>(
-            showSelectedIcon: false,
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-            segments: const [
-              ButtonSegment(value: HolidayPrefs.panelRecent, label: Text('Gần đây'), icon: Icon(Icons.receipt_long_rounded, size: 18)),
-              ButtonSegment(value: HolidayPrefs.panelHolidays, label: Text('Ngày nghỉ lễ'), icon: Icon(Icons.celebration_rounded, size: 18)),
-            ],
-            selected: {calPanel},
-            onSelectionChanged: (v) {
-              Haptic.selectionClick();
-              setState(() => calPanel = v.first);
-              ref.read(storeProvider).setMeta('txCalPanel', v.first);
-            },
-          ),
-        ),
-        const SizedBox(height: 10),
         // Phần dưới lịch đổi theo tháng: mờ chéo nhẹ riêng phần này (lịch phía trên tự trượt trang).
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 360),
@@ -1435,10 +1413,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           switchOutCurve: Curves.easeInCubic,
           layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev, ?cur]),
           child: KeyedSubtree(
-            key: ValueKey('$calPanel-$from'),
-            child: calPanel == HolidayPrefs.panelHolidays
-                ? _holidayPanel(hp, scheme)
-                : recent.isNotEmpty
+            key: ValueKey('recent-$from'),
+            child: recent.isNotEmpty
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1496,64 +1472,6 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           ),
         ),
       ],
-    );
-  }
-
-  /// Panel "Ngày nghỉ lễ" của tháng đang xem. Lớp tắt → giải thích + đường bật lại / về Gần đây (không hiện dữ liệu bị tắt).
-  Widget _holidayPanel(HolidayPrefs hp, ColorScheme scheme) {
-    void toRecent() {
-      setState(() => calPanel = HolidayPrefs.panelRecent);
-      ref.read(storeProvider).setMeta('txCalPanel', HolidayPrefs.panelRecent);
-    }
-
-    Widget note(IconData icon, String title, String body, List<Widget> actions) => AppCard(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: scheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(body, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-          Wrap(spacing: 8, children: actions),
-        ],
-      ),
-    );
-
-    if (!hp.anyActive || !hp.showTx) {
-      return note(
-        Icons.celebration_outlined,
-        hp.anyActive ? 'Ngày lễ đang tắt trên lịch giao dịch' : 'Chưa bật ngày nghỉ lễ',
-        'Bật bộ ngày lễ Việt Nam hoặc thêm ngày nghỉ riêng để thấy trên lịch. Ngày lễ chỉ hiển thị, không đổi thu chi.',
-        [
-          TextButton(onPressed: () => context.push('/settings/holidays'), child: const Text('Bật ngày lễ')),
-          TextButton(onPressed: toRecent, child: const Text('Về Gần đây')),
-        ],
-      );
-    }
-    final r = HolidayResolver.month(hp.activeRules, month);
-    if (r.isEmpty) {
-      return note(
-        Icons.event_busy_rounded,
-        'Tháng ${month.month}/${month.year} không có ngày lễ',
-        r.lunarOutOfRange ? 'Âm lịch chỉ hỗ trợ năm ${LunarCalendar.minYear}–${LunarCalendar.maxYear}.' : 'Vuốt lịch sang tháng khác để xem.',
-        [TextButton(onPressed: () => context.push('/settings/holidays'), child: const Text('Cấu hình'))],
-      );
-    }
-    return HolidayMonthList(
-      range: r,
-      prefs: hp,
-      onTapDay: (d) {
-        setState(() => selectedDay = d);
-        _openDay(d);
-      },
     );
   }
 }

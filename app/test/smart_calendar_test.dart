@@ -92,15 +92,10 @@ void main() {
     custom: [HolidayRule(id: 'c.test', name: 'Nghỉ riêng thử', kind: HolidayKind.personal, month: now.month, day: holDay, year: now.year)],
   );
 
-  Future<void> tapSegment(WidgetTester t, String label) async {
-    final seg = find.descendant(of: find.byType(SegmentedButton<String>), matching: find.text(label));
-    await t.ensureVisible(seg);
-    await t.pump();
-    await t.tap(seg);
-    await frames(t);
-  }
+  /// Ô ngày [d] của tháng đang xem trên lịch giao dịch (bỏ ô tháng đệm cùng số).
+  Finder dayCell(int d) => find.descendant(of: find.byWidgetPredicate((w) => w.runtimeType.toString().startsWith('TableCalendar')), matching: find.text('$d'));
 
-  testWidgets('CAL18/CAL29 tắt riêng lịch giao dịch: không đánh dấu ô, panel giải thích đang tắt', (t) async {
+  testWidgets('HD01/HD03/HD09 meta cũ txCalPanel=holidays + tắt lịch giao dịch: không còn tab lễ, về gần đây, không đánh dấu', (t) async {
     phone(t, 390, 1400);
     await write(t, () {
       prefsWith(showTx: false).save(store);
@@ -108,25 +103,31 @@ void main() {
     });
     await t.pumpWidget(app(const TransactionsPage()));
     await frames(t, 60);
-    expect(find.text('Ngày lễ đang tắt trên lịch giao dịch'), findsOneWidget);
-    expect(find.byType(HolidayMarker), findsNothing, reason: 'tắt riêng lịch giao dịch → ô không đánh dấu');
-    expect(HolidayPrefs.of(store).showSchedule, isTrue, reason: 'lịch trình vẫn giữ lớp ngày lễ');
+    expect(find.byType(SegmentedButton<String>), findsNothing, reason: 'HD01: bỏ segmented Gần đây / Ngày nghỉ lễ');
+    expect(find.text('Ngày nghỉ lễ'), findsNothing);
+    expect(find.textContaining('chưa có giao dịch'), findsOneWidget, reason: 'HD03: luôn là phần gần đây (tháng trống)');
+    expect(find.byType(HolidayMarker), findsNothing, reason: 'HD09: tắt riêng lịch giao dịch → ô không đánh dấu');
+    expect(HolidayPrefs.of(store).showSchedule, isTrue, reason: 'HD10: lịch trình vẫn giữ lớp ngày lễ');
+    expect(store.meta('txCalPanel'), HolidayPrefs.panelHolidays, reason: 'HD23: không xoá meta cũ');
+    expect(t.takeException(), isNull);
   });
 
-  testWidgets('CAL28 tháng không có ngày lễ: thông báo ngắn', (t) async {
+  testWidgets('HD04/HD08 meta lạ + tháng không có lễ: an toàn, không đánh dấu giả', (t) async {
     phone(t, 390, 1400);
     await write(t, () {
       HolidayPrefs(
         custom: [HolidayRule(id: 'c.x', name: 'Khác tháng', month: now.month == 1 ? 3 : 1, day: 5)],
       ).save(store);
-      store.setMeta('txCalPanel', HolidayPrefs.panelHolidays);
+      store.setMeta('txCalPanel', 'xyz-unknown');
     });
     await t.pumpWidget(app(const TransactionsPage()));
     await frames(t, 60);
-    expect(find.textContaining('không có ngày lễ'), findsOneWidget);
+    expect(find.byType(HolidayMarker), findsNothing);
+    expect(find.textContaining('không có ngày lễ'), findsNothing, reason: 'không còn panel lễ');
+    expect(t.takeException(), isNull);
   });
 
-  testWidgets('lịch giao dịch có ngày lễ: 320dp chữ 1.3, nền tối, không tràn', (t) async {
+  testWidgets('HD14/HD24 nhiều lễ trùng ngày: 320dp chữ 1.3, nền tối, một dấu kèm số, không tràn', (t) async {
     phone(t, 320, 1000);
     await write(t, () {
       HolidayPrefs(
@@ -187,11 +188,9 @@ void main() {
     });
   });
 
-  // Đặt cuối file: thao tác bấm ghi meta dưới thời gian giả (không chờ được) — ca sau sẽ treo khi xoá kho.
-  testWidgets('CAL24–CAL30 phần dưới lịch: Gần đây mặc định → Ngày nghỉ lễ (tắt: giải thích + bật lại) → danh sách → mở ngày; nhớ lựa chọn; tổng không đổi', (
-    t,
-  ) async {
-    phone(t, 390, 1400);
+  // Đặt cuối file: ghi meta dưới thời gian giả — ca sau sẽ treo khi xoá kho.
+  testWidgets('HD02/HD07/HD11/HD13/HD15/HD22 lịch giao dịch có ngày lễ: 320dp chữ 1.3 — dấu trên lịch, tên lễ trong chi tiết ngày', (t) async {
+    phone(t, 320, 1000);
     await write(t, () {
       tx(1, 939160);
       tx(2, 19000);
@@ -202,41 +201,32 @@ void main() {
 
     await t.pumpWidget(app(const TransactionsPage()));
     await frames(t, 60);
-    expect(find.text('Giao dịch gần đây'), findsOneWidget, reason: 'mặc định giữ hành vi cũ');
+    expect(find.text('Giao dịch gần đây'), findsOneWidget, reason: 'HD02: danh sách gần đây như cũ');
+    expect(find.byType(HolidayMarker), findsNothing, reason: 'chưa bật lễ → không đánh dấu');
 
-    // Lớp ngày lễ chưa bật → giải thích + nút bật, không hiện dữ liệu
-    await tapSegment(t, 'Ngày nghỉ lễ');
-    expect(find.text('Chưa bật ngày nghỉ lễ'), findsOneWidget);
-    expect(find.text('Bật ngày lễ'), findsOneWidget);
-    expect(find.text('Về Gần đây'), findsOneWidget);
-    expect(store.meta('txCalPanel'), HolidayPrefs.panelHolidays, reason: 'nhớ lựa chọn gần nhất');
-
-    // Bật một ngày nghỉ riêng trong tháng → danh sách
+    // Bật một ngày nghỉ riêng trong tháng → dấu trên ô lịch (không panel riêng)
     await write(t, () => prefsWith().save(store));
     await frames(t);
-    expect(find.text('Nghỉ riêng thử'), findsWidgets);
-    // TableCalendar tự loại semantics của ô (chỉ đọc thứ / ngày) → kiểm tra đánh dấu hiển thị; trình đọc màn hình nhận
-    // thông tin lễ qua panel này và bảng ngày.
     expect(
       find.descendant(of: find.byWidgetPredicate((w) => w.runtimeType.toString().startsWith('TableCalendar')), matching: find.byType(HolidayMarker)),
       findsOneWidget,
     );
+    expect(find.byType(HolidayMonthList), findsNothing);
+    expect(find.text('Giao dịch gần đây'), findsOneWidget);
 
-    // Chạm ngày lễ → bảng ngày mở, thông tin lễ ở đầu, ngày không giao dịch vẫn mở được
-    await t.tap(find.descendant(of: find.byType(HolidayMonthList), matching: find.text('Nghỉ riêng thử')));
+    // Chạm ngày lễ → bảng ngày mở, tên lễ ngắn ở đầu, ngày không giao dịch vẫn giữ trạng thái trống
+    final cell = dayCell(holDay);
+    await t.ensureVisible(cell.last);
+    await t.tap(cell.last);
     await frames(t, 60);
     expect(find.text('Chưa có giao dịch trong ngày'), findsOneWidget);
     expect(find.descendant(of: find.byType(BottomSheet), matching: find.byType(HolidayTile)), findsOneWidget);
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('Nghỉ riêng thử')), findsWidgets);
     Navigator.of(t.element(find.byType(BottomSheet))).pop();
     await frames(t, 40);
+    expect(find.textContaining('Tháng ${now.month}'), findsWidgets, reason: 'HD05: không đổi tháng');
 
-    // Về Gần đây: cùng tháng, danh sách cũ
-    await tapSegment(t, 'Gần đây');
-    expect(find.text('Giao dịch gần đây'), findsOneWidget);
-    expect(store.meta('txCalPanel'), HolidayPrefs.panelRecent);
-    expect(find.textContaining('Tháng ${now.month}'), findsWidgets, reason: 'không đổi tháng');
-
-    // Ngày lễ không đổi tổng / số giao dịch (CAL23)
+    // Ngày lễ không đổi tổng / số giao dịch
     final after = Finance(store).totalsIn(DateTime(now.year, now.month), DateTime(now.year, now.month + 1));
     expect((after.income, after.expense), (totalsBefore.income, totalsBefore.expense));
     expect(store.all(E.transactions).length, txCount);
