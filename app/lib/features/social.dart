@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../providers.dart';
 import 'common.dart';
 import 'avatar_editor.dart';
 import 'moderation.dart';
+import 'post_photo_layout.dart';
 import 'reactions_ui.dart';
 import 'relationship_action.dart';
 import '../data/relationships.dart' show Relation;
@@ -1018,7 +1020,10 @@ class PostCard extends ConsumerWidget {
                 padding: const EdgeInsets.only(top: 10),
                 child: ExpandableText(post['content'] as String, style: const TextStyle(fontSize: 15)),
               ),
-            if (photos.isNotEmpty) ...[const SizedBox(height: 10), PostPhotoGallery(ids: photos, heroScope: post['id'] as String? ?? 'feed')],
+            if (photos.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              PostPhotoGallery(key: ValueKey('gallery:${post['id']}'), ids: photos, heroScope: post['id'] as String? ?? 'feed'),
+            ],
             if (event != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -1143,9 +1148,10 @@ class _ExpandableTextState extends State<ExpandableText> {
   );
 }
 
-/// Hiển thị ảnh bài viết (CV13–CV15):
-/// - Ảnh đơn: giữ đúng tỷ lệ gốc, `BoxFit.contain`, không ép 4:3, không crop (kể cả ảnh dọc, panorama, ảnh chụp màn hình dài).
-/// - Nhiều ảnh: carousel vuốt ngang ngay trên bảng tin kèm bộ đếm `1/N`, xem được mọi ảnh từ ảnh thứ 5 trở đi.
+/// Hiển thị ảnh bài viết (PL01–PL10):
+/// - Tự thích ứng theo số lượng (1, 2, 3, 4, 5+) và tỷ lệ thực tế của từng ảnh.
+/// - Không nền đen hai bên, không crop mặc định, không buộc vuốt ngang.
+/// - Bài >= 6 ảnh: xem trước tối đa 5 ảnh + badge `+N` + nút mở rộng/thu gọn theo chiều dọc.
 class PostPhotoGallery extends ConsumerStatefulWidget {
   const PostPhotoGallery({super.key, required this.ids, this.heroScope = 'feed', this.onTap});
   final List<String> ids;
@@ -1158,17 +1164,39 @@ class PostPhotoGallery extends ConsumerStatefulWidget {
 
 class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
   static final Map<String, double> _aspectCache = {};
-  late final PageController _pages = PageController();
-  int _page = 0;
+  static const double _gap = 4.0;
+  final Map<String, (ImageStream, ImageStreamListener)> _activeStreams = {};
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(PostPhotoGallery oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.heroScope != widget.heroScope) {
+      _expanded = false;
+    }
+    if (!listEquals(oldWidget.ids, widget.ids)) {
+      _disposeStreams();
+    }
+  }
 
   @override
   void dispose() {
-    _pages.dispose();
+    _disposeStreams();
     super.dispose();
   }
 
-  void _measureAspect(String fid, LocalStore store, ApiClient api) {
-    if (_aspectCache.containsKey(fid)) return;
+  void _disposeStreams() {
+    for (final (stream, listener) in _activeStreams.values) {
+      stream.removeListener(listener);
+    }
+    _activeStreams.clear();
+  }
+
+  String _cacheKey(String? uid, String fid) => '${uid ?? 'guest'}|$fid';
+
+  void _measureAspect(String? uid, String fid, LocalStore store, ApiClient api) {
+    final key = _cacheKey(uid, fid);
+    if (_aspectCache.containsKey(key) || _activeStreams.containsKey(key)) return;
     final ImageProvider provider = store.hasLocalFile(fid) ? StoredImage(fid, store) : NetworkImage(api.fileUrl(fid));
     final stream = provider.resolve(ImageConfiguration.empty);
     late final ImageStreamListener listener;
@@ -1176,14 +1204,19 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
       (info, _) {
         final w = info.image.width, h = info.image.height;
         if (w > 0 && h > 0) {
-          if (_aspectCache.length >= 300) _aspectCache.remove(_aspectCache.keys.first);
-          _aspectCache[fid] = w / h;
+          if (_aspectCache.length >= 400) _aspectCache.remove(_aspectCache.keys.first);
+          _aspectCache[key] = w / h;
           if (mounted) setState(() {});
         }
+        _activeStreams.remove(key);
         stream.removeListener(listener);
       },
-      onError: (_, _) => stream.removeListener(listener),
+      onError: (_, _) {
+        _activeStreams.remove(key);
+        stream.removeListener(listener);
+      },
     );
+    _activeStreams[key] = (stream, listener);
     stream.addListener(listener);
   }
 
@@ -1194,8 +1227,19 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
     final scheme = Theme.of(context).colorScheme;
     final store = ref.read(storeProvider);
     final api = ref.read(apiProvider);
-    final neutralBg = scheme.surfaceContainerHighest.withValues(alpha: 0.42);
-    final maxH = (MediaQuery.sizeOf(context).height * 0.78).clamp(240.0, 560.0);
+    final uid = ref.watch(sessionProvider.select((s) => s.userId));
+    // Màu nền ô trung tính theo theme/card — không dùng nền đen cố định.
+    final cellBg = scheme.surfaceContainerLow.withValues(alpha: 0.7);
+    final vpH = MediaQuery.sizeOf(context).height;
+
+    final visibleLimit = _expanded ? ids.length : PostPhotoLayoutResolver.defaultPreviewLimit.clamp(1, ids.length);
+    for (var i = 0; i < visibleLimit; i++) {
+      final fid = ids[i];
+      ref.watch(storeProvider.select((s) => s.hasLocalFile(fid)));
+      _measureAspect(uid, fid, store, api);
+    }
+
+    final ratios = [for (final fid in ids) _aspectCache[_cacheKey(uid, fid)]];
 
     void open(int i) {
       if (widget.onTap != null) {
@@ -1205,100 +1249,120 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
       }
     }
 
-    if (ids.length == 1) {
-      final fid = ids.first;
-      ref.watch(storeProvider.select((s) => s.hasLocalFile(fid)));
-      _measureAspect(fid, store, api);
-      final ratio = _aspectCache[fid];
-      return LayoutBuilder(
-        builder: (context, box) {
-          final w = box.maxWidth.isFinite ? box.maxWidth : 340.0;
-          final h = ratio == null ? (w * 0.75).clamp(180.0, maxH) : (w / ratio).clamp(140.0, maxH);
-          return Pressable(
-            onTap: () => open(0),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                width: double.infinity,
-                height: h,
-                color: neutralBg,
-                child: Hero(
-                  tag: 'post-photo-${widget.heroScope}-$fid-0',
-                  child: FileImage2(fid, fit: BoxFit.contain, radius: 12),
-                ),
-              ),
-            ),
-          );
-        },
-      );
-    }
-
-    // Nhiều ảnh: carousel vuốt ngang, chiều cao ổn định theo chiều rộng, không nhảy layout khi vuốt.
-    return LayoutBuilder(
-      builder: (context, box) {
-        final w = box.maxWidth.isFinite ? box.maxWidth : 340.0;
-        final h = (w * 0.85).clamp(220.0, 460.0);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                height: h,
-                color: neutralBg,
-                child: Stack(
-                  children: [
-                    PageView.builder(
-                      controller: _pages,
-                      itemCount: ids.length,
-                      onPageChanged: (i) {
-                        setState(() => _page = i);
-                        if (i + 1 < ids.length) FileImage2.prefetch(ref, ids[i + 1]);
-                      },
-                      itemBuilder: (_, i) => GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => open(i),
-                        child: Hero(
-                          tag: 'post-photo-${widget.heroScope}-${ids[i]}-$i',
-                          child: FileImage2(ids[i], fit: BoxFit.contain, radius: 0),
-                        ),
-                      ),
-                    ),
+    Widget buildSlot(PostPhotoSlot slot, int hiddenCount) {
+      final fid = ids[slot.index];
+      final showMore = slot.isLastPreview && hiddenCount > 0;
+      return SizedBox(
+        width: slot.width,
+        height: slot.height,
+        child: Pressable(
+          onTap: () => open(slot.index),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              color: cellBg,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Hero(
+                    tag: 'post-photo-${widget.heroScope}-$fid-${slot.index}',
+                    child: FileImage2(fid, fit: BoxFit.contain, radius: 10),
+                  ),
+                  if (showMore)
                     Positioned(
-                      right: 10,
-                      top: 10,
-                      child: IgnorePointer(
+                      right: 6,
+                      bottom: 6,
+                      child: GestureDetector(
+                        onTap: () => setState(() => _expanded = true),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(99)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: scheme.surface.withValues(alpha: 0.88),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+                          ),
                           child: Text(
-                            '${_page + 1}/${ids.length}',
-                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                            '+$hiddenCount',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: scheme.onSurface),
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                for (var i = 0; i < ids.length; i++)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: i == _page ? 16 : 6,
-                    height: 6,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    decoration: BoxDecoration(
-                      color: i == _page ? scheme.primary : scheme.outlineVariant,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = box.maxWidth.isFinite ? box.maxWidth : 340.0;
+        final plan = PostPhotoLayoutResolver.resolve(
+          availableWidth: w,
+          viewportHeight: vpH,
+          ratios: ratios,
+          gap: _gap,
+          expanded: _expanded,
+        );
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var bi = 0; bi < plan.bands.length; bi++) ...[
+              if (bi > 0) const SizedBox(height: _gap),
+              (() {
+                final band = plan.bands[bi];
+                if (band.isSplit) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      buildSlot(band.slots.first, 0),
+                      const SizedBox(width: _gap),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          buildSlot(band.splitRight[0], 0),
+                          const SizedBox(width: _gap),
+                          buildSlot(band.splitRight[1], 0),
+                        ],
+                      ),
+                    ],
+                  );
+                }
+                if (band.slots.length == 1) {
+                  return Align(
+                    alignment: Alignment.center,
+                    child: buildSlot(band.slots.first, plan.hiddenCount),
+                  );
+                }
+                return Row(
+                  children: [
+                    for (var si = 0; si < band.slots.length; si++) ...[
+                      if (si > 0) const SizedBox(width: _gap),
+                      buildSlot(band.slots[si], plan.hiddenCount),
+                    ],
+                  ],
+                );
+              })(),
+            ],
+            if (ids.length > PostPhotoLayoutResolver.defaultPreviewLimit) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   ),
-              ],
-            ),
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  icon: Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+                  label: Text(_expanded ? 'Thu gọn' : 'Xem tất cả ${ids.length} ảnh'),
+                ),
+              ),
+            ],
           ],
         );
       },

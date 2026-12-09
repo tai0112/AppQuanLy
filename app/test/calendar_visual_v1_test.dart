@@ -200,18 +200,21 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('CV14: Multi-photo post renders swipeable PageView carousel with 1/N badge (shows photo 5+)', (tester) async {
+    testWidgets('CV14: Multi-photo post renders adaptive grid preview (5 visible, +1 badge, vertical expand)', (tester) async {
       final ids = [for (var i = 0; i < 6; i++) store.addFile(makePng(600, 400, r: 30 * i), 'image/png', name: 'p$i.png')];
 
       await tester.pumpWidget(wrap(SizedBox(width: 360, child: PostPhotoGallery(ids: ids, heroScope: 't2'))));
       await tester.pumpAndSettle();
 
-      expect(find.byType(PageView), findsOneWidget);
-      expect(find.text('1/6'), findsOneWidget);
+      expect(find.byType(PageView), findsNothing);
+      expect(find.byType(Image), findsNWidgets(5));
+      expect(find.text('+1'), findsOneWidget);
+      expect(find.text('Xem tất cả 6 ảnh'), findsOneWidget);
 
-      await tester.drag(find.byType(PageView), const Offset(-320, 0));
+      await tester.tap(find.text('Xem tất cả 6 ảnh'));
       await tester.pumpAndSettle();
-      expect(find.text('2/6'), findsOneWidget);
+      expect(find.byType(Image), findsNWidgets(6));
+      expect(find.text('Thu gọn'), findsOneWidget);
     });
   });
 }
