@@ -64,6 +64,11 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
         {
             await next(context);
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            context.Items[ExceptionMiddleware.CancelOutcomeKey] = "client_aborted";
+            if (!context.Response.HasStarted) context.Response.StatusCode = 499;
+        }
         catch (Exception ex)
         {
             errorMessage = ex.ToString();
@@ -72,21 +77,27 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
         finally
         {
             sw.Stop();
-            var statusCode = context.Response.StatusCode;
+            var cancelOutcome = context.Items[ExceptionMiddleware.CancelOutcomeKey] as string;
+            var isClientAborted = cancelOutcome == "client_aborted" || context.RequestAborted.IsCancellationRequested;
+            var statusCode = isClientAborted ? 499 : context.Response.StatusCode;
             // Lỗi 500 đã được ExceptionMiddleware (bên trong) bắt và trả câu báo chung → lấy chi tiết lỗi nó để lại
-            if (errorMessage is null && context.Items[ExceptionMiddleware.ErrorItemKey] is Exception handled) errorMessage = handled.ToString();
+            if (!isClientAborted && errorMessage is null && context.Items[ExceptionMiddleware.ErrorItemKey] is Exception handled)
+                errorMessage = handled.ToString();
 
             try
             {
-                responseBodyStream.Seek(0, SeekOrigin.Begin);
-                var rawRes = await new StreamReader(responseBodyStream).ReadToEndAsync();
-                responseBodyStream.Seek(0, SeekOrigin.Begin);
-                await responseBodyStream.CopyToAsync(originalBodyStream);
-
-                if (!string.IsNullOrWhiteSpace(rawRes) && (context.Response.ContentType?.Contains("json") == true || statusCode >= 400))
+                if (!isClientAborted)
                 {
-                    responseBody = Sanitize(rawRes);
-                    if (responseBody.Length > 4000) responseBody = responseBody[..4000] + "... [cắt ngắn]";
+                    responseBodyStream.Seek(0, SeekOrigin.Begin);
+                    var rawRes = await new StreamReader(responseBodyStream).ReadToEndAsync();
+                    responseBodyStream.Seek(0, SeekOrigin.Begin);
+                    await responseBodyStream.CopyToAsync(originalBodyStream);
+
+                    if (!string.IsNullOrWhiteSpace(rawRes) && (context.Response.ContentType?.Contains("json") == true || statusCode >= 400))
+                    {
+                        responseBody = Sanitize(rawRes);
+                        if (responseBody.Length > 4000) responseBody = responseBody[..4000] + "... [cắt ngắn]";
+                    }
                 }
             }
             catch (Exception ex)
@@ -109,7 +120,13 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
             }
 
             // Ghi console logger
-            if (statusCode >= 500)
+            if (isClientAborted)
+            {
+                errorMessage = "client_aborted";
+                logger.LogInformation("[API] {Method} {Path} -> 499 client_aborted ({DurationMs}ms) | User={User} IP={Ip}",
+                    method, path, sw.ElapsedMilliseconds, username ?? "guest", ip);
+            }
+            else if (statusCode >= 500)
             {
                 // Chi tiết lỗi đầy đủ đã được ExceptionMiddleware ghi; ở đây chỉ ghi dòng đầu để không lặp lại cả trang
                 logger.LogError("[API] {Method} {Path} -> {StatusCode} ({DurationMs}ms) | User={User} IP={Ip} | Err={Error}",

@@ -22,32 +22,71 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
     public async Task<List<ConversationDto>> ListAsync(Guid me, CancellationToken ct)
     {
         var memberships = await db.Set<ConversationMember>().AsNoTracking().Where(m => m.MemberUserId == me).ToListAsync(ct);
+        if (memberships.Count == 0) return [];
         var convIds = memberships.Select(m => m.ConversationId).ToList();
         var convs = await db.Set<Conversation>().AsNoTracking().Where(c => convIds.Contains(c.Id))
             .OrderByDescending(c => c.LastMessageAt).ToListAsync(ct);
+        return await BuildConversationDtosAsync(me, convs, memberships, ct);
+    }
+
+    private async Task<List<ConversationDto>> BuildConversationDtosAsync(
+        Guid me,
+        List<Conversation> convs,
+        List<ConversationMember> myMemberships,
+        CancellationToken ct)
+    {
+        if (convs.Count == 0) return [];
+        var convIds = convs.Select(c => c.Id).ToList();
         var allMembers = await db.Set<ConversationMember>().AsNoTracking().Where(m => convIds.Contains(m.ConversationId)).ToListAsync(ct);
         var users = await lookup.UsersAsync(allMembers.Select(m => m.MemberUserId), ct);
-        var lastIds = convs.Where(c => c.LastMessageId != null).Select(c => c.LastMessageId!.Value).ToList();
-        var lasts = await db.Set<Message>().AsNoTracking().Where(m => lastIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
-        // Tin cuối mà mình đã "xoá phía tôi" → lấy tin hiển thị được gần nhất của phòng đó (chỉ với các phòng bị ảnh hưởng)
-        var hiddenLast = await Hidden(me).Where(h => lastIds.Contains(h.MessageId)).Select(h => h.MessageId).ToListAsync(ct);
 
-        var result = new List<ConversationDto>();
+        var lastIds = convs.Where(c => c.LastMessageId != null).Select(c => c.LastMessageId!.Value).Distinct().ToList();
+        var lasts = lastIds.Count == 0
+            ? new Dictionary<Guid, Message>()
+            : await db.Set<Message>().AsNoTracking().Where(m => lastIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
+        var hiddenLast = lastIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await Hidden(me).Where(h => lastIds.Contains(h.MessageId)).Select(h => h.MessageId).ToListAsync(ct)).ToHashSet();
+
+        // Batch đếm tin chưa đọc cho toàn bộ danh sách hội thoại (không N+1)
+        var unreadMap = await (
+            from m in Visible(me, db.Set<Message>().AsNoTracking())
+            join cm in db.Set<ConversationMember>().AsNoTracking().Where(x => x.MemberUserId == me && convIds.Contains(x.ConversationId))
+                on m.ConversationId equals cm.ConversationId
+            join lr in db.Set<Message>().AsNoTracking()
+                on cm.LastReadMessageId equals lr.Id into lrJoin
+            from lr in lrJoin.DefaultIfEmpty()
+            where m.SenderId != me && (lr == null || m.ServerReceivedAt > lr.ServerReceivedAt)
+            group m by m.ConversationId into g
+            select new { ConversationId = g.Key, Count = g.Count() }
+        ).ToDictionaryAsync(x => x.ConversationId, x => x.Count, ct);
+
+        // Chỉ truy vấn tin hiển thị gần nhất cho các phòng mà tin cuối đã bị "xoá phía tôi"
+        var hiddenConvIds = convs
+            .Where(c => c.LastMessageId is { } li && hiddenLast.Contains(li))
+            .Select(c => c.Id)
+            .ToList();
+        var fallbackLasts = hiddenConvIds.Count == 0
+            ? new Dictionary<Guid, Message>()
+            : await Visible(me, db.Set<Message>().AsNoTracking())
+                .Where(m => hiddenConvIds.Contains(m.ConversationId))
+                .GroupBy(m => m.ConversationId)
+                .Select(g => g.OrderByDescending(m => m.ServerReceivedAt).First())
+                .ToDictionaryAsync(m => m.ConversationId, ct);
+
+        var membersByConv = allMembers
+            .GroupBy(m => m.ConversationId)
+            .ToDictionary(g => g.Key, g => g.Select(m => users[m.MemberUserId]).ToList());
+
+        var result = new List<ConversationDto>(convs.Count);
         foreach (var c in convs)
         {
-            var mine = memberships.First(m => m.ConversationId == c.Id);
-            DateTimeOffset? lastReadAt = null;
-            if (mine.LastReadMessageId is { } lr)
-                lastReadAt = await db.Set<Message>().Where(m => m.Id == lr).Select(m => (DateTimeOffset?)m.ServerReceivedAt).FirstOrDefaultAsync(ct);
-            var unread = await Visible(me, db.Set<Message>()).CountAsync(m => m.ConversationId == c.Id && m.SenderId != me &&
-                (lastReadAt == null || m.ServerReceivedAt > lastReadAt), ct);
             Message? last = c.LastMessageId is { } li && lasts.TryGetValue(li, out var lm) ? lm : null;
             if (last is not null && hiddenLast.Contains(last.Id))
-                last = await Visible(me, db.Set<Message>().AsNoTracking()).Where(m => m.ConversationId == c.Id)
-                    .OrderByDescending(m => m.ServerReceivedAt).FirstOrDefaultAsync(ct);
-            result.Add(new ConversationDto(c.Id, c.Type, c.Name, c.AvatarFileId,
-                allMembers.Where(m => m.ConversationId == c.Id).Select(m => users[m.MemberUserId]).ToList(),
-                last is null ? null : ToDto(last), unread, c.LastMessageAt));
+                last = fallbackLasts.GetValueOrDefault(c.Id);
+            var unread = unreadMap.GetValueOrDefault(c.Id);
+            var memberList = membersByConv.GetValueOrDefault(c.Id) ?? [];
+            result.Add(new ConversationDto(c.Id, c.Type, c.Name, c.AvatarFileId, memberList, last is null ? null : ToDto(last), unread, c.LastMessageAt));
         }
         return result;
     }
@@ -55,20 +94,25 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
     public async Task<ConversationDto> GetOrCreateDirectAsync(Guid me, Guid other, CancellationToken ct)
     {
         if (!await lookup.AreFriendsAsync(me, other, ct)) throw AppException.Forbidden("Chỉ nhắn tin được với bạn bè");
-        var existing = await (from c in db.Set<Conversation>()
-                              where c.Type == ConversationType.Direct
-                                    && db.Set<ConversationMember>().Any(m => m.ConversationId == c.Id && m.MemberUserId == me)
-                                    && db.Set<ConversationMember>().Any(m => m.ConversationId == c.Id && m.MemberUserId == other)
-                              select c.Id).FirstOrDefaultAsync(ct);
-        if (existing == Guid.Empty)
+        var existing = await lookup.InPairLockAsync(me, other, async () =>
         {
-            existing = Guid.CreateVersion7();
-            db.Set<Conversation>().Add(new Conversation { Id = existing, Type = ConversationType.Direct, CreatedByUserId = me });
-            db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = existing, MemberUserId = me, Role = MemberRole.Owner });
-            db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = existing, MemberUserId = other });
+            var id = await (from c in db.Set<Conversation>().AsNoTracking()
+                            where c.Type == ConversationType.Direct
+                                  && db.Set<ConversationMember>().Any(m => m.ConversationId == c.Id && m.MemberUserId == me)
+                                  && db.Set<ConversationMember>().Any(m => m.ConversationId == c.Id && m.MemberUserId == other)
+                            select c.Id).FirstOrDefaultAsync(ct);
+            if (id != Guid.Empty) return id;
+            id = Guid.CreateVersion7();
+            db.Set<Conversation>().Add(new Conversation { Id = id, Type = ConversationType.Direct, CreatedByUserId = me });
+            db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = me, Role = MemberRole.Owner });
+            db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = other });
             await db.SaveChangesAsync(ct);
-        }
-        return (await ListAsync(me, ct)).First(c => c.Id == existing);
+            return id;
+        }, ct);
+
+        var conv = await db.Set<Conversation>().AsNoTracking().FirstAsync(c => c.Id == existing, ct);
+        var mine = await db.Set<ConversationMember>().AsNoTracking().FirstAsync(m => m.ConversationId == existing && m.MemberUserId == me, ct);
+        return (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
     }
 
     public async Task<ConversationDto> CreateGroupAsync(Guid me, CreateGroupRequest req, CancellationToken ct)
@@ -79,12 +123,14 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         if (members.Count == 0) throw AppException.Validation(new { memberIds = "Chọn ít nhất 1 người bạn" });
 
         var id = Guid.CreateVersion7();
-        db.Set<Conversation>().Add(new Conversation { Id = id, Type = ConversationType.Group, Name = req.Name.Trim(), CreatedByUserId = me });
-        db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = me, Role = MemberRole.Owner });
+        var conv = new Conversation { Id = id, Type = ConversationType.Group, Name = req.Name.Trim(), CreatedByUserId = me };
+        var ownerMember = new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = me, Role = MemberRole.Owner };
+        db.Set<Conversation>().Add(conv);
+        db.Set<ConversationMember>().Add(ownerMember);
         foreach (var m in members)
             db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = m });
         await db.SaveChangesAsync(ct);
-        var dto = (await ListAsync(me, ct)).First(c => c.Id == id);
+        var dto = (await BuildConversationDtosAsync(me, [conv], [ownerMember], ct))[0];
         await realtime.ToUsersChatAsync(members, "ConversationCreated", dto, ct);
         return dto;
     }

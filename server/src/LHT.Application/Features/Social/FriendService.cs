@@ -28,14 +28,16 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
         var users = await db.Set<User>().AsNoTracking()
             .Where(u => u.Id != me && !blocked.Contains(u.Id) && (u.Username.Contains(q) || u.DisplayName.Contains(q)))
             .OrderBy(u => u.Username).ThenBy(u => u.Id).Skip(skip).Take(take).Select(u => u.Id).ToListAsync(ct);
+        if (users.Count == 0) return [];
         var summaries = await lookup.UsersAsync(users, ct);
         var rels = await db.Set<Friendship>().AsNoTracking()
             .Where(f => f.Status != FriendshipStatus.Blocked &&
                 ((f.RequesterId == me && users.Contains(f.AddresseeId)) || (f.AddresseeId == me && users.Contains(f.RequesterId))))
             .ToListAsync(ct);
+        var relByOther = rels.ToDictionary(r => r.RequesterId == me ? r.AddresseeId : r.RequesterId);
         return users.Where(summaries.ContainsKey).Select(id =>
         {
-            var f = rels.FirstOrDefault(r => r.RequesterId == id || r.AddresseeId == id);
+            var f = relByOther.GetValueOrDefault(id);
             return new UserSearchItem(summaries[id], RelationOf(me, f), f?.Id);
         }).ToList();
     }
@@ -61,7 +63,11 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
     public async Task<List<UserSummary>> ListFriendsAsync(Guid me, CancellationToken ct)
     {
         var ids = await lookup.FriendIdsAsync(me, ct);
-        return (await lookup.UsersAsync(ids, ct)).Values.OrderByDescending(u => u.IsOnline).ThenBy(u => u.DisplayName).ToList();
+        return (await lookup.UsersAsync(ids, ct)).Values
+            .OrderByDescending(u => u.IsOnline)
+            .ThenBy(u => u.DisplayName)
+            .ThenBy(u => u.Id)
+            .ToList();
     }
 
     public async Task<List<FriendRequestItem>> ListRequestsAsync(Guid me, CancellationToken ct)
@@ -69,7 +75,9 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
         var reqs = await db.Set<Friendship>().AsNoTracking()
             .Where(f => f.Status == FriendshipStatus.Pending && (f.RequesterId == me || f.AddresseeId == me))
             .Where(f => db.Set<User>().Any(u => u.Id == (f.RequesterId == me ? f.AddresseeId : f.RequesterId))) // bỏ người đã xoá tài khoản
-            .OrderByDescending(f => f.CreatedAt).ToListAsync(ct);
+            .OrderByDescending(f => f.CreatedAt)
+            .ThenBy(f => f.Id)
+            .ToListAsync(ct);
         var users = await lookup.UsersAsync(reqs.Select(r => r.RequesterId == me ? r.AddresseeId : r.RequesterId), ct);
         return reqs.Select(r =>
         {

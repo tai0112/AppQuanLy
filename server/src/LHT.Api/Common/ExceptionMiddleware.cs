@@ -9,11 +9,27 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
     /// <summary>Khoá trong HttpContext.Items chứa exception của lỗi 500 (người dùng chỉ thấy câu báo lỗi chung).</summary>
     public const string ErrorItemKey = "LHT.UnhandledException";
 
+    /// <summary>Khoá đánh dấu kết quả huỷ yêu cầu (client_aborted / server_canceled) để ApiLoggingMiddleware phân loại đúng.</summary>
+    public const string CancelOutcomeKey = "LHT.CancelOutcome";
+
     public async Task InvokeAsync(HttpContext context)
     {
         try
         {
             await next(context);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            context.Items[CancelOutcomeKey] = "client_aborted";
+            logger.LogInformation("Yêu cầu bị huỷ bởi client: {Method} {Path}", context.Request.Method, context.Request.Path);
+            if (!context.Response.HasStarted) context.Response.StatusCode = 499;
+        }
+        catch (OperationCanceledException ex)
+        {
+            context.Items[CancelOutcomeKey] = "server_canceled";
+            context.Items[ErrorItemKey] = ex;
+            logger.LogWarning(ex, "Yêu cầu bị huỷ phía máy chủ / quá hạn: {Method} {Path}", context.Request.Method, context.Request.Path);
+            await Write(context, 504, ApiResponse<object>.Fail(ErrorCodes.Internal, "Yêu cầu quá hạn xử lý, vui lòng thử lại"));
         }
         catch (AppException ex)
         {
