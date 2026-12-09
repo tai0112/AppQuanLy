@@ -234,7 +234,7 @@ class LunarCalendar {
 class LunarPrefs {
   const LunarPrefs({
     this.showSchedule = true,
-    this.showTx = true,
+    this.showTx = false,
     this.showHome = true,
     this.extra = const {},
   });
@@ -254,7 +254,7 @@ class LunarPrefs {
       if (m is! Map) return const LunarPrefs();
       return LunarPrefs(
         showSchedule: m['showSchedule'] != false,
-        showTx: m['showTx'] != false,
+        showTx: m['showTx'] == true,
         showHome: m['showHome'] != false,
         extra: {
           for (final e in m.entries)

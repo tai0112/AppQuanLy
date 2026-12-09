@@ -1334,6 +1334,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       );
     }
 
+    final showLunar = LunarPrefs.of(ref.read(storeProvider)).showTx;
     return ListView(
       key: const ValueKey('cal'),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 100),
@@ -1341,54 +1342,78 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         AppCard(
           padding: const EdgeInsets.all(6),
           // Tháng 5 ↔ 6 tuần: co giãn chiều cao mượt thay vì nhảy.
-          child: AnimatedSize(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: LayoutBuilder(
-              builder: (context, box) => TableCalendar<Txn>(
-                locale: 'vi',
-                // Chỉ nhận vuốt ngang (đổi tháng); vuốt dọc nhường cho cuộn màn hình — bắt đầu vuốt trên lịch vẫn cuộn được.
-                availableGestures: AvailableGestures.horizontalSwipe,
-                firstDay: DateTime(2000),
-                lastDay: DateTime(2100),
-                // Trang lịch = tháng dương lịch của [month] (không nhảy về tháng trước khi kỳ tài chính bắt đầu sau ngày 1).
-                focusedDay:
-                    _calFocus ?? (selectedDay.year == month.year && selectedDay.month == month.month ? selectedDay : DateTime(month.year, month.month, 15)),
-                startingDayOfWeek: StartingDayOfWeek.values[TimeConfig.of(ref.read(storeProvider)).firstDayOfWeek - 1],
-                headerVisible: false,
-                rowHeight: box.maxWidth / 7 > 84 ? 84 : box.maxWidth / 7, // ô vuông; màn rộng không cho ô cao quá (tối đa 6 tuần)
-                daysOfWeekHeight: 30,
-                selectedDayPredicate: (d) => isSameDay(d, selectedDay),
-                onDaySelected: (d, _) {
-                  setState(() => selectedDay = dateOnly(d));
-                  _openDay(dateOnly(d));
-                },
-                onPageChanged: (d) {
-                  final delta = (d.year - month.year) * 12 + d.month - month.month;
-                  _pageTimer?.cancel();
-                  if (delta == 0) {
-                    _calFocus = null; // bấm ‹ › đã đổi tháng rồi, hoặc vuốt quay lại → không làm gì thêm
-                    return;
-                  }
-                  // Lịch đang tự trượt trang: phần đầu trang đổi NGAY cùng lịch (chỉ phần đầu dựng lại);
-                  // phần còn lại đợi trượt xong mới đổi (vuốt liên tiếp thì gộp lại một lần).
-                  _calFocus = d;
-                  _dir = delta.sign;
-                  _headerMonth.value = DateTime(month.year, month.month + delta, 15);
-                  _pageTimer = Timer(const Duration(milliseconds: 340), () {
-                    if (mounted) _goMonth(delta);
-                  });
-                },
-                calendarBuilders: CalendarBuilders(
-                  defaultBuilder: (c, d, _) => cell(d),
-                  todayBuilder: (c, d, _) => cell(d),
-                  selectedBuilder: (c, d, _) => cell(d),
-                  outsideBuilder: (c, d, _) => cell(d, outside: true),
-                  dowBuilder: (c, d) => calendarDow(c, d, look),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedSize(
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: LayoutBuilder(
+                  builder: (context, box) => TableCalendar<Txn>(
+                    locale: 'vi',
+                    // Chỉ nhận vuốt ngang (đổi tháng); vuốt dọc nhường cho cuộn màn hình — bắt đầu vuốt trên lịch vẫn cuộn được.
+                    availableGestures: AvailableGestures.horizontalSwipe,
+                    firstDay: DateTime(2000),
+                    lastDay: DateTime(2100),
+                    // Trang lịch = tháng dương lịch của [month] (không nhảy về tháng trước khi kỳ tài chính bắt đầu sau ngày 1).
+                    focusedDay:
+                        _calFocus ?? (selectedDay.year == month.year && selectedDay.month == month.month ? selectedDay : DateTime(month.year, month.month, 15)),
+                    startingDayOfWeek: StartingDayOfWeek.values[TimeConfig.of(ref.read(storeProvider)).firstDayOfWeek - 1],
+                    headerVisible: false,
+                    rowHeight: box.maxWidth / 7 > 84 ? 84 : box.maxWidth / 7, // ô vuông; màn rộng không cho ô cao quá (tối đa 6 tuần)
+                    daysOfWeekHeight: 30,
+                    selectedDayPredicate: (d) => isSameDay(d, selectedDay),
+                    onDaySelected: (d, _) {
+                      setState(() => selectedDay = dateOnly(d));
+                      _openDay(dateOnly(d));
+                    },
+                    onPageChanged: (d) {
+                      final delta = (d.year - month.year) * 12 + d.month - month.month;
+                      _pageTimer?.cancel();
+                      if (delta == 0) {
+                        _calFocus = null; // bấm ‹ › đã đổi tháng rồi, hoặc vuốt quay lại → không làm gì thêm
+                        return;
+                      }
+                      // Lịch đang tự trượt trang: phần đầu trang đổi NGAY cùng lịch (chỉ phần đầu dựng lại);
+                      // phần còn lại đợi trượt xong mới đổi (vuốt liên tiếp thì gộp lại một lần).
+                      _calFocus = d;
+                      _dir = delta.sign;
+                      _headerMonth.value = DateTime(month.year, month.month + delta, 15);
+                      _pageTimer = Timer(const Duration(milliseconds: 340), () {
+                        if (mounted) _goMonth(delta);
+                      });
+                    },
+                    calendarBuilders: CalendarBuilders(
+                      defaultBuilder: (c, d, _) => cell(d),
+                      todayBuilder: (c, d, _) => cell(d),
+                      selectedBuilder: (c, d, _) => cell(d),
+                      outsideBuilder: (c, d, _) => cell(d, outside: true),
+                      dowBuilder: (c, d) => calendarDow(c, d, look),
+                    ),
+                  ),
                 ),
               ),
-            ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FilterChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: Icon(showLunar ? Icons.nightlight_round : Icons.nightlight_outlined, size: 15),
+                      label: const Text('Âm lịch', style: TextStyle(fontSize: 12)),
+                      selected: showLunar,
+                      onSelected: (v) {
+                        final st = ref.read(storeProvider);
+                        LunarPrefs.of(st).copyWith(showTx: v).save(st);
+                        setState(() {});
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         if (canAdd) ...[
