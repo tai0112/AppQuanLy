@@ -9,6 +9,7 @@ import 'data/couple.dart';
 import 'data/home_style.dart';
 import 'data/local_store.dart';
 import 'data/logic.dart';
+import 'data/lunar.dart';
 import 'data/notifications.dart';
 import 'data/notify_prefs.dart';
 import 'data/realtime.dart';
@@ -166,3 +167,31 @@ class HomeStyleNotifier extends Notifier<HomeStyle> {
 final wallpaperBytesProvider = FutureProvider.autoDispose.family<Uint8List?, (String, String)>((ref, key) async {
   return HomeStyleRepo.instance?.readWallpaper(key.$1, key.$2);
 });
+
+/// Tuỳ chọn hiển thị âm lịch (reactive theo từng màn hình, không làm rebuild toàn bộ LocalStore).
+final lunarPrefsProvider = NotifierProvider<LunarPrefsNotifier, LunarPrefs>(LunarPrefsNotifier.new);
+
+class LunarPrefsNotifier extends Notifier<LunarPrefs> {
+  @override
+  LunarPrefs build() {
+    final store = ref.read(storeProvider);
+    void onSave(LocalStore s, LunarPrefs prefs) {
+      if (identical(s, store) && state != prefs) state = prefs;
+    }
+
+    LunarPrefs.addListener(onSave);
+    ref.onDispose(() => LunarPrefs.removeListener(onSave));
+    return LunarPrefs.of(store);
+  }
+
+  void setShowTx(bool v) => update((p) => p.copyWith(showTx: v));
+  void setShowSchedule(bool v) => update((p) => p.copyWith(showSchedule: v));
+  void setShowHome(bool v) => update((p) => p.copyWith(showHome: v));
+
+  void update(LunarPrefs Function(LunarPrefs current) transform) {
+    final next = transform(state);
+    if (next == state) return;
+    state = next;
+    next.save(ref.read(storeProvider));
+  }
+}

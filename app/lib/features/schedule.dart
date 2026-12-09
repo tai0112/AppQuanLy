@@ -178,7 +178,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
     return HolidayResolver.range(hp.activeRules, d, DateTime(d.year, d.month, d.day + 1)).on(d);
   }
 
-  Widget _weekCell(LocalStore store, DateTime d) {
+  Widget _weekCell(LocalStore store, DateTime d, {required bool showLunar}) {
     final scheme = Theme.of(context).colorScheme;
     final look = CalendarLook.of(store);
     final sel = isSameDay(d, day);
@@ -243,7 +243,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                 ),
               ),
               const SizedBox(height: 1),
-              if (LunarPrefs.of(store).showSchedule)
+              if (showLunar)
                 Text(
                   LunarCalendar.shortLabel(d),
                   style: TextStyle(
@@ -282,7 +282,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   @override
   Widget build(BuildContext context) {
     final store = ref.watchTables(scheduleTables);
-    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
+    final showLunar = ref.watch(lunarPrefsProvider.select((p) => p.showSchedule));
     final scheme = Theme.of(context).colorScheme;
     final cfg = TimeConfig.of(store);
     final fdw = cfg.firstDayOfWeek; // 1 = Thứ 2 … 7 = Chủ nhật
@@ -330,12 +330,12 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
             child: c,
           ),
         ),
-        child: tab == 1 ? const ImportantDatesView(key: ValueKey('important')) : _calendarBody(store, scheme, fdw, start, items),
+        child: tab == 1 ? const ImportantDatesView(key: ValueKey('important')) : _calendarBody(store, scheme, fdw, start, items, showLunar),
       ),
     );
   }
 
-  Widget _calendarBody(LocalStore store, ColorScheme scheme, int fdw, DateTime start, List<(DateTime, EventRec)> items) {
+  Widget _calendarBody(LocalStore store, ColorScheme scheme, int fdw, DateTime start, List<(DateTime, EventRec)> items, bool showLunar) {
     // Vuốt từ mép trái / phải màn hình để lùi / tiến một tuần hoặc một tháng (theo kiểu xem).
     return KeyedSubtree(
       key: const ValueKey('calendar'),
@@ -492,6 +492,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                                     selected: day,
                                     firstDayOfWeek: fdw,
                                     store: store,
+                                    showLunar: showLunar,
                                     onSelect: _select,
                                   )
                                 : view == 1
@@ -506,7 +507,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                                   )
                                 : Row(
                                     key: ValueKey((view, start)),
-                                    children: [for (var i = 0; i < 7; i++) Expanded(child: _weekCell(store, start.add(Duration(days: i))))],
+                                    children: [for (var i = 0; i < 7; i++) Expanded(child: _weekCell(store, start.add(Duration(days: i)), showLunar: showLunar))],
                                   ),
                           ),
                         ),
@@ -537,7 +538,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SectionTitle(
-                        LunarPrefs.of(store).showSchedule ? '${Fmt.dayHeader(day)} · ${LunarCalendar.fullLabel(day)}' : Fmt.dayHeader(day),
+                        showLunar ? '${Fmt.dayHeader(day)} · ${LunarCalendar.fullLabel(day)}' : Fmt.dayHeader(day),
                         trailing: items.isEmpty
                             ? null
                             : Container(
@@ -588,11 +589,12 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
 
 /// Lưới lịch tháng nhẹ: hàng tên thứ + 5–6 hàng ô vuông, mỗi ô dùng _EventDayCell.
 class _MonthGrid extends StatelessWidget {
-  const _MonthGrid({super.key, required this.month, required this.selected, required this.firstDayOfWeek, required this.store, required this.onSelect});
+  const _MonthGrid({super.key, required this.month, required this.selected, required this.firstDayOfWeek, required this.store, required this.showLunar, required this.onSelect});
   final DateTime month;
   final DateTime selected;
   final int firstDayOfWeek;
   final LocalStore store;
+  final bool showLunar;
   final ValueChanged<DateTime> onSelect;
 
   /// Chiều cao tối đa một ô (logical px) trên màn rộng.
@@ -648,7 +650,7 @@ class _MonthGrid extends StatelessWidget {
                               look: look,
                               holidays: outside ? const [] : holidays.on(d),
                               holidayColor: holidayMark,
-                              showLunar: !outside && LunarPrefs.of(store).showSchedule,
+                              showLunar: !outside && showLunar,
                             ),
                           );
                         },
@@ -5165,7 +5167,6 @@ class _WeekGridState extends ConsumerState<_WeekGrid> with _EdgeAutoScroll {
   @override
   Widget build(BuildContext context) {
     final store = ref.watchTables(scheduleTables);
-    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final scheme = Theme.of(context).colorScheme;
     final look = CalendarLook.of(store);
     final cfg = TimeConfig.of(store);

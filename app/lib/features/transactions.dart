@@ -1143,7 +1143,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                       children: [
                         Expanded(
                           child: Text(
-                            LunarPrefs.of(ref.read(storeProvider)).showTx
+                            ref.watch(lunarPrefsProvider.select((p) => p.showTx))
                                 ? '${Fmt.dayHeader(day)} · ${LunarCalendar.fullLabel(day)}'
                                 : Fmt.dayHeader(day),
                             style: const TextStyle(fontWeight: FontWeight.w700),
@@ -1253,6 +1253,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     final today = dateOnly(DateTime.now());
 
     final store = ref.read(storeProvider);
+    final showLunar = ref.watch(lunarPrefsProvider.select((p) => p.showTx));
     final look = CalendarLook.of(store);
     // Lớp ngày lễ: chỉ hiển thị, tra theo cả lưới lịch (gồm ngày đệm của tháng trước / sau)
     final hp = watchHolidayPrefs(ref);
@@ -1260,7 +1261,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         ? HolidayResolver.range(hp.activeRules, DateTime(month.year, month.month, -7), DateTime(month.year, month.month + 1, 15))
         : HolidayRange.empty;
     final holidayMark = holidayColor(hp, Theme.of(context).colorScheme);
-    final env = '${store.versionKey(const [E.appSettings, E.categories, E.currencies])}|${Theme.of(context).brightness.name}';
+    final env = '${store.versionKey(const [E.appSettings, E.categories, E.currencies])}|${Theme.of(context).brightness.name}|$showLunar';
     if (env != _cellEnv) {
       _cellCache.clear();
       _cellEnv = env;
@@ -1276,12 +1277,12 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       final key = sig.toString();
       final hit = _cellCache[day];
       if (hit != null && hit.$1 == key) return hit.$2;
-      final w = _buildCell(day, items, outside, today, look, f, photoOf, hol, holidayMark);
+      final w = _buildCell(day, items, outside, today, look, f, photoOf, hol, holidayMark, showLunar);
       _cellCache[day] = (key, w);
       return w;
     }
 
-    return _calendarBody(cell, from, list, hp);
+    return _calendarBody(cell, from, list, hp, showLunar);
   }
 
   Widget _buildCell(
@@ -1294,6 +1295,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     Map<String, ({String file, int order})> photoOf,
     List<HolidayOccurrence> holidays,
     Color holidayMark,
+    bool showLunar,
   ) {
     {
       return _DayCell(
@@ -1305,7 +1307,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         isToday: day == today,
         outside: outside,
         look: look,
-        showLunar: !outside && LunarPrefs.of(ref.read(storeProvider)).showTx,
+        showLunar: !outside && showLunar,
         totals: items.isEmpty ? null : f.totals(items),
         avatar: (t) {
           final photo = photoOf[t.id];
@@ -1318,7 +1320,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     }
   }
 
-  Widget _calendarBody(Widget Function(DateTime, {bool outside}) cell, DateTime from, List<Txn> list, HolidayPrefs hp) {
+  Widget _calendarBody(Widget Function(DateTime, {bool outside}) cell, DateTime from, List<Txn> list, HolidayPrefs hp, bool showLunar) {
     final look = CalendarLook.of(ref.read(storeProvider));
     final scheme = Theme.of(context).colorScheme;
     final canAdd = ref.watch(sessionProvider).can(Perm.giaoDich);
@@ -1334,8 +1336,6 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       );
     }
 
-    final showLunar = LunarPrefs.of(ref.read(storeProvider)).showTx;
-    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     return ListView(
       key: const ValueKey('cal'),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 100),
@@ -1352,7 +1352,6 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 alignment: Alignment.topCenter,
                 child: LayoutBuilder(
                   builder: (context, box) => TableCalendar<Txn>(
-                    key: ValueKey('cal-$showLunar'),
                     locale: 'vi',
                     // Chỉ nhận vuốt ngang (đổi tháng); vuốt dọc nhường cho cuộn màn hình — bắt đầu vuốt trên lịch vẫn cuộn được.
                     availableGestures: AvailableGestures.horizontalSwipe,
@@ -1406,11 +1405,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                       avatar: Icon(showLunar ? Icons.nightlight_round : Icons.nightlight_outlined, size: 15),
                       label: const Text('Âm lịch', style: TextStyle(fontSize: 12)),
                       selected: showLunar,
-                      onSelected: (v) {
-                        final st = ref.read(storeProvider);
-                        LunarPrefs.of(st).copyWith(showTx: v).save(st);
-                        setState(() {});
-                      },
+                      onSelected: (v) => ref.read(lunarPrefsProvider.notifier).setShowTx(v),
                     ),
                   ],
                 ),
@@ -1915,7 +1910,6 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
   Widget build(BuildContext context) {
     final f = ref.watch(financeProvider);
     final store = ref.watchTables(const [E.attachments]);
-    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final scheme = Theme.of(context).colorScheme;
     final d = widget.day;
     final items = f.inRange(d, DateTime(d.year, d.month, d.day + 1)).where(widget.filter).toList()..sort((a, b) => a.occurredAt.compareTo(b.occurredAt));

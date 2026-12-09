@@ -245,6 +245,10 @@ class LunarPrefs {
   final Map<String, dynamic> extra;
 
   static const metaKey = 'lunarPrefs';
+  static final Set<void Function(LocalStore store, LunarPrefs prefs)> _listeners = {};
+
+  static void addListener(void Function(LocalStore store, LunarPrefs prefs) fn) => _listeners.add(fn);
+  static void removeListener(void Function(LocalStore store, LunarPrefs prefs) fn) => _listeners.remove(fn);
 
   static LunarPrefs of(LocalStore store) {
     final raw = store.meta(metaKey);
@@ -275,5 +279,20 @@ class LunarPrefs {
 
   void save(LocalStore store) {
     store.setMeta(metaKey, jsonEncode({...extra, 'showSchedule': showSchedule, 'showTx': showTx, 'showHome': showHome}));
+    for (final fn in _listeners.toList()) {
+      fn(store, this);
+    }
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LunarPrefs &&
+          other.showSchedule == showSchedule &&
+          other.showTx == showTx &&
+          other.showHome == showHome &&
+          jsonEncode(other.extra) == jsonEncode(extra);
+
+  @override
+  int get hashCode => Object.hash(showSchedule, showTx, showHome, jsonEncode(extra));
 }
