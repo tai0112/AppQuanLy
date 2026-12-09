@@ -55,12 +55,16 @@ class RelationshipStore extends ChangeNotifier {
   }
 
   /// Sự kiện realtime "RelationshipChanged": tải lại người đó (nếu đang hiện) và báo các danh sách.
-  Future<void> onRemoteChange(String userId) async {
+  Future<void> onRemoteChange(String userId) => onRemoteBatch([userId]);
+
+  /// Gom nhiều sự kiện realtime "RelationshipChanged" thành một lần tăng revision và đối soát theo user.
+  Future<void> onRemoteBatch(Iterable<String> userIds) async {
     revision++;
     notifyListeners();
-    if (_rel.containsKey(userId) && !_busy.contains(userId)) {
+    final targets = userIds.toSet().where((id) => _rel.containsKey(id) && !_busy.contains(id)).toList();
+    for (final id in targets) {
       try {
-        await refresh(userId);
+        await refresh(id);
       } catch (_) {}
     }
   }

@@ -12,11 +12,11 @@ import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
 import '../providers.dart';
+import 'relationship_action.dart';
 import 'social.dart';
 import 'chat_room.dart';
 
 export 'chat_room.dart' show ChatRoomPage, messagePreview;
-import '../core/motion.dart';
 
 /// Danh sách cuộc trò chuyện (cập nhật realtime qua SignalR).
 class ChatListPage extends ConsumerStatefulWidget {
@@ -29,25 +29,39 @@ class ChatListPage extends ConsumerStatefulWidget {
 class _ChatListPageState extends ConsumerState<ChatListPage> {
   List<Map<String, dynamic>>? items;
   StreamSubscription? _sub;
+  Timer? _rtDebounce;
+  bool _loadingConvs = false;
+  bool _dirtyConvs = false;
 
   @override
   void initState() {
     super.initState();
     _load();
-    _loadFriends();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadFriends();
+    });
     _sub = ref.read(realtimeProvider).events.listen((e) {
-      if (const {'MessageReceived', 'ConversationCreated', 'MessageRead', 'MessageUpdated', 'MessageHidden'}.contains(e.method)) _load();
+      if (const {'MessageReceived', 'ConversationCreated', 'MessageRead', 'MessageUpdated', 'MessageHidden'}.contains(e.method)) {
+        _rtDebounce?.cancel();
+        _rtDebounce = Timer(const Duration(milliseconds: 300), _load);
+      }
     });
   }
 
   @override
   void dispose() {
+    _rtDebounce?.cancel();
     _sub?.cancel();
     super.dispose();
   }
 
   Future<void> _load() async {
     if (!ref.read(sessionProvider).isLoggedIn) return;
+    if (_loadingConvs) {
+      _dirtyConvs = true;
+      return;
+    }
+    _loadingConvs = true;
     try {
       final r = await ref.read(apiProvider).get<List<dynamic>>('/conversations');
       final list = r.cast<Map<String, dynamic>>();
@@ -55,12 +69,18 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
       if (mounted) setState(() => items = list);
     } catch (_) {
       if (mounted) setState(() => items ??= []);
+    } finally {
+      _loadingConvs = false;
+      if (_dirtyConvs && mounted) {
+        _dirtyConvs = false;
+        unawaited(_load());
+      }
     }
   }
 
   Future<void> _newGroup() async {
     final api = ref.read(apiProvider);
-    final friends = (await api.get<List<dynamic>>('/friends')).cast<Map<String, dynamic>>();
+    final friends = await ref.read(friendsProvider).ensureFriends();
     if (!mounted) return;
     final name = TextEditingController();
     final selected = <String>{};
@@ -126,22 +146,13 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
   List<Map<String, dynamic>> friends = [];
 
   Future<void> _loadFriends() async {
-    try {
-      final r = await ref.read(apiProvider).get<List<dynamic>>('/friends');
-      if (mounted) setState(() => friends = r.cast<Map<String, dynamic>>());
-    } catch (_) {}
+    final list = await ref.read(friendsProvider).ensureFriends();
+    if (mounted) setState(() => friends = list);
   }
 
   Future<void> _openDirect(Map<String, dynamic> user) async {
-    Haptic.selectionClick();
-    try {
-      final c = await ref.read(apiProvider).post<Map<String, dynamic>>('/conversations/direct', {'userId': user['id']});
-      if (!mounted) return;
-      await context.push('/chat/room', extra: c);
-      _load();
-    } on ApiException catch (e) {
-      if (mounted) showToast(context, e.message, error: true);
-    }
+    await openDirectChat(context, ref, user);
+    if (mounted) _load();
   }
 
   /// Bảng chọn người để nhắn tin mới (hoặc tạo nhóm).

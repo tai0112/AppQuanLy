@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -7,19 +9,50 @@ import '../core/motion.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
+import '../data/friends_store.dart';
 import '../data/relationships.dart';
 import '../providers.dart';
 import 'moderation.dart' show blockUser;
 
-/// Kho quan hệ theo tài khoản (đổi tài khoản → kho mới, không lẫn). Nghe realtime "RelationshipChanged".
+/// Kho quan hệ theo tài khoản (đổi tài khoản → kho mới, không lẫn).
+/// Gom sự kiện realtime "RelationshipChanged" trong cửa sổ 300ms để tránh bão request.
 final relationshipProvider = ChangeNotifierProvider<RelationshipStore>((ref) {
   ref.watch(sessionProvider.select((s) => s.userId));
   final store = RelationshipStore(ref.read(apiProvider));
+  final pendingIds = <String>{};
+  Timer? coalesce;
   final sub = ref.read(realtimeProvider).events.listen((e) {
     final id = e.data['userId'];
-    if (e.method == 'RelationshipChanged' && id is String) store.onRemoteChange(id);
+    if (e.method == 'RelationshipChanged' && id is String) {
+      pendingIds.add(id);
+      coalesce ??= Timer(const Duration(milliseconds: 300), () {
+        coalesce = null;
+        final batch = pendingIds.toList();
+        pendingIds.clear();
+        store.onRemoteBatch(batch);
+      });
+    }
   });
-  ref.onDispose(sub.cancel);
+  ref.onDispose(() {
+    coalesce?.cancel();
+    sub.cancel();
+  });
+  return store;
+});
+
+/// Một nguồn dữ liệu Bạn bè & Lời mời duy nhất theo tài khoản (single-flight + TTL 45s).
+final friendsProvider = ChangeNotifierProvider<FriendsStore>((ref) {
+  final store = FriendsStore(ref.read(apiProvider), ref.read(sessionProvider), ref.read(relationshipProvider));
+  final rel = ref.read(relationshipProvider);
+  var lastRev = rel.revision;
+  void onRel() {
+    if (rel.revision != lastRev) {
+      lastRev = rel.revision;
+      store.invalidate(friends: true, requests: true);
+    }
+  }
+  rel.addListener(onRel);
+  ref.onDispose(() => rel.removeListener(onRel));
   return store;
 });
 
@@ -69,12 +102,14 @@ Future<bool> confirmUnblock(BuildContext context, WidgetRef ref, Map<String, dyn
 }
 
 Future<void> openDirectChat(BuildContext context, WidgetRef ref, Map<String, dynamic> user) async {
+  final userId = user['id'] as String?;
+  if (userId == null) return;
   Haptic.selectionClick();
   try {
-    final c = await ref.read(apiProvider).post<Map<String, dynamic>>('/conversations/direct', {'userId': user['id']});
+    final c = await ref.read(friendsProvider).openDirect(userId);
     if (context.mounted) context.push('/chat/room', extra: c);
   } on ApiException catch (e) {
-    if (context.mounted) showToast(context, e.message, error: true);
+    if (!e.canceled && context.mounted) showToast(context, e.message, error: true);
   }
 }
 

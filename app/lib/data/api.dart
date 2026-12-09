@@ -9,11 +9,12 @@ import 'local_store.dart';
 
 /// Lỗi API đã dịch sang thông điệp tiếng Việt.
 class ApiException implements Exception {
-  ApiException(this.message, {this.code, this.status, this.offline = false});
+  ApiException(this.message, {this.code, this.status, this.offline = false, this.canceled = false});
   final String message;
   final String? code;
   final int? status;
   final bool offline;
+  final bool canceled;
   @override
   String toString() => message;
 }
@@ -104,6 +105,9 @@ class ApiClient {
       final body = r.data as Map<String, dynamic>;
       return body['data'] as T;
     } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) {
+        throw ApiException('Đã huỷ yêu cầu', canceled: true);
+      }
       final data = e.response?.data;
       if (data is Map && data['error'] is Map) {
         final err = data['error'] as Map;
@@ -113,12 +117,14 @@ class ApiClient {
         throw ApiException(msg, code: err['code'] as String?, status: e.response?.statusCode);
       }
       if (e.response?.statusCode == 403) throw ApiException('Bạn không có quyền dùng chức năng này', status: 403);
+      if (e.response?.statusCode == 429) throw ApiException('Thao tác quá nhanh, vui lòng thử lại sau', status: 429);
       if (e.response == null) throw ApiException('Không kết nối được máy chủ', offline: true);
       throw ApiException('Lỗi máy chủ (${e.response?.statusCode})', status: e.response?.statusCode);
     }
   }
 
-  Future<T> get<T>(String path, {Map<String, dynamic>? query}) => _call<T>(() => _dio.get('/api/v1$path', queryParameters: query));
+  Future<T> get<T>(String path, {Map<String, dynamic>? query, CancelToken? cancelToken}) =>
+      _call<T>(() => _dio.get('/api/v1$path', queryParameters: query, cancelToken: cancelToken));
   Future<T> post<T>(String path, [Object? body]) => _call<T>(() => _dio.post('/api/v1$path', data: body ?? {}));
   Future<T> put<T>(String path, [Object? body]) => _call<T>(() => _dio.put('/api/v1$path', data: body ?? {}));
   Future<T> delete<T>(String path) => _call<T>(() => _dio.delete('/api/v1$path'));

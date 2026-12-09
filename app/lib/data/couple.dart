@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../core/format.dart';
 import 'api.dart';
@@ -11,14 +11,20 @@ import 'session.dart';
 
 /// Người yêu xác nhận hai chiều (server là nguồn chuẩn) + lời mời đến/đi.
 /// Khi đã thành đôi: tự liên kết vào "Ngày yêu" trên máy (tạo mới nếu chưa có); khi huỷ: tự bỏ liên kết.
-class CoupleStore extends ChangeNotifier {
+/// - Khi SignalR kết nối: ưu tiên sự kiện realtime (`Notification` / `RelationshipChanged`), chỉ đối soát nền mỗi 180s ở foreground.
+/// - Khi mất SignalR: fallback 60s ở foreground; không polling khi app ở background.
+class CoupleStore extends ChangeNotifier with WidgetsBindingObserver {
   CoupleStore(this.api, this.session, this.realtime, this.store) {
+    _wasLoggedIn = session.isLoggedIn;
+    _wasConnected = realtime.connected;
     session.addListener(_onSession);
+    realtime.addListener(_onRealtime);
+    WidgetsBinding.instance.addObserver(this);
     _sub = realtime.events.listen((e) {
-      if (e.method == 'Notification') refresh();
+      if (e.method == 'Notification' || e.method == 'RelationshipChanged') refresh();
     });
-    _timer = Timer.periodic(const Duration(seconds: 60), (_) => refresh());
-    refresh();
+    _schedulePoll();
+    if (session.isLoggedIn) refresh();
   }
 
   final ApiClient api;
@@ -28,6 +34,10 @@ class CoupleStore extends ChangeNotifier {
   StreamSubscription? _sub;
   Timer? _timer, _debounce;
   bool _wasLoggedIn = false;
+  bool _wasConnected = false;
+  bool _foreground = true;
+  bool _inFlight = false;
+  bool _dirty = false;
 
   Map<String, dynamic>? partner;
   DateTime? since;
@@ -37,16 +47,44 @@ class CoupleStore extends ChangeNotifier {
   String? get partnerId => partner?['id'] as String?;
   String? get outgoingUserId => (outgoing?['user'] as Map?)?['id'] as String?;
 
+  void _schedulePoll() {
+    _timer?.cancel();
+    if (!_foreground || !session.isLoggedIn) return;
+    final interval = realtime.connected ? const Duration(seconds: 180) : const Duration(seconds: 60);
+    _timer = Timer.periodic(interval, (_) {
+      if (_foreground && session.isLoggedIn) refresh();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final nextFg = state == AppLifecycleState.resumed;
+    if (nextFg == _foreground) return;
+    _foreground = nextFg;
+    _schedulePoll();
+    if (_foreground && session.isLoggedIn) refresh();
+  }
+
   void _onSession() {
     if (session.isLoggedIn != _wasLoggedIn) {
       _wasLoggedIn = session.isLoggedIn;
+      _schedulePoll();
       refresh();
+    }
+  }
+
+  void _onRealtime() {
+    final c = realtime.connected;
+    if (c != _wasConnected) {
+      _wasConnected = c;
+      _schedulePoll();
+      if (c && _foreground && session.isLoggedIn) refresh();
     }
   }
 
   void refresh() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), _load);
+    _debounce = Timer(const Duration(milliseconds: 350), _load);
   }
 
   Future<void> _load() async {
@@ -58,6 +96,11 @@ class CoupleStore extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (_inFlight) {
+      _dirty = true;
+      return;
+    }
+    _inFlight = true;
     try {
       final d = await api.get<Map<String, dynamic>>('/friends/couple');
       partner = (d['partner'] as Map?)?.cast<String, dynamic>();
@@ -68,6 +111,12 @@ class CoupleStore extends ChangeNotifier {
       notifyListeners();
     } catch (_) {
       // mất mạng: giữ trạng thái cũ
+    } finally {
+      _inFlight = false;
+      if (_dirty) {
+        _dirty = false;
+        refresh();
+      }
     }
   }
 
@@ -116,7 +165,9 @@ class CoupleStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     session.removeListener(_onSession);
+    realtime.removeListener(_onRealtime);
     _sub?.cancel();
     _timer?.cancel();
     _debounce?.cancel();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -300,11 +301,10 @@ class CoupleInviteCard extends StatelessWidget {
 
 /// Bảng chọn người yêu trong danh sách bạn bè.
 Future<Map<String, dynamic>?> pickFriend(BuildContext context, WidgetRef ref, {String title = 'Chọn người yêu trong bạn bè'}) async {
-  List<Map<String, dynamic>> friends;
-  try {
-    friends = (await ref.read(apiProvider).get<List<dynamic>>('/friends')).cast<Map<String, dynamic>>();
-  } on ApiException catch (e) {
-    if (context.mounted) showToast(context, e.message, error: true);
+  final store = ref.read(friendsProvider);
+  final friends = await store.ensureFriends();
+  if (store.friendsError != null && friends.isEmpty) {
+    if (context.mounted) showToast(context, store.friendsError!, error: true);
     return null;
   }
   if (!context.mounted) return null;
@@ -1451,7 +1451,9 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       location.text = ed['location'] as String? ?? '';
       feeling = ed['feeling'] as String?;
       _editSig0 = _editSig;
-      _loadFriends();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadFriends();
+    });
       return;
     }
     // Bản nháp của đúng tài khoản này (bài tạo từ lịch trình / hũ có nội dung sẵn thì không đè).
@@ -1477,7 +1479,9 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       final j = Jar(jar);
       content.text = 'Hũ "${j.name}" đã được ${f.money(f.jarSaved(j.id), j.currencyCode)} / ${f.money(j.target, j.currencyCode)} 💪';
     }
-    _loadFriends();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadFriends();
+    });
     // Tự gợi ý vị trí: chỉ khi người dùng đã BẬT trong cài đặt, bài MỚI, chưa có địa điểm, và quyền đã cấp sẵn (không tự xin quyền).
     if (location.text.trim().isEmpty && PostLocationPrefs.autoSuggest(store, _owner)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1487,13 +1491,9 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
   }
 
   void _loadFriends() {
-    ref
-        .read(apiProvider)
-        .get<List<dynamic>>('/friends')
-        .then((r) {
-          if (mounted) setState(() => friends = r.cast<Map<String, dynamic>>());
-        })
-        .catchError((_) {});
+    ref.read(friendsProvider).ensureFriends().then((list) {
+      if (mounted) setState(() => friends = list);
+    });
   }
 
   /// Lấy gợi ý vị trí. [auto] = tự chạy khi mở màn: chưa có quyền thì chỉ giải thích, không bật hộp thoại xin quyền.
@@ -2414,22 +2414,23 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _searchCancel?.cancel();
     _relSub?.close();
     searchText.dispose();
     super.dispose();
   }
 
   static const _searchPage = 30;
-  List<Map<String, dynamic>> friends = [], requests = [], results = [];
+  List<Map<String, dynamic>> results = [];
   Timer? _debounce;
+  CancelToken? _searchCancel;
   ProviderSubscription<int>? _relSub;
-  bool loadingLists = true;
-  String? listError;
 
   // ---- Tìm bạn: giữ chữ đang tìm, kết quả và vị trí khi mở hồ sơ rồi quay lại (trang vẫn sống trong ngăn xếp).
   final searchText = TextEditingController();
   int _searchGen = 0;
-  bool searching = false, searchMore = false;
+  String? _lastSearchQuery;
+  bool searching = false, loadingMore = false, searchMore = false;
   String? searchError;
 
   /// 0 = lời mời đến, 1 = đã gửi.
@@ -2438,69 +2439,67 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
   @override
   void initState() {
     super.initState();
-    _load();
-    // Quan hệ đổi (ở bất kỳ màn nào hoặc realtime) → tải lại danh sách bạn / lời mời.
-    _relSub = ref.listenManual(relationshipProvider.select((s) => s.revision), (_, _) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(friendsProvider).refreshAll(force: false);
+    });
+    // Quan hệ đổi (ở bất kỳ màn nào hoặc realtime) → tải lại từ nguồn dùng chung (single-flight).
+    _relSub = ref.listenManual(relationshipProvider.select((s) => s.revision), (_, _) {
+      if (mounted) ref.read(friendsProvider).refreshAll(force: true);
+    });
   }
 
-  Future<void> _load() async {
-    if (!ref.read(sessionProvider).isLoggedIn) return;
-    final api = ref.read(apiProvider);
-    try {
-      final res = await Future.wait([api.get<List<dynamic>>('/friends'), api.get<List<dynamic>>('/friends/requests')]);
-      if (!mounted) return;
-      final f = res[0].cast<Map<String, dynamic>>();
-      final r = res[1].cast<Map<String, dynamic>>();
-      final rels = ref.read(relationshipProvider);
-      for (final u in f) {
-        rels.seed(u['id'] as String, 'friend');
-      }
-      for (final x in r) {
-        rels.seed((x['user'] as Map)['id'] as String, x['isIncoming'] == true ? 'incoming' : 'outgoing', x['id'] as String?);
-      }
-      setState(() {
-        friends = f;
-        requests = r;
-        listError = null;
-        loadingLists = false;
-      });
-    } on ApiException catch (e) {
-      if (mounted) {
-        setState(() {
-          loadingLists = false;
-          listError = e.offline ? 'Đang offline, chưa tải được danh sách' : e.message;
-        });
-      }
-    }
-  }
+  Future<void> _loadFriendsOnly() => ref.read(friendsProvider).ensureFriends(force: true);
+  Future<void> _loadRequestsOnly() => ref.read(friendsProvider).ensureRequests(force: true);
 
-  /// Gõ tìm: chờ 300ms mới gọi; kết quả của lần gõ cũ về muộn bị bỏ (không ghi đè chữ mới).
+  /// Gõ tìm: chờ 300ms mới gọi; huỷ request cũ bằng CancelToken riêng + latest-wins sequence ID.
   void _search(String q) {
     _debounce?.cancel();
     _searchGen++;
-    if (q.trim().replaceFirst('@', '').length < 2) {
+    final norm = q.trim().replaceFirst('@', '').toLowerCase();
+    if (norm.length < 2) {
+      _searchCancel?.cancel();
+      _searchCancel = null;
+      _lastSearchQuery = null;
       setState(() {
         results = [];
         searching = false;
+        loadingMore = false;
         searchError = null;
         searchMore = false;
       });
       return;
     }
+    if (norm == _lastSearchQuery && searchError == null && !searching) {
+      return;
+    }
+    _searchCancel?.cancel();
     setState(() => searching = true);
     _debounce = Timer(const Duration(milliseconds: 300), () => _runSearch());
   }
 
   Future<void> _runSearch({bool next = false}) async {
-    if (next && (searching || !searchMore)) return;
+    if (next && (loadingMore || searching || !searchMore)) return;
     final gen = next ? _searchGen : ++_searchGen;
     final q = searchText.text.trim();
+    final norm = q.replaceFirst('@', '').toLowerCase();
+    if (norm.length < 2) return;
+    if (!next) {
+      _searchCancel?.cancel();
+      _searchCancel = CancelToken();
+    }
+    final token = _searchCancel ??= CancelToken();
     setState(() {
-      searching = true;
+      if (next) {
+        loadingMore = true;
+      } else {
+        searching = true;
+      }
       searchError = null;
     });
     try {
-      final r = await ref.read(apiProvider).get<List<dynamic>>('/friends/search', query: {'q': q, 'skip': next ? results.length : 0, 'take': _searchPage});
+      final r = await ref
+          .read(apiProvider)
+          .get<List<dynamic>>('/friends/search', query: {'q': q, 'skip': next ? results.length : 0, 'take': _searchPage}, cancelToken: token);
       if (!mounted || gen != _searchGen) return;
       final items = r.cast<Map<String, dynamic>>();
       final rels = ref.read(relationshipProvider);
@@ -2508,15 +2507,19 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
         rels.seed((x['user'] as Map)['id'] as String, x['relation'] as String? ?? 'none', x['friendshipId'] as String?);
       }
       setState(() {
-        final seen = {for (final x in next ? results : const <Map<String, dynamic>>[]) (x['user'] as Map)['id']};
-        results = [...(next ? results : const <Map<String, dynamic>>[]), ...items.where((x) => !seen.contains((x['user'] as Map)['id']))];
+        final base = next ? results : const <Map<String, dynamic>>[];
+        final seen = {for (final x in base) (x['user'] as Map)['id']};
+        results = [...base, ...items.where((x) => !seen.contains((x['user'] as Map)['id']))];
+        _lastSearchQuery = norm;
         searchMore = items.length == _searchPage;
         searching = false;
+        loadingMore = false;
       });
     } on ApiException catch (e) {
-      if (!mounted || gen != _searchGen) return;
+      if (e.canceled || !mounted || gen != _searchGen) return;
       setState(() {
         searching = false;
+        loadingMore = false;
         searchError = e.offline ? 'Đang offline, chưa tìm được' : e.message;
       });
     }
@@ -2569,6 +2572,9 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
       );
     }
     final rt = ref.watch(realtimeProvider);
+    final fs = ref.watch(friendsProvider);
+    final friends = fs.friends;
+    final requests = fs.requests;
     final scheme = Theme.of(context).colorScheme;
     bool isOnline(Map<String, dynamic> u) => u['isOnline'] == true || rt.online.contains(u['id']);
     final incoming = requests.where((r) => r['isIncoming'] == true).toList();
@@ -2625,200 +2631,220 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
           children: [
             // ---------------- Bạn bè
             RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                children: [
-                  if (loadingLists && friends.isEmpty)
-                    const SizedBox(height: 380, child: SkeletonList(count: 5))
-                  else if (listError != null && friends.isEmpty)
-                    EmptyState(
-                      icon: Icons.cloud_off_rounded,
-                      title: 'Chưa tải được danh sách bạn bè',
-                      subtitle: listError,
-                      action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
-                    )
-                  else if (friends.isEmpty)
-                    EmptyState(
-                      icon: Icons.group_rounded,
-                      title: 'Chưa có bạn bè',
-                      subtitle: 'Tìm theo tên hoặc tên đăng nhập',
-                      action: Builder(
-                        builder: (c) => FilledButton.icon(
-                          onPressed: () => DefaultTabController.of(c).animateTo(2),
-                          icon: const Icon(Icons.person_search_rounded),
-                          label: const Text('Tìm bạn'),
-                        ),
-                      ),
-                    )
-                  else ...[
-                    PillSearchField(hint: 'Tìm trong ${friends.length} bạn bè', onChanged: (v) => setState(() => filter = v)),
-                    if (partner != null && filter.isEmpty) ...[
-                      const SizedBox(height: 14),
-                      _PartnerCard(user: partner, online: isOnline(partner), onChat: () => _openChat(partner)),
-                    ],
-                    if (partner == null && couple.outgoing != null && filter.isEmpty) ...[
-                      const SizedBox(height: 14),
-                      AppCard(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                        color: AppColors.love.withValues(alpha: 0.10),
-                        child: Row(
-                          children: [
-                            UserAvatar((couple.outgoing!['user'] as Map).cast<String, dynamic>(), radius: 20),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                '⏳ Đang chờ ${(couple.outgoing!['user'] as Map)['displayName']} xác nhận làm người yêu',
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              onRefresh: _loadFriendsOnly,
+              child: CustomScrollView(
+                key: const PageStorageKey('friends-list'),
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    sliver: SliverList.list(
+                      children: [
+                        if (fs.loadingFriends && friends.isEmpty && !fs.hasFriendsSnapshot)
+                          const SizedBox(height: 380, child: SkeletonList(count: 5))
+                        else if (fs.friendsError != null && friends.isEmpty)
+                          EmptyState(
+                            icon: Icons.cloud_off_rounded,
+                            title: 'Chưa tải được danh sách bạn bè',
+                            subtitle: fs.friendsError,
+                            action: FilledButton.tonalIcon(onPressed: _loadFriendsOnly, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+                          )
+                        else if (friends.isEmpty)
+                          EmptyState(
+                            icon: Icons.group_rounded,
+                            title: 'Chưa có bạn bè',
+                            subtitle: 'Tìm theo tên hoặc tên đăng nhập',
+                            action: Builder(
+                              builder: (c) => FilledButton.icon(
+                                onPressed: () => DefaultTabController.of(c).animateTo(2),
+                                icon: const Icon(Icons.person_search_rounded),
+                                label: const Text('Tìm bạn'),
                               ),
                             ),
-                            TextButton(onPressed: () => setPartner(context, ref, null), child: const Text('Huỷ')),
+                          )
+                        else ...[
+                          PillSearchField(hint: 'Tìm trong ${friends.length} bạn bè', onChanged: (v) => setState(() => filter = v)),
+                          if (partner != null && filter.isEmpty) ...[
+                            const SizedBox(height: 14),
+                            _PartnerCard(user: partner, online: isOnline(partner), onChat: () => _openChat(partner)),
                           ],
-                        ),
-                      ).fx().fadeIn(duration: 300.ms),
-                    ],
-                    if (online.isNotEmpty && filter.isEmpty) ...[
-                      const SectionTitle('Đang hoạt động'),
-                      SizedBox(
-                        height: 92,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (final (i, f) in online.indexed)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 14),
-                                child: Pressable(
-                                  onTap: () => openProfile(context, f),
-                                  child: SizedBox(
-                                    width: 64,
-                                    child: Column(
-                                      children: [
-                                        UserAvatar(f, radius: 26, ring: true),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          (f['displayName'] as String).split(' ').first,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                                        ),
-                                      ],
+                          if (partner == null && couple.outgoing != null && filter.isEmpty) ...[
+                            const SizedBox(height: 14),
+                            AppCard(
+                              padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                              color: AppColors.love.withValues(alpha: 0.10),
+                              child: Row(
+                                children: [
+                                  UserAvatar((couple.outgoing!['user'] as Map).cast<String, dynamic>(), radius: 20),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      '⏳ Đang chờ ${(couple.outgoing!['user'] as Map)['displayName']} xác nhận làm người yêu',
+                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                                     ),
                                   ),
-                                ),
-                              ).stagger(i),
-                          ],
-                        ),
-                      ),
-                    ],
-                    SectionTitle(filter.isEmpty ? 'Tất cả bạn bè' : 'Kết quả (${shown.length})'),
-                    for (final (i, f) in shown.indexed)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: AppCard(
-                          padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-                          onTap: () => openProfile(context, f),
-                          child: Row(
-                            children: [
-                              UserAvatar(f, radius: 24),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(f['displayName'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      [
-                                        if (f['id'] == partnerId) '❤️ Người yêu',
-                                        if (f['id'] == pendingId) '⏳ Đã mời làm người yêu',
-                                        isOnline(f) ? '● Đang hoạt động' : '@${f['username']}',
-                                      ].join(' · '),
-                                      style: TextStyle(fontSize: 12, color: isOnline(f) ? AppColors.income : scheme.onSurfaceVariant),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton.filledTonal(tooltip: 'Nhắn tin', onPressed: () => _openChat(f), icon: const Icon(Icons.chat_bubble_rounded, size: 20)),
-                              PopupMenuButton(
-                                icon: Icon(Icons.more_horiz_rounded, color: scheme.onSurfaceVariant),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                itemBuilder: (_) => [
-                                  PopupMenuItem(
-                                    value: 2,
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          f['id'] == partnerId || f['id'] == pendingId ? Icons.heart_broken_rounded : Icons.favorite_rounded,
-                                          size: 20,
-                                          color: AppColors.love,
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Text(
-                                          f['id'] == partnerId
-                                              ? 'Huỷ liên kết người yêu'
-                                              : f['id'] == pendingId
-                                              ? 'Huỷ lời mời người yêu'
-                                              : 'Mời làm người yêu',
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: 1,
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.person_remove_rounded, size: 20, color: AppColors.expense),
-                                        SizedBox(width: 10),
-                                        Text('Huỷ kết bạn'),
-                                      ],
-                                    ),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: 3,
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.flag_rounded, size: 20, color: AppColors.warning),
-                                        SizedBox(width: 10),
-                                        Text('Báo cáo'),
-                                      ],
-                                    ),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: 4,
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.block_rounded, size: 20, color: AppColors.expense),
-                                        SizedBox(width: 10),
-                                        Text('Chặn'),
-                                      ],
-                                    ),
-                                  ),
+                                  TextButton(onPressed: () => setPartner(context, ref, null), child: const Text('Huỷ')),
                                 ],
-                                onSelected: (v) async {
-                                  switch (v) {
-                                    case 2:
-                                      setPartner(context, ref, f['id'] == partnerId || f['id'] == pendingId ? null : f);
-                                    case 3:
-                                      await reportContent(context, type: ReportTarget.user, id: f['id'] as String, userName: f['displayName'] as String);
-                                    case 4:
-                                      await blockUser(context, ref, userId: f['id'] as String, name: f['displayName'] as String);
-                                    default:
-                                      await confirmUnfriend(context, ref, f);
-                                  }
+                              ),
+                            ),
+                          ],
+                          if (online.isNotEmpty && filter.isEmpty) ...[
+                            const SectionTitle('Đang hoạt động'),
+                            SizedBox(
+                              height: 92,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: online.length,
+                                itemBuilder: (_, i) {
+                                  final f = online[i];
+                                  return Padding(
+                                    key: ValueKey('on:${f['id']}'),
+                                    padding: const EdgeInsets.only(right: 14),
+                                    child: Pressable(
+                                      onTap: () => openProfile(context, f),
+                                      child: SizedBox(
+                                        width: 64,
+                                        child: Column(
+                                          children: [
+                                            UserAvatar(f, radius: 26, ring: true),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              (f['displayName'] as String).split(' ').first,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
                                 },
                               ),
-                            ],
-                          ),
-                        ),
-                      ).stagger(i),
-                  ],
+                            ),
+                          ],
+                          SectionTitle(filter.isEmpty ? 'Tất cả bạn bè' : 'Kết quả (${shown.length})'),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (friends.isNotEmpty)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                      sliver: SliverList.builder(
+                        itemCount: shown.length,
+                        itemBuilder: (_, i) {
+                          final f = shown[i];
+                          return Padding(
+                            key: ValueKey(f['id']),
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: AppCard(
+                              padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+                              onTap: () => openProfile(context, f),
+                              child: Row(
+                                children: [
+                                  UserAvatar(f, radius: 24),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(f['displayName'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          [
+                                            if (f['id'] == partnerId) '❤️ Người yêu',
+                                            if (f['id'] == pendingId) '⏳ Đã mời làm người yêu',
+                                            isOnline(f) ? '● Đang hoạt động' : '@${f['username']}',
+                                          ].join(' · '),
+                                          style: TextStyle(fontSize: 12, color: isOnline(f) ? AppColors.income : scheme.onSurfaceVariant),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton.filledTonal(tooltip: 'Nhắn tin', onPressed: () => _openChat(f), icon: const Icon(Icons.chat_bubble_rounded, size: 20)),
+                                  PopupMenuButton(
+                                    icon: Icon(Icons.more_horiz_rounded, color: scheme.onSurfaceVariant),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                    itemBuilder: (_) => [
+                                      PopupMenuItem(
+                                        value: 2,
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              f['id'] == partnerId || f['id'] == pendingId ? Icons.heart_broken_rounded : Icons.favorite_rounded,
+                                              size: 20,
+                                              color: AppColors.love,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Text(
+                                              f['id'] == partnerId
+                                                  ? 'Huỷ liên kết người yêu'
+                                                  : f['id'] == pendingId
+                                                  ? 'Huỷ lời mời người yêu'
+                                                  : 'Mời làm người yêu',
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 1,
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.person_remove_rounded, size: 20, color: AppColors.expense),
+                                            SizedBox(width: 10),
+                                            Text('Huỷ kết bạn'),
+                                          ],
+                                        ),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 3,
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.flag_rounded, size: 20, color: AppColors.warning),
+                                            SizedBox(width: 10),
+                                            Text('Báo cáo'),
+                                          ],
+                                        ),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 4,
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.block_rounded, size: 20, color: AppColors.expense),
+                                            SizedBox(width: 10),
+                                            Text('Chặn'),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                    onSelected: (v) async {
+                                      switch (v) {
+                                        case 2:
+                                          setPartner(context, ref, f['id'] == partnerId || f['id'] == pendingId ? null : f);
+                                        case 3:
+                                          await reportContent(context, type: ReportTarget.user, id: f['id'] as String, userName: f['displayName'] as String);
+                                        case 4:
+                                          await blockUser(context, ref, userId: f['id'] as String, name: f['displayName'] as String);
+                                        default:
+                                          await confirmUnfriend(context, ref, f);
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
             // ---------------- Lời mời: Đến / Đã gửi
             RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: _loadRequestsOnly,
               child: ListView(
+                key: const PageStorageKey('friends-requests'),
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
                 children: [
                   if (couple.incoming.isNotEmpty) const SectionTitle('Lời mời làm người yêu'),
@@ -2840,14 +2866,14 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                     onSelectionChanged: (s) => setState(() => requestTab = s.first),
                   ),
                   const SizedBox(height: 12),
-                  if (loadingLists && requests.isEmpty)
+                  if (fs.loadingRequests && requests.isEmpty && !fs.hasRequestsSnapshot)
                     const SizedBox(height: 240, child: SkeletonList(count: 3))
-                  else if (listError != null && requests.isEmpty)
+                  else if (fs.requestsError != null && requests.isEmpty)
                     EmptyState(
                       icon: Icons.cloud_off_rounded,
                       title: 'Chưa tải được lời mời',
-                      subtitle: listError,
-                      action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+                      subtitle: fs.requestsError,
+                      action: FilledButton.tonalIcon(onPressed: _loadRequestsOnly, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
                     )
                   else if ((requestTab == 0 ? incoming : outgoing).isEmpty)
                     EmptyState(
@@ -2874,7 +2900,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
             // ---------------- Tìm bạn
             NotificationListener<ScrollNotification>(
               onNotification: (n) {
-                if (n.metrics.extentAfter < 300 && searchMore && !searching) _runSearch(next: true);
+                if (n.metrics.extentAfter < 300 && searchMore && !searching && !loadingMore) _runSearch(next: true);
                 return false;
               },
               child: ListView(
@@ -2916,18 +2942,19 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                           ),
                         ],
                       ),
-                    ).fx().fadeIn(duration: 300.ms),
-                  for (final r in results)
-                    Padding(
-                      key: ValueKey((r['user'] as Map)['id']),
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: _personRow(
-                        (r['user'] as Map).cast<String, dynamic>(),
-                        relation: r['relation'] as String?,
-                        friendshipId: r['friendshipId'] as String?,
+                    )
+                  else
+                    for (final r in results)
+                      Padding(
+                        key: ValueKey((r['user'] as Map)['id']),
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _personRow(
+                          (r['user'] as Map).cast<String, dynamic>(),
+                          relation: r['relation'] as String?,
+                          friendshipId: r['friendshipId'] as String?,
+                        ),
                       ),
-                    ),
-                  if (results.isNotEmpty && searching)
+                  if (results.isNotEmpty && (searching || loadingMore))
                     const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
                   if (results.isNotEmpty && searchError != null)
                     Center(

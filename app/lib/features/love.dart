@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../core/format.dart';
 import '../core/theme.dart';
@@ -9,9 +8,9 @@ import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/logic.dart';
 import '../data/models.dart';
-import '../data/api.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'relationship_action.dart';
 import 'social.dart';
 import '../core/motion.dart';
 
@@ -286,14 +285,7 @@ class _LinkCard extends ConsumerWidget {
           ),
           IconButton.filledTonal(
             tooltip: 'Nhắn tin',
-            onPressed: () async {
-              try {
-                final c = await ref.read(apiProvider).post<Map<String, dynamic>>('/conversations/direct', {'userId': partner['id']});
-                if (context.mounted) context.push('/chat/room', extra: c);
-              } on ApiException catch (e) {
-                if (context.mounted) showToast(context, e.message, error: true);
-              }
-            },
+            onPressed: () => openDirectChat(context, ref, partner),
             icon: const Icon(Icons.chat_bubble_rounded, size: 20),
           ),
           PopupMenuButton(
