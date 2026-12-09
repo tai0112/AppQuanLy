@@ -244,10 +244,10 @@ class LunarPrefs {
   final bool showHome;
   final Map<String, dynamic> extra;
 
-  static const _metaKey = 'lunarPrefs';
+  static const metaKey = 'lunarPrefs';
 
   static LunarPrefs of(LocalStore store) {
-    final raw = store.meta(_metaKey);
+    final raw = store.meta(metaKey);
     if (raw == null || raw.isEmpty) return const LunarPrefs();
     try {
       final m = jsonDecode(raw);
@@ -274,6 +274,6 @@ class LunarPrefs {
   );
 
   void save(LocalStore store) {
-    store.setMeta(_metaKey, jsonEncode({...extra, 'showSchedule': showSchedule, 'showTx': showTx, 'showHome': showHome}));
+    store.setMeta(metaKey, jsonEncode({...extra, 'showSchedule': showSchedule, 'showTx': showTx, 'showHome': showHome}));
   }
 }

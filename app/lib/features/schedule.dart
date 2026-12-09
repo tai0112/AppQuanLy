@@ -282,6 +282,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   @override
   Widget build(BuildContext context) {
     final store = ref.watchTables(scheduleTables);
+    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final scheme = Theme.of(context).colorScheme;
     final cfg = TimeConfig.of(store);
     final fdw = cfg.firstDayOfWeek; // 1 = Thứ 2 … 7 = Chủ nhật
@@ -5164,6 +5165,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> with _EdgeAutoScroll {
   @override
   Widget build(BuildContext context) {
     final store = ref.watchTables(scheduleTables);
+    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final scheme = Theme.of(context).colorScheme;
     final look = CalendarLook.of(store);
     final cfg = TimeConfig.of(store);

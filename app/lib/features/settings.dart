@@ -1504,6 +1504,7 @@ class TimeSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watchTables(const [E.appSettings]);
+    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final cfg = TimeConfig.of(store);
     final scheme = Theme.of(context).colorScheme;
     void save(TimeConfig c) => c.save(store);

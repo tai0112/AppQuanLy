@@ -1335,6 +1335,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     }
 
     final showLunar = LunarPrefs.of(ref.read(storeProvider)).showTx;
+    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     return ListView(
       key: const ValueKey('cal'),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 100),
@@ -1351,6 +1352,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 alignment: Alignment.topCenter,
                 child: LayoutBuilder(
                   builder: (context, box) => TableCalendar<Txn>(
+                    key: ValueKey('cal-$showLunar'),
                     locale: 'vi',
                     // Chỉ nhận vuốt ngang (đổi tháng); vuốt dọc nhường cho cuộn màn hình — bắt đầu vuốt trên lịch vẫn cuộn được.
                     availableGestures: AvailableGestures.horizontalSwipe,
@@ -1913,6 +1915,7 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
   Widget build(BuildContext context) {
     final f = ref.watch(financeProvider);
     final store = ref.watchTables(const [E.attachments]);
+    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final scheme = Theme.of(context).colorScheme;
     final d = widget.day;
     final items = f.inRange(d, DateTime(d.year, d.month, d.day + 1)).where(widget.filter).toList()..sort((a, b) => a.occurredAt.compareTo(b.occurredAt));

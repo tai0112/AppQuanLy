@@ -76,6 +76,7 @@ class HomePage extends ConsumerWidget {
         _QA('Sự kiện', Icons.event_available_rounded, const Color(0xFF0090FF), () => context.push('/schedule/edit', extra: {'date': DateTime.now()})),
     ];
     ref.watchTables(const [E.appSettings]);
+    ref.watch(storeProvider.select((s) => s.meta(LunarPrefs.metaKey)));
     final homeLayout = previewLayout ?? HomeLayout.of(store);
     // Màu banner toàn ứng dụng (một nguồn cho mọi thẻ tổng quan)
     final banner = bannerTokensOf(ref, context);
