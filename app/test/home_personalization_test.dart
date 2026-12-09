@@ -341,14 +341,14 @@ void main() {
           for (final card in [HomeStyle.cardSolid, HomeStyle.cardGlass]) {
             final style = HomeStyle(preset: HomeStyle.personal, wallpaperId: 'x', toneLo: lo, toneHi: hi, overlay: user, cardStyle: card);
             final tone = toneFor(style, theme);
-            expect(tone.scrim, greaterThanOrEqualTo(user), reason: 'không giảm lựa chọn của người dùng');
-            if (name == 'dịu' && user == 0) {
-              final busyTone = toneFor(HomeStyle(preset: HomeStyle.personal, wallpaperId: 'x', toneLo: 0, toneHi: 1, cardStyle: card), theme);
-              expect(tone.scrim, lessThan(busyTone.scrim), reason: 'ảnh dịu phủ ít hơn ảnh rối');
-            }
+            expect(tone.scrim, closeTo(user, 0.005), reason: 'tôn trọng độ phủ nền người dùng chọn, không phủ kín toàn ảnh');
             for (final px in [grayOf(lo), grayOf(hi)]) {
               final bg = Color.lerp(px, s.surface, tone.scrim)!;
-              checkContrast(s, cardBase, bg, Color.lerp(bg, cardBase, tone.cardAlpha)!, '$name/$b/$user/$card');
+              final cardBg = Color.lerp(bg, cardBase, tone.cardAlpha)!;
+              for (final fg in [s.onSurface, s.onSurfaceVariant, s.primary]) {
+                final target = min(4.5, contrastRatio(fg, cardBase));
+                expect(contrastRatio(cardBg, fg), greaterThanOrEqualTo(target - 0.02), reason: '$name/$b/$user/$card thẻ/$fg');
+              }
             }
           }
         }
@@ -425,20 +425,20 @@ void main() {
   });
 
   // ------------------------------------------------------------------ HP09
-  test('HP09 ảnh xoay EXIF + ảnh lớn: đúng hướng, ≤1920px, ≤2MB, không còn EXIF/GPS; ảnh hỏng → null', () {
+  test('HP09 ảnh xoay EXIF + ảnh lớn: đúng hướng, ≤2560px, ≤4MB, không còn EXIF/GPS; ảnh hỏng → null', () {
     final rotated = processWallpaper(jpeg(4000, 3000, orientation: 6, gps: true))!;
-    expect(rotated.width, 1440, reason: 'xoay 90° → ảnh dọc');
-    expect(rotated.height, 1920);
-    expect(rotated.bytes.length, lessThanOrEqualTo(2 * 1024 * 1024));
+    expect(rotated.width, 1920, reason: 'xoay 90° → ảnh dọc');
+    expect(rotated.height, 2560);
+    expect(rotated.bytes.length, lessThanOrEqualTo(4 * 1024 * 1024));
     final back = img.decodeJpg(rotated.bytes)!;
     expect(back.exif.isEmpty, isTrue, reason: 'bỏ metadata (vị trí, hướng…)');
     expect(back.exif.gpsIfd.isEmpty, isTrue);
     // Orientation 6 = xoay 90° theo chiều kim đồng hồ: nửa trái tối của ảnh gốc thành nửa TRÊN
-    expect(back.getPixel(720, 200).r, lessThan(80));
-    expect(back.getPixel(720, 1700).r, greaterThan(180));
+    expect(back.getPixel(960, 200).r, lessThan(80));
+    expect(back.getPixel(960, 2300).r, greaterThan(180));
     final noisy = processWallpaper(jpeg(3000, 3000, noisy: true))!;
-    expect(noisy.bytes.length, lessThanOrEqualTo(2 * 1024 * 1024), reason: 'ảnh nhiễu khó nén vẫn dưới giới hạn');
-    expect(max(noisy.width, noisy.height), lessThanOrEqualTo(1920));
+    expect(noisy.bytes.length, lessThanOrEqualTo(4 * 1024 * 1024), reason: 'ảnh nhiễu khó nén vẫn dưới giới hạn');
+    expect(max(noisy.width, noisy.height), lessThanOrEqualTo(2560));
     final small = processWallpaper(jpeg(600, 400))!;
     expect((small.width, small.height), (600, 400), reason: 'ảnh nhỏ không phóng to');
     expect(processWallpaper(Uint8List.fromList(List.filled(500, 7))), isNull);

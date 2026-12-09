@@ -19,6 +19,10 @@ class HomeStyle {
     this.scope = scopeApp,
     this.cardStyle = cardSolid,
     this.overlay = 0.35,
+    this.blur = 0.0,
+    this.cardOpacity,
+    this.wallpaperFit = fitCover,
+    this.zoom = 1.0,
     this.wallpaperId,
     this.wallpaperW,
     this.wallpaperH,
@@ -40,7 +44,12 @@ class HomeStyle {
   static const scopeApp = 'app', scopeHome = 'home', scopeHero = 'hero';
   static const scopes = [scopeApp, scopeHome, scopeHero];
   static const cardSolid = 'solid', cardSoft = 'soft', cardGlass = 'glass';
+  static const fitCover = 'cover', fitContain = 'contain';
   static const maxOverlay = 0.8;
+  static const maxBlur = 20.0;
+  static const maxZoom = 2.5;
+  static const personalDefaultOverlay = 0.10;
+  static const personalDefaultCardAlpha = 0.85;
 
   /// Mặc định = Classic: người dùng cũ và mới thấy trang chủ y như trước.
   static const defaults = HomeStyle();
@@ -49,8 +58,20 @@ class HomeStyle {
   final String scope;
   final String cardStyle;
 
-  /// Độ phủ (scrim) người dùng chọn cho ảnh cá nhân, 0–0.8. App có thể tự tăng thêm để chữ đủ tương phản.
+  /// Độ phủ (scrim) người dùng chọn cho ảnh cá nhân, 0–0.8.
   final double overlay;
+
+  /// Độ mờ ảnh nền cá nhân (0–20). Mặc định 0 (rõ nét).
+  final double blur;
+
+  /// Độ đục thẻ tuỳ chỉnh (0.4–1.0). Null = theo kiểu thẻ.
+  final double? cardOpacity;
+
+  /// Chế độ hiển thị ảnh nền: 'cover' (lấp đầy) hoặc 'contain' (toàn ảnh).
+  final String wallpaperFit;
+
+  /// Mức thu phóng ảnh nền (1.0–2.5).
+  final double zoom;
 
   /// Id ảnh nền trong kho ảnh nền riêng của tài khoản (không phải đường dẫn).
   final String? wallpaperId;
@@ -84,6 +105,10 @@ class HomeStyle {
     'scope',
     'cardStyle',
     'overlay',
+    'blur',
+    'cardOpacity',
+    'wallpaperFit',
+    'zoom',
     'wallpaperLocalId',
     'wallpaperW',
     'wallpaperH',
@@ -123,6 +148,10 @@ class HomeStyle {
         scope: scope,
         cardStyle: const [cardSoft, cardGlass].contains(raw['cardStyle']) ? raw['cardStyle'] as String : cardSolid,
         overlay: num01(raw['overlay'], 0.35, maxOverlay),
+        blur: num01(raw['blur'], 0.0, maxBlur),
+        cardOpacity: raw['cardOpacity'] is num ? num01(raw['cardOpacity'], personalDefaultCardAlpha).clamp(0.4, 1.0) : null,
+        wallpaperFit: raw['wallpaperFit'] == fitContain ? fitContain : fitCover,
+        zoom: raw['zoom'] is num && (raw['zoom'] as num).isFinite ? (raw['zoom'] as num).toDouble().clamp(1.0, maxZoom) : 1.0,
         wallpaperId: wid,
         wallpaperW: size(raw['wallpaperW']),
         wallpaperH: size(raw['wallpaperH']),
@@ -149,6 +178,10 @@ class HomeStyle {
     'scope': scope,
     'cardStyle': cardStyle,
     'overlay': double.parse(overlay.toStringAsFixed(2)),
+    'blur': double.parse(blur.toStringAsFixed(1)),
+    if (cardOpacity != null) 'cardOpacity': double.parse(cardOpacity!.toStringAsFixed(2)),
+    'wallpaperFit': wallpaperFit,
+    'zoom': double.parse(zoom.toStringAsFixed(2)),
     'wallpaperLocalId': wallpaperId,
     'wallpaperW': wallpaperW,
     'wallpaperH': wallpaperH,
@@ -165,6 +198,11 @@ class HomeStyle {
     String? scope,
     String? cardStyle,
     double? overlay,
+    double? blur,
+    double? cardOpacity,
+    bool clearCardOpacity = false,
+    String? wallpaperFit,
+    double? zoom,
     double? alignX,
     double? alignY,
     bool? greeting,
@@ -174,6 +212,10 @@ class HomeStyle {
     scope: scope ?? this.scope,
     cardStyle: cardStyle ?? this.cardStyle,
     overlay: overlay ?? this.overlay,
+    blur: blur ?? this.blur,
+    cardOpacity: clearCardOpacity ? null : (cardOpacity ?? this.cardOpacity),
+    wallpaperFit: wallpaperFit ?? this.wallpaperFit,
+    zoom: zoom ?? this.zoom,
     wallpaperId: wallpaperId,
     wallpaperW: wallpaperW,
     wallpaperH: wallpaperH,
@@ -187,12 +229,17 @@ class HomeStyle {
   );
 
   /// Gắn ảnh mới (đã xử lý) và chuyển sang preset Cá nhân.
+  /// Ảnh cá nhân mới bắt đầu với overlay 10%, blur 0, độ đục thẻ 85% để ảnh luôn rõ nét.
   HomeStyle withWallpaper(String id, ProcessedWallpaper p) => HomeStyle(
     preset: personal,
     // Ảnh mới không tự phủ toàn app: mặc định chỉ trang chủ (ảnh rối → vùng chào hỏi)
     scope: p.busy ? scopeHero : (isPersonal && scope == scopeApp ? scopeApp : scopeHome),
     cardStyle: cardStyle,
-    overlay: overlay,
+    overlay: isPersonal ? overlay : personalDefaultOverlay,
+    blur: isPersonal ? blur : 0.0,
+    cardOpacity: isPersonal ? (cardOpacity ?? personalDefaultCardAlpha) : personalDefaultCardAlpha,
+    wallpaperFit: isPersonal ? wallpaperFit : fitCover,
+    zoom: 1.0,
     wallpaperId: id,
     wallpaperW: p.width,
     wallpaperH: p.height,
@@ -209,6 +256,10 @@ class HomeStyle {
     scope: isPersonal ? scopeApp : scope,
     cardStyle: cardStyle,
     overlay: overlay,
+    blur: blur,
+    cardOpacity: cardOpacity,
+    wallpaperFit: wallpaperFit,
+    zoom: zoom,
     greeting: greeting,
     styleAccent: styleAccent,
     extra: extra,
@@ -308,7 +359,7 @@ class ProcessedWallpaper {
 /// Tạo BẢN NỀN riêng từ ảnh gốc (không sửa ảnh gốc): xoay đúng theo EXIF, thu về ≤ [maxSide] px cạnh dài,
 /// JPEG ≤ [maxBytes] (giảm chất lượng rồi kích thước nếu cần), bỏ toàn bộ metadata (EXIF/GPS/chú thích).
 /// Chạy được trong isolate (compute). Ảnh không đọc được → null.
-ProcessedWallpaper? processWallpaper(Uint8List raw, {int maxSide = 1920, int maxBytes = 2 * 1024 * 1024}) {
+ProcessedWallpaper? processWallpaper(Uint8List raw, {int maxSide = 2560, int maxBytes = 4 * 1024 * 1024}) {
   img.Image? decoded;
   try {
     decoded = img.decodeImage(raw);
@@ -320,8 +371,8 @@ ProcessedWallpaper? processWallpaper(Uint8List raw, {int maxSide = 1920, int max
   img.Image fit(img.Image src, int side) {
     if (math.max(src.width, src.height) <= side) return src;
     return src.width >= src.height
-        ? img.copyResize(src, width: side, interpolation: img.Interpolation.average)
-        : img.copyResize(src, height: side, interpolation: img.Interpolation.average);
+        ? img.copyResize(src, width: side, interpolation: img.Interpolation.cubic)
+        : img.copyResize(src, height: side, interpolation: img.Interpolation.cubic);
   }
 
   im = fit(im, maxSide);
@@ -332,15 +383,15 @@ ProcessedWallpaper? processWallpaper(Uint8List raw, {int maxSide = 1920, int max
   }
 
   strip(im);
-  var quality = 84;
+  var quality = 90;
   var out = img.encodeJpg(im, quality: quality);
-  while (out.length > maxBytes && quality > 52) {
-    quality -= 8;
+  while (out.length > maxBytes && quality > 68) {
+    quality -= 6;
     out = img.encodeJpg(im, quality: quality);
   }
   var side = math.max(im.width, im.height);
-  while (out.length > maxBytes && side > 1080) {
-    side = (side * 0.8).round();
+  while (out.length > maxBytes && side > 1280) {
+    side = (side * 0.85).round();
     im = fit(im, side);
     strip(im);
     out = img.encodeJpg(im, quality: quality);

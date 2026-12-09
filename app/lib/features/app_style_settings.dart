@@ -28,6 +28,7 @@ class _AppStyleSettingsPageState extends ConsumerState<AppStyleSettingsPage> {
   bool saving = false;
   bool picking = false;
   bool confirming = false;
+  bool cleanView = false;
   bool get dirty => style != original;
 
   @override
@@ -181,9 +182,23 @@ class _AppStyleSettingsPageState extends ConsumerState<AppStyleSettingsPage> {
             AppStylePreview(
               style: style,
               screen: screen,
+              cleanView: cleanView,
               onScreen: (s) => setState(() => screen = s),
               onAlign: (x, y) => restyle(style.copyWith(alignX: x, alignY: y)),
             ),
+            if (style.isPersonal && style.wallpaperId != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FilterChip(
+                    avatar: Icon(cleanView ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 16),
+                    label: Text(cleanView ? 'Hiện giao diện' : 'Xem ảnh thuần'),
+                    selected: cleanView,
+                    onSelected: (v) => setState(() => cleanView = v),
+                  ),
+                ),
+              ),
             note('Chạm thanh điều hướng trong ô để xem từng màn. Số tiền luôn ẩn khi xem trước.'),
             if (picking) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
             if (forcesDark(style)) note('Midnight luôn dùng nền tối cho toàn ứng dụng; chọn phong cách khác để trở lại chế độ Sáng/Tối của bạn.'),
@@ -219,6 +234,21 @@ class _AppStyleSettingsPageState extends ConsumerState<AppStyleSettingsPage> {
                       ],
                     ),
                     if (style.wallpaperId != null) ...[
+                      label('Chế độ hiển thị'),
+                      chips(
+                        const [(HomeStyle.fitCover, 'Lấp đầy'), (HomeStyle.fitContain, 'Toàn ảnh')],
+                        style.wallpaperFit,
+                        (v) => restyle(style.copyWith(wallpaperFit: v)),
+                      ),
+                      label('Thu phóng: ${style.zoom.toStringAsFixed(1)}x'),
+                      Slider(
+                        value: style.zoom,
+                        min: 1.0,
+                        max: HomeStyle.maxZoom,
+                        divisions: 15,
+                        label: '${style.zoom.toStringAsFixed(1)}x',
+                        onChanged: (v) => restyle(style.copyWith(zoom: v)),
+                      ),
                       label('Vị trí ảnh'),
                       Row(
                         children: [
@@ -252,8 +282,51 @@ class _AppStyleSettingsPageState extends ConsumerState<AppStyleSettingsPage> {
                         label: '${(style.overlay * 100).round()}%',
                         onChanged: (v) => restyle(style.copyWith(overlay: v)),
                       ),
-                      if (tone != null && tone.scrim > style.overlay + 0.005)
-                        note('Tự tăng lên ${(tone.scrim * 100).round()}% để chữ và số luôn đủ tương phản.'),
+                      label('Làm mờ nền: ${style.blur.round()}'),
+                      Slider(
+                        value: style.blur,
+                        max: HomeStyle.maxBlur,
+                        divisions: 20,
+                        label: '${style.blur.round()}',
+                        onChanged: (v) => restyle(style.copyWith(blur: v)),
+                      ),
+                      (() {
+                        final curCardAlpha = (style.cardOpacity ?? HomeStyle.personalDefaultCardAlpha).clamp(0.4, 1.0);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            label('Độ đục thẻ: ${(curCardAlpha * 100).round()}%'),
+                            Slider(
+                              value: curCardAlpha,
+                              min: 0.4,
+                              max: 1.0,
+                              divisions: 12,
+                              label: '${(curCardAlpha * 100).round()}%',
+                              onChanged: (v) => restyle(style.copyWith(cardOpacity: v)),
+                            ),
+                            if (tone != null && tone.cardAlpha > curCardAlpha + 0.01)
+                              note('Tự tăng độ đục thẻ lên ${(tone.cardAlpha * 100).round()}% để chữ trong thẻ đạt độ tương phản ≥ 4.5:1.'),
+                          ],
+                        );
+                      })(),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => restyle(
+                            style.copyWith(
+                              overlay: HomeStyle.personalDefaultOverlay,
+                              blur: 0.0,
+                              cardOpacity: HomeStyle.personalDefaultCardAlpha,
+                              zoom: 1.0,
+                              alignX: 0,
+                              alignY: 0,
+                              wallpaperFit: HomeStyle.fitCover,
+                            ),
+                          ),
+                          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                          label: const Text('Khôi phục đề xuất (10% phủ · 0 mờ · 85% thẻ)'),
+                        ),
+                      ),
                     ],
                   ],
                   if (!style.isClassic) ...[

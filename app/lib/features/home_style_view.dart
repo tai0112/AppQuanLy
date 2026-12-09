@@ -86,21 +86,32 @@ enum PreviewScreen {
 /// [StyledNavBar] như app thật; dữ liệu giả, số tiền đã ẩn. Không đụng theme gốc / thanh trạng thái thật.
 /// Ảnh cá nhân: kéo trong ô để chọn vùng hiển thị.
 class AppStylePreview extends ConsumerWidget {
-  const AppStylePreview({super.key, required this.style, this.screen = PreviewScreen.home, this.onScreen, this.onAlign, this.height = 340});
+  const AppStylePreview({
+    super.key,
+    required this.style,
+    this.screen = PreviewScreen.home,
+    this.onScreen,
+    this.onAlign,
+    this.height = 340,
+    this.cleanView = false,
+  });
   final HomeStyle style;
   final PreviewScreen screen;
   final ValueChanged<PreviewScreen>? onScreen;
   final void Function(double x, double y)? onAlign;
   final double height;
+  final bool cleanView;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watchTables(const [E.appSettings]);
     final theme = appThemeFor(context, store, style);
     final name = ref.watch(sessionProvider.select((s) => s.user?['displayName'] as String?));
-    final content = Builder(
-      builder: (context) => _PreviewContent(style: style, screen: screen, name: name, layout: HomeLayout.of(store)),
-    );
+    final content = cleanView
+        ? const SizedBox.expand()
+        : Builder(
+            builder: (context) => _PreviewContent(style: style, screen: screen, name: name, layout: HomeLayout.of(store)),
+          );
     final onHome = screen == PreviewScreen.home;
     final decorate = style.decorated && (style.scope == HomeStyle.scopeApp || onHome);
     final page = decorate
@@ -118,19 +129,20 @@ class AppStylePreview extends ConsumerWidget {
         child: Stack(
           children: [
             Positioned.fill(child: page),
-            Positioned(
-              left: 10,
-              right: 10,
-              bottom: 8,
-              child: Builder(
-                builder: (context) => StyledNavBar(
-                  safeArea: false,
-                  items: [for (final s in PreviewScreen.values) (s.icon, s.label, 0)],
-                  selected: screen.index,
-                  onSelect: (i) => onScreen?.call(PreviewScreen.values[i]),
+            if (!cleanView)
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 8,
+                child: Builder(
+                  builder: (context) => StyledNavBar(
+                    safeArea: false,
+                    items: [for (final s in PreviewScreen.values) (s.icon, s.label, 0)],
+                    selected: screen.index,
+                    onSelect: (i) => onScreen?.call(PreviewScreen.values[i]),
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),

@@ -368,6 +368,7 @@ HomeTone toneFor(HomeStyle style, ThemeData theme, {bool strict = false}) {
   final dark = theme.brightness == Brightness.dark;
   final samples = style.isPersonal ? [grayOf(style.toneLo ?? 0), grayOf(style.toneHi ?? 1)] : (presetLook(style.preset, dark)?.samples ?? [scheme.surface]);
   final cardBase = cardBaseOf(scheme, dark);
+  final baseCardAlpha = style.isPersonal ? (style.cardOpacity ?? HomeStyle.personalDefaultCardAlpha) : cardAlphaFor(style.cardStyle);
   final key = Object.hashAll([
     ...samples,
     scheme.surface,
@@ -377,21 +378,39 @@ HomeTone toneFor(HomeStyle style, ThemeData theme, {bool strict = false}) {
     cardBase,
     style.isPersonal ? style.overlay : 0.0,
     style.cardStyle,
+    baseCardAlpha,
     strict,
   ]);
   final memo = _toneMemo;
   if (memo != null && memo.$1 == key) return memo.$2;
-  final tone = computeTone(
-    samples: samples,
-    scrimColor: scheme.surface,
-    onBackground: strict
-        ? [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 4.5), (scheme.primary, 4.5)]
-        : [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 3.0)],
-    cardColor: cardBase,
-    onCard: [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 4.5), (scheme.primary, 4.5)],
-    userScrim: style.isPersonal ? style.overlay : 0,
-    cardAlpha: cardAlphaFor(style.cardStyle),
-  );
+
+  final HomeTone tone;
+  if (style.isPersonal) {
+    // Ảnh cá nhân: tôn trọng độ phủ nền người dùng chọn, chỉ tăng độ đục thẻ nếu cần để bảo vệ tương phản chữ trong thẻ (CV09).
+    final userScrim = style.overlay.clamp(0.0, HomeStyle.maxOverlay);
+    final cardCheck = computeTone(
+      samples: samples,
+      scrimColor: scheme.surface,
+      onBackground: const [],
+      cardColor: cardBase,
+      onCard: [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 4.5), (scheme.primary, 4.5)],
+      userScrim: userScrim,
+      cardAlpha: baseCardAlpha,
+    );
+    tone = HomeTone(double.parse(userScrim.toStringAsFixed(2)), cardCheck.cardAlpha);
+  } else {
+    tone = computeTone(
+      samples: samples,
+      scrimColor: scheme.surface,
+      onBackground: strict
+          ? [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 4.5), (scheme.primary, 4.5)]
+          : [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 3.0)],
+      cardColor: cardBase,
+      onCard: [(scheme.onSurface, 4.5), (scheme.onSurfaceVariant, 4.5), (scheme.primary, 4.5)],
+      userScrim: 0,
+      cardAlpha: baseCardAlpha,
+    );
+  }
   _toneMemo = (key, tone);
   return tone;
 }

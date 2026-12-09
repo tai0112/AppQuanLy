@@ -60,6 +60,23 @@ class StyleBackdrop extends ConsumerWidget {
       children: [
         layer,
         if (tone.scrim > 0) ColoredBox(color: scheme.surface.withValues(alpha: tone.scrim)),
+        // Bảo vệ tương phản cục bộ ở vùng thanh trạng thái / AppBar khi dùng ảnh cá nhân rõ nét
+        if (style.isPersonal && bytes != null)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.paddingOf(context).top + kToolbarHeight + 20,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [scheme.surface.withValues(alpha: 0.65), scheme.surface.withValues(alpha: 0.0)],
+                ),
+              ),
+            ),
+          ),
       ],
     );
     final heroH = heroHeight ?? MediaQuery.paddingOf(context).top + kToolbarHeight + 150;
@@ -163,20 +180,35 @@ class _Wallpaper extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      // Giải mã đúng kích thước hiển thị (BoxFit.cover), không lớn hơn ảnh gốc → ít RAM.
+      // Giải mã sắc nét theo kích thước màn hình × DPR × zoom, không vượt quá kích thước ảnh gốc.
       final iw = (style.wallpaperW ?? 1440).toDouble(), ih = (style.wallpaperH ?? 1920).toDouble();
       final w = box.maxWidth.isFinite ? box.maxWidth : 400.0, h = box.maxHeight.isFinite ? box.maxHeight : 800.0;
-      final scale = math.max(w / iw, h / ih);
+      final contain = style.wallpaperFit == HomeStyle.fitContain;
+      final scale = contain ? math.min(w / iw, h / ih) : math.max(w / iw, h / ih);
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final decodeW = (iw * scale * dpr).round().clamp(64, iw.round());
-      return Image(
+      final decodeW = (iw * scale * dpr * style.zoom).round().clamp(64, iw.round());
+      final align = Alignment(style.alignX, style.alignY);
+      Widget imgWidget = Image(
         image: ResizeImage(MemoryImage(bytes), width: decodeW),
-        fit: BoxFit.cover,
-        alignment: Alignment(style.alignX, style.alignY),
+        fit: contain ? BoxFit.contain : BoxFit.cover,
+        alignment: align,
         gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
+        filterQuality: FilterQuality.high,
         excludeFromSemantics: true,
         errorBuilder: (_, _, _) => ColoredBox(color: fallback),
+      );
+      if (style.zoom > 1.001) {
+        imgWidget = Transform.scale(scale: style.zoom, alignment: align, child: imgWidget);
+      }
+      if (style.blur > 0.1) {
+        imgWidget = ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: style.blur, sigmaY: style.blur, tileMode: TileMode.mirror),
+          child: imgWidget,
+        );
+      }
+      return ColoredBox(
+        color: fallback,
+        child: ClipRect(child: imgWidget),
       );
     },
   );
