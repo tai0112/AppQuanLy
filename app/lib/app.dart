@@ -197,7 +197,15 @@ final router = GoRouter(
     GoRoute(path: '/schedule/important', pageBuilder: (c, s) => _page(s, const ImportantDatesPage())),
     GoRoute(
       path: '/schedule/detail',
-      pageBuilder: (c, s) => _page(s, EventDetailPage(id: _extra(s)['id'] as String, occurrence: _extra(s)['occurrence'] as DateTime?)),
+      pageBuilder: (c, s) => _page(
+        s,
+        EventDetailPage(
+          id: _extra(s)['id'] as String,
+          occurrence: _extra(s)['occurrence'] as DateTime?,
+          initialDay: _extra(s)['day'] as DateTime?,
+          focusItemId: _extra(s)['focusItemId'] as String?,
+        ),
+      ),
     ),
     GoRoute(path: '/feed', pageBuilder: (c, s) => _page(s, const FeedPage())),
     GoRoute(

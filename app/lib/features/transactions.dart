@@ -17,6 +17,7 @@ import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/location.dart';
 import '../data/logic.dart';
+import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/ocr.dart';
 import '../data/receipt_reader.dart';
@@ -1141,7 +1142,12 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: Text(Fmt.dayHeader(day), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          child: Text(
+                            LunarPrefs.of(ref.read(storeProvider)).showTx
+                                ? '${Fmt.dayHeader(day)} · ${LunarCalendar.fullLabel(day)}'
+                                : Fmt.dayHeader(day),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
                         if (t.income > 0)
                           Text(
@@ -1299,6 +1305,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
         isToday: day == today,
         outside: outside,
         look: look,
+        showLunar: !outside && LunarPrefs.of(ref.read(storeProvider)).showTx,
         totals: items.isEmpty ? null : f.totals(items),
         avatar: (t) {
           final photo = photoOf[t.id];
@@ -1528,6 +1535,7 @@ class _DayCell extends StatelessWidget {
     required this.avatar,
     this.holidays = const [],
     this.holidayColor = Colors.transparent,
+    this.showLunar = false,
   });
   final DateTime day;
   final List<Txn> items;
@@ -1535,7 +1543,7 @@ class _DayCell extends StatelessWidget {
   /// Ngày lễ của ô (chỉ đánh dấu, không ảnh hưởng tổng tiền).
   final List<HolidayOccurrence> holidays;
   final Color holidayColor;
-  final bool selected, isToday, outside;
+  final bool selected, isToday, outside, showLunar;
   final CalendarLook look;
   final ({double income, double expense})? totals;
   final Widget Function(Txn) avatar;
@@ -1640,6 +1648,15 @@ class _DayCell extends StatelessWidget {
                         '${day.day}',
                         style: TextStyle(fontSize: 12, fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600, color: numColor),
                       ),
+                      if (showLunar) ...[
+                        const SizedBox(width: 2),
+                        RichText(
+                          text: TextSpan(
+                            text: LunarCalendar.shortLabel(day),
+                            style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
                       if (holidays.isNotEmpty) ...[const SizedBox(width: 2), HolidayMarker(count: holidays.length, color: holidayColor, size: 5)],
                     ],
                   ),

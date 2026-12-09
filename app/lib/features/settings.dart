@@ -9,6 +9,7 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
+import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
@@ -1668,6 +1669,34 @@ class TimeSettingsPage extends ConsumerWidget {
             ],
           ),
           const CalendarLookSection(),
+          Builder(
+            builder: (context) {
+              final lp = LunarPrefs.of(store);
+              return FormSection(
+                title: 'Âm lịch Việt Nam',
+                children: [
+                  SwitchListTile(
+                    title: const Text('Hiện trên Lịch trình'),
+                    subtitle: const Text('Hiển thị ngày âm cạnh ngày dương ở lịch tháng, tuần và ngày'),
+                    value: lp.showSchedule,
+                    onChanged: (v) => lp.copyWith(showSchedule: v).save(store),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Hiện trên Lịch giao dịch'),
+                    subtitle: const Text('Hiển thị ngày âm trên lịch giao dịch (không đổi tổng thu chi)'),
+                    value: lp.showTx,
+                    onChanged: (v) => lp.copyWith(showTx: v).save(store),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Hiện ở Trang chủ'),
+                    subtitle: const Text('Hiển thị ngày âm lịch hôm nay ở phần đầu trang chủ'),
+                    value: lp.showHome,
+                    onChanged: (v) => lp.copyWith(showHome: v).save(store),
+                  ),
+                ],
+              );
+            },
+          ),
           FormSection(
             title: 'Ngày nghỉ lễ',
             children: [

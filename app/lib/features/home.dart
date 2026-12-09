@@ -9,6 +9,7 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/logic.dart';
+import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/session.dart';
 import '../providers.dart';
@@ -391,7 +392,14 @@ SectionTitle(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   HomeGreeting(name: name, timeOfDay: style.greeting),
-                  Text(Fmt.dayHeader(DateTime.now()), style: TextStyle(fontSize: 13, color: styled ? scheme.onSurface : scheme.onSurfaceVariant)),
+                  Text(
+                    LunarPrefs.of(store).showHome
+                        ? '${Fmt.dayHeader(DateTime.now())} · ${LunarCalendar.fullLabel(DateTime.now())}'
+                        : Fmt.dayHeader(DateTime.now()),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: styled ? scheme.onSurface : scheme.onSurfaceVariant),
+                  ),
                 ],
               )),]),
               actions: [

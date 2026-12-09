@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'local_store.dart';
 
 /// Ngày âm lịch Việt Nam. [leap] = tháng nhuận.
 class LunarDate {
@@ -196,5 +199,81 @@ class LunarCalendar {
     if (start == null) return null;
     if (l.day == 30 && monthLength(l.month, l.year, leap: l.leap) != 30) return null;
     return _jdToDate(start + l.day - 1);
+  }
+
+  static final Map<int, LunarDate?> _cache = {};
+
+  /// Dương → âm có cache giới hạn (tối đa 400 ngày) để lưới tháng/tuần không tính lại mỗi khung hình.
+  static LunarDate? fromSolarCached(DateTime d) {
+    final key = d.year * 10000 + d.month * 100 + d.day;
+    if (_cache.containsKey(key)) return _cache[key];
+    final res = fromSolar(d);
+    if (_cache.length >= 400) _cache.remove(_cache.keys.first);
+    _cache[key] = res;
+    return res;
+  }
+
+  /// Nhãn ngắn trong ô lịch: mùng 1 hiện `1/tháng`, tháng nhuận thêm `N`, ngày thường hiện số ngày.
+  static String shortLabel(DateTime d) {
+    final l = fromSolarCached(d);
+    if (l == null) return '';
+    final leap = l.leap ? 'N' : '';
+    return l.day == 1 ? '1/${l.month}$leap' : '${l.day}$leap';
+  }
+
+  /// Nhãn đầy đủ ở tiêu đề ngày: `Mùng 1/11 ÂL` hoặc `15/11 nhuận ÂL`.
+  static String fullLabel(DateTime d) {
+    final l = fromSolarCached(d);
+    if (l == null) return '';
+    final prefix = l.day <= 10 ? 'Mùng ' : '';
+    return '$prefix${l.day}/${l.month}${l.leap ? ' nhuận' : ''} ÂL';
+  }
+}
+
+/// Tuỳ chọn hiển thị âm lịch (lưu cục bộ trên máy, giữ nguyên khoá lạ).
+class LunarPrefs {
+  const LunarPrefs({
+    this.showSchedule = true,
+    this.showTx = true,
+    this.showHome = true,
+    this.extra = const {},
+  });
+
+  final bool showSchedule;
+  final bool showTx;
+  final bool showHome;
+  final Map<String, dynamic> extra;
+
+  static const _metaKey = 'lunarPrefs';
+
+  static LunarPrefs of(LocalStore store) {
+    final raw = store.meta(_metaKey);
+    if (raw == null || raw.isEmpty) return const LunarPrefs();
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return const LunarPrefs();
+      return LunarPrefs(
+        showSchedule: m['showSchedule'] != false,
+        showTx: m['showTx'] != false,
+        showHome: m['showHome'] != false,
+        extra: {
+          for (final e in m.entries)
+            if (e.key is String && e.key != 'showSchedule' && e.key != 'showTx' && e.key != 'showHome') e.key as String: e.value,
+        },
+      );
+    } catch (_) {
+      return const LunarPrefs();
+    }
+  }
+
+  LunarPrefs copyWith({bool? showSchedule, bool? showTx, bool? showHome}) => LunarPrefs(
+    showSchedule: showSchedule ?? this.showSchedule,
+    showTx: showTx ?? this.showTx,
+    showHome: showHome ?? this.showHome,
+    extra: extra,
+  );
+
+  void save(LocalStore store) {
+    store.setMeta(_metaKey, jsonEncode({...extra, 'showSchedule': showSchedule, 'showTx': showTx, 'showHome': showHome}));
   }
 }

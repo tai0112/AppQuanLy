@@ -76,7 +76,13 @@ class ScheduleIndex {
   List<EventItemRec> itemsOn(String eventId, DateTime day) {
     final iso = Fmt.isoDate(day);
     final list = (_items[eventId] ?? const <EventItemRec>[]).where((i) => i.occurrenceDate == null || i.occurrenceDate == iso).toList()
-      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+      ..sort((a, b) {
+        final sm = a.startMinutes.compareTo(b.startMinutes);
+        if (sm != 0) return sm;
+        final so = ((a.m['sortOrder'] as num?)?.toInt() ?? 0).compareTo((b.m['sortOrder'] as num?)?.toInt() ?? 0);
+        if (so != 0) return so;
+        return a.id.compareTo(b.id);
+      });
     return list;
   }
 

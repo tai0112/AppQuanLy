@@ -24,6 +24,7 @@ import '../data/location.dart';
 import '../data/logic.dart';
 import '../data/lunar.dart';
 import '../data/models.dart';
+import '../data/activity_time_defaults.dart';
 import '../data/schedule_index.dart';
 import '../data/schedule_time.dart';
 import '../data/time_config.dart';
@@ -32,6 +33,7 @@ import 'categories.dart';
 import 'common.dart';
 import 'holidays_view.dart';
 import 'important_dates.dart';
+import 'relationship_action.dart';
 import '../core/motion.dart';
 
 const _kinds = {1: ('Đi chơi', Icons.beach_access_rounded), 2: ('Công việc', Icons.work_rounded), 99: ('Khác', Icons.event_rounded)};
@@ -240,7 +242,17 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                   style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: sel ? scheme.onPrimary : (isToday ? scheme.primary : null)),
                 ),
               ),
-              const SizedBox(height: 5),
+              const SizedBox(height: 1),
+              if (LunarPrefs.of(store).showSchedule)
+                Text(
+                  LunarCalendar.shortLabel(d),
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: sel ? scheme.onPrimary.withValues(alpha: 0.85) : scheme.onSurfaceVariant,
+                  ),
+                ),
+              const SizedBox(height: 3),
               SizedBox(
                 height: 6,
                 child: Row(
@@ -524,7 +536,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SectionTitle(
-                        Fmt.dayHeader(day),
+                        LunarPrefs.of(store).showSchedule ? '${Fmt.dayHeader(day)} · ${LunarCalendar.fullLabel(day)}' : Fmt.dayHeader(day),
                         trailing: items.isEmpty
                             ? null
                             : Container(
@@ -635,6 +647,7 @@ class _MonthGrid extends StatelessWidget {
                               look: look,
                               holidays: outside ? const [] : holidays.on(d),
                               holidayColor: holidayMark,
+                              showLunar: !outside && LunarPrefs.of(store).showSchedule,
                             ),
                           );
                         },
@@ -1078,8 +1091,11 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
         error: true,
       );
     }
-    final lunarOn = important && calType == CalendarKind.lunar;
+    final lunarOn = calType == CalendarKind.lunar;
     if (lunarOn && (lunar == null || LunarCalendar.toSolar(lunar!) == null)) return showToast(context, 'Ngày âm lịch không hợp lệ', error: true);
+    if (lunarOn && freq != 'NONE' && freq != 'YEARLY') {
+      return showToast(context, 'Âm lịch chỉ hỗ trợ một lần hoặc lặp hằng năm', error: true);
+    }
     if (important && freq != 'NONE' && freq != 'YEARLY' && (lunarOn || freq != 'MONTHLY')) {
       return showToast(context, lunarOn ? 'Âm lịch chỉ lặp hằng năm' : 'Ngày quan trọng chỉ lặp hằng tháng / hằng năm', error: true);
     }
@@ -1105,15 +1121,13 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
       // Tắt "quan trọng" chỉ đổi cờ: cấu hình còn lại giữ nguyên nhưng không có tác dụng (bật lại không phải nhập lại).
       'isImportant': important,
       if (important || existing?['countdownMode'] == null) 'countdownMode': cdMode,
+      'calendarType': calType,
+      'lunarDateJson': lunarOn
+          ? LunarSpec(day: lunar!.day, month: lunar!.month, year: lunar!.year, leap: lunar!.leap, leapPolicy: leapPolicy).encode()
+          : null,
       if (important) ...{
-        'calendarType': calType,
-        'lunarDateJson': lunarOn
-            ? LunarSpec(day: lunar!.day, month: lunar!.month, year: lunar!.year, leap: lunar!.leap, leapPolicy: leapPolicy).encode()
-            : null,
         // Lịch mới: mặc định 7/1/0 lúc 09:00. Lịch cũ: chỉ ghi khi người dùng sửa phần nhắc (không tự bật lại nhắc đã tắt).
         'reminderOffsetsJson': existing == null || rspecTouched ? rspec.encode() : existing['reminderOffsetsJson'],
-      } else ...{
-        'calendarType': existing?['calendarType'] ?? CalendarKind.solar,
       },
     });
     _saving = true;
@@ -1287,6 +1301,48 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
     });
   }
 
+  Widget _lunarPickerBlock(ColorScheme scheme) {
+    final leapOrigin = lunar?.leap ?? false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 10),
+        AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          child: InfoTile(
+            icon: Icons.nightlight_round,
+            label: 'Ngày âm gốc',
+            value: lunar == null
+                ? 'Chọn ngày'
+                : '${lunar!.day}/${lunar!.month}${lunar!.leap ? ' nhuận' : ''}/${lunar!.year} · dương ${Fmt.date(start)}',
+            color: color,
+            onTap: _pickLunar,
+          ),
+        ),
+        if (leapOrigin) ...[
+          const SizedBox(height: 8),
+          Text('Năm không có tháng ${lunar!.month} nhuận:', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: _stripH(38),
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _chip('Bỏ qua năm đó', leapPolicy == 'skip', () => setState(() => leapPolicy = 'skip')),
+                _chip('Dùng tháng ${lunar!.month} thường', leapPolicy == 'normal', () => setState(() => leapPolicy = 'normal')),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          'Quy đổi theo lịch Việt Nam (UTC+7). Ngày 30 ở tháng thiếu sẽ tính là ngày 29.',
+          style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
   Future<void> _pickLunar() async {
     final l = await showLunarDatePicker(context, initial: lunar ?? LunarCalendar.fromSolar(start) ?? const LunarDate(1, 1, 2025));
     final s = l == null ? null : LunarCalendar.toSolar(l);
@@ -1300,8 +1356,6 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
   }
 
   Widget _importantSection(ColorScheme scheme) {
-    final lunarOn = important && calType == CalendarKind.lunar;
-    final leapOrigin = lunarOn && (lunar?.leap ?? false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1334,52 +1388,6 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      height: _stripH(38),
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          _chip('Dương lịch', calType == CalendarKind.solar, () => _setCalType(CalendarKind.solar), icon: Icons.wb_sunny_rounded),
-                          _chip('Âm lịch', calType == CalendarKind.lunar, () => _setCalType(CalendarKind.lunar), icon: Icons.nightlight_round),
-                        ],
-                      ),
-                    ),
-                    if (lunarOn) ...[
-                      const SizedBox(height: 10),
-                      AppCard(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                        child: InfoTile(
-                          icon: Icons.nightlight_round,
-                          label: 'Ngày âm gốc',
-                          value: lunar == null
-                              ? 'Chọn ngày'
-                              : '${lunar!.day}/${lunar!.month}${lunar!.leap ? ' nhuận' : ''}/${lunar!.year} · dương ${Fmt.date(start)}',
-                          color: color,
-                          onTap: _pickLunar,
-                        ),
-                      ),
-                      if (leapOrigin) ...[
-                        const SizedBox(height: 8),
-                        Text('Năm không có tháng ${lunar!.month} nhuận:', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
-                        const SizedBox(height: 6),
-                        SizedBox(
-                          height: _stripH(38),
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              _chip('Bỏ qua năm đó', leapPolicy == 'skip', () => setState(() => leapPolicy = 'skip')),
-                              _chip('Dùng tháng ${lunar!.month} thường', leapPolicy == 'normal', () => setState(() => leapPolicy = 'normal')),
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 6),
-                      Text(
-                        'Quy đổi theo lịch Việt Nam (UTC+7). Ngày 30 ở tháng thiếu sẽ tính là ngày 29.',
-                        style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
                     SizedBox(
                       height: _stripH(38),
                       child: ListView(
@@ -1700,6 +1708,18 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                 ],
               ),
             ),
+            SizedBox(
+              height: _stripH(38),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _chip('Dương lịch', calType == CalendarKind.solar, () => _setCalType(CalendarKind.solar), icon: Icons.wb_sunny_rounded),
+                  _chip('Âm lịch', calType == CalendarKind.lunar, () => _setCalType(CalendarKind.lunar), icon: Icons.nightlight_round),
+                ],
+              ),
+            ),
+            if (calType == CalendarKind.lunar) _lunarPickerBlock(scheme),
+            const SizedBox(height: 10),
             Row(
               children: [
                 _timeBlock('Bắt đầu', start, () async {
@@ -1781,6 +1801,41 @@ class _EventEditPageState extends ConsumerState<EventEditPage> {
                 _ => const SizedBox(width: double.infinity),
               },
             ),
+            if (widget.id != null)
+              (() {
+                final childItems = ref.read(storeProvider).all(E.eventItems).map(EventItemRec.new).where((i) => i.eventId == widget.id).toList();
+                final affected = ActivityTimeDefaults.affectedItemsOnParentChange(
+                  newStart: start,
+                  newEnd: end,
+                  newAllDay: allDay,
+                  items: childItems,
+                );
+                if (affected.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.info_outline_rounded, size: 18, color: AppColors.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Có ${affected.length} hoạt động con nằm ngoài khung giờ mới. Các hoạt động con vẫn được giữ nguyên để bạn tự điều chỉnh sau khi lưu.',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              })(),
             const SizedBox(height: 10),
             SizedBox(
               height: _stripH(38),
@@ -2009,199 +2064,336 @@ Future<(int, int)?> _pickTime(BuildContext context, (int, int) initial) async {
   return t == null ? null : (t.hour, t.minute);
 }
 
-/// Thêm / sửa một hoạt động theo giờ.
+/// Thêm / sửa một hoạt động con thuộc lịch trình cha.
 Future<void> editEventItem(
   BuildContext context,
   WidgetRef ref, {
   required EventRec event,
   required DateTime day,
+  DateTime? occurrence,
   EventItemRec? item,
   (int, int)? suggestStart,
 
   /// Giờ kết thúc gợi ý, tính bằng phút từ 00:00 của [day] (1440 = 00:00 hôm sau).
   int? suggestEndMin,
 }) async {
+  final store = ref.read(storeProvider);
+  final cfg = TimeConfig.of(store);
+  final occStart = occurrence ?? event.startAt;
+  final occEnd = event.endAt == null ? null : occStart.add(event.endAt!.difference(event.startAt));
+  final existingOnDay = eventItemsOn(store, event.id, day);
+
+  final resolved = ActivityTimeDefaults.resolve(
+    event: event,
+    occurrenceStart: occStart,
+    occurrenceEnd: occEnd,
+    selectedDay: day,
+    existingItemsOnDay: existingOnDay,
+    editingItem: item,
+    explicitStart: suggestStart,
+    explicitEndMin: suggestEndMin,
+    timeConfig: cfg,
+  );
+
   final title = TextEditingController(text: item?.title);
   final location = TextEditingController(text: item?.location);
   final note = TextEditingController(text: item?.note);
   final cost = TextEditingController(text: amountText(item?.cost));
-  final cfg = TimeConfig.of(ref.read(storeProvider));
-  var start = item?.start ?? suggestStart ?? (cfg.priorityStartHour.clamp(0, 23), 0);
-  (int, int)? end = item?.end;
+  var start = resolved.start;
+  (int, int)? end = resolved.end;
   // Lệch ngày của giờ kết thúc (0 = cùng ngày, 1 = hôm sau): hoạt động qua đêm giữ đúng ngày, không modulo 24.
-  var endOff = item?.endDayOffset ?? 0;
-  void setEndAbs(int m) {
-    end = ((m % 1440) ~/ 60, m % 60);
-    endOff = m ~/ 1440;
-  }
-
-  if (item == null && suggestEndMin != null) {
-    setEndAbs(suggestEndMin);
-  } else if (item == null && cfg.defaultActivityMinutes > 0) {
-    setEndAbs(start.$1 * 60 + start.$2 + cfg.defaultActivityMinutes);
-  }
+  var endOff = resolved.endDayOffset;
   int startAbs() => start.$1 * 60 + start.$2;
   int? endAbs() => end == null ? null : end!.$1 * 60 + end!.$2 + endOff * 1440;
   var saving = false;
   var icon = item?.icon ?? 'event';
+  String? titleError;
+  String? timeError;
+  var initialWarning = resolved.warning;
   final color = hexColor(event.color, Theme.of(context).colorScheme.primary);
   // Ảnh của hoạt động: chỉ ghi vào kho khi bấm Lưu/Thêm.
   final itemId = item?.id ?? newId();
-  final oldPhotos = ref.read(storeProvider).all(E.eventPhotos).map(EventPhoto.new).where((p) => p.eventItemId == itemId).toList();
+  final oldPhotos = store.all(E.eventPhotos).map(EventPhoto.new).where((p) => p.eventItemId == itemId).toList();
   final photoIds = [for (final p in oldPhotos) p.fileId];
+
+  String? currentBoundsWarning() {
+    final live = ActivityTimeDefaults.checkBounds(
+      event: event,
+      occurrenceStart: occStart,
+      occurrenceEnd: occEnd,
+      selectedDay: day,
+      start: start,
+      end: end,
+      endDayOffset: end == null ? 0 : endOff,
+    );
+    return live ?? initialWarning;
+  }
+
+  final parentTimeText = event.isAllDay
+      ? 'Cả ngày'
+      : '${Fmt.time(occStart)}${occEnd != null ? ' – ${Fmt.time(occEnd)}' : ''}';
 
   await showModalBottomSheet(
     sheetAnimationStyle: kSheetAnim,
     context: context,
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => FormSheetBody(
-        dirty: () => [title.text, location.text, note.text, cost.text, start, end, endOff, icon, photoIds.length].join('|'),
-        listen: [title, location, note, cost],
-        dirtyMessage: 'Hoạt động chưa được lưu.',
-        padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
-        action: Row(
-          children: [
-            if (item != null)
-              TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: AppColors.expense),
-                onPressed: () {
-                  final store = ref.read(storeProvider);
-                  for (final p in oldPhotos) {
-                    store.remove(E.eventPhotos, p.id);
-                  }
-                  store.remove(E.eventItems, item.id);
-                  Navigator.pop(ctx);
-                },
-                icon: const Icon(Icons.delete_outline_rounded),
-                label: const Text('Xoá'),
-              ),
-            if (item != null) const SizedBox(width: 8),
-            Expanded(
-              child: FormSaveButton(
-                label: item == null ? 'Thêm' : 'Lưu',
-                onPressed: () {
-                  if (saving) return;
-                  if (title.text.trim().isEmpty) return showToast(ctx, 'Nhập tên hoạt động', error: true);
-                  final ea = endAbs();
-                  if (ea != null && ea <= startAbs()) {
-                    return showToast(ctx, 'Kết thúc phải sau bắt đầu — chọn "Kết thúc hôm sau" nếu hoạt động qua đêm', error: true);
-                  }
-                  saving = true;
-                  final store = ref.read(storeProvider);
-                  store.put(E.eventItems, {
-                    ...?item?.m,
-                    'id': itemId,
-                    'eventId': event.id,
-                    'occurrenceDate': Fmt.isoDate(day),
-                    'startTime': timeIso(start),
-                    'endTime': end == null ? null : timeIso(end!),
-                    'endDayOffset': end == null ? 0 : endOff,
-                    'title': title.text.trim(),
-                    'location': location.text.trim().isEmpty ? null : location.text.trim(),
-                    'note': note.text.trim().isEmpty ? null : note.text.trim(),
-                    'cost': cost.text.trim().isEmpty ? null : parseAmount(cost.text),
-                    'icon': icon,
-                    'isDone': item?.isDone ?? false,
-                    'sortOrder': 0,
-                    'addedByUserId': item?.m['addedByUserId'] ?? ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
-                  });
-                  for (final p in oldPhotos) {
-                    if (!photoIds.contains(p.fileId)) store.remove(E.eventPhotos, p.id);
-                  }
-                  final had = {for (final p in oldPhotos) p.fileId};
-                  for (final (i, fid) in photoIds.indexed) {
-                    if (had.contains(fid)) continue;
-                    store.put(E.eventPhotos, {
-                      'eventId': event.id,
-                      'eventItemId': itemId,
-                      'fileId': fid,
-                      'occurrenceDate': Fmt.isoDate(day),
-                      'addedByUserId': ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
-                      'sortOrder': i,
-                    });
-                  }
-                  Haptic.lightImpact();
-                  Navigator.pop(ctx);
-                },
-              ),
-            ),
-          ],
-        ),
-        children: [
-          Text(item == null ? 'Thêm hoạt động · ${Fmt.dayHeader(day)}' : 'Sửa hoạt động', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 14),
-          Row(
+      builder: (ctx, set) {
+        final scheme = Theme.of(ctx).colorScheme;
+        final boundsWarning = currentBoundsWarning();
+        return FormSheetBody(
+          dirty: () => [title.text, location.text, note.text, cost.text, start, end, endOff, icon, photoIds.length].join('|'),
+          listen: [title, location, note, cost],
+          dirtyMessage: 'Hoạt động chưa được lưu.',
+          padding: const EdgeInsets.fromLTRB(FormTokens.hPad, 0, FormTokens.hPad, 16),
+          action: Row(
             children: [
-              Expanded(
-                child: _TimeBox(
-                  label: 'Bắt đầu',
-                  value: timeStr(start),
-                  color: color,
-                  onTap: () async {
-                    final t = await _pickTime(ctx, start);
-                    if (t != null) set(() => start = t);
+              if (item != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: ctx,
+                      builder: (d) => AlertDialog(
+                        title: const Text('Xoá hoạt động?'),
+                        content: Text('Xoá "${item.title}" khỏi lịch trình?'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Huỷ')),
+                          FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+                            onPressed: () => Navigator.pop(d, true),
+                            child: const Text('Xoá'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                    final st = ref.read(storeProvider);
+                    for (final p in oldPhotos) {
+                      st.remove(E.eventPhotos, p.id);
+                    }
+                    st.remove(E.eventItems, item.id);
+                    if (ctx.mounted) Navigator.pop(ctx);
                   },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('Xoá'),
                 ),
-              ),
-              const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Icon(Icons.arrow_forward_rounded)),
+              if (item != null) const SizedBox(width: 8),
               Expanded(
-                child: _TimeBox(
-                  label: endOff > 0 ? 'Kết thúc · hôm sau' : 'Kết thúc',
-                  value: end == null ? '--:--' : timeStr(end!),
-                  color: color,
-                  onTap: () async {
-                    final t = await _pickTime(ctx, end ?? ((start.$1 + 1) % 24, start.$2));
-                    if (t != null) set(() => end = t);
+                child: FormSaveButton(
+                  label: item == null ? 'Thêm' : 'Lưu',
+                  onPressed: () {
+                    if (saving) return;
+                    final t = title.text.trim();
+                    final ea = endAbs();
+                    String? tErr;
+                    String? tmErr;
+                    if (t.isEmpty) tErr = 'Vui lòng nhập tên hoạt động';
+                    if (ea != null && ea <= startAbs()) {
+                      tmErr = 'Giờ kết thúc phải sau giờ bắt đầu — bật "Kết thúc hôm sau" nếu qua đêm';
+                    }
+                    if (tErr != null || tmErr != null) {
+                      set(() {
+                        titleError = tErr;
+                        timeError = tmErr;
+                      });
+                      return;
+                    }
+                    saving = true;
+                    final st = ref.read(storeProvider);
+                    st.put(E.eventItems, {
+                      ...?item?.m,
+                      'id': itemId,
+                      'eventId': event.id,
+                      'occurrenceDate': Fmt.isoDate(day),
+                      'startTime': timeIso(start),
+                      'endTime': end == null ? null : timeIso(end!),
+                      'endDayOffset': end == null ? 0 : endOff,
+                      'title': t,
+                      'location': location.text.trim().isEmpty ? null : location.text.trim(),
+                      'note': note.text.trim().isEmpty ? null : note.text.trim(),
+                      'cost': cost.text.trim().isEmpty ? null : parseAmount(cost.text),
+                      'icon': icon,
+                      'isDone': item?.isDone ?? false,
+                      'sortOrder': item?.m['sortOrder'] ?? existingOnDay.length,
+                      'addedByUserId': item?.m['addedByUserId'] ?? ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
+                    });
+                    for (final p in oldPhotos) {
+                      if (!photoIds.contains(p.fileId)) st.remove(E.eventPhotos, p.id);
+                    }
+                    final had = {for (final p in oldPhotos) p.fileId};
+                    for (final (i, fid) in photoIds.indexed) {
+                      if (had.contains(fid)) continue;
+                      st.put(E.eventPhotos, {
+                        'eventId': event.id,
+                        'eventItemId': itemId,
+                        'fileId': fid,
+                        'occurrenceDate': Fmt.isoDate(day),
+                        'addedByUserId': ref.read(sessionProvider).userId ?? '00000000-0000-0000-0000-000000000000',
+                        'sortOrder': i,
+                      });
+                    }
+                    Haptic.lightImpact();
+                    Navigator.pop(ctx);
                   },
                 ),
               ),
             ],
           ),
-          // Thời lượng + lựa chọn kết thúc hôm sau (qua đêm), cảnh báo khi kết thúc sớm hơn bắt đầu.
-          if (end != null) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              item == null ? 'Thêm hoạt động' : 'Sửa hoạt động',
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Row(
               children: [
-                FilterChip(
-                  avatar: const Icon(Icons.nightlight_round, size: 16),
-                  label: const Text('Kết thúc hôm sau'),
-                  selected: endOff > 0,
-                  onSelected: (v) => set(() => endOff = v ? 1 : 0),
-                ),
-                if (endAbs()! > startAbs())
-                  Text(
-                    'Thời lượng ${ScheduleTime.durationLabel(endAbs()! - startAbs())}',
-                    style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                Icon(Icons.event_note_rounded, size: 14, color: color),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${event.title} · ${Fmt.dayHeader(day)} ($parentTimeText)',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                   ),
+                ),
               ],
             ),
-            if (endAbs()! <= startAbs())
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: _TimeBox(
+                    label: 'Bắt đầu',
+                    value: timeStr(start),
+                    color: color,
+                    onTap: () async {
+                      final t = await _pickTime(ctx, start);
+                      if (t != null) {
+                        set(() {
+                          start = t;
+                          timeError = null;
+                          initialWarning = null;
+                        });
+                      }
+                    },
+                  ),
+                ),
+                const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Icon(Icons.arrow_forward_rounded)),
+                Expanded(
+                  child: _TimeBox(
+                    label: endOff > 0 ? 'Kết thúc · hôm sau' : 'Kết thúc',
+                    value: end == null ? '--:--' : timeStr(end!),
+                    color: color,
+                    onClear: end == null
+                        ? null
+                        : () => set(() {
+                            end = null;
+                            endOff = 0;
+                            timeError = null;
+                            initialWarning = null;
+                          }),
+                    onTap: () async {
+                      final t = await _pickTime(ctx, end ?? ((start.$1 + 1) % 24, start.$2));
+                      if (t != null) {
+                        set(() {
+                          end = t;
+                          timeError = null;
+                          initialWarning = null;
+                        });
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+            // Thời lượng + lựa chọn kết thúc hôm sau (qua đêm), cảnh báo khi kết thúc sớm hơn bắt đầu.
+            if (end != null) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    avatar: const Icon(Icons.nightlight_round, size: 16),
+                    label: const Text('Kết thúc hôm sau'),
+                    selected: endOff > 0,
+                    onSelected: (v) => set(() {
+                      endOff = v ? 1 : 0;
+                      timeError = null;
+                    }),
+                  ),
+                  if (endAbs()! > startAbs())
+                    Text(
+                      'Thời lượng ${ScheduleTime.durationLabel(endAbs()! - startAbs())}',
+                      style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                    ),
+                ],
+              ),
+              if (endAbs()! <= startAbs())
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      Text('Giờ kết thúc sớm hơn bắt đầu.', style: TextStyle(fontSize: 12.5, color: scheme.error)),
+                      TextButton(
+                        onPressed: () => set(() {
+                          endOff = 1;
+                          timeError = null;
+                        }),
+                        child: Text('Chuyển sang hôm sau (${ScheduleTime.durationLabel(end!.$1 * 60 + end!.$2 + 1440 - startAbs())})'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (timeError != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  children: [
-                    Text('Giờ kết thúc sớm hơn bắt đầu.', style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.error)),
-                    TextButton(
-                      onPressed: () => set(() => endOff = 1),
-                      child: Text('Chuyển sang hôm sau (${ScheduleTime.durationLabel(end!.$1 * 60 + end!.$2 + 1440 - startAbs())})'),
-                    ),
-                  ],
+                child: Text(timeError!, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.error)),
+              ),
+            if (boundsWarning != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, size: 16, color: AppColors.warning),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          boundsWarning,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-          ],
-          const SizedBox(height: FormTokens.fieldGap),
-          TextField(
-            controller: title,
-            autofocus: item == null,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            decoration: const InputDecoration(labelText: 'Tên hoạt động', hintText: 'Làm gì? (VD: Ăn sáng phở)'),
-          ),
+            const SizedBox(height: FormTokens.fieldGap),
+            TextField(
+              controller: title,
+              autofocus: item == null,
+              onChanged: (_) {
+                if (titleError != null) set(() => titleError = null);
+              },
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              decoration: InputDecoration(
+                labelText: 'Tên hoạt động',
+                hintText: 'Làm gì? (VD: Ăn sáng phở)',
+                errorText: titleError,
+              ),
+            ),
           const SizedBox(height: 8),
           SizedBox(
             // Cao thêm theo cỡ chữ hệ thống để nhãn chip không bị cắt (36 ở cỡ chữ thường).
@@ -2270,34 +2462,52 @@ Future<void> editEventItem(
             onRemove: (id) => set(() => photoIds.remove(id)),
           ),
         ],
-      ),
+      );
+      },
     ),
   );
 }
 
 class _TimeBox extends StatelessWidget {
-  const _TimeBox({required this.label, required this.value, required this.color, required this.onTap});
+  const _TimeBox({required this.label, required this.value, required this.color, required this.onTap, this.onClear});
   final String label;
   final String value;
   final Color color;
   final VoidCallback onTap;
+  final VoidCallback? onClear;
 
   @override
   Widget build(BuildContext context) => Pressable(
     onTap: onTap,
     child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(16)),
-      child: Column(
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          Text(
-            label,
-            style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+          Column(
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+              ),
+              Text(
+                value,
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color),
+              ),
+            ],
           ),
-          Text(
-            value,
-            style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: color),
-          ),
+          if (onClear != null)
+            Positioned(
+              right: 0,
+              top: 0,
+              child: GestureDetector(
+                onTap: onClear,
+                child: Icon(Icons.close_rounded, size: 16, color: color.withValues(alpha: 0.7)),
+              ),
+            ),
         ],
       ),
     ),
@@ -2548,9 +2758,21 @@ class _OutsideBar extends StatelessWidget {
 /// Chạm vào chỗ trống để thêm hoạt động đúng giờ đó. Khung vẽ theo chế độ Giờ ưu tiên / Cả ngày, nhưng giờ được phép
 /// tạo/sửa/kéo luôn là cả ngày 00:00–24:00 (kết thúc có thể sang hôm sau).
 class DayTimeline extends ConsumerStatefulWidget {
-  const DayTimeline({super.key, required this.event, required this.day});
+  const DayTimeline({
+    super.key,
+    required this.event,
+    required this.day,
+    this.occurrence,
+    this.autoScroll = true,
+    this.scopedToEvent = false,
+    this.canEdit = true,
+  });
   final EventRec event;
   final DateTime day;
+  final DateTime? occurrence;
+  final bool autoScroll;
+  final bool scopedToEvent;
+  final bool canEdit;
 
   @override
   ConsumerState<DayTimeline> createState() => _DayTimelineState();
@@ -2569,8 +2791,9 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
   bool _resizing = false;
   double _dragStartY = 0, _dragLastY = 0;
   int _dragDelta = 0;
-  // Chế độ Giờ ưu tiên: người dùng bấm mở rộng phía trước / sau (giữ trong phiên xem).
+  // Chế độ Giờ ưu tiên / thu gọn theo lịch: người dùng bấm mở rộng phía trước / sau hoặc xem đủ 24 giờ.
   bool _expandBefore = false, _expandAfter = false;
+  bool _scopedFull24h = false;
   // Tự cuộn tới giờ đích MỘT lần cho mỗi (chế độ, ngày) — không giật về đầu khi dựng lại.
   final _targetKey = GlobalKey();
   String? _scrolledFor;
@@ -2586,6 +2809,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
     super.didUpdateWidget(old);
     if (!isSameDay(old.day, widget.day)) {
       _expandBefore = _expandAfter = false;
+      _scopedFull24h = false;
       _cancelGestures();
     }
   }
@@ -2691,7 +2915,21 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
     final nowMin = now.hour * 60 + now.minute;
 
     final cfg = TimeConfig.of(store);
-    final range = HourRange.visible(cfg, expandBefore: _expandBefore, expandAfter: _expandAfter);
+    final occStart = widget.occurrence ?? e.startAt;
+    final occEnd = e.endAt == null ? null : occStart.add(e.endAt!.difference(e.startAt));
+    final range = widget.scopedToEvent
+        ? ActivityTimeDefaults.scopedTimelineRange(
+            event: e,
+            occurrenceStart: occStart,
+            occurrenceEnd: occEnd,
+            selectedDay: widget.day,
+            itemsOnDay: items,
+            cfg: cfg,
+            expandBefore: _expandBefore,
+            expandAfter: _expandAfter,
+            full24h: _scopedFull24h,
+          )
+        : HourRange.visible(cfg, expandBefore: _expandBefore, expandAfter: _expandAfter);
     _range = range;
     _snap = cfg.snapMinutes;
     final startH = range.start, endH = range.end;
@@ -2703,16 +2941,16 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
       for (final (_, _, end) in carry) (0, end),
     ], range);
 
-    // Chế độ Cả ngày: tự cuộn một lần tới giờ hiện tại (hôm nay) / hoạt động đầu tiên / đầu giờ ưu tiên.
+    // Chỉ tự cuộn khi widget bật autoScroll (chế độ xem độc lập). Trong EventDetailPage luôn tắt để không cướp scroll đầu trang.
     final targetMin = isToday ? nowMin : (items.isNotEmpty ? items.first.startMinutes : cfg.priorityStartHour * 60);
     final scrollKey = '${cfg.rangeMode}|${Fmt.isoDate(widget.day)}';
-    if (cfg.fullDay && _scrolledFor != scrollKey) {
+    if (widget.autoScroll && cfg.fullDay && _scrolledFor != scrollKey) {
       _scrolledFor = scrollKey;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final c = _targetKey.currentContext;
         if (c != null && mounted) Scrollable.ensureVisible(c, alignment: 0.3, duration: Motion.reduced ? Duration.zero : const Duration(milliseconds: 350));
       });
-    } else if (!cfg.fullDay) {
+    } else if (!cfg.fullDay || !widget.autoScroll) {
       _scrolledFor = null;
     }
 
@@ -2742,14 +2980,34 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DayStatusCard(items: items, day: widget.day, now: now, color: color),
-        const SizedBox(height: 10),
-        Align(alignment: Alignment.centerRight, child: const ScheduleRangeToggle()),
+        if (!widget.scopedToEvent) ...[
+          DayStatusCard(items: items, day: widget.day, now: now, color: color),
+          const SizedBox(height: 10),
+          Align(alignment: Alignment.centerRight, child: const ScheduleRangeToggle()),
+        ] else
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.end,
+              children: [
+                ActionChip(
+                  avatar: Icon(_scopedFull24h ? Icons.unfold_less_rounded : Icons.schedule_rounded, size: 16),
+                  label: Text(_scopedFull24h ? 'Thu gọn theo lịch' : 'Xem đủ 24 giờ'),
+                  onPressed: () => setState(() {
+                    _scopedFull24h = !_scopedFull24h;
+                    if (!_scopedFull24h) _expandBefore = _expandAfter = false;
+                  }),
+                ),
+              ],
+            ),
+          ),
         AnimatedSize(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: !cfg.fullDay && !_expandBefore && startH > 0
+          child: (widget.scopedToEvent ? !_scopedFull24h : !cfg.fullDay) && !_expandBefore && startH > 0
               ? Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: _OutsideBar(
@@ -2810,50 +3068,52 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
                         child: Container(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.18)),
                       ),
                     // Vùng chạm để thêm hoạt động: chạm = thêm đúng giờ; nhấn giữ rồi kéo = chọn khoảng giờ
-                    Positioned(
-                      left: labelW,
-                      right: 0,
-                      top: 0,
-                      height: height,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (d) {
-                          final m = ScheduleTime.clampStart(minuteAt(d.localPosition.dy, floor: true), minLen: _snap);
-                          Haptic.selectionClick();
-                          editEventItem(context, ref, event: e, day: widget.day, suggestStart: (m ~/ 60, m % 60));
-                        },
-                        onLongPressStart: (d) {
-                          Haptic.mediumImpact();
-                          final m = ScheduleTime.clampStart(minuteAt(d.localPosition.dy, floor: true), minLen: _snap);
-                          setState(() {
-                            _selFrom = m;
-                            _selTo = (m + cfg.snapMinutes).clamp(0, dayMin);
-                          });
-                        },
-                        onLongPressMoveUpdate: (d) {
-                          final m = minuteAt(d.localPosition.dy);
-                          if (m != _selTo) Haptic.selectionClick();
-                          setState(() => _selTo = m);
-                        },
-                        onLongPressCancel: () => setState(_cancelGestures),
-                        onLongPressEnd: (_) {
-                          final a = _selFrom, b = _selTo;
-                          setState(() => _selFrom = _selTo = null);
-                          if (a == null || b == null) return;
-                          final from = ScheduleTime.clampStart(a < b ? a : b, minLen: cfg.snapMinutes);
-                          var to = a < b ? b : a;
-                          if (to - from < cfg.snapMinutes) to = from + cfg.snapMinutes;
-                          editEventItem(
-                            context,
-                            ref,
-                            event: e,
-                            day: widget.day,
-                            suggestStart: (from ~/ 60, from % 60),
-                            suggestEndMin: to.clamp(from + 1, dayMin), // 24:00 → 00:00 hôm sau (lệch ngày), không lưu "24:00"
-                          );
-                        },
+                    if (widget.canEdit)
+                      Positioned(
+                        left: labelW,
+                        right: 0,
+                        top: 0,
+                        height: height,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapUp: (d) {
+                            final m = ScheduleTime.clampStart(minuteAt(d.localPosition.dy, floor: true), minLen: _snap);
+                            Haptic.selectionClick();
+                            editEventItem(context, ref, event: e, day: widget.day, occurrence: widget.occurrence, suggestStart: (m ~/ 60, m % 60));
+                          },
+                          onLongPressStart: (d) {
+                            Haptic.mediumImpact();
+                            final m = ScheduleTime.clampStart(minuteAt(d.localPosition.dy, floor: true), minLen: _snap);
+                            setState(() {
+                              _selFrom = m;
+                              _selTo = (m + cfg.snapMinutes).clamp(0, dayMin);
+                            });
+                          },
+                          onLongPressMoveUpdate: (d) {
+                            final m = minuteAt(d.localPosition.dy);
+                            if (m != _selTo) Haptic.selectionClick();
+                            setState(() => _selTo = m);
+                          },
+                          onLongPressCancel: () => setState(_cancelGestures),
+                          onLongPressEnd: (_) {
+                            final a = _selFrom, b = _selTo;
+                            setState(() => _selFrom = _selTo = null);
+                            if (a == null || b == null) return;
+                            final from = ScheduleTime.clampStart(a < b ? a : b, minLen: cfg.snapMinutes);
+                            var to = a < b ? b : a;
+                            if (to - from < cfg.snapMinutes) to = from + cfg.snapMinutes;
+                            editEventItem(
+                              context,
+                              ref,
+                              event: e,
+                              day: widget.day,
+                              occurrence: widget.occurrence,
+                              suggestStart: (from ~/ 60, from % 60),
+                              suggestEndMin: to.clamp(from + 1, dayMin), // 24:00 → 00:00 hôm sau (lệch ngày), không lưu "24:00"
+                            );
+                          },
+                        ),
                       ),
-                    ),
                     // Khối đang chọn khi kéo
                     if (_selFrom != null && _selTo != null)
                       Positioned(
@@ -2902,8 +3162,12 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
                                   money: (v) => f.money(v),
                                   past: dateOnly(widget.day).isBefore(dateOnly(now)),
                                   current: false,
-                                  onTap: () => editEventItem(context, ref, event: e, day: from, item: it),
+                                  onTap: () {
+                                    if (!widget.canEdit) return;
+                                    editEventItem(context, ref, event: e, day: from, occurrence: widget.occurrence, item: it);
+                                  },
                                   onToggle: () {
+                                    if (!widget.canEdit) return;
                                     Haptic.selectionClick();
                                     store.put(E.eventItems, {...it.m, 'isDone': !it.isDone});
                                   },
@@ -2933,13 +3197,15 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
                           width: laneW - 6,
                           height: ((ve - vs) / 60 * hourH - 3).clamp(34, 5000),
                           child: GestureDetector(
-                            onLongPressStart: (d) {
-                              Haptic.mediumImpact();
-                              _beginDrag(it.id, d.globalPosition.dy, resizing: false);
-                            },
-                            onLongPressMoveUpdate: (d) => _moveDrag(d.globalPosition),
-                            onLongPressEnd: (_) => _finishDrag(store, it),
-                            onLongPressCancel: () => setState(_cancelGestures),
+                            onLongPressStart: widget.canEdit
+                                ? (d) {
+                                    Haptic.mediumImpact();
+                                    _beginDrag(it.id, d.globalPosition.dy, resizing: false);
+                                  }
+                                : null,
+                            onLongPressMoveUpdate: widget.canEdit ? (d) => _moveDrag(d.globalPosition) : null,
+                            onLongPressEnd: widget.canEdit ? (_) => _finishDrag(store, it) : null,
+                            onLongPressCancel: widget.canEdit ? () => setState(_cancelGestures) : null,
                             child: AnimatedScale(
                               scale: dragging && !_resizing ? 1.03 : 1,
                               duration: const Duration(milliseconds: 150),
@@ -2954,8 +3220,12 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
                                               money: (v) => f.money(v),
                                               past: (isToday && _endMin(it) <= nowMin) || dateOnly(widget.day).isBefore(dateOnly(now)),
                                               current: isToday && it.startMinutes <= nowMin && nowMin < _endMin(it),
-                                              onTap: () => editEventItem(context, ref, event: e, day: widget.day, item: it),
+                                              onTap: () {
+                                                if (!widget.canEdit) return;
+                                                editEventItem(context, ref, event: e, day: widget.day, occurrence: widget.occurrence, item: it);
+                                              },
                                               onToggle: () {
+                                                if (!widget.canEdit) return;
                                                 Haptic.selectionClick();
                                                 store.put(E.eventItems, {...it.m, 'isDone': !it.isDone});
                                               },
@@ -2973,32 +3243,33 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
                                   if (cutTop) Positioned(top: 2, right: 4, child: cutMark(Icons.arrow_upward_rounded)),
                                   if (cutBottom) Positioned(bottom: 16, right: 4, child: cutMark(Icons.arrow_downward_rounded)),
                                   // Thanh kéo đổi thời lượng
-                                  Positioned(
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    height: 16,
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onVerticalDragStart: (d) {
-                                        Haptic.selectionClick();
-                                        _beginDrag(it.id, d.globalPosition.dy, resizing: true);
-                                      },
-                                      onVerticalDragUpdate: (d) => _moveDrag(d.globalPosition),
-                                      onVerticalDragEnd: (_) => _finishDrag(store, it),
-                                      onVerticalDragCancel: () => setState(_cancelGestures),
-                                      child: MouseRegion(
-                                        cursor: SystemMouseCursors.resizeUpDown,
-                                        child: Center(
-                                          child: Container(
-                                            width: 28,
-                                            height: 4,
-                                            decoration: BoxDecoration(color: color.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(2)),
+                                  if (widget.canEdit)
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      height: 16,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onVerticalDragStart: (d) {
+                                          Haptic.selectionClick();
+                                          _beginDrag(it.id, d.globalPosition.dy, resizing: true);
+                                        },
+                                        onVerticalDragUpdate: (d) => _moveDrag(d.globalPosition),
+                                        onVerticalDragEnd: (_) => _finishDrag(store, it),
+                                        onVerticalDragCancel: () => setState(_cancelGestures),
+                                        child: MouseRegion(
+                                          cursor: SystemMouseCursors.resizeUpDown,
+                                          child: Center(
+                                            child: Container(
+                                              width: 28,
+                                              height: 4,
+                                              decoration: BoxDecoration(color: color.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(2)),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
                                   if (dragging) Positioned(right: 30, top: 4, child: _timePill(s0, e0, color)),
                                 ],
                               ),
@@ -3050,7 +3321,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: !cfg.fullDay && !_expandAfter && endH < 24
+          child: (widget.scopedToEvent ? !_scopedFull24h : !cfg.fullDay) && !_expandAfter && endH < 24
               ? Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: _OutsideBar(
@@ -3065,7 +3336,7 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
               : const SizedBox(width: double.infinity),
         ),
         const SizedBox(height: 10),
-        if (items.isEmpty)
+        if (items.isEmpty && widget.canEdit)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(
@@ -3079,19 +3350,13 @@ class _DayTimelineState extends ConsumerState<DayTimeline> with _EdgeAutoScroll 
               ],
             ),
           ),
-        FilledButton.tonalIcon(
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-          onPressed: () {
-            final last = items.lastOrNull;
-            final m = ScheduleTime.clampStart(
-              last == null ? (isToday ? ((nowMin ~/ cfg.snapMinutes) + 1) * cfg.snapMinutes : cfg.priorityStartHour * 60) : _endMin(last),
-              minLen: cfg.snapMinutes,
-            );
-            editEventItem(context, ref, event: e, day: widget.day, suggestStart: (m ~/ 60, m % 60));
-          },
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('Thêm hoạt động'),
-        ),
+        if (widget.canEdit && !widget.scopedToEvent)
+          FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+            onPressed: () => editEventItem(context, ref, event: e, day: widget.day, occurrence: widget.occurrence),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Thêm hoạt động'),
+          ),
       ],
     );
   }
@@ -3441,24 +3706,72 @@ class _PhotoStack extends StatelessWidget {
 // ============================================================================ Chi tiết lịch trình
 
 /// Chi tiết lịch trình: hoạt động theo giờ từng ngày, album ảnh, người tham gia, chi phí, đăng bài.
+enum _DetailTab { plan, photos, cost, members }
+
+enum _PlanMode { list, timeline }
+
 class EventDetailPage extends ConsumerStatefulWidget {
-  const EventDetailPage({super.key, required this.id, this.occurrence});
+  const EventDetailPage({super.key, required this.id, this.occurrence, this.initialDay, this.focusItemId});
   final String id;
   final DateTime? occurrence;
+  final DateTime? initialDay;
+  final String? focusItemId;
 
   @override
   ConsumerState<EventDetailPage> createState() => _EventDetailPageState();
 }
 
 class _EventDetailPageState extends ConsumerState<EventDetailPage> {
+  final ScrollController _scroll = ScrollController();
+  final Map<String, GlobalKey> _itemKeys = {};
   List<Map<String, dynamic>>? participants;
   DateTime? selectedDay;
-  int tab = 0;
+  _DetailTab _tab = _DetailTab.plan;
+  _PlanMode _planMode = _PlanMode.list;
+  String? _highlightedItemId;
+  bool _focusHandled = false;
 
   @override
   void initState() {
     super.initState();
+    selectedDay = widget.initialDay == null ? null : dateOnly(widget.initialDay!);
     _loadParticipants();
+    if (widget.focusItemId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _handleFocusItem());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _handleFocusItem() {
+    if (!mounted || _focusHandled || widget.focusItemId == null) return;
+    _focusHandled = true;
+    final store = ref.read(storeProvider);
+    final rec = store.get(E.events, widget.id);
+    if (rec == null) return;
+    final itemRec = store.get(E.eventItems, widget.focusItemId!);
+    if (itemRec == null || itemRec['eventId'] != widget.id) {
+      showToast(context, 'Hoạt động không còn tồn tại');
+      return;
+    }
+    final item = EventItemRec(itemRec);
+    final od = item.occurrenceDate != null ? DateTime.tryParse(item.occurrenceDate!) : null;
+    setState(() {
+      _tab = _DetailTab.plan;
+      _planMode = _PlanMode.list;
+      if (od != null) selectedDay = dateOnly(od);
+      _highlightedItemId = item.id;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _itemKeys[item.id]?.currentContext;
+      if (ctx != null && mounted) {
+        Scrollable.ensureVisible(ctx, alignment: 0.25, duration: Motion.reduced ? Duration.zero : const Duration(milliseconds: 300));
+      }
+    });
   }
 
   Future<void> _loadParticipants() async {
@@ -3473,7 +3786,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
     final api = ref.read(apiProvider);
     try {
       await ref.read(syncProvider).sync(); // lịch trình phải có trên server trước khi mời
-      final friends = (await api.get<List<dynamic>>('/friends')).cast<Map<String, dynamic>>();
+      final friends = await ref.read(friendsProvider).ensureFriends();
       if (!mounted) return;
       if (friends.isEmpty) return showToast(context, 'Bạn chưa có bạn bè nào');
       final selected = <String>{};
@@ -3513,36 +3826,95 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
     }
   }
 
+  bool _canEditItems(LocalStore store, EventRec e, {required bool isLoggedIn, required String? userId}) {
+    if (!isLoggedIn || e.userId.isEmpty || e.userId == userId) return true;
+    final uid = userId;
+    if (participants != null) {
+      for (final p in participants!) {
+        final pu = p['user'] as Map?;
+        final pid = (p['userId'] ?? pu?['id']) as String?;
+        if (pid == uid) {
+          final role = (p['role'] as num?)?.toInt() ?? 3;
+          final status = (p['status'] as num?)?.toInt() ?? 0;
+          return status == 2 && (role == 1 || role == 2);
+        }
+      }
+    }
+    for (final p in store.all(E.eventParticipants)) {
+      if (p['eventId'] == e.id && p['userId'] == uid) {
+        final role = (p['role'] as num?)?.toInt() ?? 3;
+        final status = (p['status'] as num?)?.toInt() ?? 2;
+        return status == 2 && (role == 1 || role == 2);
+      }
+    }
+    return false;
+  }
+
+  Future<void> _deleteItem(LocalStore store, EventItemRec it) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Xoá hoạt động?'),
+        content: Text('Xoá "${it.title}" khỏi lịch trình?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Huỷ')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('Xoá'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    for (final p in store.all(E.eventPhotos).map(EventPhoto.new).where((p) => p.eventItemId == it.id).toList()) {
+      store.remove(E.eventPhotos, p.id);
+    }
+    store.remove(E.eventItems, it.id);
+    Haptic.lightImpact();
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = ref.watchTables(scheduleTables);
     final session = ref.watch(sessionProvider);
     final f = ref.watch(financeProvider);
     final rec = store.get(E.events, widget.id);
-    if (rec == null)
+    if (rec == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(title: const Text('Chi tiết lịch trình')),
         body: const Center(child: Text('Lịch trình không còn tồn tại')),
       );
+    }
     final e = EventRec(rec);
     final occ = widget.occurrence ?? e.startAt;
     final days = eventDays(e, occ);
-    final day = selectedDay != null && days.any((d) => isSameDay(d, selectedDay))
-        ? selectedDay!
-        : days.firstWhere((d) => isSameDay(d, DateTime.now()), orElse: () => days.first);
+    // Mặc định chọn ngày đầu tiên của lần diễn ra (không tự nhảy sang ngày hôm nay trừ khi user chọn).
+    final day = selectedDay != null && days.any((d) => isSameDay(d, selectedDay)) ? selectedDay! : days.first;
+    final today = dateOnly(DateTime.now());
+    final hasTodayInDays = days.any((d) => isSameDay(d, today));
     final isOwner = !session.isLoggedIn || e.userId.isEmpty || e.userId == session.userId;
+    final canEditItems = _canEditItems(store, e, isLoggedIn: session.isLoggedIn, userId: session.userId);
     final occDate = e.rrule == null ? null : Fmt.isoDate(occ);
     final photos = store
         .all(E.eventPhotos)
         .map(EventPhoto.new)
         .where((p) => p.eventId == e.id && (occDate == null || p.m['occurrenceDate'] == null || p.m['occurrenceDate'] == occDate))
         .toList();
+    final itemPhotoCounts = <String, int>{};
+    for (final p in photos) {
+      final iid = p.eventItemId;
+      if (iid != null) itemPhotoCounts[iid] = (itemPhotoCounts[iid] ?? 0) + 1;
+    }
     final spent = f.transactions.where((t) => t.eventId == e.id).toList();
     final spentTotal = f.totals(spent).expense;
     final color = hexColor(e.color, Theme.of(context).colorScheme.primary);
     final scheme = Theme.of(context).colorScheme;
     final cat = f.category(e.categoryId);
-    final allItems = [for (final d in days) ...eventItemsOn(store, e.id, d)];
+    final idx = ScheduleIndex.of(store);
+    final dayItems = idx.itemsOn(e.id, day);
+    final carryItems = idx.carryOn(e.id, day);
+    final allItems = [for (final d in days) ...idx.itemsOn(e.id, d)];
     final doneCount = allItems.where((i) => i.isDone).length;
     final planned = e.estimatedCost ?? allItems.fold<double>(0, (s, i) => s + (i.cost ?? 0));
     final occEnd = e.endAt == null ? null : occ.add(e.endAt!.difference(e.startAt));
@@ -3551,515 +3923,592 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
         : e.isAllDay
         ? 'Cả ngày · ${Fmt.date(occ)}'
         : '${Fmt.time(occ)}${occEnd != null ? ' – ${Fmt.time(occEnd)}' : ''} · ${Fmt.date(occ)}';
-    final tabs = [
-      ('Timeline', Icons.view_timeline_rounded),
-      ('Ảnh${photos.isEmpty ? '' : ' · ${photos.length}'}', Icons.photo_library_rounded),
-      ('Chi phí', Icons.payments_rounded),
-      if (session.isLoggedIn) ('Thành viên', Icons.group_rounded),
+
+    final availableTabs = <(_DetailTab, String, IconData)>[
+      (_DetailTab.plan, allItems.isEmpty ? 'Kế hoạch' : 'Kế hoạch (${allItems.length})', Icons.checklist_rounded),
+      (_DetailTab.photos, photos.isEmpty ? 'Ảnh' : 'Ảnh (${photos.length})', Icons.photo_library_rounded),
+      (_DetailTab.cost, 'Chi phí', Icons.payments_rounded),
+      if (session.isLoggedIn) (_DetailTab.members, 'Thành viên', Icons.group_rounded),
     ];
-    if (tab >= tabs.length) tab = 0;
-    final expanded = e.coverFileId == null ? 210.0 : 280.0;
+    final activeTab = availableTabs.any((t) => t.$1 == _tab) ? _tab : _DetailTab.plan;
 
     return Scaffold(
       body: CustomScrollView(
+        key: PageStorageKey('event-detail:${widget.id}'),
+        controller: _scroll,
         slivers: [
           SliverAppBar(
-            expandedHeight: expanded,
             pinned: true,
-            stretch: true,
-            foregroundColor: Colors.white,
-            backgroundColor: Color.lerp(color, Colors.black, 0.25),
-            flexibleSpace: LayoutBuilder(
-              builder: (context, box) {
-                final top = MediaQuery.paddingOf(context).top;
-                final minH = kToolbarHeight + top;
-                final t = ((box.maxHeight - minH) / (expanded + top - minH)).clamp(0.0, 1.0);
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Nền: ảnh bìa (có lớp tối để chữ luôn đọc được) hoặc dải màu của lịch trình + hoạ tiết tròn
-                    if (e.coverFileId != null) ...[
-                      Hero(tag: 'photo-${e.coverFileId}', child: FileImage2(e.coverFileId!, radius: 0)),
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Colors.black54, Colors.transparent, Colors.black26, Colors.black87],
-                            stops: [0, 0.3, 0.55, 1],
-                          ),
-                        ),
-                      ),
-                    ] else ...[
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [Color.lerp(color, Colors.white, 0.08)!, Color.lerp(color, Colors.black, 0.4)!],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                        ),
-                      ),
-                      Positioned(right: -60, top: -40, child: _Blob(size: 200, alpha: 0.10 * t)),
-                      Positioned(left: -40, bottom: -70, child: _Blob(size: 160, alpha: 0.07 * t)),
-                      Positioned(
-                        right: 12,
-                        bottom: 8,
-                        child: Opacity(
-                          opacity: 0.18 * t,
-                          child: Icon(iconOf(cat?.icon ?? 'event'), size: 120, color: Colors.white),
-                        ),
-                      ),
-                    ],
-                    // Nội dung khi mở rộng: danh mục, tiêu đề lớn, thời gian
-                    Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom: 16,
-                      child: IgnorePointer(
-                        child: Opacity(
-                          opacity: t,
-                          child: Transform.translate(
-                            offset: Offset(0, 14 * (1 - t)),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    _HeroChip(iconOf(cat?.icon ?? 'event'), cat?.name ?? 'Lịch trình', color),
-                                    if (e.rrule != null) _HeroChip(Icons.repeat_rounded, 'Lặp lại', color),
-                                    if (ScheduleIndex.of(store).isShared(e.id)) _HeroChip(Icons.group_rounded, 'Chia sẻ', color),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  e.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 28,
-                                    height: 1.15,
-                                    fontWeight: FontWeight.w900,
-                                    shadows: [Shadow(blurRadius: 12, color: Colors.black38)],
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.schedule_rounded, size: 16, color: Colors.white70),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        subtitle,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Tiêu đề nhỏ khi thu gọn
-                    Positioned(
-                      left: 56,
-                      right: 150,
-                      top: top,
-                      height: kToolbarHeight,
-                      child: IgnorePointer(
-                        child: Opacity(
-                          opacity: (1 - t * 2.5).clamp(0.0, 1.0),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              e.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
+            title: Text(
+              e.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w800),
             ),
             actions: [
-              if (session.isLoggedIn)
-                IconButton(
-                  tooltip: 'Đăng bài',
-                  onPressed: () => context.push('/feed/compose', extra: {'eventId': e.id}),
-                  icon: const Icon(Icons.share_rounded),
-                ),
-              IconButton(
-                tooltip: 'Sửa',
-                onPressed: () => context.push('/schedule/edit', extra: {'id': e.id}),
-                icon: const Icon(Icons.edit_rounded),
-              ),
               if (isOwner)
                 IconButton(
-                  tooltip: 'Xoá',
-                  onPressed: () async {
-                    if (await confirm(context, 'Xoá lịch trình?', danger: true, ok: 'Xoá')) {
-                      store.remove(E.events, e.id);
-                      if (context.mounted) context.pop();
+                  tooltip: 'Sửa lịch trình',
+                  onPressed: () => context.push('/schedule/edit', extra: {'id': e.id}),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+              if (isOwner || session.isLoggedIn)
+                PopupMenuButton<String>(
+                  tooltip: 'Tuỳ chọn',
+                  onSelected: (v) async {
+                    if (v == 'edit') {
+                      context.push('/schedule/edit', extra: {'id': e.id});
+                    } else if (v == 'share') {
+                      context.push('/feed/compose', extra: {'eventId': e.id});
+                    } else if (v == 'invite') {
+                      await _invite();
+                    } else if (v == 'delete') {
+                      if (await confirm(context, 'Xoá lịch trình?', danger: true, ok: 'Xoá')) {
+                        store.remove(E.events, e.id);
+                        if (context.mounted) context.pop();
+                      }
                     }
                   },
-                  icon: const Icon(Icons.delete_outline_rounded),
+                  itemBuilder: (_) => [
+                    if (isOwner)
+                      const PopupMenuItem(
+                        value: 'edit',
+                        child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.edit_rounded), title: Text('Sửa lịch trình')),
+                      ),
+                    if (session.isLoggedIn && isOwner)
+                      const PopupMenuItem(
+                        value: 'invite',
+                        child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.person_add_rounded), title: Text('Mời bạn bè')),
+                      ),
+                    if (session.isLoggedIn)
+                      const PopupMenuItem(
+                        value: 'share',
+                        child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.share_rounded), title: Text('Đăng bài')),
+                      ),
+                    if (isOwner)
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.delete_outline_rounded, color: AppColors.expense),
+                          title: const Text('Xoá lịch trình', style: TextStyle(color: AppColors.expense)),
+                        ),
+                      ),
+                  ],
                 ),
             ],
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
             sliver: SliverList.list(
               children: [
                 if (e.isImportant) ...[ImportantCountdownBlock(event: e, color: color, occurrence: widget.occurrence), const SizedBox(height: 12)],
-                // Tổng quan: 3 số chính + thông tin chi tiết
+
+                // Header lịch trình cha: đồng bộ surface + accent, tiêu đề bọc dòng đầy đủ, tiến độ gọn nhẹ
                 AppCard(
-                  padding: const EdgeInsets.all(12),
+                  padding: EdgeInsets.zero,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          _StatTile(
-                            icon: Icons.task_alt_rounded,
-                            label: 'Hoạt động',
-                            value: allItems.isEmpty ? '—' : '$doneCount/${allItems.length}',
-                            color: color,
-                            progress: allItems.isEmpty ? null : doneCount / allItems.length,
-                            onTap: () => setState(() => tab = 0),
+                      if (e.coverFileId != null)
+                        ClipRRect(
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+                          child: SizedBox(
+                            height: 156,
+                            width: double.infinity,
+                            child: Hero(tag: 'photo-${e.coverFileId}', child: FileImage2(e.coverFileId!, radius: 0)),
                           ),
-                          const SizedBox(width: 8),
-                          _StatTile(
-                            icon: Icons.account_balance_wallet_rounded,
-                            label: 'Dự kiến',
-                            value: planned > 0 ? Fmt.compact(planned) : '—',
-                            color: AppColors.transfer,
-                            onTap: () => setState(() => tab = 2),
-                          ),
-                          const SizedBox(width: 8),
-                          _StatTile(
-                            icon: Icons.receipt_long_rounded,
-                            label: 'Đã chi',
-                            value: spentTotal > 0 ? Fmt.compact(spentTotal) : '—',
-                            color: AppColors.expense,
-                            progress: planned > 0 && spentTotal > 0 ? spentTotal / planned : null,
-                            onTap: () => setState(() => tab = 2),
-                          ),
-                        ],
-                      ),
-                      if (e.location != null || e.rrule != null || (!e.isImportant && e.remindBefore != null) || e.note != null) const SizedBox(height: 6),
-                      if (e.location != null) _InfoRow(Icons.place_rounded, 'Địa điểm', e.location!, color),
-                      if (e.rrule != null) _InfoRow(Icons.repeat_rounded, 'Lặp lại', Recurrence.describe(e.rrule), color),
-                      // Ngày quan trọng: nhắc hiệu lực hiển thị DUY NHẤT ở khối "Ngày quan trọng" phía trên (không lặp dòng 30 phút cũ).
-                      if (!e.isImportant && e.remindBefore != null)
-                        _InfoRow(Icons.notifications_active_rounded, 'Nhắc nhở', TimeConfig.remindLabel(e.remindBefore), color),
-                      if (e.note != null)
+                        )
+                      else
                         Container(
-                          margin: const EdgeInsets.only(top: 8),
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                          height: 6,
                           decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border(left: BorderSide(color: color, width: 3)),
+                            color: color,
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
                           ),
-                          child: Text(e.note!, style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.85), height: 1.4)),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                _MetaPill(icon: iconOf(cat?.icon ?? 'event'), label: cat?.name ?? 'Lịch trình', color: color),
+                                if (e.rrule != null) _MetaPill(icon: Icons.repeat_rounded, label: Recurrence.describe(e.rrule), color: scheme.secondary),
+                                if (idx.isShared(e.id)) _MetaPill(icon: Icons.group_rounded, label: 'Chia sẻ', color: scheme.tertiary),
+                                if (!canEditItems) _MetaPill(icon: Icons.visibility_rounded, label: 'Chỉ xem', color: scheme.onSurfaceVariant),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              e.title,
+                              softWrap: true,
+                              style: const TextStyle(fontSize: 22, height: 1.25, fontWeight: FontWeight.w900),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.schedule_rounded, size: 17, color: color),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    subtitle,
+                                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onSurface),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (e.location != null) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(Icons.place_rounded, size: 17, color: scheme.onSurfaceVariant),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(e.location!, style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (!e.isImportant && e.remindBefore != null) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Icon(Icons.notifications_active_outlined, size: 16, color: scheme.onSurfaceVariant),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Nhắc trước ${TimeConfig.remindLabel(e.remindBefore)}',
+                                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (e.note != null)
+                              Container(
+                                margin: const EdgeInsets.only(top: 10),
+                                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                                decoration: BoxDecoration(
+                                  color: color.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border(left: BorderSide(color: color, width: 3)),
+                                ),
+                                child: Text(e.note!, style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.88), height: 1.4)),
+                              ),
+                            if (allItems.isNotEmpty || planned > 0 || spentTotal > 0) ...[
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (allItems.isNotEmpty)
+                                    _CompactStatBadge(
+                                      icon: Icons.task_alt_rounded,
+                                      label: '$doneCount/${allItems.length} hoạt động',
+                                      color: color,
+                                      onTap: () => setState(() => _tab = _DetailTab.plan),
+                                    ),
+                                  if (planned > 0)
+                                    _CompactStatBadge(
+                                      icon: Icons.account_balance_wallet_outlined,
+                                      label: 'Dự kiến ${Fmt.compact(planned)}',
+                                      color: AppColors.transfer,
+                                      onTap: () => setState(() => _tab = _DetailTab.cost),
+                                    ),
+                                  if (spentTotal > 0)
+                                    _CompactStatBadge(
+                                      icon: Icons.receipt_long_outlined,
+                                      label: 'Đã chi ${Fmt.compact(spentTotal)}',
+                                      color: AppColors.expense,
+                                      onTap: () => setState(() => _tab = _DetailTab.cost),
+                                    ),
+                                ],
+                              ),
+                              if (allItems.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: LinearProgressIndicator(
+                                    value: doneCount / allItems.length,
+                                    minHeight: 5,
+                                    color: color,
+                                    backgroundColor: color.withValues(alpha: 0.14),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Thanh tab theo ID ổn định, cuộn ngang mượt, không dùng FittedBox bóp chữ
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (tabId, label, icon) in availableTabs)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            selected: activeTab == tabId,
+                            showCheckmark: false,
+                            avatar: Icon(icon, size: 17, color: activeTab == tabId ? onColor(color) : scheme.onSurfaceVariant),
+                            label: Text(
+                              label,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: activeTab == tabId ? onColor(color) : scheme.onSurface,
+                              ),
+                            ),
+                            selectedColor: color,
+                            backgroundColor: scheme.surfaceContainerHigh,
+                            side: BorderSide.none,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            onSelected: (_) {
+                              if (_tab != tabId) Haptic.selectionClick();
+                              setState(() => _tab = tabId);
+                            },
+                          ),
                         ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
 
-                // Thanh chọn mục: một rãnh chung, nền màu trượt mượt sang mục được chọn
-                Container(
-                  height: 58,
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(color: scheme.surfaceContainerHighest.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(10)),
-                  child: LayoutBuilder(
-                    builder: (context, box) {
-                      final w = box.maxWidth / tabs.length;
-                      return Stack(
-                        children: [
-                          AnimatedPositioned(
-                            duration: const Duration(milliseconds: 320),
-                            curve: Curves.easeOutCubic,
-                            left: w * tab,
-                            top: 0,
-                            bottom: 0,
-                            width: w,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [color, Color.lerp(color, Colors.black, 0.2)!],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                                borderRadius: BorderRadius.circular(8),
-                                boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 10, offset: const Offset(0, 3))],
-                              ),
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              for (final (i, (label, icon)) in tabs.indexed)
-                                Expanded(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      if (tab != i) Haptic.selectionClick();
-                                      setState(() => tab = i);
-                                    },
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          AnimatedScale(
-                                            scale: tab == i ? 1.12 : 1,
-                                            duration: const Duration(milliseconds: 260),
-                                            curve: Curves.easeOutBack,
-                                            child: Icon(icon, size: 19, color: tab == i ? Colors.white : scheme.onSurfaceVariant),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: AnimatedDefaultTextStyle(
-                                              duration: const Duration(milliseconds: 220),
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                                color: tab == i ? Colors.white : scheme.onSurfaceVariant,
-                                                fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-                                              ),
-                                              child: Text(label),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 320),
-                  switchInCurve: Curves.easeOutCubic,
-                  transitionBuilder: (c, a) => FadeTransition(
-                    opacity: a,
-                    child: SlideTransition(
-                      position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(a),
-                      child: c,
-                    ),
-                  ),
-                  child: KeyedSubtree(
-                    key: ValueKey('$tab-${Fmt.isoDate(day)}'),
-                    child: switch (tab) {
-                      0 => Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (days.length > 1)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: SizedBox(
-                                height: 70,
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: days.length,
-                                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                                  itemBuilder: (context, i) {
-                                    final d = days[i];
-                                    final sel = isSameDay(d, day);
-                                    final isToday = isSameDay(d, DateTime.now());
-                                    final n = eventItemsOn(store, e.id, d).length;
-                                    return Pressable(
-                                      onTap: () => setState(() => selectedDay = d),
-                                      child: AnimatedContainer(
-                                        duration: const Duration(milliseconds: 260),
-                                        curve: Curves.easeOutCubic,
-                                        width: 62,
-                                        decoration: BoxDecoration(
-                                          gradient: sel
-                                              ? LinearGradient(
-                                                  colors: [color, Color.lerp(color, Colors.black, 0.2)!],
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                )
-                                              : null,
-                                          color: sel ? null : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                                          borderRadius: BorderRadius.circular(10),
-                                          border: isToday && !sel ? Border.all(color: color, width: 1.5) : null,
-                                        ),
-                                        child: Column(
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            Text(
-                                              isToday ? 'Hôm nay' : 'Ngày ${i + 1}',
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color: sel ? Colors.white70 : scheme.onSurfaceVariant,
-                                              ),
-                                            ),
-                                            Text(
-                                              '${d.day}',
-                                              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, height: 1.1, color: sel ? Colors.white : null),
-                                            ),
-                                            Text(
-                                              n == 0 ? _dow(d) : '${_dow(d)} · $n',
-                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: sel ? Colors.white : color),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                          DayTimeline(event: e, day: day),
-                        ],
-                      ),
-                      1 => PhotoGrid(
-                        fileIds: photos.map((p) => p.fileId).toList(),
-                        size: (MediaQuery.of(context).size.width - 48) / 3,
-                        onAdd: () async {
-                          final ids = await pickPhotos(context, ref);
-                          for (final id in ids) {
-                            store.put(E.eventPhotos, {
-                              'eventId': e.id,
-                              'fileId': id,
-                              'occurrenceDate': occDate,
-                              'addedByUserId': session.userId ?? '00000000-0000-0000-0000-000000000000',
-                              'sortOrder': 0,
-                            });
-                          }
-                        },
-                        onRemove: (fid) {
-                          final p = photos.firstWhere((x) => x.fileId == fid);
-                          store.remove(E.eventPhotos, p.id);
-                        },
-                      ),
-                      2 => Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          AppCard(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text('Đã chi', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                                        AnimatedAmount(
-                                          value: spentTotal,
-                                          format: (v) => f.money(v),
-                                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 22, color: AppColors.expense),
-                                        ),
-                                      ],
-                                    ),
-                                    const Spacer(),
-                                    if (planned > 0)
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.end,
-                                        children: [
-                                          Text('Dự kiến', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                                          Text(f.money(planned), style: const TextStyle(fontWeight: FontWeight.w700)),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-                                if (planned > 0) ...[
-                                  const SizedBox(height: 10),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: TweenAnimationBuilder<double>(
-                                      tween: Tween(begin: 0, end: (spentTotal / planned).clamp(0, 1)),
-                                      duration: const Duration(milliseconds: 700),
-                                      curve: Curves.easeOutCubic,
-                                      builder: (_, v, __) => LinearProgressIndicator(
-                                        value: v,
-                                        minHeight: 8,
-                                        color: spentTotal > planned ? AppColors.expense : color,
-                                        backgroundColor: color.withValues(alpha: 0.15),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    spentTotal > planned ? 'Vượt ${f.money(spentTotal - planned)}' : 'Còn ${f.money(planned - spentTotal)}',
-                                    textAlign: TextAlign.right,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: spentTotal > planned ? AppColors.expense : scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                                if (spent.isEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 16, bottom: 4),
-                                    child: Text(
-                                      'Chưa ghi khoản chi nào cho lịch trình này',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(color: scheme.onSurfaceVariant),
-                                    ),
-                                  )
-                                else ...[
-                                  const SizedBox(height: 8),
-                                  for (final t in spent)
+                KeyedSubtree(
+                  key: ValueKey('${activeTab.name}-${Fmt.isoDate(day)}-${_planMode.name}'),
+                  child: switch (activeTab) {
+                    _DetailTab.plan => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (days.length > 1)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final (i, d) in days.indexed)
                                     Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 6),
-                                      child: Row(
-                                        children: [
-                                          CircleIcon(
-                                            icon: f.category(t.categoryId)?.icon,
-                                            color: hexColor(f.category(t.categoryId)?.color, AppColors.expense),
-                                            size: 36,
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: (() {
+                                        final sel = isSameDay(d, day);
+                                        final isTodayDay = isSameDay(d, today);
+                                        final n = idx.itemsOn(e.id, d).length;
+                                        return Pressable(
+                                          onTap: () {
+                                            Haptic.selectionClick();
+                                            setState(() => selectedDay = d);
+                                          },
+                                          child: AnimatedContainer(
+                                            duration: const Duration(milliseconds: 220),
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                            decoration: BoxDecoration(
+                                              color: sel ? color : scheme.surfaceContainerHigh,
+                                              borderRadius: BorderRadius.circular(14),
+                                              border: isTodayDay && !sel ? Border.all(color: color, width: 1.5) : null,
+                                            ),
                                             child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
                                               children: [
                                                 Text(
-                                                  t.note ?? f.category(t.categoryId)?.name ?? 'Khoản chi',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                                  'Ngày ${i + 1} · ${Fmt.dateShort(d)}',
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: sel ? onColor(color) : scheme.onSurface,
+                                                  ),
                                                 ),
-                                                Text(Fmt.dateTime(t.occurredAt), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  n == 0 ? _dow(d) : '${_dow(d)} · $n mục',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: sel ? onColor(color).withValues(alpha: 0.85) : scheme.onSurfaceVariant,
+                                                  ),
+                                                ),
                                               ],
                                             ),
                                           ),
-                                          Text(
-                                            '-${f.money(t.amount, t.currencyCode)}',
-                                            style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.expense),
-                                          ),
-                                        ],
-                                      ),
+                                        );
+                                      })(),
+                                    ),
+                                  if (hasTodayInDays && !isSameDay(day, today))
+                                    ActionChip(
+                                      avatar: Icon(Icons.today_rounded, size: 16, color: color),
+                                      label: const Text('Hôm nay'),
+                                      onPressed: () => setState(() => selectedDay = today),
                                     ),
                                 ],
-                              ],
+                              ),
                             ),
                           ),
+
+                        // Thanh chế độ Danh sách / Theo giờ + CTA Thêm hoạt động ngay đầu vùng kế hoạch
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SegmentedButton<_PlanMode>(
+                              showSelectedIcon: false,
+                              style: SegmentedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                selectedBackgroundColor: color.withValues(alpha: 0.18),
+                                selectedForegroundColor: color,
+                              ),
+                              segments: const [
+                                ButtonSegment(value: _PlanMode.list, icon: Icon(Icons.format_list_bulleted_rounded, size: 16), label: Text('Danh sách')),
+                                ButtonSegment(value: _PlanMode.timeline, icon: Icon(Icons.view_timeline_rounded, size: 16), label: Text('Theo giờ')),
+                              ],
+                              selected: {_planMode},
+                              onSelectionChanged: (s) {
+                                Haptic.selectionClick();
+                                setState(() => _planMode = s.first);
+                              },
+                            ),
+                            if (canEditItems)
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: color,
+                                  foregroundColor: onColor(color),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                ),
+                                onPressed: () => editEventItem(context, ref, event: e, day: day, occurrence: occ),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Thêm hoạt động'),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        if (_planMode == _PlanMode.list) ...[
+                          if (dayItems.isEmpty && carryItems.isEmpty)
+                            AppCard(
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
+                              child: Column(
+                                children: [
+                                  Icon(Icons.event_note_rounded, size: 40, color: color.withValues(alpha: 0.65)),
+                                  const SizedBox(height: 10),
+                                  const Text('Chưa có hoạt động', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    canEditItems
+                                        ? 'Thêm hoạt động đầu tiên để lên kế hoạch chi tiết cho lịch trình này'
+                                        : 'Lịch trình này chưa có hoạt động nào',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                                  ),
+                                  if (canEditItems) ...[
+                                    const SizedBox(height: 14),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => editEventItem(context, ref, event: e, day: day, occurrence: occ),
+                                      icon: const Icon(Icons.add_rounded),
+                                      label: const Text('Thêm hoạt động đầu tiên'),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            )
+                          else ...[
+                            for (final (it, fromDay, endInDay) in carryItems)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _CarryOverActivityCard(
+                                  item: it,
+                                  fromDay: fromDay,
+                                  endInDayMinutes: endInDay,
+                                  color: color,
+                                  canEdit: canEditItems,
+                                  onTap: canEditItems ? () => editEventItem(context, ref, event: e, day: fromDay, occurrence: occ, item: it) : null,
+                                ),
+                              ),
+                            for (final it in dayItems)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _ActivityListCard(
+                                  key: _itemKeys.putIfAbsent(it.id, GlobalKey.new),
+                                  item: it,
+                                  color: color,
+                                  highlighted: _highlightedItemId == it.id,
+                                  photoCount: itemPhotoCounts[it.id] ?? 0,
+                                  money: (v) => f.money(v),
+                                  canEdit: canEditItems,
+                                  onTap: canEditItems ? () => editEventItem(context, ref, event: e, day: day, occurrence: occ, item: it) : null,
+                                  onToggle: canEditItems
+                                      ? () {
+                                          Haptic.selectionClick();
+                                          store.put(E.eventItems, {...it.m, 'isDone': !it.isDone});
+                                        }
+                                      : null,
+                                  onDelete: canEditItems ? () => _deleteItem(store, it) : null,
+                                ),
+                              ),
+                          ],
+                        ] else
+                          DayTimeline(
+                            event: e,
+                            day: day,
+                            occurrence: occ,
+                            autoScroll: false,
+                            scopedToEvent: true,
+                            canEdit: canEditItems,
+                          ),
+                      ],
+                    ),
+                    _DetailTab.photos => PhotoGrid(
+                      fileIds: photos.map((p) => p.fileId).toList(),
+                      size: (MediaQuery.of(context).size.width - 48) / 3,
+                      onAdd: canEditItems
+                          ? () async {
+                              final ids = await pickPhotos(context, ref);
+                              for (final id in ids) {
+                                store.put(E.eventPhotos, {
+                                  'eventId': e.id,
+                                  'fileId': id,
+                                  'occurrenceDate': occDate,
+                                  'addedByUserId': session.userId ?? '00000000-0000-0000-0000-000000000000',
+                                  'sortOrder': 0,
+                                });
+                              }
+                            }
+                          : null,
+                      onRemove: canEditItems
+                          ? (fid) {
+                              final p = photos.firstWhere((x) => x.fileId == fid);
+                              store.remove(E.eventPhotos, p.id);
+                            }
+                          : null,
+                    ),
+                    _DetailTab.cost => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AppCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (days.length > 1 || e.rrule != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(
+                                    'Tổng chi phí ghi nhận cho toàn bộ lịch trình này',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                                  ),
+                                ),
+                              Row(
+                                children: [
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Đã chi', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                                      AnimatedAmount(
+                                        value: spentTotal,
+                                        format: (v) => f.money(v),
+                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 22, color: AppColors.expense),
+                                      ),
+                                    ],
+                                  ),
+                                  const Spacer(),
+                                  if (planned > 0)
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Text('Dự kiến', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                                        Text(f.money(planned), style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                              if (planned > 0) ...[
+                                const SizedBox(height: 10),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: TweenAnimationBuilder<double>(
+                                    tween: Tween(begin: 0, end: (spentTotal / planned).clamp(0, 1)),
+                                    duration: const Duration(milliseconds: 700),
+                                    curve: Curves.easeOutCubic,
+                                    builder: (_, v, __) => LinearProgressIndicator(
+                                      value: v,
+                                      minHeight: 8,
+                                      color: spentTotal > planned ? AppColors.expense : color,
+                                      backgroundColor: color.withValues(alpha: 0.15),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  spentTotal > planned ? 'Vượt ${f.money(spentTotal - planned)}' : 'Còn ${f.money(planned - spentTotal)}',
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: spentTotal > planned ? AppColors.expense : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                              if (spent.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                                  child: Text(
+                                    'Chưa ghi khoản chi nào cho lịch trình này',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: scheme.onSurfaceVariant),
+                                  ),
+                                )
+                              else ...[
+                                const SizedBox(height: 8),
+                                for (final t in spent)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 6),
+                                    child: Row(
+                                      children: [
+                                        CircleIcon(
+                                          icon: f.category(t.categoryId)?.icon,
+                                          color: hexColor(f.category(t.categoryId)?.color, AppColors.expense),
+                                          size: 36,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                t.note ?? f.category(t.categoryId)?.name ?? 'Khoản chi',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontWeight: FontWeight.w600),
+                                              ),
+                                              Text(Fmt.dateTime(t.occurredAt), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                                            ],
+                                          ),
+                                        ),
+                                        Text(
+                                          '-${f.money(t.amount, t.currencyCode)}',
+                                          style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.expense),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (canEditItems) ...[
                           const SizedBox(height: 10),
                           FilledButton.tonalIcon(
                             onPressed: () => context.push('/tx/edit', extra: {'type': 1, 'eventId': e.id, 'note': e.title}),
@@ -4067,58 +4516,58 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
                             label: const Text('Ghi chi phí'),
                           ),
                         ],
-                      ),
-                      _ => Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (participants == null)
-                            Text('Đồng bộ lịch trình để xem / mời người tham gia', style: TextStyle(color: scheme.onSurfaceVariant))
-                          else
-                            AppCard(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Column(
-                                children: [
-                                  if (participants!.isEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.all(16),
-                                      child: Text('Chưa có ai tham gia', style: TextStyle(color: scheme.onSurfaceVariant)),
-                                    ),
-                                  for (final p in participants!)
-                                    (() {
-                                      final name = (p['user'] as Map)['displayName'] as String;
-                                      final (label, c) = switch (p['status']) {
-                                        2 => (p['role'] == 1 ? 'Chủ' : 'Tham gia', p['role'] == 1 ? color : AppColors.income),
-                                        3 => ('Từ chối', AppColors.expense),
-                                        _ => ('Đã mời', AppColors.warning),
-                                      };
-                                      return ListTile(
-                                        leading: CircleAvatar(
-                                          backgroundColor: color.withValues(alpha: 0.18),
-                                          foregroundColor: color,
-                                          child: Text(name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                      ],
+                    ),
+                    _DetailTab.members => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (participants == null)
+                          Text('Đồng bộ lịch trình để xem / mời người tham gia', style: TextStyle(color: scheme.onSurfaceVariant))
+                        else
+                          AppCard(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Column(
+                              children: [
+                                if (participants!.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Text('Chưa có ai tham gia', style: TextStyle(color: scheme.onSurfaceVariant)),
+                                  ),
+                                for (final p in participants!)
+                                  (() {
+                                    final name = (p['user'] as Map)['displayName'] as String;
+                                    final (label, c) = switch (p['status']) {
+                                      2 => (p['role'] == 1 ? 'Chủ' : 'Tham gia', p['role'] == 1 ? color : AppColors.income),
+                                      3 => ('Từ chối', AppColors.expense),
+                                      _ => ('Đã mời', AppColors.warning),
+                                    };
+                                    return ListTile(
+                                      leading: CircleAvatar(
+                                        backgroundColor: color.withValues(alpha: 0.18),
+                                        foregroundColor: color,
+                                        child: Text(name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                                      ),
+                                      title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                      trailing: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(color: c.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                                        child: Text(
+                                          label,
+                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c),
                                         ),
-                                        title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                        trailing: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                          decoration: BoxDecoration(color: c.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
-                                          child: Text(
-                                            label,
-                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c),
-                                          ),
-                                        ),
-                                      );
-                                    })(),
-                                ],
-                              ),
+                                      ),
+                                    );
+                                  })(),
+                              ],
                             ),
-                          if (isOwner) ...[
-                            const SizedBox(height: 10),
-                            FilledButton.tonalIcon(onPressed: _invite, icon: const Icon(Icons.person_add_rounded), label: const Text('Mời bạn bè')),
-                          ],
+                          ),
+                        if (isOwner) ...[
+                          const SizedBox(height: 10),
+                          FilledButton.tonalIcon(onPressed: _invite, icon: const Icon(Icons.person_add_rounded), label: const Text('Mời bạn bè')),
                         ],
-                      ),
-                    },
-                  ),
+                      ],
+                    ),
+                  },
                 ),
               ],
             ),
@@ -4129,165 +4578,307 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage> {
   }
 }
 
-String _dow(DateTime d) => const ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'][d.weekday - 1];
-
-/// Vòng tròn mờ trang trí nền header.
-class _Blob extends StatelessWidget {
-  const _Blob({required this.size, required this.alpha});
-  final double size;
-  final double alpha;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: Colors.white.withValues(alpha: alpha),
-    ),
-  );
-}
-
-/// Nhãn nhỏ trên header (danh mục, lặp lại, chia sẻ).
-class _HeroChip extends StatelessWidget {
-  const _HeroChip(this.icon, this.text, this.color);
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({required this.icon, required this.label, required this.color});
   final IconData icon;
-  final String text;
-
-  /// Màu lịch: nền chip là màu này làm đậm tới khi chữ trắng đạt ≥ 4.5:1 (màu sáng vẫn đọc rõ).
+  final String label;
   final Color color;
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(
-      color: whiteReadable(color),
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-    ),
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(10)),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: Colors.white),
+        Icon(icon, size: 13, color: color),
         const SizedBox(width: 5),
-        Text(
-          text,
-          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+          ),
         ),
       ],
     ),
   );
 }
 
-/// Ô số liệu ở thẻ tổng quan (có thanh tiến độ mảnh nếu có tỉ lệ).
-class _StatTile extends StatelessWidget {
-  const _StatTile({required this.icon, required this.label, required this.value, required this.color, this.progress, this.onTap});
+class _CompactStatBadge extends StatelessWidget {
+  const _CompactStatBadge({required this.icon, required this.label, required this.color, this.onTap});
   final IconData icon;
   final String label;
-  final String value;
   final Color color;
-  final double? progress;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-    child: Pressable(
-      scale: 0.96,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [color.withValues(alpha: 0.16), color.withValues(alpha: 0.06)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+  Widget build(BuildContext context) => Pressable(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color),
+            ),
           ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 15, color: color),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                value,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color),
-              ),
-            ),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: (progress ?? 0).clamp(0, 1)),
-                duration: const Duration(milliseconds: 700),
-                curve: Curves.easeOutCubic,
-                builder: (_, v, __) => LinearProgressIndicator(
-                  value: v,
-                  minHeight: 3,
-                  color: (progress ?? 0) > 1 ? AppColors.expense : color,
-                  backgroundColor: color.withValues(alpha: progress == null ? 0.0 : 0.15),
-                ),
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     ),
   );
 }
 
-/// Dòng thông tin: ô icon màu + nhãn + giá trị.
-class _InfoRow extends StatelessWidget {
-  const _InfoRow(this.icon, this.label, this.value, this.color);
-  final IconData icon;
-  final String label;
-  final String value;
+class _CarryOverActivityCard extends StatelessWidget {
+  const _CarryOverActivityCard({
+    required this.item,
+    required this.fromDay,
+    required this.endInDayMinutes,
+    required this.color,
+    required this.canEdit,
+    this.onTap,
+  });
+  final EventItemRec item;
+  final DateTime fromDay;
+  final int endInDayMinutes;
   final Color color;
+  final bool canEdit;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)),
-            child: Icon(icon, size: 18, color: color),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-                Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
-              ],
+    return Pressable(
+      onTap: onTap,
+      child: AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        color: color.withValues(alpha: 0.08),
+        child: Row(
+          children: [
+            Icon(Icons.nightlight_round, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Tiếp nối từ ${Fmt.dateShort(fromDay)} · đến ${ScheduleTime.hm(endInDayMinutes)}',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      decoration: item.isDone ? TextDecoration.lineThrough : null,
+                      color: item.isDone ? scheme.onSurfaceVariant : scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            if (canEdit) Icon(Icons.chevron_right_rounded, size: 18, color: scheme.onSurfaceVariant),
+          ],
+        ),
       ),
     );
   }
 }
+
+class _ActivityListCard extends StatelessWidget {
+  const _ActivityListCard({
+    super.key,
+    required this.item,
+    required this.color,
+    required this.highlighted,
+    required this.photoCount,
+    required this.money,
+    required this.canEdit,
+    this.onTap,
+    this.onToggle,
+    this.onDelete,
+  });
+  final EventItemRec item;
+  final Color color;
+  final bool highlighted;
+  final int photoCount;
+  final String Function(double) money;
+  final bool canEdit;
+  final VoidCallback? onTap;
+  final VoidCallback? onToggle;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final startText = timeStr(item.start);
+    final endText = item.end == null ? null : timeStr(item.end!);
+    return Pressable(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        decoration: BoxDecoration(
+          color: highlighted ? color.withValues(alpha: 0.14) : scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: highlighted ? color : scheme.outlineVariant.withValues(alpha: 0.45),
+            width: highlighted ? 1.8 : 1,
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: Checkbox(
+                value: item.isDone,
+                activeColor: color,
+                onChanged: onToggle == null ? null : (_) => onToggle!(),
+              ),
+            ),
+            SizedBox(
+              width: 60,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      startText,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: item.isDone ? scheme.onSurfaceVariant : color,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (endText != null)
+                      Text(
+                        endText,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    if (item.endDayOffset > 0)
+                      Container(
+                        margin: const EdgeInsets.only(top: 2),
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(color: color.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(6)),
+                        child: Text(
+                          '+${item.endDayOffset} ngày',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: color),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(iconOf(item.icon ?? 'event'), size: 17, color: item.isDone ? scheme.onSurfaceVariant : color),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            item.title,
+                            softWrap: true,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              decoration: item.isDone ? TextDecoration.lineThrough : null,
+                              color: item.isDone ? scheme.onSurfaceVariant : scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (item.location != null || item.cost != null || photoCount > 0) ...[
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        children: [
+                          if (item.location != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.place_outlined, size: 13, color: scheme.onSurfaceVariant),
+                                const SizedBox(width: 3),
+                                Flexible(
+                                  child: Text(
+                                    item.location!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (item.cost != null)
+                            Text(
+                              money(item.cost!),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.expense),
+                            ),
+                          if (photoCount > 0)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.photo_outlined, size: 13, color: scheme.onSurfaceVariant),
+                                const SizedBox(width: 2),
+                                Text('$photoCount', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (item.note != null && item.note!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        item.note!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (canEdit && onDelete != null)
+              IconButton(
+                tooltip: 'Xoá hoạt động',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.delete_outline_rounded, size: 19, color: scheme.onSurfaceVariant),
+                onPressed: onDelete,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _dow(DateTime d) => const ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'][d.weekday - 1];
 
 /// Ô ngày vuông trong lịch tháng của Lịch trình: số ngày, vạch màu từng lịch trình (tối đa 3 + "+N"), số lịch.
 /// Viền / màu chữ cuối tuần theo cấu hình "Giao diện lịch".
@@ -4301,12 +4892,13 @@ class _EventDayCell extends StatelessWidget {
     required this.look,
     this.holidays = const [],
     this.holidayColor = Colors.transparent,
+    this.showLunar = false,
   });
   final List<HolidayOccurrence> holidays;
   final Color holidayColor;
   final DateTime day;
   final List<EventRec> events;
-  final bool selected, isToday, outside;
+  final bool selected, isToday, outside, showLunar;
   final CalendarLook look;
 
   @override
@@ -4359,6 +4951,13 @@ class _EventDayCell extends StatelessWidget {
                         '${day.day}',
                         style: TextStyle(fontSize: 12, fontWeight: isToday || selected ? FontWeight.w800 : FontWeight.w600, color: numColor),
                       ),
+                      if (showLunar) ...[
+                        const SizedBox(width: 2),
+                        Text(
+                          LunarCalendar.shortLabel(day),
+                          style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                        ),
+                      ],
                       if (holidays.isNotEmpty) ...[const SizedBox(width: 2), HolidayMarker(count: holidays.length, color: holidayColor, size: 5)],
                     ],
                   ),

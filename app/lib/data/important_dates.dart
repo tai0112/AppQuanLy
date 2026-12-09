@@ -153,6 +153,10 @@ class ImportantDates {
 
   /// Lịch quan trọng có được bộ này xử lý không (lặp ngày/tuần của lịch thường vẫn đi đường cũ).
   static bool handles(EventRec e) {
+    if (e.calendarType == CalendarKind.lunar) {
+      final f = _freq(e);
+      return f == null || f == 'YEARLY';
+    }
     if (!e.isImportant) return false;
     final f = _freq(e);
     return f == null || f == 'YEARLY' || f == 'MONTHLY';
