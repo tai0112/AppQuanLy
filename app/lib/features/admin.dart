@@ -11,6 +11,7 @@ import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../providers.dart';
+import 'social.dart';
 
 /// Quản trị phân quyền động: vai trò ↔ chức năng, người dùng ↔ vai trò. Thay đổi có hiệu lực ngay.
 class AdminPage extends ConsumerStatefulWidget {
@@ -525,12 +526,25 @@ class _AdminPageState extends ConsumerState<AdminPage> {
               onTap: () => _userActions(u),
               child: Row(
                 children: [
-                  CircleAvatar(
-                    backgroundColor: (u['isLocked'] == true ? AppColors.expense : scheme.primary).withValues(alpha: 0.15),
-                    foregroundColor: u['isLocked'] == true ? AppColors.expense : scheme.primary,
-                    child: u['isLocked'] == true
-                        ? const Icon(Icons.lock_rounded, size: 20)
-                        : Text((u['displayName'] as String).characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      UserAvatar(u, radius: 22),
+                      if (u['isLocked'] == true)
+                        Positioned(
+                          right: -2,
+                          bottom: -2,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: AppColors.expense,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: scheme.surface, width: 1.5),
+                            ),
+                            child: const Icon(Icons.lock_rounded, size: 11, color: Colors.white),
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -622,7 +636,20 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('${u['displayName']} (@${u['username']})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              child: Row(
+                children: [
+                  UserAvatar(u, radius: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${u['displayName']} (@${u['username']})',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
             ),
             ListTile(leading: const Icon(Icons.badge_rounded), title: const Text('Phân vai trò'), onTap: () => Navigator.pop(c, 'roles')),
             ListTile(leading: const Icon(Icons.password_rounded), title: const Text('Đặt lại mật khẩu'), onTap: () => Navigator.pop(c, 'password')),

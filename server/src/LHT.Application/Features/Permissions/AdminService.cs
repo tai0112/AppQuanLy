@@ -119,7 +119,7 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
         var ids = users.Select(u => u.Id).ToList();
         var ur = await db.Set<UserRole>().AsNoTracking().Where(x => ids.Contains(x.MemberUserId)).ToListAsync(ct);
         return users.Select(u => new AdminUserDto(u.Id, u.Email, u.Username, u.DisplayName,
-            ur.Where(x => x.MemberUserId == u.Id).Select(x => x.RoleId).ToList(), u.CreatedAt, u.IsLocked, u.LastSeenAt)).ToList();
+            ur.Where(x => x.MemberUserId == u.Id).Select(x => x.RoleId).ToList(), u.CreatedAt, u.IsLocked, u.LastSeenAt, u.AvatarFileId)).ToList();
     }
 
     /// <summary>Quản trị viên tạo tài khoản (không cần người dùng tự đăng ký).</summary>
