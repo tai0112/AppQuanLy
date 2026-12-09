@@ -154,6 +154,8 @@ class FileImage2 extends ConsumerWidget {
   final double radius;
 
   static final _inFlight = <String>{};
+  static final _queue = <(WidgetRef, String)>[];
+  static const _maxConcurrent = 3;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -163,15 +165,26 @@ class FileImage2 extends ConsumerWidget {
     if (local) {
       return AppImage(image: StoredImage(fileId, store), fit: fit, radius: radius);
     }
-    // Nếu chưa có trong cache phiên, kích hoạt nạp ngầm để lần tới mở xem sẽ có sẵn tức thì 0ms
+    // Nếu chưa có trong cache phiên, kích hoạt nạp ngầm (giới hạn tối đa 3 tải song song) để lần tới mở xem có sẵn tức thì 0ms.
     if (!kIsWeb) {
-      _cacheInBackground(ref, fileId);
+      prefetch(ref, fileId);
     }
     return AppImage(url: ref.read(apiProvider).fileUrl(fileId), fit: fit, radius: radius);
   }
 
-  static void _cacheInBackground(WidgetRef ref, String fid) {
-    if (fid.isEmpty || _inFlight.contains(fid)) return;
+  /// Nạp trước ảnh vào cache đĩa với hàng đợi giới hạn concurrency (chống tải trùng / bão request khi cuộn feed).
+  static void prefetch(WidgetRef ref, String fid) {
+    if (kIsWeb || fid.isEmpty || _inFlight.contains(fid)) return;
+    if (ref.read(storeProvider).hasLocalFile(fid)) return;
+    if (_queue.any((e) => e.$2 == fid)) return;
+    if (_inFlight.length >= _maxConcurrent) {
+      _queue.add((ref, fid));
+      return;
+    }
+    _startDownload(ref, fid);
+  }
+
+  static void _startDownload(WidgetRef ref, String fid) {
     _inFlight.add(fid);
     ref
         .read(apiProvider)
@@ -182,7 +195,15 @@ class FileImage2 extends ConsumerWidget {
           }
         })
         .catchError((_) {})
-        .whenComplete(() => _inFlight.remove(fid));
+        .whenComplete(() {
+          _inFlight.remove(fid);
+          while (_queue.isNotEmpty && _inFlight.length < _maxConcurrent) {
+            final (nextRef, nextFid) = _queue.removeAt(0);
+            if (!nextRef.context.mounted) continue;
+            if (_inFlight.contains(nextFid) || nextRef.read(storeProvider).hasLocalFile(nextFid)) continue;
+            _startDownload(nextRef, nextFid);
+          }
+        });
   }
 }
 

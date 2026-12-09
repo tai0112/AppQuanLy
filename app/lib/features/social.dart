@@ -1018,7 +1018,7 @@ class PostCard extends ConsumerWidget {
                 padding: const EdgeInsets.only(top: 10),
                 child: ExpandableText(post['content'] as String, style: const TextStyle(fontSize: 15)),
               ),
-            if (photos.isNotEmpty) ...[const SizedBox(height: 10), _PhotoMosaic(ids: photos)],
+            if (photos.isNotEmpty) ...[const SizedBox(height: 10), PostPhotoGallery(ids: photos, heroScope: post['id'] as String? ?? 'feed')],
             if (event != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -1143,47 +1143,165 @@ class _ExpandableTextState extends State<ExpandableText> {
   );
 }
 
-class _PhotoMosaic extends StatelessWidget {
-  const _PhotoMosaic({required this.ids});
+/// Hiển thị ảnh bài viết (CV13–CV15):
+/// - Ảnh đơn: giữ đúng tỷ lệ gốc, `BoxFit.contain`, không ép 4:3, không crop (kể cả ảnh dọc, panorama, ảnh chụp màn hình dài).
+/// - Nhiều ảnh: carousel vuốt ngang ngay trên bảng tin kèm bộ đếm `1/N`, xem được mọi ảnh từ ảnh thứ 5 trở đi.
+class PostPhotoGallery extends ConsumerStatefulWidget {
+  const PostPhotoGallery({super.key, required this.ids, this.heroScope = 'feed', this.onTap});
   final List<String> ids;
+  final String heroScope;
+  final void Function(int index)? onTap;
+
+  @override
+  ConsumerState<PostPhotoGallery> createState() => _PostPhotoGalleryState();
+}
+
+class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
+  static final Map<String, double> _aspectCache = {};
+  late final PageController _pages = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _measureAspect(String fid, LocalStore store, ApiClient api) {
+    if (_aspectCache.containsKey(fid)) return;
+    final ImageProvider provider = store.hasLocalFile(fid) ? StoredImage(fid, store) : NetworkImage(api.fileUrl(fid));
+    final stream = provider.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        final w = info.image.width, h = info.image.height;
+        if (w > 0 && h > 0) {
+          if (_aspectCache.length >= 300) _aspectCache.remove(_aspectCache.keys.first);
+          _aspectCache[fid] = w / h;
+          if (mounted) setState(() {});
+        }
+        stream.removeListener(listener);
+      },
+      onError: (_, _) => stream.removeListener(listener),
+    );
+    stream.addListener(listener);
+  }
 
   @override
   Widget build(BuildContext context) {
-    Widget tile(int i, {double? h}) => Pressable(
-      onTap: () => openGallery(context, ids, i),
-      child: SizedBox(
-        height: h,
-        child: Hero(tag: 'photo-${ids[i]}', child: FileImage2(ids[i], radius: 10)),
-      ),
-    );
-    if (ids.length == 1) return AspectRatio(aspectRatio: 4 / 3, child: tile(0));
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 4,
-      crossAxisSpacing: 4,
-      children: [
-        for (var i = 0; i < ids.length && i < 4; i++)
-          i == 3 && ids.length > 4
-              ? Stack(
-                  fit: StackFit.expand,
+    final ids = widget.ids;
+    if (ids.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final store = ref.read(storeProvider);
+    final api = ref.read(apiProvider);
+    final neutralBg = scheme.surfaceContainerHighest.withValues(alpha: 0.42);
+    final maxH = (MediaQuery.sizeOf(context).height * 0.78).clamp(240.0, 560.0);
+
+    void open(int i) {
+      if (widget.onTap != null) {
+        widget.onTap!(i);
+      } else {
+        openGallery(context, ids, i);
+      }
+    }
+
+    if (ids.length == 1) {
+      final fid = ids.first;
+      ref.watch(storeProvider.select((s) => s.hasLocalFile(fid)));
+      _measureAspect(fid, store, api);
+      final ratio = _aspectCache[fid];
+      return LayoutBuilder(
+        builder: (context, box) {
+          final w = box.maxWidth.isFinite ? box.maxWidth : 340.0;
+          final h = ratio == null ? (w * 0.75).clamp(180.0, maxH) : (w / ratio).clamp(140.0, maxH);
+          return Pressable(
+            onTap: () => open(0),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: double.infinity,
+                height: h,
+                color: neutralBg,
+                child: Hero(
+                  tag: 'post-photo-${widget.heroScope}-$fid-0',
+                  child: FileImage2(fid, fit: BoxFit.contain, radius: 12),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    // Nhiều ảnh: carousel vuốt ngang, chiều cao ổn định theo chiều rộng, không nhảy layout khi vuốt.
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = box.maxWidth.isFinite ? box.maxWidth : 340.0;
+        final h = (w * 0.85).clamp(220.0, 460.0);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                height: h,
+                color: neutralBg,
+                child: Stack(
                   children: [
-                    tile(i),
-                    IgnorePointer(
-                      child: Container(
-                        decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(12)),
-                        alignment: Alignment.center,
-                        child: Text(
-                          '+${ids.length - 4}',
-                          style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700),
+                    PageView.builder(
+                      controller: _pages,
+                      itemCount: ids.length,
+                      onPageChanged: (i) {
+                        setState(() => _page = i);
+                        if (i + 1 < ids.length) FileImage2.prefetch(ref, ids[i + 1]);
+                      },
+                      itemBuilder: (_, i) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => open(i),
+                        child: Hero(
+                          tag: 'post-photo-${widget.heroScope}-${ids[i]}-$i',
+                          child: FileImage2(ids[i], fit: BoxFit.contain, radius: 0),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 10,
+                      top: 10,
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(99)),
+                          child: Text(
+                            '${_page + 1}/${ids.length}',
+                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ),
                   ],
-                )
-              : tile(i),
-      ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < ids.length; i++)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: i == _page ? 16 : 6,
+                    height: 6,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: i == _page ? scheme.primary : scheme.outlineVariant,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1931,6 +2049,20 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
     ),
   );
 
+  Widget _composePhotoPreview(ColorScheme scheme) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _photoStrip(scheme),
+      const SizedBox(height: 10),
+      Text(
+        'Xem trước hiển thị trên bảng tin',
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+      ),
+      const SizedBox(height: 6),
+      PostPhotoGallery(ids: photos, heroScope: 'compose'),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(sessionProvider).user ?? {};
@@ -2117,7 +2249,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                   duration: const Duration(milliseconds: 300),
                   curve: Curves.easeOutCubic,
                   alignment: Alignment.topCenter,
-                  child: photos.isEmpty ? const SizedBox(width: double.infinity) : _photoStrip(scheme),
+                  child: photos.isEmpty ? const SizedBox(width: double.infinity) : _composePhotoPreview(scheme),
                 ),
                 if (place.isNotEmpty)
                   Padding(
