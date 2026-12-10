@@ -7,6 +7,8 @@ workflows:
     integrations:
       app_store_connect: AppLinTin
     environment:
+      groups:
+        - firebase
       ios_signing:
         distribution_type: app_store
         bundle_identifier: vn.lht.lintin
