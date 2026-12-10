@@ -17,12 +17,24 @@ workflows:
       - name: Set up code signing settings on Xcode project
         script: |
           xcode-project use-profiles
-      - name: Configure Firebase iOS config if provided
+      - name: Configure & validate GoogleService-Info.plist
         script: |
+          PLIST_PATH="ios/Runner/GoogleService-Info.plist"
           if [ -n "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
-            echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleServiceInfo.plist
-          elif [ ! -f ios/Runner/GoogleServiceInfo.plist ]; then
-            echo "WARNING: ios/Runner/GoogleServiceInfo.plist chưa có — Remote Push iOS sẽ chưa hoạt động cho tới khi bổ sung."
+            printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > "$PLIST_PATH" || {
+              echo "ERROR: Giải mã GOOGLE_SERVICE_INFO_PLIST_BASE64 thất bại." >&2
+              exit 1
+            }
+          elif [ ! -f "$PLIST_PATH" ]; then
+            echo "ERROR: Thiếu biến GOOGLE_SERVICE_INFO_PLIST_BASE64 và không có $PLIST_PATH." >&2
+            exit 1
+          fi
+          plutil -lint "$PLIST_PATH"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :BUNDLE_ID" "$PLIST_PATH" 2>/dev/null || true)
+          PROJECT_ID=$(/usr/libexec/PlistBuddy -c "Print :PROJECT_ID" "$PLIST_PATH" 2>/dev/null || true)
+          if [ "$BUNDLE_ID" != "vn.lht.lintin" ] || [ "$PROJECT_ID" != "lintin-593e3" ]; then
+            echo "ERROR: GoogleService-Info.plist không khớp (BUNDLE_ID=$BUNDLE_ID, PROJECT_ID=$PROJECT_ID)." >&2
+            exit 1
           fi
       - name: Get Flutter packages
         script: |
