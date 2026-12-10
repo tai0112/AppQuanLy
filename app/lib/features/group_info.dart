@@ -8,6 +8,7 @@ import '../core/ui.dart';
 import '../data/api.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'moderation.dart';
 import 'relationship_action.dart';
 import 'social.dart';
 
@@ -169,9 +170,8 @@ class _GroupInfoPageState extends ConsumerState<GroupInfoPage> {
   Future<void> _memberMenu(Map<String, dynamic> m) async {
     final uid = m['id'] as String;
     final role = (m['role'] as num?)?.toInt() ?? 2;
-    if (uid == _me || role == 1) return;
-    if (!_canManage) return;
-    if (_isAdmin && role == 4) return;
+    if (uid == _me) return;
+    final canAdmin = _canManage && role != 1 && !(_isAdmin && role == 4);
 
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -186,7 +186,7 @@ class _GroupInfoPageState extends ConsumerState<GroupInfoPage> {
               title: Text(m['displayName'] as String? ?? '?', style: const TextStyle(fontWeight: FontWeight.w700)),
               subtitle: Text('@${m['username'] ?? ''}'),
             ),
-            if (_isOwner) ...[
+            if (canAdmin && _isOwner) ...[
               ListTile(
                 leading: Icon(role == 4 ? Icons.remove_moderator_rounded : Icons.admin_panel_settings_rounded),
                 title: Text(role == 4 ? 'Gỡ quyền Quản trị viên' : 'Cấp quyền Quản trị viên'),
@@ -198,10 +198,21 @@ class _GroupInfoPageState extends ConsumerState<GroupInfoPage> {
                 onTap: () => Navigator.pop(c, 'transfer'),
               ),
             ],
+            if (canAdmin)
+              ListTile(
+                leading: const Icon(Icons.person_remove_rounded, color: AppColors.expense),
+                title: const Text('Xoá khỏi nhóm', style: TextStyle(color: AppColors.expense, fontWeight: FontWeight.w700)),
+                onTap: () => Navigator.pop(c, 'remove'),
+              ),
             ListTile(
-              leading: const Icon(Icons.person_remove_rounded, color: AppColors.expense),
-              title: const Text('Xoá khỏi nhóm', style: TextStyle(color: AppColors.expense, fontWeight: FontWeight.w700)),
-              onTap: () => Navigator.pop(c, 'remove'),
+              leading: const Icon(Icons.flag_rounded, color: AppColors.warning),
+              title: const Text('Báo cáo người dùng'),
+              onTap: () => Navigator.pop(c, 'report'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.block_rounded, color: AppColors.expense),
+              title: const Text('Chặn người dùng', style: TextStyle(color: AppColors.expense)),
+              onTap: () => Navigator.pop(c, 'block'),
             ),
             const SizedBox(height: 8),
           ],
@@ -209,6 +220,14 @@ class _GroupInfoPageState extends ConsumerState<GroupInfoPage> {
       ),
     );
     if (action == null || !mounted) return;
+    if (action == 'report') {
+      await reportContent(context, type: ReportTarget.user, id: uid, userName: m['displayName'] as String?);
+      return;
+    }
+    if (action == 'block') {
+      await blockUser(context, ref, userId: uid, name: m['displayName'] as String? ?? 'người dùng');
+      return;
+    }
     final api = ref.read(apiProvider);
     setState(() => _busy = true);
     try {

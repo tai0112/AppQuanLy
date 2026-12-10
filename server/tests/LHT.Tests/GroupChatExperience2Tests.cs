@@ -175,5 +175,30 @@ public sealed class GroupChatExperience2Tests : IAsyncLifetime
         // GC15: Search messages & media pagination.
         var search = await chat.SearchMessagesAsync(c, g.Id, "quan trọng", null, 10, default);
         Assert.Single(search.Items);
+
+        // Lock-screen privacy + block isolation in group chat.
+        _push.ThrowOnSend = false;
+        _push.Sent.Clear();
+        db.Set<AppSettings>().Add(new AppSettings
+        {
+            Id = Guid.CreateVersion7(),
+            UserId = c,
+            NotificationJson = """{"enabled":true,"hideLockScreenPreview":true}""",
+        });
+        await db.SaveChangesAsync();
+
+        await chat.SendAsync(a, g.Id, new SendMessageRequest(Guid.CreateVersion7(), MessageType.Text, "Nội dung bí mật", null, DateTimeOffset.UtcNow), default);
+        var privPush = _push.Sent.Single();
+        Assert.Equal("Có tin nhắn mới trong nhóm", privPush.Body);
+        Assert.DoesNotContain("bí mật", privPush.Body);
+
+        // Blocking A hides A's messages from C in group chat (Apple Guideline 1.2).
+        var f = await db.Set<Friendship>().FirstAsync(x =>
+            (x.RequesterId == a && x.AddresseeId == c) || (x.RequesterId == c && x.AddresseeId == a));
+        f.Status = FriendshipStatus.Blocked;
+        await db.SaveChangesAsync();
+
+        var cMsgs = await chat.MessagesAsync(c, g.Id, null, 20, default);
+        Assert.Empty(cMsgs.Items);
     }
 }

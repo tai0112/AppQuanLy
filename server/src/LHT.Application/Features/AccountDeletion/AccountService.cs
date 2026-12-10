@@ -42,6 +42,8 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
         if (n == 0) throw AppException.NotFound();
         await db.Set<RefreshToken>().Where(t => t.UserId == me && t.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
+        await db.Set<Device>().Where(d => d.UserId == me && d.FcmToken != null)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.FcmToken, (string?)null), ct);
         DeletedUsers.Add(me);
         log.LogInformation("Đã xoá mềm tài khoản {User}", me);
     }

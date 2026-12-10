@@ -195,7 +195,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         return take > 0 ? $"{si.SubstringByTextElements(0, take)}…" : "Nhóm chat";
     }
 
-    /// <summary>Một trang tin (mới → cũ). Bỏ tin mình đã xoá phía mình; trích dẫn + cảm xúc nạp theo lô cho cả trang (không N+1).</summary>
+    /// <summary>Một trang tin (mới → cũ). Bỏ tin mình đã xoá phía mình và tin của người đã chặn; trích dẫn + cảm xúc nạp theo lô (không N+1).</summary>
     public async Task<CursorPage<MessageDto>> MessagesAsync(Guid me, Guid conversationId, DateTimeOffset? before, int limit, CancellationToken ct)
     {
         await EnsureMemberAsync(me, conversationId, ct);
@@ -323,9 +323,32 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             .ToListAsync(ct);
         if (unmutedTargets.Count > 0)
         {
+            var blockedIds = (await db.Set<Friendship>().AsNoTracking()
+                .Where(f => f.Status == FriendshipStatus.Blocked &&
+                    ((f.RequesterId == me && unmutedTargets.Contains(f.AddresseeId)) ||
+                     (f.AddresseeId == me && unmutedTargets.Contains(f.RequesterId))))
+                .Select(f => f.RequesterId == me ? f.AddresseeId : f.RequesterId)
+                .ToListAsync(ct)).ToHashSet();
+            unmutedTargets = unmutedTargets.Where(u => !blockedIds.Contains(u)).ToList();
+        }
+        if (unmutedTargets.Count > 0)
+        {
+            var prefsMap = await db.Set<AppSettings>().AsNoTracking()
+                .Where(s => unmutedTargets.Contains(s.UserId))
+                .ToDictionaryAsync(s => s.UserId, s => s.NotificationJson, ct);
+
+            var normalTargets = new List<Guid>();
+            var privateTargets = new List<Guid>();
+            foreach (var uid in unmutedTargets)
+            {
+                var (enabled, hidePreview) = ParseChatNotifyPrefs(prefsMap.GetValueOrDefault(uid));
+                if (!enabled) continue;
+                if (hidePreview) privateTargets.Add(uid);
+                else normalTargets.Add(uid);
+            }
+
             var isGroup = conv.Type == ConversationType.Group;
             var pushTitle = isGroup ? (conv.Name ?? "Nhóm chat") : sender.DisplayName;
-            var pushBody = isGroup ? $"{sender.DisplayName}: {preview}" : preview;
             var pushData = new Dictionary<string, string>
             {
                 ["type"] = "chat",
@@ -336,7 +359,10 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             };
             try
             {
-                await push.SendManyAsync(unmutedTargets, pushTitle, pushBody, pushData, ct);
+                if (normalTargets.Count > 0)
+                    await push.SendManyAsync(normalTargets, pushTitle, isGroup ? $"{sender.DisplayName}: {preview}" : preview, pushData, ct);
+                if (privateTargets.Count > 0)
+                    await push.SendManyAsync(privateTargets, isGroup ? (conv.Name ?? "Nhóm chat") : "Tin nhắn mới", isGroup ? "Có tin nhắn mới trong nhóm" : "Bạn có tin nhắn mới", pushData, ct);
             }
             catch
             {
@@ -344,6 +370,27 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             }
         }
         return dto;
+    }
+
+    private static (bool Enabled, bool HidePreview) ParseChatNotifyPrefs(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return (true, false);
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("enabled", out var en) && en.ValueKind == System.Text.Json.JsonValueKind.False)
+                return (false, false);
+            if (root.TryGetProperty("kinds", out var kinds) && kinds.TryGetProperty("chat", out var chat) &&
+                chat.TryGetProperty("enabled", out var chatEn) && chatEn.ValueKind == System.Text.Json.JsonValueKind.False)
+                return (false, false);
+            var hide = root.TryGetProperty("hideLockScreenPreview", out var hp) && hp.ValueKind == System.Text.Json.JsonValueKind.True;
+            return (true, hide);
+        }
+        catch
+        {
+            return (true, false);
+        }
     }
 
     /// <summary>Thu hồi với mọi người: chỉ người gửi. Gọi lại khi đã thu hồi → trả trạng thái hiện tại, không phát sự kiện trùng.</summary>
@@ -720,7 +767,9 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
     private IQueryable<MessageHide> Hidden(Guid me) => db.Set<MessageHide>().Where(h => h.UserId == me);
 
     private IQueryable<Message> Visible(Guid me, IQueryable<Message> q)
-        => q.Where(m => !db.Set<MessageHide>().Any(h => h.MessageId == m.Id && h.UserId == me));
+        => q.Where(m => !db.Set<MessageHide>().Any(h => h.MessageId == m.Id && h.UserId == me)
+            && !db.Set<Friendship>().Any(f => f.Status == FriendshipStatus.Blocked &&
+                ((f.RequesterId == me && f.AddresseeId == m.SenderId) || (f.AddresseeId == me && f.RequesterId == m.SenderId))));
 
     /// <summary>Tổng cảm xúc theo loại cho nhiều tin — một truy vấn.</summary>
     private async Task<Dictionary<Guid, List<MessageReactionCount>>> CountsAsync(List<Guid> ids, CancellationToken ct)

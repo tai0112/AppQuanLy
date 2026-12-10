@@ -69,6 +69,17 @@ class NotifySettingsPage extends ConsumerWidget {
           const SizedBox(height: 10),
           AppCard(
             padding: EdgeInsets.zero,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.lock_outline_rounded),
+              title: const Text('Ẩn nội dung trên màn hình khóa'),
+              subtitle: const Text('Chỉ hiện "Có tin nhắn mới", không lộ nội dung tin nhắn'),
+              value: p.hideLockScreenPreview,
+              onChanged: (v) => save(p.copyWith({'hideLockScreenPreview': v})),
+            ),
+          ),
+          const SizedBox(height: 10),
+          AppCard(
+            padding: EdgeInsets.zero,
             child: ListTile(
               leading: const Icon(Icons.fact_check_rounded),
               title: const Text('Kiểm tra thông báo'),

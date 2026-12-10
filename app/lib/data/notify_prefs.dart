@@ -60,6 +60,7 @@ class NotifyPrefs {
 
   bool get enabled => raw['enabled'] != false;
   bool get inAppSound => raw['inAppSound'] != false;
+  bool get hideLockScreenPreview => raw['hideLockScreenPreview'] == true;
   double get volume => (raw['volume'] as num?)?.toDouble() ?? 0.8;
 
   bool get quietEnabled => raw['quietEnabled'] == true;

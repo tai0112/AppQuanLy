@@ -25,6 +25,7 @@ class PushService {
 
   final Services _services;
   bool _ready = false;
+  bool _syncInFlight = false;
   String? _currentToken;
   String? _syncedUserId;
   String? _syncedToken;
@@ -78,36 +79,42 @@ class PushService {
   };
 
   Future<void> _syncTokenIfNeeded() async {
-    if (!_ready) return;
+    if (!_ready || _syncInFlight) return;
     final session = _services.session;
-    if (!session.isLoggedIn || session.userId == null) return;
-    final token = _currentToken ??= await FirebaseMessaging.instance.getToken();
-    if (token == null || token.isEmpty) return;
-    if (_syncedUserId == session.userId && _syncedToken == token) return;
+    final uid = session.userId;
+    if (!session.isLoggedIn || uid == null) return;
+    _syncInFlight = true;
     try {
+      final token = _currentToken ??= await FirebaseMessaging.instance.getToken();
+      if (token == null || token.isEmpty) return;
+      if (!session.isLoggedIn || session.userId != uid) return;
+      if (_syncedUserId == uid && _syncedToken == token) return;
       await _services.api.post('/devices/push-token', {
         'fcmToken': token,
         'platform': _platformCode,
       });
-      _syncedUserId = session.userId;
-      _syncedToken = token;
+      if (session.isLoggedIn && session.userId == uid) {
+        _syncedUserId = uid;
+        _syncedToken = token;
+      }
     } catch (e) {
       debugPrint('[PUSH] Đăng ký token thiết bị thất bại: $e');
+    } finally {
+      _syncInFlight = false;
     }
   }
 
-  /// Thu hồi liên kết token khỏi tài khoản hiện tại trước khi đăng xuất / xoá tài khoản.
+  /// Thu hồi liên kết token của CHỈ thiết bị hiện tại trước khi đăng xuất / xoá tài khoản.
   Future<void> unregister() async {
     if (!_ready || !_services.session.isLoggedIn) return;
     final token = _currentToken;
     _syncedUserId = null;
     _syncedToken = null;
+    if (token == null || token.isEmpty) return;
     try {
-      await _services.api.delete('/devices/push-token');
-      if (token != null && token.isNotEmpty) {
-        await FirebaseMessaging.instance.deleteToken();
-        _currentToken = null;
-      }
+      await _services.api.delete('/devices/push-token?fcmToken=${Uri.encodeQueryComponent(token)}');
+      await FirebaseMessaging.instance.deleteToken();
+      _currentToken = null;
     } catch (_) {}
   }
 

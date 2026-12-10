@@ -51,12 +51,11 @@ public class DevicesController(IAppDbContext db) : BaseApiController
     }
 
     [HttpDelete("push-token")]
-    public async Task<ActionResult<ApiResponse<bool>>> UnregisterPushToken([FromBody] RemovePushTokenRequest? req, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<bool>>> UnregisterPushToken([FromQuery] string? fcmToken, [FromBody] RemovePushTokenRequest? req, CancellationToken ct)
     {
-        var token = req?.FcmToken?.Trim();
-        var q = db.Set<Device>().Where(d => d.UserId == CurrentUserId && d.FcmToken != null);
-        if (!string.IsNullOrEmpty(token)) q = q.Where(d => d.FcmToken == token);
-        var list = await q.ToListAsync(ct);
+        var token = (fcmToken ?? req?.FcmToken)?.Trim();
+        if (string.IsNullOrEmpty(token)) return OkResponse(false); // Chỉ thu hồi đúng thiết bị hiện tại, không xoá token máy khác.
+        var list = await db.Set<Device>().Where(d => d.UserId == CurrentUserId && d.FcmToken == token).ToListAsync(ct);
         foreach (var d in list) d.FcmToken = null;
         if (list.Count > 0) await db.SaveChangesAsync(ct);
         return OkResponse(true);

@@ -17,6 +17,13 @@ workflows:
       - name: Set up code signing settings on Xcode project
         script: |
           xcode-project use-profiles
+      - name: Configure Firebase iOS config if provided
+        script: |
+          if [ -n "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleServiceInfo.plist
+          elif [ ! -f ios/Runner/GoogleServiceInfo.plist ]; then
+            echo "WARNING: ios/Runner/GoogleServiceInfo.plist chưa có — Remote Push iOS sẽ chưa hoạt động cho tới khi bổ sung."
+          fi
       - name: Get Flutter packages
         script: |
           flutter packages pub get
