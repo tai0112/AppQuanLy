@@ -1,0 +1,207 @@
+using System.Text.Json;
+using FirebaseAdmin;
+using FirebaseAdmin.Messaging;
+using Google.Apis.Auth.OAuth2;
+using LHT.Application.Abstractions;
+using LHT.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace LHT.Infrastructure.Services;
+
+/// <summary>
+/// Gửi Remote Push thực tế qua Firebase Cloud Messaging (HTTP v1 → Android FCM &amp; iOS APNs).
+/// Tự động tạo scope riêng để truy vấn Device tokens và dọn token hết hạn (Unregistered).
+/// </summary>
+public sealed class FcmPushSender(
+    IServiceScopeFactory scopeFactory,
+    IConfiguration config,
+    ILogger<FcmPushSender> logger) : IPushSender
+{
+    private readonly SemaphoreSlim _gate = new(8);
+    private readonly object _initLock = new();
+    private FirebaseApp? _app;
+    private bool _initAttempted;
+
+    private FirebaseMessaging? GetMessaging()
+    {
+        if (_app is not null) return FirebaseMessaging.GetMessaging(_app);
+        if (_initAttempted) return null;
+        lock (_initLock)
+        {
+            if (_app is not null) return FirebaseMessaging.GetMessaging(_app);
+            if (_initAttempted) return null;
+            _initAttempted = true;
+            try
+            {
+                var json = Environment.GetEnvironmentVariable("FIREBASE_CREDENTIALS_JSON") ?? config["Firebase:CredentialsJson"];
+                var path = Environment.GetEnvironmentVariable("FIREBASE_CREDENTIALS_PATH") ?? config["Firebase:CredentialsPath"];
+                GoogleCredential? cred = null;
+                if (!string.IsNullOrWhiteSpace(json))
+                    cred = CredentialFactory.FromJson<ServiceAccountCredential>(json).ToGoogleCredential();
+                else if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                    cred = CredentialFactory.FromFile<ServiceAccountCredential>(path).ToGoogleCredential();
+
+                if (cred is null)
+                {
+                    logger.LogWarning("[PUSH] Thiếu Firebase credentials (FIREBASE_CREDENTIALS_JSON / Firebase:CredentialsPath) — chưa thể gửi push thực tế.");
+                    return null;
+                }
+
+                _app = FirebaseApp.DefaultInstance ?? FirebaseApp.Create(new AppOptions { Credential = cred });
+                return FirebaseMessaging.GetMessaging(_app);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "[PUSH] Khởi tạo FirebaseAdmin thất bại");
+                return null;
+            }
+        }
+    }
+
+    public Task SendAsync(Guid userId, string title, string? body, object? data, CancellationToken ct = default)
+    {
+        var dict = ToStringMap(data);
+        return SendManyAsync([userId], title, body, dict, ct);
+    }
+
+    public async Task SendManyAsync(
+        IReadOnlyCollection<Guid> userIds,
+        string title,
+        string? body,
+        IReadOnlyDictionary<string, string>? data = null,
+        CancellationToken ct = default)
+    {
+        if (userIds.Count == 0) return;
+        var messaging = GetMessaging();
+        if (messaging is null)
+        {
+            logger.LogInformation("[PUSH-SKIP-NO-CRED] → {Count} users: {Title}", userIds.Count, title);
+            return;
+        }
+
+        List<(Guid Id, string Token)> targets;
+        await using (var scope = scopeFactory.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+            targets = await db.Set<Device>().AsNoTracking()
+                .Where(d => userIds.Contains(d.UserId) && d.FcmToken != null && d.FcmToken != "")
+                .Select(d => new ValueTuple<Guid, string>(d.Id, d.FcmToken!))
+                .ToListAsync(ct);
+        }
+
+        if (targets.Count == 0) return;
+
+        var payloadData = data is null ? new Dictionary<string, string>() : new Dictionary<string, string>(data);
+        payloadData.TryGetValue("conversationId", out var convId);
+
+        var deadDeviceIds = new List<Guid>();
+        foreach (var chunk in targets.Chunk(500))
+        {
+            var tokens = chunk.Select(x => x.Token).Distinct().ToList();
+            if (tokens.Count == 0) continue;
+
+            var msg = new MulticastMessage
+            {
+                Tokens = tokens,
+                Notification = new FirebaseAdmin.Messaging.Notification { Title = title, Body = body ?? string.Empty },
+                Data = payloadData,
+                Android = new AndroidConfig
+                {
+                    Priority = Priority.High,
+                    Notification = new AndroidNotification
+                    {
+                        ChannelId = "lht_chat_high",
+                        Sound = "default",
+                        Tag = string.IsNullOrEmpty(convId) ? null : $"chat_{convId}",
+                    },
+                },
+                Apns = new ApnsConfig
+                {
+                    Headers = new Dictionary<string, string> { ["apns-priority"] = "10" },
+                    Aps = new Aps
+                    {
+                        Sound = "default",
+                        ThreadId = string.IsNullOrEmpty(convId) ? null : convId,
+                    },
+                },
+            };
+
+            await _gate.WaitAsync(ct);
+            try
+            {
+                BatchResponse? res = null;
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    try
+                    {
+                        res = await messaging.SendEachForMulticastAsync(msg, ct);
+                        break;
+                    }
+                    catch (FirebaseMessagingException fex) when (attempt == 0 && (fex.MessagingErrorCode is MessagingErrorCode.Unavailable or MessagingErrorCode.Internal))
+                    {
+                        await Task.Delay(250, ct);
+                    }
+                }
+                if (res is null) continue;
+
+                for (var i = 0; i < res.Responses.Count; i++)
+                {
+                    var r = res.Responses[i];
+                    if (r.IsSuccess) continue;
+                    var code = r.Exception?.MessagingErrorCode;
+                    if (code is MessagingErrorCode.Unregistered or MessagingErrorCode.InvalidArgument)
+                    {
+                        var badToken = tokens[i];
+                        deadDeviceIds.AddRange(chunk.Where(x => x.Token == badToken).Select(x => x.Id));
+                    }
+                    else
+                    {
+                        logger.LogWarning("[PUSH] Gửi thất bại ({Code}): {Msg}", code, r.Exception?.Message);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "[PUSH] Lỗi gửi multicast tới {Count} thiết bị", tokens.Count);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        if (deadDeviceIds.Count > 0)
+        {
+            try
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+                var dead = await db.Set<Device>().Where(d => deadDeviceIds.Contains(d.Id)).ToListAsync(CancellationToken.None);
+                foreach (var d in dead) d.FcmToken = null;
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "[PUSH] Không dọn được token hỏng");
+            }
+        }
+    }
+
+    private static Dictionary<string, string> ToStringMap(object? data)
+    {
+        if (data is null) return [];
+        if (data is IReadOnlyDictionary<string, string> ro) return new(ro);
+        var json = JsonSerializer.Serialize(data);
+        using var doc = JsonDocument.Parse(json);
+        var dict = new Dictionary<string, string>();
+        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in doc.RootElement.EnumerateObject())
+                dict[p.Name] = p.Value.ValueKind == JsonValueKind.String ? (p.Value.GetString() ?? "") : p.Value.ToString();
+        }
+        return dict;
+    }
+}

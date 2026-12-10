@@ -22,6 +22,7 @@ import '../data/realtime.dart';
 import '../providers.dart';
 import 'chat_actions.dart';
 import 'common.dart';
+import 'group_info.dart';
 import 'media_viewer.dart';
 import 'moderation.dart';
 import 'social.dart';
@@ -97,10 +98,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   int _seekLimit = 2;
   final _highlightKey = GlobalKey();
   Map<String, dynamic>? _replyTo;
+  late Map<String, dynamic> _conv = widget.conversation;
   bool _atBottom = true;
   int _unseen = 0;
 
-  String get id => widget.conversation['id'] as String;
+  String get id => _conv['id'] as String;
   String? get me => _me;
 
   List<Map<String, dynamic>> get messages => _allCache ??= [..._newer.reversed, ..._older];
@@ -310,7 +312,17 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   }
 
   void _onEvent(RtEvent e) {
-    if (!mounted || e.data['conversationId'] != id) return;
+    if (!mounted) return;
+    if ((e.method == 'ConversationUpdated' || e.method == 'ConversationMembersChanged') && e.data['id'] == id) {
+      setState(() => _conv = Map<String, dynamic>.from(e.data));
+      return;
+    }
+    if (e.method == 'ConversationRemoved' && e.data['conversationId'] == id) {
+      showToast(context, 'Bạn không còn trong nhóm trò chuyện này', error: true);
+      Navigator.of(context).maybePop();
+      return;
+    }
+    if (e.data['conversationId'] != id) return;
     switch (e.method) {
       case 'MessageReceived':
         final mine = e.data['senderId'] == me;
@@ -475,9 +487,22 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   // ───────────────────────────── Thao tác từng tin
 
   String _nameOf(String uid) {
-    final members = (widget.conversation['members'] as List).cast<Map<String, dynamic>>();
+    final members = (_conv['members'] as List).cast<Map<String, dynamic>>();
     if (uid == me) return 'Bạn';
     return members.firstWhere((m) => m['id'] == uid, orElse: () => {'displayName': 'Người dùng'})['displayName'] as String;
+  }
+
+  Future<void> _openGroupInfo() async {
+    final res = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(builder: (_) => GroupInfoPage(conversation: _conv)),
+    );
+    if (!mounted || res == null) return;
+    if (res['removed'] == true) {
+      Navigator.of(context).maybePop();
+    } else {
+      setState(() => _conv = res);
+    }
   }
 
   Future<void> _openMenu(Map<String, dynamic> m) async {
@@ -729,8 +754,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final all = messages;
     final m = all[i];
     final mid = m['id'] as String;
-    final members = (widget.conversation['members'] as List).cast<Map<String, dynamic>>();
-    final isGroup = widget.conversation['type'] == 2;
+    final members = (_conv['members'] as List).cast<Map<String, dynamic>>();
+    final isGroup = _conv['type'] == 2;
     final scheme = Theme.of(context).colorScheme;
     Map<String, dynamic> userOf(String uid) => members.firstWhere((x) => x['id'] == uid, orElse: () => {'displayName': '?'});
     final mine = m['senderId'] == me;
@@ -855,61 +880,74 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
 
   @override
   Widget build(BuildContext context) {
-    final members = (widget.conversation['members'] as List).cast<Map<String, dynamic>>();
+    final members = (_conv['members'] as List).cast<Map<String, dynamic>>();
     final others = members.where((m) => m['id'] != me).toList();
-    final isGroup = widget.conversation['type'] == 2;
-    final title = isGroup ? widget.conversation['name'] as String? ?? 'Nhóm' : others.firstOrNull?['displayName'] as String? ?? '';
+    final isGroup = _conv['type'] == 2;
+    final title = isGroup ? _conv['name'] as String? ?? 'Nhóm' : others.firstOrNull?['displayName'] as String? ?? '';
+    final groupAvatarId = isGroup ? _conv['avatarFileId'] as String? : null;
     final online = others.any((o) => ref.watch(realtimeProvider).online.contains(o['id']) || o['isOnline'] == true);
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: Row(
-          children: [
-            if (!isGroup && others.isNotEmpty)
-              UserAvatar(others.first, radius: 19)
-            else
-              CircleAvatar(
-                radius: 19,
-                backgroundColor: whiteReadable(avatarColor(title)),
-                child: const Icon(Icons.groups_rounded, color: Colors.white, size: 20),
-              ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: Text(
-                      typing.isNotEmpty
-                          ? '${typing.map(_nameOf).join(', ')} đang nhập...'
-                          : (isGroup
-                                ? '${members.length} thành viên'
-                                : (online ? 'Đang hoạt động' : _lastSeenLabel(others.firstOrNull?['lastSeenAt'] as String?))),
-                      key: ValueKey('${typing.length}$online'),
+        title: InkWell(
+          onTap: isGroup ? _openGroupInfo : null,
+          borderRadius: BorderRadius.circular(10),
+          child: Row(
+            children: [
+              if (!isGroup && others.isNotEmpty)
+                UserAvatar(others.first, radius: 19)
+              else if (groupAvatarId != null)
+                ClipOval(child: SizedBox.square(dimension: 38, child: FileImage2(groupAvatarId, radius: 19)))
+              else
+                CircleAvatar(
+                  radius: 19,
+                  backgroundColor: whiteReadable(avatarColor(title)),
+                  child: const Icon(Icons.groups_rounded, color: Colors.white, size: 20),
+                ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: typing.isNotEmpty ? scheme.primary : (online ? AppColors.income : scheme.onSurfaceVariant),
-                        fontWeight: FontWeight.normal,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: Text(
+                        typing.isNotEmpty
+                            ? '${typing.map(_nameOf).join(', ')} đang nhập...'
+                            : (isGroup
+                                  ? '${members.length} thành viên'
+                                  : (online ? 'Đang hoạt động' : _lastSeenLabel(others.firstOrNull?['lastSeenAt'] as String?))),
+                        key: ValueKey('${typing.length}$online'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: typing.isNotEmpty ? scheme.primary : (online ? AppColors.income : scheme.onSurfaceVariant),
+                          fontWeight: FontWeight.normal,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
+          if (isGroup)
+            IconButton(
+              tooltip: 'Thông tin nhóm',
+              onPressed: _openGroupInfo,
+              icon: const Icon(Icons.info_outline_rounded),
+            ),
           if (!isGroup && others.isNotEmpty)
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert_rounded),

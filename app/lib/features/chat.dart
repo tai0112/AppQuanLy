@@ -41,7 +41,16 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
       if (mounted) _loadFriends();
     });
     _sub = ref.read(realtimeProvider).events.listen((e) {
-      if (const {'MessageReceived', 'ConversationCreated', 'MessageRead', 'MessageUpdated', 'MessageHidden'}.contains(e.method)) {
+      if (const {
+        'MessageReceived',
+        'ConversationCreated',
+        'ConversationUpdated',
+        'ConversationMembersChanged',
+        'ConversationRemoved',
+        'MessageRead',
+        'MessageUpdated',
+        'MessageHidden',
+      }.contains(e.method)) {
         _rtDebounce?.cancel();
         _rtDebounce = Timer(const Duration(milliseconds: 300), _load);
       }
@@ -79,67 +88,18 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
   }
 
   Future<void> _newGroup() async {
-    final api = ref.read(apiProvider);
-    final friends = await ref.read(friendsProvider).ensureFriends();
-    if (!mounted) return;
-    final name = TextEditingController();
-    final selected = <String>{};
-    final ok = await showModalBottomSheet<bool>(
+    final conv = await showModalBottomSheet<Map<String, dynamic>>(
       sheetAnimationStyle: kSheetAnim,
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) {
-          final scheme = Theme.of(c).colorScheme;
-          return FormSheetBody(
-            padding: FormTokens.sheetPadding,
-            action: FormSaveButton(label: 'Tạo nhóm', onPressed: () => Navigator.pop(c, true)),
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(2)),
-                ),
-              ),
-              FormSheetHeader(title: 'Tạo nhóm chat', icon: Icons.group_add_rounded, onClose: () => Navigator.pop(c, false)),
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Tên nhóm', prefixIcon: Icon(Icons.groups_outlined)),
-              ),
-              const SizedBox(height: FormTokens.fieldGap),
-              Text('Chọn thành viên (${selected.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              const SizedBox(height: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 260),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final f in friends)
-                      CheckboxListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                        secondary: UserAvatar(f, radius: 18),
-                        value: selected.contains(f['id']),
-                        onChanged: (v) => set(() => v == true ? selected.add(f['id'] as String) : selected.remove(f['id'])),
-                        title: Text(f['displayName'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+      builder: (_) => const _CreateGroupSheet(),
     );
-    if (ok != true) return;
-    try {
-      final conv = await api.post<Map<String, dynamic>>('/conversations/group', {'name': name.text, 'memberIds': selected.toList()});
-      if (mounted) context.push('/chat/room', extra: conv);
-    } on ApiException catch (e) {
-      if (mounted) showToast(context, e.message, error: true);
-    }
+    if (conv == null || !mounted) return;
+    final list = [conv, ...(items ?? const []).where((x) => x['id'] != conv['id'])];
+    saveConversationCache(ref.read(storeProvider), ref.read(sessionProvider).userId, list);
+    setState(() => items = list);
+    await context.push('/chat/room', extra: conv);
   }
 
   String filter = '';
@@ -626,6 +586,286 @@ class _ChatRoomResolverState extends ConsumerState<ChatRoomResolver> {
     return Scaffold(
       appBar: AppBar(title: const Text('Trò chuyện')),
       body: body,
+    );
+  }
+}
+
+/// Sheet tạo nhóm chat (GC01–GC04): tên không bắt buộc, tự động là Trưởng nhóm, lọc bạn bè tại chỗ, giữ form khi lỗi.
+class _CreateGroupSheet extends ConsumerStatefulWidget {
+  const _CreateGroupSheet();
+
+  @override
+  ConsumerState<_CreateGroupSheet> createState() => _CreateGroupSheetState();
+}
+
+class _CreateGroupSheetState extends ConsumerState<_CreateGroupSheet> {
+  static const int _maxNameLen = 100;
+  final _nameCtrl = TextEditingController();
+  final _searchCtrl = TextEditingController();
+  final Set<String> _selected = {};
+  List<Map<String, dynamic>>? _friends;
+  String? _loadError;
+  String? _nameError;
+  String? _membersError;
+  String? _submitError;
+  bool _loading = true;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFriends();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFriends() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    try {
+      final me = ref.read(sessionProvider).userId;
+      final list = await ref.read(friendsProvider).ensureFriends();
+      if (!mounted) return;
+      setState(() {
+        _friends = list.where((f) => f['id'] != me).toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final trimmed = _nameCtrl.text.trim();
+    String? nextNameErr;
+    String? nextMembersErr;
+    if (trimmed.length > _maxNameLen) nextNameErr = 'Tên nhóm tối đa $_maxNameLen ký tự';
+    if (_selected.isEmpty) nextMembersErr = 'Chọn thêm bạn bè để tạo nhóm';
+    if (nextNameErr != null || nextMembersErr != null) {
+      setState(() {
+        _nameError = nextNameErr;
+        _membersError = nextMembersErr;
+        _submitError = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _nameError = null;
+      _membersError = null;
+      _submitError = null;
+    });
+    final ownerAtStart = ref.read(sessionProvider).userId;
+    try {
+      final conv = await ref.read(apiProvider).post<Map<String, dynamic>>(
+        '/conversations/group',
+        {'name': trimmed.isEmpty ? null : trimmed, 'memberIds': _selected.toList()},
+      );
+      if (!mounted || ref.read(sessionProvider).userId != ownerAtStart) return;
+      Navigator.pop(context, conv);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _nameError = e.fieldErrors['name'];
+        _membersError = e.fieldErrors['memberIds'];
+        _submitError = (_nameError == null && _membersError == null) ? e.message : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _submitError = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final all = _friends ?? const <Map<String, dynamic>>[];
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? all
+        : all.where((f) {
+            final dn = (f['displayName'] as String? ?? '').toLowerCase();
+            final un = (f['username'] as String? ?? '').toLowerCase();
+            return dn.contains(q) || un.contains(q);
+          }).toList();
+    final byId = {for (final f in all) f['id'] as String: f};
+
+    return FormSheetBody(
+      padding: FormTokens.sheetPadding,
+      action: FormSaveButton(
+        label: _submitting ? 'Đang tạo nhóm...' : 'Tạo nhóm (${_selected.length + 1} người)',
+        onPressed: _submitting ? null : _submit,
+      ),
+      children: [
+        Center(
+          child: Container(
+            width: 36,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(2)),
+          ),
+        ),
+        FormSheetHeader(title: 'Tạo nhóm chat', icon: Icons.group_add_rounded, onClose: _submitting ? null : () => Navigator.pop(context)),
+        TextField(
+          controller: _nameCtrl,
+          enabled: !_submitting,
+          maxLength: _maxNameLen,
+          onChanged: (_) {
+            if (_nameError != null) setState(() => _nameError = null);
+          },
+          decoration: InputDecoration(
+            labelText: 'Tên nhóm (không bắt buộc)',
+            hintText: 'VD: Gia đình, Nhóm đi chơi…',
+            helperText: 'Bỏ trống hệ thống tự đặt tên theo thành viên',
+            errorText: _nameError,
+            prefixIcon: const Icon(Icons.groups_outlined),
+          ),
+        ),
+        const SizedBox(height: FormTokens.fieldGap),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.verified_user_rounded, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Bạn — Trưởng nhóm (tự động tham gia)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: FormTokens.fieldGap),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Chọn bạn bè (${_selected.length} bạn · Tổng ${_selected.length + 1} người)',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+        if (_membersError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(_membersError!, style: TextStyle(color: scheme.error, fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+        if (_submitError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(10)),
+              child: Text(_submitError!, style: TextStyle(color: scheme.onErrorContainer, fontSize: 12.5)),
+            ),
+          ),
+        if (_selected.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final id in _selected)
+                if (byId[id] case final f?)
+                  InputChip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: UserAvatar(f, radius: 10),
+                    label: Text(f['displayName'] as String? ?? '?', style: const TextStyle(fontSize: 12)),
+                    onDeleted: _submitting ? null : () => setState(() => _selected.remove(id)),
+                  ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 8),
+        TextField(
+          controller: _searchCtrl,
+          enabled: !_submitting,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: 'Tìm bạn theo tên hoặc @username…',
+            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+            suffixIcon: q.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () => setState(() => _searchCtrl.clear()),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 240),
+          child: _loading
+              ? const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+              : _loadError != null
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_loadError!, textAlign: TextAlign.center, style: TextStyle(color: scheme.error, fontSize: 12.5)),
+                          TextButton.icon(onPressed: _loadFriends, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+                        ],
+                      ),
+                    )
+                  : filtered.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              all.isEmpty ? 'Chưa có bạn bè để thêm vào nhóm' : 'Không tìm thấy bạn bè phù hợp',
+                              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: filtered.length,
+                          itemBuilder: (_, idx) {
+                            final f = filtered[idx];
+                            final id = f['id'] as String;
+                            return CheckboxListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                              secondary: UserAvatar(f, radius: 18),
+                              value: _selected.contains(id),
+                              onChanged: _submitting
+                                  ? null
+                                  : (v) => setState(() {
+                                        if (v == true) {
+                                          _selected.add(id);
+                                        } else {
+                                          _selected.remove(id);
+                                        }
+                                        if (_membersError != null && _selected.isNotEmpty) _membersError = null;
+                                      }),
+                              title: Text(f['displayName'] as String? ?? '?', style: const TextStyle(fontWeight: FontWeight.w600)),
+                              subtitle: Text('@${f['username'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                            );
+                          },
+                        ),
+        ),
+      ],
     );
   }
 }

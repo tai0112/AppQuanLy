@@ -77,6 +77,19 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         var membersByConv = allMembers
             .GroupBy(m => m.ConversationId)
             .ToDictionary(g => g.Key, g => g.Select(m => users[m.MemberUserId]).ToList());
+        var groupMembersByConv = allMembers
+            .GroupBy(m => m.ConversationId)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<ConversationMemberDto>)g
+                    .OrderBy(m => m.Role == MemberRole.Owner ? 0 : m.Role == MemberRole.Admin ? 1 : 2)
+                    .Select(m =>
+                    {
+                        var u = users[m.MemberUserId];
+                        return new ConversationMemberDto(u.Id, u.Username, u.DisplayName, u.AvatarFileId, u.IsOnline, u.LastSeenAt, m.Role);
+                    })
+                    .ToList());
+        var mineByConv = myMemberships.ToDictionary(m => m.ConversationId);
 
         var result = new List<ConversationDto>(convs.Count);
         foreach (var c in convs)
@@ -86,7 +99,11 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
                 last = fallbackLasts.GetValueOrDefault(c.Id);
             var unread = unreadMap.GetValueOrDefault(c.Id);
             var memberList = membersByConv.GetValueOrDefault(c.Id) ?? [];
-            result.Add(new ConversationDto(c.Id, c.Type, c.Name, c.AvatarFileId, memberList, last is null ? null : ToDto(last), unread, c.LastMessageAt));
+            mineByConv.TryGetValue(c.Id, out var myMem);
+            var gMembers = c.Type == ConversationType.Group ? groupMembersByConv.GetValueOrDefault(c.Id) : null;
+            result.Add(new ConversationDto(
+                c.Id, c.Type, c.Name, c.AvatarFileId, memberList, last is null ? null : ToDto(last), unread, c.LastMessageAt,
+                MyRole: myMem?.Role, IsMuted: myMem?.IsMuted ?? false, GroupMembers: gMembers));
         }
         return result;
     }
@@ -117,22 +134,65 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
 
     public async Task<ConversationDto> CreateGroupAsync(Guid me, CreateGroupRequest req, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(req.Name)) throw AppException.Validation(new { name = "Bắt buộc" });
+        const int maxGroupNameLen = 100;
+        var rawMembers = req.MemberIds?
+            .Where(id => id != Guid.Empty && id != me)
+            .Distinct()
+            .ToList() ?? [];
+        if (rawMembers.Count == 0)
+            throw AppException.Validation(new { memberIds = "Chọn thêm bạn bè để tạo nhóm" });
+
         var friends = await lookup.FriendIdsAsync(me, ct);
-        var members = req.MemberIds.Where(friends.Contains).Distinct().ToList();
-        if (members.Count == 0) throw AppException.Validation(new { memberIds = "Chọn ít nhất 1 người bạn" });
+        if (rawMembers.Any(id => !friends.Contains(id)))
+            throw AppException.Validation(new { memberIds = "Một số thành viên không còn là bạn bè, vui lòng chọn lại" });
+
+        var trimmedName = req.Name?.Trim();
+        if (trimmedName is { Length: > maxGroupNameLen })
+            throw AppException.Validation(new { name = $"Tên nhóm tối đa {maxGroupNameLen} ký tự" });
+
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            var users = await lookup.UsersAsync(rawMembers, ct);
+            var names = rawMembers
+                .Select(id => users.GetValueOrDefault(id)?.DisplayName?.Trim())
+                .Where(n => !string.IsNullOrEmpty(n))
+                .Cast<string>()
+                .ToList();
+            trimmedName = BuildDefaultGroupName(names, maxGroupNameLen);
+        }
 
         var id = Guid.CreateVersion7();
-        var conv = new Conversation { Id = id, Type = ConversationType.Group, Name = req.Name.Trim(), CreatedByUserId = me };
+        var conv = new Conversation { Id = id, Type = ConversationType.Group, Name = trimmedName, CreatedByUserId = me };
         var ownerMember = new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = me, Role = MemberRole.Owner };
         db.Set<Conversation>().Add(conv);
         db.Set<ConversationMember>().Add(ownerMember);
-        foreach (var m in members)
+        foreach (var m in rawMembers)
             db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = m });
         await db.SaveChangesAsync(ct);
+
         var dto = (await BuildConversationDtosAsync(me, [conv], [ownerMember], ct))[0];
-        await realtime.ToUsersChatAsync(members, "ConversationCreated", dto, ct);
+        try
+        {
+            await realtime.ToUsersChatAsync(rawMembers, "ConversationCreated", dto, ct);
+        }
+        catch
+        {
+            // DB đã commit thành công; lỗi realtime không làm fail kết quả tạo nhóm.
+        }
         return dto;
+    }
+
+    private static string BuildDefaultGroupName(List<string> names, int maxLength)
+    {
+        if (names.Count == 0) return "Nhóm chat";
+        var joined = string.Join(", ", names.Take(4));
+        if (names.Count > 4) joined = $"{joined} +{names.Count - 4}";
+        if (joined.Length <= maxLength) return joined;
+        // Cắt an toàn theo Unicode text elements (không cắt giữa cặp surrogate/dấu)
+        var si = new System.Globalization.StringInfo(joined);
+        var take = Math.Min(si.LengthInTextElements, maxLength - 1);
+        while (take > 0 && si.SubstringByTextElements(0, take).Length > maxLength - 1) take--;
+        return take > 0 ? $"{si.SubstringByTextElements(0, take)}…" : "Nhóm chat";
     }
 
     /// <summary>Một trang tin (mới → cũ). Bỏ tin mình đã xoá phía mình; trích dẫn + cảm xúc nạp theo lô cho cả trang (không N+1).</summary>
@@ -141,6 +201,33 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         await EnsureMemberAsync(me, conversationId, ct);
         limit = Math.Clamp(limit, 1, 100);
         var q = Visible(me, db.Set<Message>().AsNoTracking()).Where(m => m.ConversationId == conversationId);
+        if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
+        var items = await q.OrderByDescending(m => m.ServerReceivedAt).Take(limit).ToListAsync(ct);
+        var next = items.Count == limit ? items[^1].ServerReceivedAt.ToString("O") : null;
+        return new CursorPage<MessageDto>(await MapAsync(me, items, ct), next);
+    }
+
+    public async Task<CursorPage<MessageDto>> SearchMessagesAsync(Guid me, Guid conversationId, string query, DateTimeOffset? before, int limit, CancellationToken ct)
+    {
+        await EnsureMemberAsync(me, conversationId, ct);
+        var trimmed = query.Trim();
+        if (trimmed.Length == 0) return new CursorPage<MessageDto>([], null);
+        if (trimmed.Length > 100) trimmed = trimmed[..100];
+        limit = Math.Clamp(limit, 1, 50);
+        var q = Visible(me, db.Set<Message>().AsNoTracking())
+            .Where(m => m.ConversationId == conversationId && m.RecalledAt == null && m.Type == MessageType.Text && m.Content != null && m.Content.Contains(trimmed));
+        if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
+        var items = await q.OrderByDescending(m => m.ServerReceivedAt).Take(limit).ToListAsync(ct);
+        var next = items.Count == limit ? items[^1].ServerReceivedAt.ToString("O") : null;
+        return new CursorPage<MessageDto>(await MapAsync(me, items, ct), next);
+    }
+
+    public async Task<CursorPage<MessageDto>> MediaAsync(Guid me, Guid conversationId, DateTimeOffset? before, int limit, CancellationToken ct)
+    {
+        await EnsureMemberAsync(me, conversationId, ct);
+        limit = Math.Clamp(limit, 1, 50);
+        var q = Visible(me, db.Set<Message>().AsNoTracking())
+            .Where(m => m.ConversationId == conversationId && m.RecalledAt == null && m.Type == MessageType.Image && m.Content != null);
         if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
         var items = await q.OrderByDescending(m => m.ServerReceivedAt).Take(limit).ToListAsync(ct);
         var next = items.Count == limit ? items[^1].ServerReceivedAt.ToString("O") : null;
@@ -229,9 +316,33 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         await realtime.ToUsersChatAsync(members, "MessageReceived", shared, ct);
 
         var sender = await lookup.UserAsync(me, ct);
-        var preview = msg.Type == MessageType.Image ? "[Hình ảnh]" : msg.Content;
-        foreach (var uid in members.Where(u => u != me && !realtime.IsOnline(u)))
-            await push.SendAsync(uid, conv.Name ?? sender.DisplayName, preview, new { conversationId }, ct);
+        var preview = msg.Type == MessageType.Image ? "Đã gửi một ảnh" : (msg.Content ?? "");
+        var unmutedTargets = await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.MemberUserId != me && !m.IsMuted)
+            .Select(m => m.MemberUserId)
+            .ToListAsync(ct);
+        if (unmutedTargets.Count > 0)
+        {
+            var isGroup = conv.Type == ConversationType.Group;
+            var pushTitle = isGroup ? (conv.Name ?? "Nhóm chat") : sender.DisplayName;
+            var pushBody = isGroup ? $"{sender.DisplayName}: {preview}" : preview;
+            var pushData = new Dictionary<string, string>
+            {
+                ["type"] = "chat",
+                ["conversationId"] = conversationId.ToString(),
+                ["messageId"] = msg.Id.ToString(),
+                ["senderId"] = me.ToString(),
+                ["conversationType"] = ((int)conv.Type).ToString(),
+            };
+            try
+            {
+                await push.SendManyAsync(unmutedTargets, pushTitle, pushBody, pushData, ct);
+            }
+            catch
+            {
+                // Lỗi nhà cung cấp push không được làm thất bại việc gửi tin nhắn.
+            }
+        }
         return dto;
     }
 
@@ -275,6 +386,258 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             }
         }
         await realtime.ToUsersChatAsync([me], "MessageHidden", new { conversationId, messageId }, ct);
+    }
+
+    // ----- Quản lý nhóm chat (GC05–GC09, GC13) -----
+
+    public async Task<ConversationDto> GetAsync(Guid me, Guid conversationId, CancellationToken ct)
+    {
+        var mine = await db.Set<ConversationMember>().AsNoTracking()
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.MemberUserId == me, ct)
+            ?? throw AppException.Forbidden("Không có quyền truy cập cuộc trò chuyện");
+        var conv = await db.Set<Conversation>().AsNoTracking().FirstOrDefaultAsync(c => c.Id == conversationId, ct)
+            ?? throw AppException.NotFound("Không tìm thấy cuộc trò chuyện");
+        return (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
+    }
+
+    public async Task<List<ConversationMemberDto>> MembersAsync(Guid me, Guid conversationId, CancellationToken ct)
+    {
+        var (_, _) = await RequireGroupMemberAsync(me, conversationId, ct);
+        var members = await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId)
+            .ToListAsync(ct);
+        var users = await lookup.UsersAsync(members.Select(m => m.MemberUserId), ct);
+        return members
+            .OrderBy(m => m.Role == MemberRole.Owner ? 0 : m.Role == MemberRole.Admin ? 1 : 2)
+            .Select(m =>
+            {
+                var u = users[m.MemberUserId];
+                return new ConversationMemberDto(u.Id, u.Username, u.DisplayName, u.AvatarFileId, u.IsOnline, u.LastSeenAt, m.Role);
+            })
+            .ToList();
+    }
+
+    public async Task<ConversationDto> UpdateGroupAsync(Guid me, Guid conversationId, UpdateGroupRequest req, CancellationToken ct)
+    {
+        const int maxGroupNameLen = 100;
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct, tracking: true);
+        if (mine.Role is not (MemberRole.Owner or MemberRole.Admin))
+            throw AppException.Forbidden("Chỉ trưởng nhóm hoặc quản trị viên mới được sửa thông tin nhóm");
+
+        if (req.Name is not null)
+        {
+            var trimmed = req.Name.Trim();
+            if (trimmed.Length == 0) throw AppException.Validation(new { name = "Tên nhóm không được để trống" });
+            if (trimmed.Length > maxGroupNameLen) throw AppException.Validation(new { name = $"Tên nhóm tối đa {maxGroupNameLen} ký tự" });
+            conv.Name = trimmed;
+        }
+        if (req.ClearAvatar)
+        {
+            conv.AvatarFileId = null;
+        }
+        else if (req.AvatarFileId is { } fid)
+        {
+            var ownsFile = await db.Set<StoredFile>().AsNoTracking().AnyAsync(f => f.Id == fid && f.UserId == me, ct);
+            if (!ownsFile) throw AppException.Forbidden("Không thể sử dụng ảnh này");
+            conv.AvatarFileId = fid;
+        }
+
+        await db.SaveChangesAsync(ct);
+        var dto = (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
+        var memberIds = await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId).Select(m => m.MemberUserId).ToListAsync(ct);
+        await SafeRealtimeAsync(memberIds, "ConversationUpdated", dto, ct);
+        return dto;
+    }
+
+    public async Task<ConversationDto> AddMembersAsync(Guid me, Guid conversationId, AddMembersRequest req, CancellationToken ct)
+    {
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct);
+        if (mine.Role is not (MemberRole.Owner or MemberRole.Admin))
+            throw AppException.Forbidden("Chỉ trưởng nhóm hoặc quản trị viên mới được thêm thành viên");
+
+        var candidates = req.MemberIds?.Where(id => id != Guid.Empty && id != me).Distinct().ToList() ?? [];
+        if (candidates.Count == 0) throw AppException.Validation(new { memberIds = "Chọn ít nhất 1 người bạn để thêm" });
+
+        var friends = await lookup.FriendIdsAsync(me, ct);
+        if (candidates.Any(id => !friends.Contains(id)))
+            throw AppException.Validation(new { memberIds = "Một số người dùng không còn là bạn bè, vui lòng chọn lại" });
+
+        var existingIds = (await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId)
+            .Select(m => m.MemberUserId)
+            .ToListAsync(ct)).ToHashSet();
+
+        var toAdd = candidates.Where(id => !existingIds.Contains(id)).ToList();
+        if (toAdd.Count == 0) throw AppException.Validation(new { memberIds = "Các thành viên đã ở trong nhóm" });
+
+        foreach (var uid in toAdd)
+            db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = conversationId, MemberUserId = uid, Role = MemberRole.Editor });
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+        }
+
+        var dto = (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
+        await SafeRealtimeAsync(toAdd, "ConversationCreated", dto, ct);
+        await SafeRealtimeAsync(existingIds.ToList(), "ConversationMembersChanged", dto, ct);
+        return dto;
+    }
+
+    public async Task<ConversationDto> RemoveMemberAsync(Guid me, Guid conversationId, Guid targetUserId, CancellationToken ct)
+    {
+        if (targetUserId == me) throw AppException.Validation(new { userId = "Dùng chức năng rời nhóm để tự rời" });
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct);
+        if (mine.Role is not (MemberRole.Owner or MemberRole.Admin))
+            throw AppException.Forbidden("Chỉ trưởng nhóm hoặc quản trị viên mới được xoá thành viên");
+
+        var target = await db.Set<ConversationMember>()
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.MemberUserId == targetUserId, ct)
+            ?? throw AppException.NotFound("Thành viên không còn trong nhóm");
+        if (target.Role == MemberRole.Owner)
+            throw Conflict("Không thể xoá trưởng nhóm; cần chuyển quyền trưởng nhóm trước");
+        if (mine.Role == MemberRole.Admin && target.Role == MemberRole.Admin)
+            throw AppException.Forbidden("Quản trị viên không thể xoá quản trị viên khác");
+
+        db.Set<ConversationMember>().Remove(target);
+        await db.SaveChangesAsync(ct);
+
+        var dto = (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
+        var remaining = await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId).Select(m => m.MemberUserId).ToListAsync(ct);
+        await SafeRealtimeAsync([targetUserId], "ConversationRemoved", new { conversationId }, ct);
+        await SafeRealtimeAsync(remaining, "ConversationMembersChanged", dto, ct);
+        return dto;
+    }
+
+    public async Task LeaveGroupAsync(Guid me, Guid conversationId, CancellationToken ct)
+    {
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct, tracking: true);
+        var others = await db.Set<ConversationMember>()
+            .Where(m => m.ConversationId == conversationId && m.MemberUserId != me)
+            .ToListAsync(ct);
+
+        if (mine.Role == MemberRole.Owner && others.Count > 0)
+            throw Conflict("Bạn là trưởng nhóm; vui lòng chuyển quyền trưởng nhóm trước khi rời nhóm");
+
+        var now = DateTimeOffset.UtcNow;
+        mine.DeletedAt = now;
+        if (others.Count == 0) conv.DeletedAt = now;
+        await db.SaveChangesAsync(ct);
+
+        await SafeRealtimeAsync([me], "ConversationRemoved", new { conversationId }, ct);
+        if (others.Count > 0)
+        {
+            var firstOther = others[0];
+            var dto = (await BuildConversationDtosAsync(firstOther.MemberUserId, [conv], [firstOther], ct))[0];
+            await SafeRealtimeAsync(others.Select(x => x.MemberUserId).ToList(), "ConversationMembersChanged", dto, ct);
+        }
+    }
+
+    public async Task<ConversationDto> TransferOwnerAsync(Guid me, Guid conversationId, TransferOwnerRequest req, CancellationToken ct)
+    {
+        if (req.NewOwnerUserId == Guid.Empty || req.NewOwnerUserId == me)
+            throw AppException.Validation(new { newOwnerUserId = "Chọn thành viên khác để chuyển quyền" });
+
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct, tracking: true);
+        if (mine.Role != MemberRole.Owner)
+            throw AppException.Forbidden("Chỉ trưởng nhóm mới có thể chuyển quyền trưởng nhóm");
+
+        var target = await db.Set<ConversationMember>()
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.MemberUserId == req.NewOwnerUserId, ct)
+            ?? throw AppException.NotFound("Thành viên không còn trong nhóm");
+
+        mine.Role = MemberRole.Editor;
+        target.Role = MemberRole.Owner;
+        conv.CreatedByUserId = target.MemberUserId;
+        await db.SaveChangesAsync(ct);
+
+        var dto = (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
+        var memberIds = await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId).Select(m => m.MemberUserId).ToListAsync(ct);
+        await SafeRealtimeAsync(memberIds, "ConversationMembersChanged", dto, ct);
+        return dto;
+    }
+
+    public async Task<ConversationDto> SetMemberRoleAsync(Guid me, Guid conversationId, Guid targetUserId, SetMemberRoleRequest req, CancellationToken ct)
+    {
+        if (targetUserId == me) throw AppException.Validation(new { userId = "Không thể tự đổi vai trò của chính mình" });
+        if (req.Role is not (MemberRole.Admin or MemberRole.Editor))
+            throw AppException.Validation(new { role = "Chỉ cấp hoặc thu hồi quyền quản trị viên" });
+
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct);
+        if (mine.Role != MemberRole.Owner)
+            throw AppException.Forbidden("Chỉ trưởng nhóm mới được phân quyền quản trị viên");
+
+        var target = await db.Set<ConversationMember>()
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.MemberUserId == targetUserId, ct)
+            ?? throw AppException.NotFound("Thành viên không còn trong nhóm");
+        if (target.Role == MemberRole.Owner) throw Conflict("Không thể đổi vai trò trưởng nhóm");
+
+        target.Role = req.Role;
+        await db.SaveChangesAsync(ct);
+
+        var dto = (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
+        var memberIds = await db.Set<ConversationMember>().AsNoTracking()
+            .Where(m => m.ConversationId == conversationId).Select(m => m.MemberUserId).ToListAsync(ct);
+        await SafeRealtimeAsync(memberIds, "ConversationMembersChanged", dto, ct);
+        return dto;
+    }
+
+    public async Task SetMuteAsync(Guid me, Guid conversationId, bool isMuted, CancellationToken ct)
+    {
+        var mine = await db.Set<ConversationMember>()
+            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.MemberUserId == me, ct)
+            ?? throw AppException.Forbidden("Không có quyền truy cập cuộc trò chuyện");
+        mine.IsMuted = isMuted;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task DisbandGroupAsync(Guid me, Guid conversationId, CancellationToken ct)
+    {
+        var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct, tracking: true);
+        if (mine.Role != MemberRole.Owner)
+            throw AppException.Forbidden("Chỉ trưởng nhóm mới được giải tán nhóm");
+
+        var all = await db.Set<ConversationMember>().Where(m => m.ConversationId == conversationId).ToListAsync(ct);
+        var ids = all.Select(m => m.MemberUserId).ToList();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var m in all) m.DeletedAt = now;
+        conv.DeletedAt = now;
+        await db.SaveChangesAsync(ct);
+
+        await SafeRealtimeAsync(ids, "ConversationRemoved", new { conversationId }, ct);
+    }
+
+    private async Task<(Conversation Conv, ConversationMember Mine)> RequireGroupMemberAsync(
+        Guid me, Guid conversationId, CancellationToken ct, bool tracking = false)
+    {
+        var mq = db.Set<ConversationMember>().Where(m => m.ConversationId == conversationId && m.MemberUserId == me);
+        var mine = await (tracking ? mq : mq.AsNoTracking()).FirstOrDefaultAsync(ct)
+            ?? throw AppException.Forbidden("Không có quyền truy cập nhóm này");
+        var cq = db.Set<Conversation>().Where(c => c.Id == conversationId);
+        var conv = await (tracking ? cq : cq.AsNoTracking()).FirstOrDefaultAsync(ct)
+            ?? throw AppException.NotFound("Không tìm thấy nhóm");
+        if (conv.Type != ConversationType.Group) throw Conflict("Chỉ áp dụng cho nhóm chat");
+        return (conv, mine);
+    }
+
+    private async Task SafeRealtimeAsync(IReadOnlyCollection<Guid> userIds, string method, object payload, CancellationToken ct)
+    {
+        if (userIds.Count == 0) return;
+        try
+        {
+            await realtime.ToUsersChatAsync(userIds, method, payload, ct);
+        }
+        catch
+        {
+            // Lỗi SignalR không được làm thất bại thao tác đã commit xuống DB.
+        }
     }
 
     /// <summary>Thả / đổi / bỏ cảm xúc (kind = null). Một cảm xúc mỗi người mỗi tin.</summary>

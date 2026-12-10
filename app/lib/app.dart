@@ -109,6 +109,7 @@ class UnfocusOnNavigate extends NavigatorObserver {
 }
 
 final router = GoRouter(
+  navigatorKey: services.notifier.navigatorKey,
   observers: [UnfocusOnNavigate()],
   routes: [
     GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const AppShell())),

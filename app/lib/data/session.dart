@@ -182,8 +182,14 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Hook gọi trước khi xoá token đăng nhập (vd: thu hồi FCM push token).
+  Future<void> Function()? onBeforeLogout;
+
   /// Xoá tài khoản vĩnh viễn trên máy chủ (cần mật khẩu), rồi xoá sạch dữ liệu trên máy. Không đẩy dữ liệu chờ lên nữa.
   Future<void> deleteAccount(String password) async {
+    try {
+      await onBeforeLogout?.call();
+    } catch (_) {}
     await api.post('/me/delete', {'password': password});
     final deletedId = userId;
     if (deletedId != null) await HomeStyleRepo.instance?.purge(HomeStyleRepo.ownerOf(deletedId)); // ảnh nền / phong cách trên máy
@@ -203,6 +209,7 @@ class Session extends ChangeNotifier {
   /// Đăng xuất: đẩy nốt dữ liệu rồi xoá dữ liệu trên máy.
   Future<void> logout() async {
     try {
+      await onBeforeLogout?.call();
       await sync.sync();
       final rt = api.refreshToken;
       if (rt != null) await api.post('/auth/logout', {'refreshToken': rt});

@@ -10,6 +10,7 @@ import 'core/http_overrides.dart';
 import 'data/background.dart';
 import 'data/home_style.dart';
 import 'data/logic.dart';
+import 'data/push_service.dart';
 import 'data/savings_goals.dart';
 import 'data/widget_launch.dart';
 import 'providers.dart';
@@ -38,6 +39,7 @@ Future<void> main() async {
     // Bấm thông báo ngày quan trọng → mở đúng lịch trình (cả khi app đang tắt).
     services.notifier.onTap = openNotificationPayload;
     listenNotifySession();
+    unawaited(PushService(services).init());
     services.notifier.launchPayload().then((p) {
       if (p != null) openNotificationPayload(p);
     });

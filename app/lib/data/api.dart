@@ -9,12 +9,20 @@ import 'local_store.dart';
 
 /// Lỗi API đã dịch sang thông điệp tiếng Việt.
 class ApiException implements Exception {
-  ApiException(this.message, {this.code, this.status, this.offline = false, this.canceled = false});
+  ApiException(
+    this.message, {
+    this.code,
+    this.status,
+    this.offline = false,
+    this.canceled = false,
+    this.fieldErrors = const {},
+  });
   final String message;
   final String? code;
   final int? status;
   final bool offline;
   final bool canceled;
+  final Map<String, String> fieldErrors;
   @override
   String toString() => message;
 }
@@ -113,8 +121,14 @@ class ApiClient {
         final err = data['error'] as Map;
         final details = err['details'];
         var msg = err['message'] as String? ?? 'Có lỗi xảy ra';
-        if (details is Map && details.isNotEmpty) msg = details.values.first.toString();
-        throw ApiException(msg, code: err['code'] as String?, status: e.response?.statusCode);
+        final fields = <String, String>{};
+        if (details is Map && details.isNotEmpty) {
+          for (final e in details.entries) {
+            fields[e.key.toString()] = e.value.toString();
+          }
+          msg = details.values.first.toString();
+        }
+        throw ApiException(msg, code: err['code'] as String?, status: e.response?.statusCode, fieldErrors: fields);
       }
       if (e.response?.statusCode == 403) throw ApiException('Bạn không có quyền dùng chức năng này', status: 403);
       if (e.response?.statusCode == 429) throw ApiException('Thao tác quá nhanh, vui lòng thử lại sau', status: 429);
@@ -127,6 +141,7 @@ class ApiClient {
       _call<T>(() => _dio.get('/api/v1$path', queryParameters: query, cancelToken: cancelToken));
   Future<T> post<T>(String path, [Object? body]) => _call<T>(() => _dio.post('/api/v1$path', data: body ?? {}));
   Future<T> put<T>(String path, [Object? body]) => _call<T>(() => _dio.put('/api/v1$path', data: body ?? {}));
+  Future<T> patch<T>(String path, [Object? body]) => _call<T>(() => _dio.patch('/api/v1$path', data: body ?? {}));
   Future<T> delete<T>(String path) => _call<T>(() => _dio.delete('/api/v1$path'));
 
   Future<Map<String, dynamic>> upload(String id, Uint8List bytes, String mime, String name) {

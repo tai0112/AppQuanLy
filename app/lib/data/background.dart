@@ -73,6 +73,14 @@ String _widgetImportant(Services s, DateTime today, String Function(DateTime) da
 
 final _shownMessages = <String>{};
 
+/// Đánh dấu messageId đã hiển thị thông báo (chống trùng giữa SignalR và FCM trên cùng thiết bị).
+bool tryClaimMessageNotice(String? messageId) {
+  if (messageId == null || messageId.isEmpty) return true;
+  if (!_shownMessages.add(messageId)) return false;
+  if (_shownMessages.length > 300) _shownMessages.remove(_shownMessages.first);
+  return true;
+}
+
 /// Thông báo cho một tin nhắn realtime, hoặc null nếu không cần báo: tin của chính mình, phòng đang mở,
 /// hoặc tin đã báo rồi (realtime gửi lại khi kết nối lại). Payload chỉ chứa mã — không chứa nội dung tin.
 ({String body, int? id, String? payload})? chatNoticeFor(Map data, {required String? me, required String? activeConversation, required Set<String> shown}) {
@@ -82,7 +90,7 @@ final _shownMessages = <String>{};
   if (mid != null && !shown.add(mid)) return null;
   if (shown.length > 300) shown.remove(shown.first);
   return (
-    body: data['type'] == 2 ? '📷 Hình ảnh' : (data['content'] as String? ?? ''),
+    body: data['type'] == 2 ? 'Đã gửi một ảnh' : (data['content'] as String? ?? ''),
     // Một thông báo / phòng (tin mới của cùng phòng thay tin cũ, không đè phòng khác)
     id: cid == null ? null : chatNotificationId(cid),
     payload: cid == null ? null : ChatIntent(cid, messageId: mid, recipientUserId: me).encode(),

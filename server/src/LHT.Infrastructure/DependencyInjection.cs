@@ -24,7 +24,7 @@ public static class DependencyInjection
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddSingleton<IFileStorage, Services.LocalFileStorage>();
-        services.AddSingleton<IPushSender, Services.LoggingPushSender>();
+        services.AddSingleton<IPushSender, Services.FcmPushSender>();
         return services;
     }
 }
