@@ -1282,7 +1282,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       return w;
     }
 
-    return _calendarBody(cell, from, list, hp, showLunar);
+    return _calendarBody(cell, from, list, showLunar);
   }
 
   Widget _buildCell(
@@ -1320,7 +1320,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     }
   }
 
-  Widget _calendarBody(Widget Function(DateTime, {bool outside}) cell, DateTime from, List<Txn> list, HolidayPrefs hp, bool showLunar) {
+  Widget _calendarBody(Widget Function(DateTime, {bool outside}) cell, DateTime from, List<Txn> list, bool showLunar) {
     final look = CalendarLook.of(ref.read(storeProvider));
     final scheme = Theme.of(context).colorScheme;
     final canAdd = ref.watch(sessionProvider).can(Perm.giaoDich);
@@ -1340,7 +1340,6 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       key: const ValueKey('cal'),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 100),
       children: [
-        if (hp.showTx) UpcomingHolidaysCard(prefs: hp, onTapDay: _openDay),
         AppCard(
           padding: const EdgeInsets.all(6),
           // Tháng 5 ↔ 6 tuần: co giãn chiều cao mượt thay vì nhảy.

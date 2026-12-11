@@ -19,21 +19,46 @@ HolidayRule rule(String id, int m, int d, {bool lunar = false, bool leap = false
 List<DateTime> daysOf(HolidayRange r) => r.sorted.map((e) => e.key).toList();
 
 void main() {
-  testWidgets('Gợi ý hiện khi mở lịch và bấm được để xem đúng ngày', (tester) async {
-    final now = DateTime.now();
-    final tomorrow = DateTime(now.year, now.month, now.day + 1);
-    final prefs = HolidayPrefs(custom: [rule('Nghỉ riêng', tomorrow.month, tomorrow.day, year: tomorrow.year)]);
+  testWidgets('Dòng chỉ hiện dịp gần nhất, mở bảng rồi chọn đúng ngày', (tester) async {
+    final today = DateTime(2026, 12, 31);
+    final prefs = HolidayPrefs(custom: [rule('Ngày đầu năm', 1, 1), rule('Nghỉ riêng', 1, 4)]);
     DateTime? opened;
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: UpcomingHolidaysCard(prefs: prefs, onTapDay: (day) => opened = day)),
+        home: Scaffold(body: UpcomingHolidayRow(prefs: prefs, today: today, onTapDay: (day) => opened = day)),
       ),
     );
 
-    expect(find.text('Ngày lễ sắp tới'), findsOneWidget);
+    expect(find.text('Ngày đầu năm'), findsOneWidget);
     expect(find.textContaining('Ngày mai'), findsOneWidget);
+    expect(find.text('Nghỉ riêng'), findsNothing);
+
+    await tester.tap(find.text('Ngày đầu năm'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ngày lễ sắp tới'), findsOneWidget);
+    expect(find.text('Nghỉ riêng'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(opened, isNull);
+    expect(find.text('Nghỉ riêng'), findsNothing);
+
+    await tester.tap(find.text('Ngày đầu năm'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Nghỉ riêng'));
-    expect(opened, tomorrow);
+    await tester.pumpAndSettle();
+    expect(opened, DateTime(2027, 1, 4));
+    expect(find.text('Ngày lễ sắp tới'), findsNothing);
+  });
+
+  testWidgets('Ẩn gợi ý khi tắt ngày lễ Lịch trình', (tester) async {
+    final prefs = HolidayPrefs(showSchedule: false, custom: [rule('Ngày đầu năm', 1, 1)]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: UpcomingHolidayRow(prefs: prefs, today: DateTime(2026, 12, 31), onTapDay: (_) {})),
+      ),
+    );
+    expect(find.text('Ngày đầu năm'), findsNothing);
   });
 
   group('resolver', () {

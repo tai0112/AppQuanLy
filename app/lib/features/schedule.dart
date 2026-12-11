@@ -377,14 +377,6 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                     ),
                   ).fx().fadeIn().slideY(begin: -0.2),
                 ),
-              if (holidayPrefs.showSchedule)
-                UpcomingHolidaysCard(
-                  prefs: holidayPrefs,
-                  onTapDay: (date) {
-                    _select(date);
-                    if (view == 1) _setView(0);
-                  },
-                ),
               // Khối lịch: tiêu đề tháng + Hôm nay + Tuần/Tháng, bên dưới là dải tuần hoặc lịch tháng (chỉ dựng phần đang hiện)
               AppCard(
                 padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
@@ -521,6 +513,14 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                           ),
                         ),
                       ),
+                    ),
+                    UpcomingHolidayRow(
+                      prefs: holidayPrefs,
+                      today: DateTime.now(),
+                      onTapDay: (date) {
+                        _select(date);
+                        if (view == 1) _setView(0);
+                      },
                     ),
                   ],
                 ),
