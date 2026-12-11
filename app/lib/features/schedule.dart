@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
+import 'dart:math' as math;
+import 'dart:ui' show FontFeature, lerpDouble;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
@@ -77,8 +78,57 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   bool get monthView => view == 2;
 
   void _setView(int v) {
-    setState(() => view = v);
+    if (v == view) return;
+    setState(() {
+      view = v;
+      _viewSwitching = true;
+    });
     ref.read(storeProvider).setMeta('scheduleView', '$v');
+    _viewTimer?.cancel();
+    _viewTimer = Timer(const Duration(milliseconds: 420), () {
+      if (mounted) setState(() => _viewSwitching = false);
+    });
+  }
+
+  /// Đang chuyển Ngày / Tuần / Tháng (chiều cao khối lịch co giãn mượt trong lúc này).
+  bool _viewSwitching = false;
+  Timer? _viewTimer;
+
+  @override
+  void dispose() {
+    _viewTimer?.cancel();
+    super.dispose();
+  }
+
+  // Chỉ số trang của pager: tháng = năm*12 + tháng; tuần = số tuần kể từ 1900-01-01 (Thứ 2) lệch theo ngày đầu tuần.
+  static int _monthIndex(DateTime d) => d.year * 12 + d.month - 1;
+  static DateTime _monthOf(int i) => DateTime(i ~/ 12, i % 12 + 1);
+  static int _weekShift(int fdw) => (fdw - 1) % 7;
+  static int _weekIndex(DateTime start, int fdw) =>
+      (DateTime.utc(start.year, start.month, start.day).difference(DateTime.utc(1900)).inDays - _weekShift(fdw)) ~/ 7;
+  static DateTime _weekOf(int i, int fdw) => DateTime(1900, 1, 1 + _weekShift(fdw) + i * 7);
+
+  /// Người dùng vuốt lưới tháng sang trang [i]: tiêu đề + ngày chọn đổi theo (ngày 1 của tháng mới, như nút ‹ ›).
+  void _onMonthSwiped(int i) {
+    final m = _monthOf(i);
+    if (m.year == day.year && m.month == day.month) return;
+    Haptic.selectionClick();
+    setState(() {
+      _dir = m.isAfter(day) ? 1 : -1;
+      day = m;
+    });
+  }
+
+  /// Vuốt dải tuần (kiểu Ngày): giữ cùng thứ trong tuần mới.
+  void _onWeekSwiped(int i, int fdw, DateTime curStart) {
+    final ws = _weekOf(i, fdw);
+    if (isSameDay(ws, curStart)) return;
+    Haptic.selectionClick();
+    final offset = DateTime.utc(day.year, day.month, day.day).difference(DateTime.utc(curStart.year, curStart.month, curStart.day)).inDays;
+    setState(() {
+      _dir = ws.isAfter(curStart) ? 1 : -1;
+      day = DateTime(ws.year, ws.month, ws.day + offset);
+    });
   }
 
   /// Tab: 0 = Lịch trình, 1 = Ngày quan trọng. Nhớ trên máy.
@@ -454,8 +504,9 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                     ),
                     const SizedBox(height: 12),
                     // Tuần ↔ tháng: chiều cao co giãn mượt + mờ chéo; lịch tháng là lưới tự vẽ (nhẹ, không dùng PageView) để không khựng
+                    // Co giãn chiều cao CHỈ khi đổi kiểu xem; đổi tháng 5 ↔ 6 tuần do pager nội suy theo vị trí trang (không trễ sau ngón tay)
                     AnimatedSize(
-                      duration: const Duration(milliseconds: 380),
+                      duration: Duration(milliseconds: _viewSwitching ? 380 : 1), // 0 ms làm RenderAnimatedSize tự dirty trong performLayout
                       curve: Curves.easeInOutCubic,
                       alignment: Alignment.topCenter,
                       child: AnimatedSwitcher(
@@ -467,50 +518,71 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                           opacity: a,
                           child: ScaleTransition(scale: Tween(begin: 0.98, end: 1.0).animate(a), alignment: Alignment.topCenter, child: c),
                         ),
-                        child: GestureDetector(
+                        child: KeyedSubtree(
                           key: ValueKey(view),
-                          onHorizontalDragEnd: (d) {
-                            final v = d.primaryVelocity ?? 0;
-                            if (v.abs() > 200) _shift(v < 0 ? 1 : -1);
-                          },
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 280),
-                            layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev, ?cur]),
-                            transitionBuilder: (c, a) {
-                              final inc = c.key == ValueKey(monthView ? DateTime(day.year, day.month) : (view, start));
-                              return FadeTransition(
-                                opacity: a,
-                                child: SlideTransition(
-                                  position: Tween(begin: Offset((inc ? _dir : -_dir) * 0.25, 0), end: Offset.zero).animate(a),
-                                  child: c,
+                          child: switch (view) {
+                            // Tháng / dải tuần: trang trượt theo ngón tay (như lịch Giao dịch), thả giữa chừng thì tự về hoặc sang kỳ kế
+                            2 => LayoutBuilder(
+                              builder: (context, box) {
+                                final cell = math.min(box.maxWidth / 7, _MonthGrid.maxCell);
+                                return _PeriodPager(
+                                  key: ValueKey('month:$fdw'),
+                                  index: _monthIndex(day),
+                                  heightOf: (i) => _MonthGrid.heightFor(_monthOf(i), fdw, cell),
+                                  onSwiped: _onMonthSwiped,
+                                  builder: (_, i) =>
+                                      _MonthGrid(month: _monthOf(i), selected: day, firstDayOfWeek: fdw, store: store, showLunar: showLunar, onSelect: _select),
+                                );
+                              },
+                            ),
+                            0 => _PeriodPager(
+                              key: ValueKey('week:$fdw'),
+                              index: _weekIndex(start, fdw),
+                              heightOf: (_) => 76,
+                              onSwiped: (i) => _onWeekSwiped(i, fdw, start),
+                              builder: (_, i) {
+                                final ws = _weekOf(i, fdw);
+                                return Row(
+                                  children: [
+                                    for (var k = 0; k < 7; k++)
+                                      Expanded(
+                                        child: _weekCell(store, ws.add(Duration(days: k)), showLunar: showLunar),
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
+                            // Lưới tuần giữ cử chỉ riêng (chạm ô trống, giữ để kéo đổi giờ): đổi tuần khi vuốt nhanh
+                            _ => GestureDetector(
+                              onHorizontalDragEnd: (d) {
+                                final v = d.primaryVelocity ?? 0;
+                                if (v.abs() > 200) _shift(v < 0 ? 1 : -1);
+                              },
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 280),
+                                layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev, ?cur]),
+                                transitionBuilder: (c, a) {
+                                  final inc = c.key == ValueKey((view, start));
+                                  return FadeTransition(
+                                    opacity: a,
+                                    child: SlideTransition(
+                                      position: Tween(begin: Offset((inc ? _dir : -_dir) * 0.25, 0), end: Offset.zero).animate(a),
+                                      child: c,
+                                    ),
+                                  );
+                                },
+                                child: _WeekGrid(
+                                  key: ValueKey((view, start)),
+                                  start: start,
+                                  selected: day,
+                                  onOpenDay: (d) {
+                                    _select(d);
+                                    _setView(0);
+                                  },
                                 ),
-                              );
-                            },
-                            child: monthView
-                                ? _MonthGrid(
-                                    key: ValueKey(DateTime(day.year, day.month)),
-                                    month: DateTime(day.year, day.month),
-                                    selected: day,
-                                    firstDayOfWeek: fdw,
-                                    store: store,
-                                    showLunar: showLunar,
-                                    onSelect: _select,
-                                  )
-                                : view == 1
-                                ? _WeekGrid(
-                                    key: ValueKey((view, start)),
-                                    start: start,
-                                    selected: day,
-                                    onOpenDay: (d) {
-                                      _select(d);
-                                      _setView(0);
-                                    },
-                                  )
-                                : Row(
-                                    key: ValueKey((view, start)),
-                                    children: [for (var i = 0; i < 7; i++) Expanded(child: _weekCell(store, start.add(Duration(days: i)), showLunar: showLunar))],
-                                  ),
-                          ),
+                              ),
+                            ),
+                          },
                         ),
                       ),
                     ),
@@ -598,7 +670,15 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
 
 /// Lưới lịch tháng nhẹ: hàng tên thứ + 5–6 hàng ô vuông, mỗi ô dùng _EventDayCell.
 class _MonthGrid extends StatelessWidget {
-  const _MonthGrid({super.key, required this.month, required this.selected, required this.firstDayOfWeek, required this.store, required this.showLunar, required this.onSelect});
+  const _MonthGrid({
+    super.key,
+    required this.month,
+    required this.selected,
+    required this.firstDayOfWeek,
+    required this.store,
+    required this.showLunar,
+    required this.onSelect,
+  });
   final DateTime month;
   final DateTime selected;
   final int firstDayOfWeek;
@@ -608,6 +688,13 @@ class _MonthGrid extends StatelessWidget {
 
   /// Chiều cao tối đa một ô (logical px) trên màn rộng.
   static const maxCell = 72.0;
+
+  /// Chiều cao lưới của [month] (hàng tên thứ + 5 hoặc 6 hàng ô cao [cell]) — pager nội suy giữa hai tháng khi đang trượt.
+  static double heightFor(DateTime month, int firstDayOfWeek, double cell) {
+    final lead = (month.weekday - firstDayOfWeek + 7) % 7;
+    final days = DateTime(month.year, month.month + 1, 0).day;
+    return 26 + ((lead + days) / 7).ceil() * cell;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -5785,4 +5872,84 @@ class _WeekLinesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WeekLinesPainter o) => o.hours != hours || o.line != line || o.todayCol != todayCol || o.todayTint != todayTint;
+}
+
+/// Đổi kỳ (tháng / tuần) theo ngón tay: kéo là trang dịch theo tay, thả giữa chừng tự về hoặc sang kỳ kế (vật lý trang —
+/// một lần vuốt chỉ sang MỘT kỳ). Nút ‹ ›, Hôm nay, chọn ngày ngoài kỳ → trượt cùng một hiệu ứng tới kỳ đích (xa thì nhảy
+/// tới kỳ liền kề rồi trượt, không dựng mọi kỳ ở giữa). Chiều cao nội suy theo vị trí trang (tháng 5 ↔ 6 tuần không giật).
+/// Trang chỉ dựng khi vào khung nhìn (kỳ bên cạnh dựng sẵn một trang) — mỗi tick animation chỉ đổi chiều cao, không dựng lại ô.
+class _PeriodPager extends StatefulWidget {
+  const _PeriodPager({super.key, required this.index, required this.heightOf, required this.builder, required this.onSwiped});
+
+  /// Kỳ đang chọn (bên ngoài quyết định).
+  final int index;
+  final double Function(int index) heightOf;
+  final Widget Function(BuildContext context, int index) builder;
+
+  /// Người dùng vuốt sang kỳ khác (không gọi khi trượt do bên ngoài đổi [index]).
+  final ValueChanged<int> onSwiped;
+
+  @override
+  State<_PeriodPager> createState() => _PeriodPagerState();
+}
+
+class _PeriodPagerState extends State<_PeriodPager> {
+  late final PageController _ctrl = PageController(initialPage: widget.index);
+
+  /// Kỳ đích hiện tại (theo vuốt hoặc theo [widget.index]).
+  late int _page = widget.index;
+
+  /// Đang trượt do bên ngoài đổi kỳ: không báo ngược lại (tránh đổi kỳ hai lần / ghi đè ngày đã chọn).
+  int _programmatic = 0;
+
+  @override
+  void didUpdateWidget(covariant _PeriodPager old) {
+    super.didUpdateWidget(old);
+    if (widget.index != _page) _goTo(widget.index);
+  }
+
+  void _goTo(int target) {
+    _page = target;
+    if (!_ctrl.hasClients) return;
+    final cur = (_ctrl.page ?? target.toDouble()).round();
+    final token = ++_programmatic;
+    if ((target - cur).abs() > 1) _ctrl.jumpToPage(target - (target > cur ? 1 : -1));
+    _ctrl.animateToPage(target, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic).whenComplete(() {
+      if (token == _programmatic) _programmatic = 0;
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _ctrl,
+    builder: (context, child) {
+      final p = _ctrl.hasClients && _ctrl.position.haveDimensions ? (_ctrl.page ?? _page.toDouble()) : _page.toDouble();
+      final lo = p.floor();
+      final h = lerpDouble(widget.heightOf(lo), widget.heightOf(lo + 1), p - lo)!;
+      return SizedBox(height: h, child: child);
+    },
+    child: PageView.builder(
+      controller: _ctrl,
+      allowImplicitScrolling: true, // dựng sẵn kỳ bên cạnh → bắt đầu kéo không khựng
+      onPageChanged: (i) {
+        if (_programmatic != 0) return;
+        _page = i;
+        widget.onSwiped(i);
+      },
+      itemBuilder: (context, i) => ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: 0,
+          maxHeight: widget.heightOf(i),
+          child: RepaintBoundary(child: widget.builder(context, i)),
+        ),
+      ),
+    ),
+  );
 }
