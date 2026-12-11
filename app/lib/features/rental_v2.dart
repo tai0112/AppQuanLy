@@ -266,8 +266,12 @@ class _ProgressCard extends ConsumerWidget {
         s.metersTotal == 0
             ? 'Chưa có công tơ tính tiền'
             : '${s.metersRead}/${s.metersTotal} công tơ${s.readingErrors > 0 ? ' · ${s.readingErrors} lỗi chỉ số' : ''}',
-      1 => '${s.issuedCount}/${s.tenantCount} phiếu phát hành · đã gửi ${s.sentCount}${s.draftCount > 0 ? ' · ${s.draftCount} nháp' : ''}',
-      2 => s.issuedCount == 0 ? 'Chưa có phiếu để thu' : 'Đã thu ${_vnd(s.receivedTotal)}${s.outstanding > 0 ? ' · còn ${_vnd(s.outstanding)}' : ''}',
+      1 =>
+        '${s.issuedCount}/${s.tenantCount} phiếu phát hành${s.sentCount > 0 ? ' · Phiếu đã gửi ${s.sentCount}' : ''}${s.draftCount > 0 ? ' · ${s.draftCount} nháp' : ''}',
+      2 =>
+        s.issuedCount == 0
+            ? 'Chưa có phiếu để thu'
+            : (s.outstanding == 0 ? 'Đã thu đủ ${_vnd(s.receivedTotal)}' : 'Đã thu ${_vnd(s.receivedTotal)} · Còn phải thu ${_vnd(s.outstanding)}'),
       3 =>
         'Hoá đơn ${_vnd(f.b)}${f.missingGroups.isEmpty ? '' : ' · thiếu ${f.missingGroups.map((g) => RFee.groups[g] ?? '?').join(', ')}'}${f.billUnpaid > 0 ? ' · chưa trả ${_vnd(f.billUnpaid)}' : ''}',
       _ => s.settled ? 'Đã khoá số liệu' : (f.canSettle ? 'Đủ điều kiện quyết toán' : 'Cần đủ hoá đơn và không còn phiếu nháp'),

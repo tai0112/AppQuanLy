@@ -354,23 +354,149 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('STMT-UI: phiếu đã phát hành ở 320 dp — Thu tiền trải ngang, Sao chép / Đánh dấu đã gửi chia đôi, không tràn', (t) async {
+  testWidgets('STMT-UI: phiếu đã phát hành ở 320 dp — Thu tiền + Sao chép phiếu trải ngang, xác nhận gửi nằm ở menu ⋮, không tràn', (t) async {
     t.view.physicalSize = const Size(320 * 3, 780 * 3);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
     final (p, period, _, _) = seed();
-    a.issue(period, previewPeriod(RentalData.of(store, p.id), month).statements.single, dueDate: now.add(const Duration(days: 3)));
+    final s = a.issue(period, previewPeriod(RentalData.of(store, p.id), month).statements.single, dueDate: now.add(const Duration(days: 3)));
     await t.pumpWidget(app(RentalPeriodPage(propertyId: p.id, periodId: period.id)));
     await frames(t);
     await t.dragUntilVisible(find.text('Huỷ phiếu'), find.byType(ListView).first, const Offset(0, -250));
     await frames(t);
     expect(t.takeException(), isNull);
     final pay = t.getSize(find.widgetWithText(FilledButton, 'Thu tiền'));
-    final copy = t.getSize(find.widgetWithText(OutlinedButton, 'Sao chép'));
-    final sent = t.getSize(find.widgetWithText(OutlinedButton, 'Đánh dấu đã gửi'));
-    expect(pay.width, greaterThan(copy.width * 1.8), reason: 'nút chính trải hết chiều ngang');
-    expect(copy.width, moreOrLessEquals(sent.width, epsilon: 0.5), reason: 'nút phụ chia đều');
-    expect(copy.height, sent.height);
+    final copy = t.getSize(find.widgetWithText(OutlinedButton, 'Sao chép phiếu'));
+    expect(pay.width, moreOrLessEquals(copy.width, epsilon: 0.5), reason: 'Thu tiền và Sao chép đều trải ngang');
+    expect(find.text('Đánh dấu đã gửi'), findsNothing, reason: 'xác nhận gửi chuyển vào menu phụ');
+    expect(find.text('Còn phải thu'), findsOneWidget);
+
+    // Sao chép không tự xác nhận đã gửi
+    await t.tap(find.widgetWithText(OutlinedButton, 'Sao chép phiếu'));
+    await frames(t);
+    expect(RStatement(store.get(E.rentalStatements, s.id)!).sentAt, isNull);
+
+    // Menu ⋮ → Xác nhận đã gửi phiếu (kèm giải thích)
+    await t.ensureVisible(find.byKey(ValueKey('sentMenu:${s.id}')));
+    await frames(t);
+    await t.tap(find.byKey(ValueKey('sentMenu:${s.id}')));
+    await frames(t);
+    expect(find.text('Dùng khi bạn đã tự gửi phiếu cho khách'), findsOneWidget);
+    await t.tap(find.text('Xác nhận đã gửi phiếu'));
+    await frames(t);
+    expect(RStatement(store.get(E.rentalStatements, s.id)!).sentAt, isNotNull);
+    expect(find.text('Đã gửi phiếu'), findsOneWidget, reason: 'chip trạng thái gửi');
+    expect(find.textContaining('Phiếu đã gửi · xác nhận lúc'), findsOneWidget, reason: 'thời điểm gửi tách khỏi khối tiền');
+
+    // Thu đủ → ưu tiên "Đã thu đủ"
+    a.recordPayment(
+      f: Finance(store),
+      property: p,
+      period: period,
+      targetType: RAllocation.toStatement,
+      targetId: s.id,
+      amount: s.total,
+      at: now,
+      allocationId: 'al-full',
+      txId: 'tx-full',
+    );
+    await frames(t);
+    expect(find.text('Đã thu đủ'), findsWidgets);
+    expect(find.text('Đã gửi phiếu'), findsNothing, reason: 'đã thu đủ thì chip ưu tiên trạng thái tiền');
+    expect(find.textContaining('Phiếu đã gửi · xác nhận lúc'), findsOneWidget, reason: 'vẫn xem được thời điểm gửi');
+    expect(find.widgetWithText(FilledButton, 'Thu tiền'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  group('SENT/PAY: xác nhận gửi phiếu độc lập với thu tiền', () {
+    RStatement issued() {
+      final (p, period, _, _) = seed();
+      return a.issue(period, previewPeriod(RentalData.of(store, p.id), month).statements.single);
+    }
+
+    RProperty prop() => RProperty(store.all(E.rentalProperties).single);
+    RPeriod per() => RPeriod(store.all(E.rentalPeriods).single);
+    RStatement cur(String id) => RStatement(store.get(E.rentalStatements, id)!);
+    RentalPeriodSummary sum() => summarizePeriod(RentalData.of(store, prop().id), per());
+    void pay(String id, int amount, String tag, {String? link}) => a.recordPayment(
+      f: Finance(store),
+      property: prop(),
+      period: per(),
+      targetType: RAllocation.toStatement,
+      targetId: id,
+      amount: amount,
+      at: now,
+      allocationId: 'al-$tag',
+      txId: link == null ? 'tx-$tag' : null,
+      linkTxId: link,
+    );
+
+    test('SP01: thu trực tiếp khi chưa xác nhận gửi; thu một phần rồi thu đủ — không tự đánh dấu đã gửi', () {
+      final s = issued();
+      pay(s.id, 1000000, 'p1');
+      expect(cur(s.id).sentAt, isNull);
+      expect(sum().outstanding, s.total - 1000000);
+      expect(sum().collectStep, RentalStep.partial);
+      pay(s.id, s.total - 1000000, 'p2');
+      expect(cur(s.id).sentAt, isNull, reason: 'đã thu không suy ra đã gửi');
+      expect(sum().outstanding, 0);
+      expect(sum().collectStep, RentalStep.done);
+      expect(sum().statementsStep, RentalStep.done, reason: 'xác nhận gửi là tuỳ chọn, không chặn bước phiếu');
+      expect(sum().sentCount, 0);
+    });
+
+    test('SP02: liên kết giao dịch thu cũ không đổi trạng thái gửi', () {
+      final s = issued();
+      store.put(E.transactions, {
+        'id': 'old-tx',
+        'type': TxType.income,
+        'amount': s.total,
+        'currencyCode': 'VND',
+        'accountId': 'acc',
+        'occurredAt': now.toIso8601String(),
+      });
+      pay(s.id, s.total, 'link', link: 'old-tx');
+      expect(RentalData.of(store, prop().id).paidTo(s.id), s.total);
+      expect(cur(s.id).sentAt, isNull);
+      expect(store.all(E.transactions).length, 1, reason: 'không tạo giao dịch mới');
+    });
+
+    test('SP03: xác nhận / bỏ xác nhận chỉ đổi thông tin gửi — giữ số tiền, giao dịch, phân bổ; bấm lại không đổi mốc gửi', () {
+      final s = issued();
+      pay(s.id, 2000000, 'x');
+      final allocs = store.all(E.rentalAllocations).map((x) => Map.of(x)).toList();
+      final txs = store.all(E.transactions).map((x) => Map.of(x)).toList();
+      a.markSent(s, channel: 'manual');
+      final first = cur(s.id).sentAt;
+      expect(first, isNotNull);
+      expect(sum().sentCount, 1);
+      a.markSent(s, channel: 'manual');
+      expect(cur(s.id).sentAt, first, reason: 'xác nhận lại không đổi mốc');
+      a.markSent(s, sent: false);
+      expect(cur(s.id).sentAt, isNull);
+      expect(cur(s.id).m['sentChannel'], isNull);
+      expect(cur(s.id).total, s.total);
+      expect(cur(s.id).revision, s.revision);
+      expect(store.all(E.rentalAllocations), allocs);
+      expect(store.all(E.transactions), txs);
+      expect(RentalData.of(store, prop().id).paidTo(s.id), 2000000);
+    });
+
+    test('SP04: xác nhận gửi từ bản chụp cũ không ghi đè phiếu đã sửa (phiên bản mới giữ nguyên)', () {
+      final s = issued();
+      final sp = previewPeriod(RentalData.of(store, prop().id), month).statements.single;
+      final s2 = a.revise(s, sp, reason: 'Sửa');
+      a.markSent(s, channel: 'manual'); // s là bản chụp trước khi sửa
+      expect(cur(s.id).revision, s2.revision);
+      expect(cur(s.id).sentAt, isNotNull);
+    });
+
+    test('SP05: phiếu nháp / đã huỷ không xác nhận gửi được', () {
+      final s = issued();
+      a.cancel(s, reason: 'Nhầm');
+      a.markSent(cur(s.id), channel: 'manual');
+      expect(cur(s.id).sentAt, isNull);
+    });
   });
 
   // ═══════════════════════ UX V2 ═══════════════════════

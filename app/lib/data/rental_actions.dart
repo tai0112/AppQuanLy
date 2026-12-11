@@ -506,9 +506,15 @@ class RentalActions {
     });
   }
 
-  /// Đánh dấu đã gửi — chỉ khi người dùng xác nhận (sao chép / mở chia sẻ không tự đánh dấu).
-  void markSent(RStatement s, {bool sent = true, String? channel}) =>
-      store.put(E.rentalStatements, {...s.m, 'sentAt': sent ? DateTime.now().toUtc().toIso8601String() : null, 'sentChannel': sent ? channel : null});
+  /// Xác nhận / bỏ xác nhận đã gửi phiếu — chỉ khi người dùng chọn (sao chép / thu tiền không tự đánh dấu; tiền đã thu không suy
+  /// ra phiếu đã gửi). Chỉ đổi sentAt / sentChannel trên bản MỚI NHẤT của phiếu (không ghi đè phiên bản / dòng phí bằng bản chụp cũ);
+  /// số tiền, giao dịch, phân bổ không đổi.
+  void markSent(RStatement s, {bool sent = true, String? channel}) {
+    final cur = store.get(E.rentalStatements, s.id);
+    if (cur == null || RStatement(cur).status != RStatement.issued) return;
+    if ((cur['sentAt'] != null) == sent) return; // đã đúng trạng thái → không ghi lại (không đổi mốc gửi cũ)
+    store.put(E.rentalStatements, {...cur, 'sentAt': sent ? DateTime.now().toUtc().toIso8601String() : null, 'sentChannel': sent ? channel : null});
+  }
 
   // ───────────── Hoá đơn ─────────────
 

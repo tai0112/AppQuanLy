@@ -1643,7 +1643,8 @@ class RentalPeriodSummary {
       : (metersRead == metersTotal && readingErrors == 0 ? RentalStep.done : (metersRead > 0 ? RentalStep.partial : RentalStep.todo));
   RentalStep get statementsStep => tenantCount == 0 || issuedCount == 0
       ? (draftCount > 0 ? RentalStep.partial : RentalStep.todo)
-      : (issuedCount >= tenantCount && draftCount == 0 && sentCount >= issuedCount ? RentalStep.done : RentalStep.partial);
+      // Xác nhận đã gửi là tuỳ chọn (người dùng tự gửi ngoài app) — không phải điều kiện hoàn tất bước phiếu
+      : (issuedCount >= tenantCount && draftCount == 0 ? RentalStep.done : RentalStep.partial);
   RentalStep get collectStep =>
       issuedCount == 0 ? RentalStep.todo : (outstanding == 0 ? RentalStep.done : (receivedTotal > 0 ? RentalStep.partial : RentalStep.todo));
   RentalStep get billsStep => figures.billsComplete && figures.billUnpaid == 0

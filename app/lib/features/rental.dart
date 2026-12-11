@@ -1165,6 +1165,7 @@ class _StatementCard extends ConsumerWidget {
     final lines = locked || sp == null ? s!.lines : sp!.lines;
     final total = lines.fold<int>(0, (x, l) => x + l.amount);
     final paid = s == null ? 0 : d.paidTo(s.id);
+    final fullyPaid = s != null && s.status == RStatement.issued && s.total > 0 && paid >= s.total;
     final changed = locked && s.status == RStatement.issued && sp != null && jsonEncode([for (final l in sp!.lines) l.toJson()]) != s.m['linesJson'];
     final blockers = sp?.blockers ?? const <String>[];
     final editable = !p.isLocked && !locked;
@@ -1195,9 +1196,15 @@ class _StatementCard extends ConsumerWidget {
                         RStatement.cancelled => AppColors.expense,
                         _ => scheme.onSurfaceVariant,
                       }),
+                      // Tiền ưu tiên hơn trạng thái gửi: thu đủ rồi thì chỉ báo "Đã thu đủ" (thời điểm gửi vẫn xem ở dòng dưới khối tiền)
+                      if (fullyPaid)
+                        const _Chip('Đã thu đủ', AppColors.income)
+                      else if (s != null && s.status == RStatement.issued && s.sentAt != null)
+                        _Chip('Đã gửi phiếu', scheme.onSurfaceVariant),
                     ],
                   ),
                 ),
+                if (s != null && s.status == RStatement.issued) _SentMenu(s: s),
               ],
             ),
             const SizedBox(height: 8),
@@ -1225,13 +1232,19 @@ class _StatementCard extends ConsumerWidget {
                     Divider(height: 12, color: scheme.outlineVariant.withValues(alpha: 0.5)),
                     _Kv('Đã thu', _vnd(paid), color: AppColors.income),
                     if (s.status == RStatement.issued && paid < s.total) _Kv('Còn phải thu', _vnd(s.total - paid), color: AppColors.expense, bold: true),
+                    if (fullyPaid) const _Kv('Còn phải thu', 'Đã thu đủ', color: AppColors.income, bold: true),
                     if (paid > (s.status == RStatement.issued ? s.total : 0))
                       _Kv('Thu thừa', _vnd(paid - (s.status == RStatement.issued ? s.total : 0)), color: AppColors.warning),
-                    if (s.sentAt != null) _Kv('Đã gửi', Fmt.dateTime(s.sentAt!.toLocal())),
                   ],
                 ],
               ),
             ),
+            // Trạng thái gửi tách khỏi khối tiền: chỉ là ghi nhận người dùng tự gửi phiếu ngoài app
+            if (s != null && s.status != RStatement.draft && s.sentAt != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: Text('Phiếu đã gửi · xác nhận lúc ${Fmt.dateTime(s.sentAt!.toLocal())}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              ),
             if (editable)
               if (sp != null && sp!.issues.isNotEmpty)
                 for (final i in sp!.issues) _IssueCard(i, onAction: onFix)
@@ -1312,36 +1325,15 @@ class _StatementCard extends ConsumerWidget {
                       ),
                       const SizedBox(height: 8),
                     ],
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: _actStyle,
-                            onPressed: () async {
-                              await Clipboard.setData(ClipboardData(text: statementShareText(d, s, period: p)));
-                              if (context.mounted) showToast(context, 'Đã sao chép phiếu — dán vào Zalo / tin nhắn');
-                            },
-                            icon: const Icon(Icons.copy_rounded, size: 18),
-                            label: const _Fit('Sao chép'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: s.sentAt == null
-                              ? OutlinedButton.icon(
-                                  style: _actStyle,
-                                  onPressed: () => a.markSent(s, channel: 'copy'),
-                                  icon: const Icon(Icons.send_rounded, size: 18),
-                                  label: const _Fit('Đánh dấu đã gửi'),
-                                )
-                              : OutlinedButton.icon(
-                                  style: _actStyle,
-                                  onPressed: () => a.markSent(s, sent: false),
-                                  icon: const Icon(Icons.undo_rounded, size: 18),
-                                  label: const _Fit('Bỏ đã gửi'),
-                                ),
-                        ),
-                      ],
+                    // Sao chép KHÔNG tự xác nhận đã gửi (người dùng tự dán / gửi qua Zalo, tin nhắn) — xác nhận ở menu ⋮ của phiếu
+                    OutlinedButton.icon(
+                      style: _actStyle,
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: statementShareText(d, s, period: p)));
+                        if (context.mounted) showToast(context, 'Đã sao chép phiếu — dán vào Zalo / tin nhắn để gửi cho khách');
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: const _Fit('Sao chép phiếu'),
                     ),
                     if (!p.isLocked)
                       Align(
@@ -3571,6 +3563,39 @@ class _DeletePropertyDialogState extends State<_DeletePropertyDialog> {
           style: FilledButton.styleFrom(backgroundColor: AppColors.expense, minimumSize: const Size(64, 40)),
           onPressed: match ? () => Navigator.pop(context, true) : null,
           child: const Text('Xoá nhà'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Menu phụ của phiếu đã phát hành: xác nhận / bỏ xác nhận đã gửi phiếu. App không tự gửi phiếu — người dùng tự gửi
+/// (dán nội dung đã sao chép vào Zalo / tin nhắn) rồi xác nhận ở đây. Chỉ đổi thông tin gửi; tiền đã thu, giao dịch, phân bổ giữ nguyên.
+class _SentMenu extends ConsumerWidget {
+  const _SentMenu({required this.s});
+  final RStatement s;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sent = s.sentAt != null;
+    return PopupMenuButton<bool>(
+      key: ValueKey('sentMenu:${s.id}'),
+      tooltip: 'Thao tác khác',
+      icon: const Icon(Icons.more_vert_rounded, size: 20),
+      padding: EdgeInsets.zero,
+      onSelected: (v) {
+        RentalActions(ref.read(storeProvider)).markSent(s, sent: v, channel: v ? 'manual' : null);
+        showToast(context, v ? 'Đã xác nhận đã gửi phiếu' : 'Đã bỏ xác nhận gửi phiếu');
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: !sent,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(sent ? Icons.undo_rounded : Icons.mark_email_read_outlined),
+            title: Text(sent ? 'Bỏ xác nhận gửi phiếu' : 'Xác nhận đã gửi phiếu'),
+            subtitle: Text(sent ? 'Chỉ bỏ ghi nhận gửi, không đổi số tiền đã thu' : 'Dùng khi bạn đã tự gửi phiếu cho khách'),
+          ),
         ),
       ],
     );
