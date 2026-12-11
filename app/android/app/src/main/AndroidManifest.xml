@@ -39,6 +39,10 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Tắt deep link mặc định của Flutter (mặc định BẬT từ 3.27): intent nút widget mang data lhtmoney://tx/add?type=…
+                 bị engine đẩy thẳng vào GoRouter → "no routes for location" + mở form hai lần. Link widget chỉ do plugin
+                 HomeWidget xử lý (lib/data/widget_launch.dart). App không có intent-filter VIEW nào dựa vào cơ chế này. -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

@@ -111,6 +111,7 @@ class UnfocusOnNavigate extends NavigatorObserver {
 
 final router = GoRouter(
   navigatorKey: services.notifier.navigatorKey,
+  redirect: redirectAppLinks,
   observers: [UnfocusOnNavigate()],
   routes: [
     GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const AppShell())),
@@ -314,3 +315,7 @@ class LhtApp extends ConsumerWidget {
     );
   }
 }
+
+/// URI riêng của app (`lhtmoney://…`, vd widget iOS mở bằng `lhtmoney:///`) lọt vào router (deep link nền tảng) → về trang chủ thay vì
+/// trang lỗi. Lệnh mở form từ widget do HomeWidget xử lý riêng (lib/data/widget_launch.dart), router không tự mở form lần nữa.
+String? redirectAppLinks(BuildContext context, GoRouterState state) => state.uri.scheme == 'lhtmoney' ? '/' : null;
