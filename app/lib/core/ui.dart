@@ -1106,9 +1106,12 @@ class IconPickerGrid extends StatelessWidget {
 
 /// Ảnh: ưu tiên bytes local (chưa upload), sau đó tải từ server.
 class AppImage extends StatelessWidget {
-  const AppImage({super.key, this.bytes, this.url, this.image, this.fit = BoxFit.cover, this.radius = 14});
+  const AppImage({super.key, this.bytes, this.url, this.headers, this.image, this.fit = BoxFit.cover, this.radius = 14});
   final Uint8List? bytes;
   final String? url;
+
+  /// Header gửi kèm khi tải [url] (vd `Authorization` để máy chủ kiểm tra quyền xem ảnh).
+  final Map<String, String>? headers;
 
   /// Ảnh từ nguồn tuỳ ý (vd ảnh lưu trên máy, đọc từ đĩa khi cần) — ưu tiên hơn [bytes]/[url].
   final ImageProvider? image;
@@ -1142,6 +1145,7 @@ class AppImage extends StatelessWidget {
         if (url != null) {
           return Image.network(
             url!,
+            headers: headers,
             fit: fit,
             gaplessPlayback: true,
             cacheWidth: w,

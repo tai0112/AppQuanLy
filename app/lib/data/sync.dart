@@ -109,6 +109,18 @@ class SyncEngine extends ChangeNotifier {
     return store.dirtyCount(includeCycle: cycleOk) + store.pendingUploads().length + store.outbox().where((o) => o.kind != 'message_failed').length;
   }
 
+  /// Đang có lượt đồng bộ chạy.
+  bool get isRunning => _running;
+
+  /// Chờ lượt đồng bộ đang chạy (nếu có, tối đa [wait]) rồi chạy một lượt đầy đủ — dùng trước khi xoá dữ liệu trên máy.
+  Future<void> flush({Duration wait = const Duration(seconds: 60)}) async {
+    final until = DateTime.now().add(wait);
+    while (_running && DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await sync();
+  }
+
   bool get _cycleSyncEnabled => store.all(E.cycleSettings).any((s) => s['syncEnabled'] == true);
 
   Future<void> sync({bool forceFull = false}) async {
@@ -423,6 +435,9 @@ class SyncEngine extends ChangeNotifier {
   Future<void> _push() async {
     final cycleOk = _cycleSyncEnabled;
     final dirty = store.dirtyRecords().where((r) => cycleOk || !r.entity.startsWith('cycle')).toList();
+    // Chụp phiên bản sửa CÙNG lúc với nội dung sẽ gửi (không có await ở giữa): người dùng sửa tiếp trong lúc request đang bay
+    // thì phiên bản đổi → phản hồi không bỏ cờ chờ đồng bộ của bản mới (không mất thay đổi).
+    final seqs = {for (final r in dirty) '${r.entity}|${r.data['id']}': store.editSeq(r.entity, r.data['id'] as String)};
     // Bản ghi cùng nghiệp vụ tiền (operationId) phải tới server trong CÙNG một lần đẩy → tách riêng, đẩy sau các bản ghi thường
     // (tài khoản / danh mục / hũ mới tạo offline đã có trên server trước).
     String? opOf(({String entity, Map<String, dynamic> data}) r) =>
@@ -461,7 +476,7 @@ class SyncEngine extends ChangeNotifier {
       final accepted = (res['accepted'] as List?)?.map((x) => x.toString()).toSet() ?? <String>{};
       for (final r in chunk) {
         if (skipPre && r.entity == E.savingsJars && preCreated.contains(r.data['id'])) continue;
-        if (accepted.contains(r.data['id'])) store.markSynced(r.entity, r.data['id'] as String);
+        if (accepted.contains(r.data['id'])) store.markSynced(r.entity, r.data['id'] as String, seq: seqs['${r.entity}|${r.data['id']}']);
       }
       final rejList = res['rejected'] as List?;
       if (rejList != null) {
@@ -469,7 +484,7 @@ class SyncEngine extends ChangeNotifier {
           if (raw is Map) {
             final rej = Map<String, dynamic>.from(raw);
             if (skipPre && rej['entity'] == E.savingsJars && preCreated.contains(rej['id'])) continue;
-            store.markRejected(rej['entity'] as String, rej['id'] as String, rej['reason'] as String);
+            store.markRejected(rej['entity'] as String, rej['id'] as String, rej['reason'] as String, seq: seqs['${rej['entity']}|${rej['id']}']);
           }
         }
       }

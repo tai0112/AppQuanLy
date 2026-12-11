@@ -1197,7 +1197,7 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
   void _measureAspect(String? uid, String fid, LocalStore store, ApiClient api) {
     final key = _cacheKey(uid, fid);
     if (_aspectCache.containsKey(key) || _activeStreams.containsKey(key)) return;
-    final ImageProvider provider = store.hasLocalFile(fid) ? StoredImage(fid, store) : NetworkImage(api.fileUrl(fid));
+    final ImageProvider provider = store.hasLocalFile(fid) ? StoredImage(fid, store) : NetworkImage(api.fileUrl(fid), headers: api.fileHeaders);
     final stream = provider.resolve(ImageConfiguration.empty);
     late final ImageStreamListener listener;
     listener = ImageStreamListener(

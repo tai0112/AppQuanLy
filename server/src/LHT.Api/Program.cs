@@ -9,6 +9,7 @@ using LHT.Infrastructure;
 using LHT.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -31,10 +32,15 @@ builder.Services.AddSingleton<PresenceTracker>();
 builder.Services.AddSingleton<IRealtimeNotifier, RealtimeNotifier>();
 builder.Services.AddSingleton<IUserIdProvider, SubUserIdProvider>();
 
-// Hàng đợi & xử lý nhật ký API nền
+// Job nền lỗi (vd nguồn tỷ giá treo → timeout) KHÔNG được làm dừng cả API: chỉ ghi log, các job tự bắt lỗi từng lượt.
+builder.Services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
+
+// Hàng đợi & xử lý nhật ký API nền; tự dọn nhật ký cũ (mục "ApiLogs" trong appsettings)
+builder.Services.Configure<ApiLogOptions>(config.GetSection("ApiLogs"));
 builder.Services.AddSingleton<ApiLogQueue>();
 builder.Services.AddSingleton<IApiLogQueue>(sp => sp.GetRequiredService<ApiLogQueue>());
 builder.Services.AddHostedService<ApiLogProcessor>();
+builder.Services.AddHostedService<ApiLogRetentionWorker>();
 builder.Services.AddHostedService<RecurringRuleWorker>();
 // Lấy bảng tỷ giá (Vietcombank / ExchangeRate-API) — một lần gọi nguồn dùng chung cho tỷ giá hạch toán và Thị trường
 builder.Services.AddHttpClient<FxFeedClient>(c => c.Timeout = TimeSpan.FromSeconds(20))
@@ -132,16 +138,32 @@ builder.Services.AddControllers()
     });
 builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
-builder.Services.AddHealthChecks();
+// /health = tiến trình còn sống (app dùng để biết có mạng tới máy chủ); /health/ready = kèm kiểm tra SQL Server (giám sát, smoke test sau deploy)
+builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database", tags: ["ready"]);
 
 var app = builder.Build();
 
-// Tự áp migration + seed phân quyền khi khởi động
-using (var scope = app.Services.CreateScope())
+// Tự áp migration + seed phân quyền khi khởi động. SQL Server chưa sẵn sàng (vd máy vừa khởi động lại) → chờ và thử lại trong
+// Startup:DbWaitSeconds giây (mặc định 90, dưới startupTimeLimit 120s của IIS) thay vì thoát ngay.
 {
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.MigrateAsync();
-    await scope.ServiceProvider.GetRequiredService<PermissionSeeder>().SeedAsync();
+    var startupLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+    var waitUntil = DateTime.UtcNow.AddSeconds(Math.Clamp(config.GetValue("Startup:DbWaitSeconds", 90.0), 0, 600));
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.MigrateAsync();
+            await scope.ServiceProvider.GetRequiredService<PermissionSeeder>().SeedAsync();
+            break;
+        }
+        catch (Exception ex) when (DateTime.UtcNow < waitUntil && ex is Microsoft.Data.SqlClient.SqlException or TimeoutException or InvalidOperationException)
+        {
+            startupLog.LogWarning(ex, "Chưa kết nối / migrate được CSDL (lần {Attempt}), thử lại sau 5 giây", attempt);
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+    }
 }
 
 app.UseMiddleware<ApiLoggingMiddleware>();
@@ -159,9 +181,34 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = r => r.Tags.Contains("ready"),
+    ResponseWriter = (ctx, report) => ctx.Response.WriteAsJsonAsync(new
+    {
+        status = report.Status.ToString(),
+        checks = report.Entries.ToDictionary(e => e.Key, e => new { status = e.Value.Status.ToString(), e.Value.Description }),
+    }),
+});
+// Phiên bản đang chạy (kèm mã commit khi build từ git) — để xác minh bản deploy
+app.MapGet("/api/v1/version", () => Results.Ok(LHT.Application.Common.ApiResponse<object>.Ok(new
+{
+    version = typeof(Program).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion,
+    environment = app.Environment.EnvironmentName,
+}))).AllowAnonymous();
 app.MapHub<ChatHub>("/hubs/chat");
 app.MapHub<NotificationHub>("/hubs/notifications");
+// Đường dẫn API / realtime / ảnh không tồn tại → 404 JSON (không trả trang web 200 khiến app cũ/mới hiểu nhầm là thành công)
+static Task NotFoundJson(HttpContext ctx)
+{
+    ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+    return ctx.Response.WriteAsJsonAsync(LHT.Application.Common.ApiResponse<object>.Fail(LHT.Application.Common.ErrorCodes.NotFound, "Không tìm thấy chức năng này trên máy chủ"));
+}
+app.MapFallback("/api/{**path}", NotFoundJson);
+app.MapFallback("/hubs/{**path}", NotFoundJson);
+app.MapFallback("/files/{**path}", NotFoundJson);
 app.MapFallbackToFile("index.html"); // điều hướng của app web
 
 app.Run();

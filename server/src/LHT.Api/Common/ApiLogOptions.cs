@@ -1,0 +1,47 @@
+namespace LHT.Api.Common;
+
+/// <summary>
+/// Cấu hình nhật ký API (mục "ApiLogs" trong appsettings, đọc nóng).
+/// </summary>
+public sealed class ApiLogOptions
+{
+    /// <summary>Giữ nhật ký API trong CSDL bao nhiêu ngày (1..365). Cũ hơn → job nền xoá dần.</summary>
+    public int RetentionDays { get; set; } = 14;
+
+    /// <summary>Bao lâu job dọn nhật ký chạy một lần (giờ, 1..168).</summary>
+    public double CleanupIntervalHours { get; set; } = 6;
+
+    /// <summary>Số dòng xoá mỗi lệnh (tránh giữ khoá bảng lâu / phình transaction log).</summary>
+    public int DeleteBatchSize { get; set; } = 5000;
+
+    /// <summary>
+    /// Đường dẫn KHÔNG lưu nội dung yêu cầu / phản hồi (token đăng nhập, dữ liệu tài chính / sức khoẻ khi đồng bộ, tin nhắn…).
+    /// Chỉ lưu thông tin chung (phương thức, mã trạng thái, thời gian, lỗi). So khớp theo tiền tố, không phân biệt hoa thường.
+    /// </summary>
+    public string[]? NoBodyPaths { get; set; }
+
+    /// <summary>Mặc định khi cấu hình không khai báo NoBodyPaths (mảng cấu hình được NỐI vào giá trị khởi tạo nên không đặt sẵn ở trên).</summary>
+    public static readonly string[] DefaultNoBodyPaths =
+    [
+        "/api/v1/auth",
+        "/api/v1/me",
+        "/api/v1/sync",
+        "/api/v1/conversations",
+        "/api/v1/devices",
+        "/api/v1/files",
+    ];
+
+    public IReadOnlyList<string> EffectiveNoBodyPaths => NoBodyPaths is { Length: > 0 } p ? p : DefaultNoBodyPaths;
+
+    public bool IsNoBody(string path)
+    {
+        foreach (var raw in EffectiveNoBodyPaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var p = raw.TrimEnd('/');
+            // Khớp theo đoạn đường dẫn: "/api/v1/me" khớp "/api/v1/me" và "/api/v1/me/..." nhưng không khớp "/api/v1/meXYZ".
+            if (path.StartsWith(p, StringComparison.OrdinalIgnoreCase) && (path.Length == p.Length || path[p.Length] == '/')) return true;
+        }
+        return false;
+    }
+}

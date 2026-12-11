@@ -12,8 +12,9 @@ public sealed class HttpMarketRateSource(FxFeedClient feed, ILogger<HttpMarketRa
 {
     public async Task<IReadOnlyDictionary<string, VndQuote>> GetVndQuotesAsync(IReadOnlyCollection<string> codes, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var result = new Dictionary<string, VndQuote>(StringComparer.OrdinalIgnoreCase);
-        var vcb = await TryAsync(() => feed.GetVcbAsync(ct), () => FxFeedClient.LastVcb, "Vietcombank");
+        var vcb = await TryAsync(() => feed.GetVcbAsync(ct), () => FxFeedClient.LastVcb, "Vietcombank", ct);
         if (vcb is not null)
             foreach (var r in vcb.Rows.Where(r => codes.Contains(r.Code, StringComparer.OrdinalIgnoreCase)))
             {
@@ -25,7 +26,7 @@ public sealed class HttpMarketRateSource(FxFeedClient feed, ILogger<HttpMarketRa
         var rest = codes.Where(c => !result.ContainsKey(c)).ToList();
         if (rest.Count > 0)
         {
-            var er = await TryAsync(() => feed.GetErAsync(ct), () => FxFeedClient.LastEr, "ExchangeRate-API");
+            var er = await TryAsync(() => feed.GetErAsync(ct), () => FxFeedClient.LastEr, "ExchangeRate-API", ct);
             if (er is not null)
                 foreach (var c in rest)
                     if (er.VndPerUnit.TryGetValue(c, out var v)) result[c] = new(v, "ExchangeRate-API (tham chiếu)", er.FetchedAt);
@@ -33,15 +34,23 @@ public sealed class HttpMarketRateSource(FxFeedClient feed, ILogger<HttpMarketRa
         return result;
     }
 
-    private async Task<T?> TryAsync<T>(Func<Task<T>> fetch, Func<T?> last, string name) where T : class
+    private async Task<T?> TryAsync<T>(Func<Task<T>> fetch, Func<T?> last, string name, CancellationToken ct) where T : class
     {
         try
         {
             return await fetch();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // Chỉ để lọt lỗi huỷ khi CHÍNH máy chủ đang dừng. Nguồn treo → HttpClient.Timeout ném TaskCanceledException (cũng là
+        // OperationCanceledException) — phải bắt ở đây, nếu không lỗi lan lên job nền và .NET dừng cả API.
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("Không lấy được tỷ giá từ {Source}: {Error}", name, ex is LHT.Application.Features.MarketPrices.MarketSourceException m ? m.Code : ex.GetType().Name);
+            var code = ex switch
+            {
+                LHT.Application.Features.MarketPrices.MarketSourceException m => m.Code,
+                OperationCanceledException => "TIMEOUT",
+                _ => ex.GetType().Name,
+            };
+            logger.LogWarning("Không lấy được tỷ giá từ {Source}: {Error}", name, code);
             return last(); // bản cũ — job hạch toán tự loại nếu quá cũ
         }
     }

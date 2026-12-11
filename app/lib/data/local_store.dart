@@ -151,6 +151,21 @@ class LocalStore extends ChangeNotifier {
 
   late Box<String> _records;
   late Box<int> _dirty;
+
+  /// Số lần sửa của từng bản ghi chờ đồng bộ (chỉ trong bộ nhớ). [SyncEngine] chụp số này lúc gửi; phản hồi về mà số đã đổi
+  /// (người dùng sửa tiếp trong lúc request đang bay) → KHÔNG bỏ cờ chờ đồng bộ, lần sau đẩy bản mới.
+  final Map<String, int> _editSeq = {};
+
+  void _markDirty(String key, {bool keepTries = false}) {
+    _editSeq[key] = (_editSeq[key] ?? 0) + 1;
+    _dirty.put(key, keepTries ? (_dirty.get(key) ?? 0) : 0);
+  }
+
+  /// Phiên bản sửa hiện tại của bản ghi (để so khi nhận phản hồi đồng bộ).
+  int editSeq(String entity, String id) => _editSeq['$entity|$id'] ?? 0;
+
+  /// Bản ghi đã bị sửa tiếp sau lần chụp [seq] chưa.
+  bool _changedSince(String key, int? seq) => seq != null && (_editSeq[key] ?? 0) != seq;
   late Box<String> _meta;
   late FileStore _blobs;
 
@@ -240,7 +255,7 @@ class LocalStore extends ChangeNotifier {
       if (notify) notifyListeners();
       return rec;
     }
-    _dirty.put('$entity|$id', 0);
+    _markDirty('$entity|$id');
     _unmarkSeed('$entity|$id');
     if (notify) _changed();
     return rec;
@@ -322,7 +337,13 @@ class LocalStore extends ChangeNotifier {
     return out;
   }
 
-  void markSynced(String entity, String id) => _dirty.delete('$entity|$id');
+  /// Bỏ cờ chờ đồng bộ. [seq] = phiên bản sửa lúc gửi: bản ghi đã bị sửa tiếp thì giữ cờ để lần sau đẩy bản mới.
+  void markSynced(String entity, String id, {int? seq}) {
+    final key = '$entity|$id';
+    if (_changedSince(key, seq)) return;
+    _dirty.delete(key);
+    _editSeq.remove(key);
+  }
 
   // ------------------------------------------------------------------ Chỉ lưu trên máy
 
@@ -346,7 +367,7 @@ class LocalStore extends ChangeNotifier {
       for (final rec in (_cache[entity]?.values ?? const <Map<String, dynamic>>[]).where((r) => r[kLocalOnly] == true).toList()) {
         final copy = {...rec}..remove(kLocalOnly);
         _write(entity, copy);
-        _dirty.put('$entity|${copy['id']}', 0);
+        _markDirty('$entity|${copy['id']}');
         if (copy['deletedAt'] == null) {
           for (final e in copy.entries) {
             if (e.value is String && (e.key == 'fileId' || e.key.endsWith('FileId'))) files.add(e.value as String);
@@ -393,7 +414,7 @@ class LocalStore extends ChangeNotifier {
     }
     _write(entity, old);
     if (dirty) {
-      _dirty.put('$entity|$id', _dirty.get('$entity|$id') ?? 0);
+      _markDirty('$entity|$id', keepTries: true);
     } else {
       _dirty.delete('$entity|$id');
     }
@@ -440,8 +461,10 @@ class LocalStore extends ChangeNotifier {
     setMeta(jarRejectionsKey, jsonEncode(list.take(20).toList()));
   }
 
-  void markRejected(String entity, String id, String reason) {
+  void markRejected(String entity, String id, String reason, {int? seq}) {
     final key = '$entity|$id';
+    // Bị từ chối là bản CŨ; người dùng đã sửa tiếp → giữ bản mới để lần sau gửi lại, không áp lỗi của bản cũ.
+    if (_changedSince(key, seq)) return;
     const debtErrors = {'overpayment', 'locked_has_payments', 'amount_below_paid', 'currency_mismatch', 'debt_deleted', 'invalid_date', 'invalid_due_date'};
     if ((entity == E.debts || entity == E.debtPayments) && debtErrors.contains(reason)) {
       _dirty.delete(key);
@@ -576,6 +599,7 @@ class LocalStore extends ChangeNotifier {
     _epoch++;
     await _records.clear();
     await _dirty.clear();
+    _editSeq.clear();
     _writing.clear();
     await _blobs.clear();
     await _fileMeta.clear();

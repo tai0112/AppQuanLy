@@ -77,6 +77,12 @@ class ApiClient {
 
   String fileUrl(String fileId) => '$baseUrl/files/$fileId';
 
+  /// Header khi tải ảnh `/files/{id}` trực tiếp (Image.network): máy chủ dùng token để kiểm tra quyền xem ảnh.
+  Map<String, String>? get fileHeaders {
+    final t = accessToken;
+    return t == null ? null : {'Authorization': 'Bearer $t'};
+  }
+
   void saveTokens(Map<String, dynamic> auth) {
     store.setMeta('accessToken', auth['accessToken'] as String);
     store.setMeta('refreshToken', auth['refreshToken'] as String);

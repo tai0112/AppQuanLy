@@ -169,7 +169,7 @@ class FileImage2 extends ConsumerWidget {
     if (!kIsWeb) {
       prefetch(ref, fileId);
     }
-    return AppImage(url: ref.read(apiProvider).fileUrl(fileId), fit: fit, radius: radius);
+    return AppImage(url: ref.read(apiProvider).fileUrl(fileId), headers: ref.read(apiProvider).fileHeaders, fit: fit, radius: radius);
   }
 
   /// Nạp trước ảnh vào cache đĩa với hàng đợi giới hạn concurrency (chống tải trùng / bão request khi cuộn feed).

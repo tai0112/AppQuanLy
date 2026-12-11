@@ -2,13 +2,15 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using LHT.Domain.Entities;
+using Microsoft.Extensions.Options;
 
 namespace LHT.Api.Common;
 
-public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILogger<ApiLoggingMiddleware> logger)
+public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOptionsMonitor<ApiLogOptions> options, ILogger<ApiLoggingMiddleware> logger)
 {
+    /// <summary>Che giá trị của mọi khoá có chứa token / password / secret (accessToken, refreshToken, fcmToken, newPassword…).</summary>
     private static readonly Regex SensitiveRegex = new(
-        @"(""(?:password|matKhau|token|currentPassword|newPassword|refreshToken)""\s*:\s*"")([^""]*)("")",
+        @"(""(?:[A-Za-z0-9_]*(?:token|password|secret)[A-Za-z0-9_]*|matKhau)""\s*:\s*"")([^""]*)("")",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public async Task InvokeAsync(HttpContext context)
@@ -22,6 +24,8 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
             return;
         }
 
+        // Đường dẫn nhạy cảm (đăng nhập, đồng bộ, tin nhắn…): không đọc / lưu nội dung, cũng không đệm phản hồi vào RAM.
+        var noBody = options.CurrentValue.IsNoBody(path);
         var sw = Stopwatch.StartNew();
         var method = context.Request.Method;
         var queryString = context.Request.QueryString.HasValue ? context.Request.QueryString.Value : null;
@@ -31,7 +35,7 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
 
         // Đọc Request Body nếu có (JSON)
         string? requestBody = null;
-        if (HasJsonBody(context.Request))
+        if (!noBody && HasJsonBody(context.Request))
         {
             try
             {
@@ -54,8 +58,8 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
 
         // Bắt Response Body (đặc biệt hữu ích khi có lỗi)
         var originalBodyStream = context.Response.Body;
-        using var responseBodyStream = new MemoryStream();
-        context.Response.Body = responseBodyStream;
+        using var responseBodyStream = noBody ? null : new MemoryStream();
+        if (responseBodyStream is not null) context.Response.Body = responseBodyStream;
 
         string? responseBody = null;
         string? errorMessage = null;
@@ -86,7 +90,7 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, ILog
 
             try
             {
-                if (!isClientAborted)
+                if (!isClientAborted && responseBodyStream is not null)
                 {
                     responseBodyStream.Seek(0, SeekOrigin.Begin);
                     var rawRes = await new StreamReader(responseBodyStream).ReadToEndAsync();

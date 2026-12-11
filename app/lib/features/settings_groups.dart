@@ -141,7 +141,21 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
                 danger: true,
               )) {
                 final router = GoRouter.of(context);
-                await ref.read(sessionProvider).logout();
+                final session = ref.read(sessionProvider);
+                final left = await session.logout();
+                if (left > 0) {
+                  // Chưa đẩy được hết (mất mạng / máy chủ lỗi): chưa xoá gì; chỉ xoá khi người dùng chấp nhận mất các thay đổi này.
+                  if (!context.mounted) return;
+                  final discard = await confirm(
+                    context,
+                    'Còn $left thay đổi chưa đồng bộ',
+                    message: 'Chưa gửi được lên máy chủ (mất mạng, máy chủ đang lỗi hoặc phiên đăng nhập đã hết hạn). Đăng xuất bây giờ sẽ XOÁ VĨNH VIỄN các thay đổi này khỏi máy.\n\nNên kết nối mạng rồi đăng xuất lại.',
+                    ok: 'Vẫn đăng xuất',
+                    danger: true,
+                  );
+                  if (!discard) return;
+                  await session.logout(discardPending: true);
+                }
                 // Về thẳng trang Tổng quan (đóng các màn đang mở chồng lên)
                 router.go('/');
                 final ctx = router.routerDelegate.navigatorKey.currentContext;

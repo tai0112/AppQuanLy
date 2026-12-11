@@ -207,10 +207,22 @@ class Session extends ChangeNotifier {
   }
 
   /// Đăng xuất: đẩy nốt dữ liệu rồi xoá dữ liệu trên máy.
-  Future<void> logout() async {
+  /// Còn thay đổi chưa gửi được (mất mạng, máy chủ lỗi / từ chối) → KHÔNG đăng xuất, không xoá gì; trả về số thay đổi còn chờ
+  /// để giao diện hỏi lại. [discardPending] = người dùng đã đồng ý bỏ các thay đổi đó. Trả về 0 khi đã đăng xuất.
+  Future<int> logout({bool discardPending = false}) async {
+    if (!discardPending) {
+      try {
+        await sync.flush();
+        // Lượt đồng bộ có thể tự sinh bản ghi mặc định mới (mẫu hoạt động, danh mục lịch trình…) → đẩy thêm vài lượt khi mạng vẫn tốt.
+        for (var i = 0; i < 2 && sync.pending > 0 && sync.state == SyncState.idle; i++) {
+          await sync.sync();
+        }
+      } catch (_) {}
+      final left = sync.pending;
+      if (left > 0) return left;
+    }
     try {
       await onBeforeLogout?.call();
-      await sync.sync();
       final rt = api.refreshToken;
       if (rt != null) await api.post('/auth/logout', {'refreshToken': rt});
     } catch (_) {}
@@ -224,5 +236,6 @@ class Session extends ChangeNotifier {
     menu = [];
     seedDefaults(store);
     notifyListeners();
+    return 0;
   }
 }

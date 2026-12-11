@@ -16,7 +16,15 @@ public sealed class ExchangeRateWorker(IServiceScopeFactory scopeFactory, IConfi
             return;
         }
         var every = TimeSpan.FromHours(Math.Clamp(config.GetValue("ExchangeRates:IntervalHours", 3.0), 0.25, 24));
-        await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+        var startDelay = TimeSpan.FromSeconds(Math.Clamp(config.GetValue("ExchangeRates:StartDelaySeconds", 30.0), 0, 3600));
+        try
+        {
+            await Task.Delay(startDelay, stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -29,11 +37,20 @@ public sealed class ExchangeRateWorker(IServiceScopeFactory scopeFactory, IConfi
                 logger.LogInformation("Tỷ giá tự động: thêm {Created}, cập nhật {Updated}, giữ tỷ giá nhập tay {Skipped}, {Users} người dùng",
                     r.Created, r.Updated, r.SkippedManual, r.Users);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // Mọi lỗi (kể cả timeout của nguồn — TaskCanceledException) chỉ làm hỏng lượt này, không được làm dừng API.
+            // Chỉ thoát khi chính máy chủ đang dừng.
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "Lỗi khi cập nhật tỷ giá tự động");
             }
-            await Task.Delay(every, stoppingToken);
+            try
+            {
+                await Task.Delay(every, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
     }
 }

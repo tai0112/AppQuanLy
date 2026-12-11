@@ -19,106 +19,155 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Chờ ngắn lúc khởi động rồi chạy định kỳ mỗi 1 giờ
-        await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 await ProcessDueRulesAsync(stoppingToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // Lỗi của một lượt (kể cả timeout SQL) không được làm dừng API; chỉ thoát khi máy chủ đang dừng.
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "Lỗi khi chạy RecurringRuleWorker");
             }
-            await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
+            try
+            {
+                await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
     }
 
+    /// <summary>
+    /// Sinh giao dịch cho mọi quy tắc đến hạn. Mỗi quy tắc xử lý và lưu RIÊNG (DbContext riêng): một quy tắc hỏng
+    /// (tài khoản / danh mục chưa có trên máy chủ, dữ liệu mẫu sai…) chỉ bỏ qua chính nó, không chặn quy tắc của người khác.
+    /// </summary>
     public async Task<int> ProcessDueRulesAsync(CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        List<Guid> ruleIds;
+        using (var scope = scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+            ruleIds = await db.Set<RecurringRule>().AsNoTracking()
+                .Where(r => r.DeletedAt == null && r.IsActive && r.NextRunAt <= now)
+                .Select(r => r.Id)
+                .ToListAsync(ct);
+        }
+
+        var created = 0;
+        foreach (var ruleId in ruleIds)
+        {
+            try
+            {
+                created += await ProcessRuleAsync(ruleId, now, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Bỏ qua quy tắc định kỳ {RuleId} ở lượt này do lỗi", ruleId);
+            }
+        }
+        return created;
+    }
+
+    private async Task<int> ProcessRuleAsync(Guid ruleId, DateTimeOffset now, CancellationToken ct)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
-        var now = DateTimeOffset.UtcNow;
+        var rule = await db.Set<RecurringRule>().FirstOrDefaultAsync(r => r.Id == ruleId && r.DeletedAt == null && r.IsActive && r.NextRunAt <= now, ct);
+        if (rule is null || string.IsNullOrWhiteSpace(rule.RRule)) return 0;
 
-        var rules = await db.Set<RecurringRule>()
-            .Where(r => r.DeletedAt == null && r.IsActive && r.NextRunAt <= now)
-            .ToListAsync(ct);
+        JsonElement tpl;
+        try
+        {
+            tpl = JsonSerializer.Deserialize<JsonElement>(rule.TemplateJson);
+        }
+        catch
+        {
+            return 0;
+        }
 
-        if (rules.Count == 0) return 0;
+        if (!tpl.TryGetProperty("amount", out var amtEl) || !amtEl.TryGetDecimal(out var amount) || amount <= 0) return 0;
+        if (!tpl.TryGetProperty("accountId", out var accEl) || accEl.ValueKind != JsonValueKind.String || !Guid.TryParse(accEl.GetString(), out var accountId)) return 0;
+
+        // Tài khoản phải là của chính chủ quy tắc và đã có trên máy chủ (chưa đồng bộ lên → để lượt sau, không làm hỏng cả lô).
+        var uid = rule.UserId;
+        if (!await db.Set<Account>().AnyAsync(a => a.Id == accountId && a.UserId == uid, ct))
+        {
+            logger.LogInformation("Quy tắc định kỳ {RuleId}: tài khoản {AccountId} chưa có trên máy chủ, chờ lượt sau", rule.Id, accountId);
+            return 0;
+        }
+
+        var txType = tpl.TryGetProperty("type", out var typeEl) && typeEl.TryGetInt32(out var tInt)
+            ? (TransactionType)tInt
+            : TransactionType.Expense;
+        var currency = tpl.TryGetProperty("currencyCode", out var curEl) && curEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(curEl.GetString())
+            ? curEl.GetString()!
+            : "VND";
+        Guid? toAccountId = tpl.TryGetProperty("toAccountId", out var toAccEl) && toAccEl.ValueKind == JsonValueKind.String && Guid.TryParse(toAccEl.GetString(), out var ta) ? ta : null;
+        Guid? categoryId = tpl.TryGetProperty("categoryId", out var catEl) && catEl.ValueKind == JsonValueKind.String && Guid.TryParse(catEl.GetString(), out var cid) ? cid : null;
+        // Tham chiếu không thuộc chủ quy tắc / chưa có trên máy chủ → bỏ tham chiếu đó (không vi phạm khoá ngoại).
+        if (toAccountId is { } toId && !await db.Set<Account>().AnyAsync(a => a.Id == toId && a.UserId == uid, ct))
+        {
+            if (txType == TransactionType.Transfer) return 0; // chuyển khoản thiếu tài khoản nhận → chờ lượt sau
+            toAccountId = null;
+        }
+        if (categoryId is { } catId && !await db.Set<Category>().AnyAsync(c => c.Id == catId && c.UserId == uid, ct)) categoryId = null;
+
+        var note = tpl.TryGetProperty("note", out var noteEl) && noteEl.ValueKind == JsonValueKind.String ? noteEl.GetString() : null;
+        var location = tpl.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.String ? locEl.GetString() : null;
+        double? latitude = tpl.TryGetProperty("latitude", out var latEl) && latEl.ValueKind == JsonValueKind.Number && latEl.TryGetDouble(out var latVal) ? latVal : null;
+        double? longitude = tpl.TryGetProperty("longitude", out var lngEl) && lngEl.ValueKind == JsonValueKind.Number && lngEl.TryGetDouble(out var lngVal) ? lngVal : null;
 
         var created = 0;
-        foreach (var rule in rules)
+        var due = rule.NextRunAt;
+        var guard = 0;
+        while (due <= now && guard++ < 60)
         {
-            if (string.IsNullOrWhiteSpace(rule.RRule)) continue;
+            var dateKey = due.ToString("yyyy-MM-dd");
+            var txId = CreateUuidV5(OidNamespace, $"recurring:{rule.Id.ToString().ToLowerInvariant()}:{dateKey}");
 
-            JsonElement tpl;
-            try
+            var exists = await db.Set<Transaction>().IgnoreQueryFilters().AnyAsync(x => x.Id == txId, ct);
+            if (!exists)
             {
-                tpl = JsonSerializer.Deserialize<JsonElement>(rule.TemplateJson);
-            }
-            catch
-            {
-                continue;
-            }
-
-            if (!tpl.TryGetProperty("amount", out var amtEl) || !amtEl.TryGetDecimal(out var amount) || amount <= 0) continue;
-            if (!tpl.TryGetProperty("accountId", out var accEl) || !Guid.TryParse(accEl.GetString(), out var accountId)) continue;
-
-            var txType = tpl.TryGetProperty("type", out var typeEl) && typeEl.TryGetInt32(out var tInt)
-                ? (TransactionType)tInt
-                : TransactionType.Expense;
-            var currency = tpl.TryGetProperty("currencyCode", out var curEl) && !string.IsNullOrWhiteSpace(curEl.GetString())
-                ? curEl.GetString()!
-                : "VND";
-            Guid? toAccountId = tpl.TryGetProperty("toAccountId", out var toAccEl) && Guid.TryParse(toAccEl.GetString(), out var ta) ? ta : null;
-            Guid? categoryId = tpl.TryGetProperty("categoryId", out var catEl) && Guid.TryParse(catEl.GetString(), out var cid) ? cid : null;
-            var note = tpl.TryGetProperty("note", out var noteEl) ? noteEl.GetString() : null;
-            var location = tpl.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.String ? locEl.GetString() : null;
-            double? latitude = tpl.TryGetProperty("latitude", out var latEl) && latEl.ValueKind == JsonValueKind.Number && latEl.TryGetDouble(out var latVal) ? latVal : null;
-            double? longitude = tpl.TryGetProperty("longitude", out var lngEl) && lngEl.ValueKind == JsonValueKind.Number && lngEl.TryGetDouble(out var lngVal) ? lngVal : null;
-
-            var due = rule.NextRunAt;
-            var guard = 0;
-            while (due <= now && guard++ < 60)
-            {
-                var dateKey = due.ToString("yyyy-MM-dd");
-                var txId = CreateUuidV5(OidNamespace, $"recurring:{rule.Id.ToString().ToLowerInvariant()}:{dateKey}");
-
-                var exists = await db.Set<Transaction>().IgnoreQueryFilters().AnyAsync(x => x.Id == txId, ct);
-                if (!exists)
+                db.Set<Transaction>().Add(new Transaction
                 {
-                    db.Set<Transaction>().Add(new Transaction
-                    {
-                        Id = txId,
-                        UserId = rule.UserId,
-                        Type = txType,
-                        Amount = amount,
-                        CurrencyCode = currency,
-                        AccountId = accountId,
-                        ToAccountId = txType == TransactionType.Transfer ? toAccountId : null,
-                        CategoryId = txType != TransactionType.Transfer ? categoryId : null,
-                        OccurredAt = due,
-                        Note = string.IsNullOrWhiteSpace(note) ? rule.Name : note,
-                        Location = location,
-                        Latitude = latitude,
-                        Longitude = longitude,
-                        RecurringRuleId = rule.Id,
-                        UpdatedAt = now,
-                    });
-                    created++;
-                }
-
-                due = NextOccurrence(rule.RRule, due);
+                    Id = txId,
+                    UserId = rule.UserId,
+                    Type = txType,
+                    Amount = amount,
+                    CurrencyCode = currency,
+                    AccountId = accountId,
+                    ToAccountId = txType == TransactionType.Transfer ? toAccountId : null,
+                    CategoryId = txType != TransactionType.Transfer ? categoryId : null,
+                    OccurredAt = due,
+                    Note = string.IsNullOrWhiteSpace(note) ? rule.Name : note,
+                    Location = location,
+                    Latitude = latitude,
+                    Longitude = longitude,
+                    RecurringRuleId = rule.Id,
+                    UpdatedAt = now,
+                });
+                created++;
             }
 
-            rule.NextRunAt = due;
-            rule.UpdatedAt = now;
+            due = NextOccurrence(rule.RRule, due);
         }
 
-        if (created > 0 || rules.Count > 0)
-        {
-            await db.SaveChangesAsync(ct);
-        }
+        rule.NextRunAt = due;
+        rule.UpdatedAt = now;
+        await db.SaveChangesAsync(ct);
         return created;
     }
 
