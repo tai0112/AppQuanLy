@@ -76,9 +76,11 @@ LINTIN_ADMIN_LOGIN=<tài khoản quản trị> scripts/publish-android.sh --note
 ```powershell
 cd D:\duong-dan\LHT
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -DryRun
-powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -Notes "Nội dung cập nhật ngắn"
-#   -Apk D:\LinTin-1.0.9-2015.apk  dùng APK có sẵn · -NotesFile notes.txt · -Server https://... máy chủ khác
+powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -NotesFile notes.txt
+#   -Apk D:\LinTin-1.0.9-2015.apk  dùng APK có sẵn · -Server https://... máy chủ khác
 ```
+
+Ghi chú có dấu tiếng Việt phải để trong file UTF-8 (`notes.txt`, lưu bằng Notepad) và truyền qua `-NotesFile`. Gõ thẳng `-Notes "..."` trong cmd làm mất dấu, vì cmd chuyển tham số qua bảng mã ANSI; script phát hiện trường hợp này và dừng.
 
 Máy Windows cần Flutter, Android SDK (đặt `ANDROID_HOME` nếu SDK không nằm ở `%LOCALAPPDATA%\Android\Sdk`), JDK 17 (script tự tìm JDK đi kèm Android Studio; nếu không thấy thì đặt `JAVA_HOME`), cùng **bản sao keystore chuẩn** khai báo trong `app\android\key.properties`. Trong file này, `storeFile` phải dùng dấu `/`, VD `D:/LinTinSigning/lintin-release.keystore`.
 

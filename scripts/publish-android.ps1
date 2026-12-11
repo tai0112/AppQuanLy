@@ -53,6 +53,10 @@ $expected = if ($env:LINTIN_EXPECTED_CERT_SHA256) { $env:LINTIN_EXPECTED_CERT_SH
 $expected = ($expected -replace '[:\s]', '').ToLowerInvariant()
 $Server = $Server.TrimEnd('/')
 if ($NotesFile) { $Notes = (Get-Content -Raw -Encoding UTF8 $NotesFile).Trim() }
+elseif ($Notes -and ($Notes.Contains([string][char]0xFFFD) -or $Notes -match '\w\?\w')) {
+    # cmd.exe chuyen tham so qua bang ma ANSI -> dau tieng Viet thanh '?' truoc khi toi PowerShell
+    Fail "Ghi chu bi mat dau tieng Viet ($Notes). Ghi noi dung vao file UTF-8 (VD notes.txt bang Notepad) roi dung -NotesFile notes.txt"
+}
 
 # ── Cong cu Android ─────────────────────────────────────────────────────────────────────────────────────────────
 # Thu tu tim SDK: ANDROID_HOME / ANDROID_SDK_ROOT -> sdk.dir trong app\android\local.properties (Flutter tu ghi khi build)
@@ -173,17 +177,33 @@ if ($DryRun) {
 if ($Server -notmatch '^https://' -and $Server -notmatch '^http://(localhost|127\.0\.0\.1)([:/]|$)') { Fail "May chu phai dung HTTPS: $Server" }
 $api = "$Server/api/v1/app-updates/android"
 
+# Set-StrictMode bao loi khi doc thuoc tinh khong ton tai (VD loi mang khong co .Response) -> kiem tra truoc khi doc
+function Get-Prop($obj, [string]$name) {
+    if ($null -eq $obj) { return $null }
+    $p = $obj.PSObject.Properties[$name]
+    if ($p) { return $p.Value } else { return $null }
+}
+
 function Get-ErrorMessage($err) {
     $body = $null
-    if ($err.ErrorDetails -and $err.ErrorDetails.Message) { $body = $err.ErrorDetails.Message }
-    elseif ($err.Exception.Response -and ($err.Exception.Response -is [System.Net.WebResponse])) {
-        try { $body = (New-Object IO.StreamReader($err.Exception.Response.GetResponseStream())).ReadToEnd() } catch { }
+    $details = Get-Prop $err 'ErrorDetails'
+    $resp = Get-Prop $err.Exception 'Response'
+    $status = $null
+    if ($resp) { $code = Get-Prop $resp 'StatusCode'; if ($null -ne $code) { $status = "HTTP $([int]$code)" } }
+    if ($details -and (Get-Prop $details 'Message')) { $body = $details.Message }
+    elseif ($resp -is [System.Net.WebResponse]) {
+        try { $body = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() } catch { }
     }
+    $msg = $err.Exception.Message
     if ($body) {
-        try { $j = $body | ConvertFrom-Json; if ($j.error -and $j.error.message) { return $j.error.message } } catch { }
-        return $body
+        $msg = $body
+        try {
+            $j = $body | ConvertFrom-Json
+            $e = Get-Prop $j 'error'
+            if ($e -and (Get-Prop $e 'message')) { $msg = $e.message }
+        } catch { }
     }
-    return $err.Exception.Message
+    if ($status) { return "$status - $msg" } else { return $msg }
 }
 
 # Goi API: body la chuoi JSON (gui dang byte UTF-8 de giu dau tieng Viet tren PowerShell 5.1) hoac file APK
@@ -204,7 +224,8 @@ function Invoke-Api([string]$Method, [string]$Url, [string]$Json = $null, [strin
 
 Step "Ban dang phat tren $Server"
 $latest = Invoke-Api GET "$api/latest"
-$cur = if ($latest.data) { [long]$latest.data.versionCode } else { 0 }
+$latestData = Get-Prop $latest 'data'
+$cur = if ($latestData) { [long](Get-Prop $latestData 'versionCode') } else { 0 }
 Write-Host "  latest versionCode=$cur"
 if ($vc -le $cur) { Fail "versionCode $vc phai lon hon ban dang phat $cur - tang so build trong pubspec.yaml" }
 
@@ -220,7 +241,7 @@ if (-not $token) {
     }
     $auth = Invoke-Api POST "$Server/api/v1/auth/login" -Json (@{ login = $login; password = $pass } | ConvertTo-Json -Compress)
     Remove-Variable pass
-    $token = $auth.data.accessToken
+    $token = Get-Prop (Get-Prop $auth 'data') 'accessToken'
     if (-not $token) { Fail 'Dang nhap that bai' }
 }
 
@@ -230,7 +251,8 @@ Invoke-Api POST "$api/releases" -Json ($meta | ConvertTo-Json -Compress) -Token 
 
 Step 'Tai APK len'
 $rel = Invoke-Api PUT "$api/releases/$vc/apk" -File $Apk -Token $token
-$fileName = $rel.data.fileName
+$fileName = Get-Prop (Get-Prop $rel 'data') 'fileName'
+if (-not $fileName) { Fail 'May chu khong tra ve ten file APK' }
 
 Step 'Thu tai ve tu URL cong khai va doi chieu SHA-256'
 $url = "$Server/downloads/android/$vc/$fileName"
@@ -244,5 +266,6 @@ if ($got -ne $sha) { Fail "Tai ve sai SHA-256 ($got) - chua cong bo" }
 Step 'Cong bo'
 Invoke-Api POST "$api/releases/$vc/publish" -Token $token | Out-Null
 $now = Invoke-Api GET "$api/latest"
-if ([long]$now.data.versionCode -ne $vc) { Fail "Manifest latest = $($now.data.versionCode), khong phai $vc" }
+$nowVc = Get-Prop (Get-Prop $now 'data') 'versionCode'
+if ([long]$nowVc -ne $vc) { Fail "Manifest latest = $nowVc, khong phai $vc" }
 Write-Host "[OK] Da phat LinTin $vn ($vc): $url" -ForegroundColor Green
