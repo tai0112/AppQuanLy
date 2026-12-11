@@ -71,6 +71,17 @@ LINTIN_ADMIN_LOGIN=<tài khoản quản trị> scripts/publish-android.sh --note
 #    hoặc dùng APK có sẵn từ CI: scripts/publish-android.sh --apk LinTin-1.0.9-2015.apk --notes-file notes.txt
 ```
 
+**Trên Windows** (VD build ngay trên máy server) dùng bản PowerShell `scripts/publish-android.ps1`. Bản này không cần Git Bash hay `jq` và chạy được trên Windows PowerShell 5.1 lẫn PowerShell 7:
+
+```powershell
+cd D:\duong-dan\LHT
+powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -Notes "Nội dung cập nhật ngắn"
+#   -Apk D:\LinTin-1.0.9-2015.apk  dùng APK có sẵn · -NotesFile notes.txt · -Server https://... máy chủ khác
+```
+
+Máy Windows cần Flutter, Android SDK (đặt `ANDROID_HOME` nếu SDK không nằm ở `%LOCALAPPDATA%\Android\Sdk`), JDK 17 (`JAVA_HOME`), cùng **bản sao keystore chuẩn** khai báo trong `app\android\key.properties`. Trong file này, `storeFile` phải dùng dấu `/`, VD `D:/LinTinSigning/lintin-release.keystore`.
+
 Script dừng nếu chứng chỉ khác fingerprint đã duyệt, sai package, versionCode không lớn hơn bản đang phát, APK vượt 100 MB, máy chủ không dùng HTTPS, hoặc tải thử sai SHA-256. Artifact và file `.sha256` được lưu ở `dist/android/`.
 
 **Bản mới bị lỗi**: không công bố lại được bản cũ. Phát ngay bản sửa với versionCode cao hơn; các máy đã cập nhật sẽ nhận bản sửa.

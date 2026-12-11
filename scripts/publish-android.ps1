@@ -1,0 +1,202 @@
+﻿<#
+.SYNOPSIS
+  Build -> kiem tra -> dua APK len may chu -> thu tai ve -> cong bo ban cap nhat Android cua LinTin (ban Windows cua publish-android.sh).
+
+.EXAMPLE
+  .\scripts\publish-android.ps1 -DryRun
+  Chi build + kiem tra chu ky / package / version (khong gui gi).
+
+.EXAMPLE
+  .\scripts\publish-android.ps1 -Notes "Sửa lỗi đồng bộ"
+  Build + kiem tra + phat len may chu mac dinh (hoi tai khoan / mat khau quan tri).
+
+.EXAMPLE
+  .\scripts\publish-android.ps1 -Apk D:\LinTin-1.0.9-2015.apk -NotesFile notes.txt
+  Dung APK co san, bo buoc build.
+
+.NOTES
+  Chay duoc tren Windows PowerShell 5.1 va PowerShell 7. Neu bi chan: PowerShell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 ...
+  Bien moi truong (tuy chon):
+    LINTIN_EXPECTED_CERT_SHA256   fingerprint chung chi ky da duyet (mac dinh: khoa da ky moi APK da phat)
+    LINTIN_ADMIN_LOGIN / LINTIN_ADMIN_PASSWORD   tai khoan co quyen QUAN_TRI.PHAT_HANH_APP (thieu mat khau -> hoi, khong hien)
+    LINTIN_ACCESS_TOKEN           thay cho dang nhap
+    ANDROID_HOME / ANDROID_SDK_ROOT, JAVA_HOME, FLUTTER
+  Ky release: app\android\key.properties (storeFile dung dau /) hoac LINTIN_KEYSTORE_PATH/... (Gradle tu dung neu thieu).
+  Loi o bat ky buoc nao -> dung, ban dang phat (latest) giu nguyen.
+#>
+[CmdletBinding()]
+param(
+    [string]$Server = 'https://api.lehuutai.xyz',
+    [string]$Notes = '',
+    [string]$NotesFile = '',
+    [string]$Apk = '',
+    [switch]$DryRun
+)
+
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue' # thanh tien do cua Invoke-WebRequest lam tai/gui file lon cham di nhieu lan
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# Windows PowerShell 5.1 mac dinh chua bat TLS 1.2
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$Root = Split-Path -Parent $PSScriptRoot
+$AppDir = Join-Path $Root 'app'
+$Package = 'vn.lht.lht_money'
+$ApprovedCertDefault = '3f5cfd7691e2301bf853b86ee715654266612e145c88ffcec4683ae1ef34fbde'
+$MaxBytes = 100MB
+
+function Fail([string]$msg) { Write-Host "✖ $msg" -ForegroundColor Red; exit 1 }
+function Step([string]$msg) { Write-Host "▶ $msg" -ForegroundColor Cyan }
+
+$expected = if ($env:LINTIN_EXPECTED_CERT_SHA256) { $env:LINTIN_EXPECTED_CERT_SHA256 } else { $ApprovedCertDefault }
+$expected = ($expected -replace '[:\s]', '').ToLowerInvariant()
+$Server = $Server.TrimEnd('/')
+if ($NotesFile) { $Notes = (Get-Content -Raw -Encoding UTF8 $NotesFile).Trim() }
+
+# ── Cong cu Android ─────────────────────────────────────────────────────────────────────────────────────────────
+$sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk')) |
+    Where-Object { $_ -and (Test-Path (Join-Path $_ 'build-tools')) } | Select-Object -First 1
+if (-not $sdk) { Fail 'Khong thay Android SDK (dat ANDROID_HOME).' }
+$bt = Get-ChildItem (Join-Path $sdk 'build-tools') -Directory |
+    Where-Object { (Test-Path (Join-Path $_.FullName 'apksigner.bat')) -and (Test-Path (Join-Path $_.FullName 'aapt2.exe')) } |
+    Sort-Object { try { [version]($_.Name -replace '-.*$', '') } catch { [version]'0.0' } } | Select-Object -Last 1
+if (-not $bt) { Fail "Khong thay build-tools (apksigner.bat, aapt2.exe) trong $sdk" }
+$apksigner = Join-Path $bt.FullName 'apksigner.bat'
+$aapt2 = Join-Path $bt.FullName 'aapt2.exe'
+if ($env:JAVA_HOME) { $env:Path = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path }
+$flutter = if ($env:FLUTTER) { $env:FLUTTER } else { 'flutter' }
+
+# ── 1. Build ────────────────────────────────────────────────────────────────────────────────────────────────────
+if (-not $Apk) {
+    Step 'Build APK release (arm + arm64, universal — khong split-per-abi)'
+    Push-Location $AppDir
+    try {
+        & $flutter build apk --release --target-platform android-arm,android-arm64
+        if ($LASTEXITCODE -ne 0) { Fail 'flutter build that bai (xem loi phia tren; thieu khoa ky -> xem docs/android-release.md).' }
+    } finally { Pop-Location }
+    $Apk = Join-Path $AppDir 'build\app\outputs\flutter-apk\app-release.apk'
+}
+if (-not (Test-Path $Apk)) { Fail "Khong thay APK: $Apk" }
+$Apk = (Resolve-Path $Apk).Path
+
+# ── 2. Kiem tra chu ky / package / version ─────────────────────────────────────────────────────────────────────
+Step 'Kiem tra chu ky'
+# Lenh native ghi canh bao ra stderr: tren PowerShell 5.1, 'Stop' + 2>&1 bien canh bao thanh loi dung script -> tam dung 'Continue'
+function Invoke-Native([scriptblock]$Cmd) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { return (& $Cmd 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $old }
+}
+$certOut = (Invoke-Native { & $apksigner verify --print-certs $Apk }) -join "`n"
+if ($LASTEXITCODE -ne 0) { Fail "apksigner verify that bai:`n$certOut" }
+$signers = @([regex]::Matches($certOut, 'Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})') |
+    ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
+if ($signers.Count -ne 1) { Fail "APK co $($signers.Count) signer: $($signers -join ', ')" }
+$cert = $signers[0]
+if ($cert -ne $expected) { Fail "Chung chi ky $cert khac fingerprint da duyet $expected — KHONG phat (nguoi dung cu se khong cai de duoc)." }
+
+$badging = @(Invoke-Native { & $aapt2 dump badging $Apk }) | Where-Object { $_ -like 'package:*' } | Select-Object -First 1
+if (-not $badging) { Fail 'aapt2 khong doc duoc APK' }
+$m = [regex]::Match([string]$badging, "^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'")
+if (-not $m.Success) { Fail "Khong doc duoc package/version tu: $badging" }
+$pkg = $m.Groups[1].Value
+$vc = [long]$m.Groups[2].Value
+$vn = $m.Groups[3].Value
+if ($pkg -ne $Package) { Fail "Package $pkg khac $Package" }
+$size = (Get-Item $Apk).Length
+if ($size -gt $MaxBytes) { Fail "APK $size byte vuot gioi han $MaxBytes (Cloudflare chan upload > 100 MB)" }
+$sha = (Get-FileHash -Algorithm SHA256 $Apk).Hash.ToLowerInvariant()
+Write-Host "  package=$pkg versionName=$vn versionCode=$vc size=$size"
+Write-Host "  cert=$cert"
+Write-Host "  sha256=$sha"
+
+$out = Join-Path $Root 'dist\android'
+New-Item -ItemType Directory -Force $out | Out-Null
+$named = Join-Path $out "LinTin-$vn-$vc.apk"
+if ($Apk -ne $named) { Copy-Item $Apk $named -Force }
+[IO.File]::WriteAllText("$named.sha256", "$sha  LinTin-$vn-$vc.apk`n")
+Write-Host "  artifact: $named"
+
+if ($DryRun) {
+    Write-Host '✔ Dry run: APK hop le, chua gui len may chu.' -ForegroundColor Green
+    exit 0
+}
+
+# ── 3. Dua len may chu ─────────────────────────────────────────────────────────────────────────────────────────
+if ($Server -notmatch '^https://' -and $Server -notmatch '^http://(localhost|127\.0\.0\.1)([:/]|$)') { Fail "May chu phai dung HTTPS: $Server" }
+$api = "$Server/api/v1/app-updates/android"
+
+function Get-ErrorMessage($err) {
+    $body = $null
+    if ($err.ErrorDetails -and $err.ErrorDetails.Message) { $body = $err.ErrorDetails.Message }
+    elseif ($err.Exception.Response -and ($err.Exception.Response -is [System.Net.WebResponse])) {
+        try { $body = (New-Object IO.StreamReader($err.Exception.Response.GetResponseStream())).ReadToEnd() } catch { }
+    }
+    if ($body) {
+        try { $j = $body | ConvertFrom-Json; if ($j.error -and $j.error.message) { return $j.error.message } } catch { }
+        return $body
+    }
+    return $err.Exception.Message
+}
+
+# Goi API: body la chuoi JSON (gui dang byte UTF-8 de giu dau tieng Viet tren PowerShell 5.1) hoac file APK
+function Invoke-Api([string]$Method, [string]$Url, [string]$Json = $null, [string]$File = $null, [string]$Token = $null) {
+    $headers = @{}
+    if ($Token) { $headers['Authorization'] = "Bearer $Token" }
+    $p = @{ Method = $Method; Uri = $Url; Headers = $headers; UseBasicParsing = $true }
+    if ($null -ne $Json) { $p.Body = [Text.Encoding]::UTF8.GetBytes($Json); $p.ContentType = 'application/json; charset=utf-8' }
+    if ($File) { $p.InFile = $File; $p.ContentType = 'application/vnd.android.package-archive' }
+    try {
+        $r = Invoke-WebRequest @p
+        $text = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }
+        return ($text | ConvertFrom-Json)
+    } catch {
+        Fail "$Method $Url -> $(Get-ErrorMessage $_)"
+    }
+}
+
+Step "Ban dang phat tren $Server"
+$latest = Invoke-Api GET "$api/latest"
+$cur = if ($latest.data) { [long]$latest.data.versionCode } else { 0 }
+Write-Host "  latest versionCode=$cur"
+if ($vc -le $cur) { Fail "versionCode $vc phai lon hon ban dang phat $cur — tang so build trong pubspec.yaml" }
+
+$token = $env:LINTIN_ACCESS_TOKEN
+if (-not $token) {
+    $login = $env:LINTIN_ADMIN_LOGIN
+    if (-not $login) { $login = Read-Host 'Tai khoan quan tri' }
+    $pass = $env:LINTIN_ADMIN_PASSWORD
+    if (-not $pass) {
+        $sec = Read-Host 'Mat khau' -AsSecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        try { $pass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    }
+    $auth = Invoke-Api POST "$Server/api/v1/auth/login" -Json (@{ login = $login; password = $pass } | ConvertTo-Json -Compress)
+    Remove-Variable pass
+    $token = $auth.data.accessToken
+    if (-not $token) { Fail 'Dang nhap that bai' }
+}
+
+Step "Khai bao ban $vn ($vc)"
+$meta = [ordered]@{ versionCode = $vc; versionName = $vn; sizeBytes = $size; sha256 = $sha; releaseNotes = $(if ($Notes) { $Notes } else { $null }) }
+Invoke-Api POST "$api/releases" -Json ($meta | ConvertTo-Json -Compress) -Token $token | Out-Null
+
+Step 'Tai APK len'
+$rel = Invoke-Api PUT "$api/releases/$vc/apk" -File $Apk -Token $token
+$fileName = $rel.data.fileName
+
+Step 'Thu tai ve tu URL cong khai va doi chieu SHA-256'
+$url = "$Server/downloads/android/$vc/$fileName"
+$tmp = [IO.Path]::GetTempFileName()
+try {
+    try { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing } catch { Fail "Khong tai duoc $url -> $(Get-ErrorMessage $_)" }
+    $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant()
+} finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+if ($got -ne $sha) { Fail "Tai ve sai SHA-256 ($got) — chua cong bo" }
+
+Step 'Cong bo'
+Invoke-Api POST "$api/releases/$vc/publish" -Token $token | Out-Null
+$now = Invoke-Api GET "$api/latest"
+if ([long]$now.data.versionCode -ne $vc) { Fail "Manifest latest = $($now.data.versionCode), khong phai $vc" }
+Write-Host "✔ Da phat LinTin $vn ($vc): $url" -ForegroundColor Green
