@@ -87,6 +87,15 @@ android {
     }
 }
 
+// Bản phát chỉ có Flutter cho ARM (publish-android: android-arm,android-arm64) nhưng plugin vẫn mang .so x86/x86_64 → máy x86_64
+// (máy ảo) chọn thư mục đó, thiếu libflutter.so, mở là tắt. Release chỉ giữ ARM: máy ảo Android 11+ chạy qua lớp dịch ARM.
+// (abiFilters bị plugin Flutter ghi đè nên lọc lúc đóng gói; debug giữ nguyên để flutter run trên máy ảo.)
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll(listOf("lib/x86/**", "lib/x86_64/**"))
+    }
+}
+
 // Đóng gói release mà thiếu khoá → dừng ngay (biên dịch kiểm tra như compileReleaseKotlin vẫn chạy được).
 gradle.taskGraph.whenReady {
     val problem = releaseSigningProblem ?: return@whenReady
