@@ -336,6 +336,7 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
   }
 
   Widget _calendarBody(LocalStore store, ColorScheme scheme, int fdw, DateTime start, List<(DateTime, EventRec)> items, bool showLunar) {
+    final holidayPrefs = HolidayPrefs.of(store);
     // Vuốt từ mép trái / phải màn hình để lùi / tiến một tuần hoặc một tháng (theo kiểu xem).
     return KeyedSubtree(
       key: const ValueKey('calendar'),
@@ -375,6 +376,14 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                       ],
                     ),
                   ).fx().fadeIn().slideY(begin: -0.2),
+                ),
+              if (holidayPrefs.showSchedule)
+                UpcomingHolidaysCard(
+                  prefs: holidayPrefs,
+                  onTapDay: (date) {
+                    _select(date);
+                    if (view == 1) _setView(0);
+                  },
                 ),
               // Khối lịch: tiêu đề tháng + Hôm nay + Tuần/Tháng, bên dưới là dải tuần hoặc lịch tháng (chỉ dựng phần đang hiện)
               AppCard(

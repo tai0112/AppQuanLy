@@ -1340,6 +1340,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
       key: const ValueKey('cal'),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 100),
       children: [
+        if (hp.showTx) UpcomingHolidaysCard(prefs: hp, onTapDay: _openDay),
         AppCard(
           padding: const EdgeInsets.all(6),
           // Tháng 5 ↔ 6 tuần: co giãn chiều cao mượt thay vì nhảy.
@@ -1431,8 +1432,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
             ],
           ),
         ],
-        // Phần dưới lịch luôn là giao dịch gần đây (UI 2.0 bỏ panel ngày lễ riêng: ngày lễ chỉ là dấu trên lịch + tên trong chi tiết ngày;
-        // xem đầy đủ ở Lịch trình / Cài đặt › Lịch & nhắc nhở › Ngày nghỉ lễ). Meta cũ 'txCalPanel' / defaultPanel được giữ nguyên, không còn đọc.
+        // Giao dịch gần đây luôn hiển thị bên dưới lịch.
         const SizedBox(height: 12),
         // Phần dưới lịch đổi theo tháng: mờ chéo nhẹ riêng phần này (lịch phía trên tự trượt trang).
         AnimatedSwitcher(

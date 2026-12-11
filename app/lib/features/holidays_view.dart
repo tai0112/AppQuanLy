@@ -58,11 +58,12 @@ String holidaySemantics(List<HolidayOccurrence> list) => list.isEmpty ? '' : 'Ng
 
 /// Một dòng ngày lễ (dùng trong bảng ngày, danh sách tháng).
 class HolidayTile extends StatelessWidget {
-  const HolidayTile({super.key, required this.occ, required this.prefs, this.onTap, this.showDate = false});
+  const HolidayTile({super.key, required this.occ, required this.prefs, this.onTap, this.showDate = false, this.countdown});
   final HolidayOccurrence occ;
   final HolidayPrefs prefs;
   final VoidCallback? onTap;
   final bool showDate;
+  final String? countdown;
 
   @override
   Widget build(BuildContext context) {
@@ -95,6 +96,7 @@ class HolidayTile extends StatelessWidget {
                         if (showDate) '${Fmt.weekdays[occ.date.weekday - 1]}, ${Fmt.date(occ.date)}',
                         HolidayKind.label(occ.kind),
                         if (occ.rule.lunar) _lunarText(occ.date),
+                        if (countdown != null) countdown!,
                       ].join(' · '),
                       style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                     ),
@@ -113,6 +115,55 @@ class HolidayTile extends StatelessWidget {
 String _lunarText(DateTime d) {
   final l = LunarCalendar.fromSolar(d);
   return l == null ? '' : '${l.day}/${l.month}${l.leap ? ' nhuận' : ''} âm';
+}
+
+/// Gợi ý theo ngày hiện tại, độc lập với tháng và ngày đang chọn trên lịch.
+class UpcomingHolidaysCard extends StatelessWidget {
+  const UpcomingHolidaysCard({super.key, required this.prefs, required this.onTapDay});
+
+  final HolidayPrefs prefs;
+  final ValueChanged<DateTime> onTapDay;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = DateTime.now();
+    final upcoming = HolidayResolver.upcoming(prefs.activeRules, today);
+    if (upcoming.isEmpty) return const SizedBox.shrink();
+    final todayUtc = DateTime.utc(today.year, today.month, today.day);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AppCard(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              child: Text(
+                'Ngày lễ sắp tới',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            for (final occ in upcoming)
+              HolidayTile(
+                occ: occ,
+                prefs: prefs,
+                showDate: true,
+                countdown: _countdown(DateTime.utc(occ.date.year, occ.date.month, occ.date.day).difference(todayUtc).inDays),
+                onTap: () => onTapDay(occ.date),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _countdown(int days) => switch (days) {
+    0 => 'Hôm nay',
+    1 => 'Ngày mai',
+    _ => 'Còn $days ngày',
+  };
 }
 
 /// Danh sách ngày lễ của một khoảng (panel dưới lịch giao dịch). [onTapDay] → mở ngày trên lịch.

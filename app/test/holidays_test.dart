@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:lht_money/data/calendar_look.dart';
@@ -10,6 +11,7 @@ import 'package:lht_money/data/holidays.dart';
 import 'package:lht_money/data/local_store.dart';
 import 'package:lht_money/data/lunar.dart';
 import 'package:lht_money/data/time_config.dart';
+import 'package:lht_money/features/holidays_view.dart';
 
 HolidayRule rule(String id, int m, int d, {bool lunar = false, bool leap = false, int? year, int days = 1, String kind = HolidayKind.personal}) =>
     HolidayRule(id: id, name: id, month: m, day: d, lunar: lunar, leap: leap, year: year, days: days, kind: kind);
@@ -17,6 +19,23 @@ HolidayRule rule(String id, int m, int d, {bool lunar = false, bool leap = false
 List<DateTime> daysOf(HolidayRange r) => r.sorted.map((e) => e.key).toList();
 
 void main() {
+  testWidgets('Gợi ý hiện khi mở lịch và bấm được để xem đúng ngày', (tester) async {
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final prefs = HolidayPrefs(custom: [rule('Nghỉ riêng', tomorrow.month, tomorrow.day, year: tomorrow.year)]);
+    DateTime? opened;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: UpcomingHolidaysCard(prefs: prefs, onTapDay: (day) => opened = day)),
+      ),
+    );
+
+    expect(find.text('Ngày lễ sắp tới'), findsOneWidget);
+    expect(find.textContaining('Ngày mai'), findsOneWidget);
+    await tester.tap(find.text('Nghỉ riêng'));
+    expect(opened, tomorrow);
+  });
+
   group('resolver', () {
     test('CAL01 bộ mẫu VN: đủ 6 mốc, Tết / Giỗ Tổ theo âm lịch (UTC+7)', () {
       const p = HolidayPrefs(presetVn: true);
@@ -39,6 +58,20 @@ void main() {
       final p = HolidayPrefs(custom: [rule('c.a', 6, 1)]);
       expect(p.activeRules.map((r) => r.id), ['c.a']);
       expect(p.copyWith(presetVn: true).copyWith(presetVn: false).custom.single.id, 'c.a');
+    });
+
+    test('Ngày lễ sắp tới tính từ hôm nay qua năm mới, gộp đợt nhiều ngày và giới hạn ba dịp', () {
+      final rules = [
+        rule('tháng ba', 3, 1),
+        rule('tháng hai', 2, 1),
+        rule('tháng một', 1, 4),
+        rule('cuối năm', 12, 29, days: 5),
+        rule('đã qua', 12, 25),
+      ];
+      final next = HolidayResolver.upcoming(rules, DateTime(2026, 12, 31, 19));
+      expect(next.map((occ) => occ.name), ['cuối năm', 'tháng một', 'tháng hai']);
+      expect(next.map((occ) => occ.date), [DateTime(2026, 12, 31), DateTime(2027, 1, 4), DateTime(2027, 2, 1)]);
+      expect(HolidayResolver.upcoming([rule('xa', 7, 1)], DateTime(2026, 1, 1)), isEmpty);
     });
 
     test('CAL05 ngày dương một lần: chỉ đúng năm đó', () {

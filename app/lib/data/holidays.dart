@@ -353,6 +353,18 @@ class HolidayResolver {
   /// Một tháng dương lịch (gồm cả các ngày đệm đầu / cuối lưới lịch nếu cần: truyền khoảng rộng hơn qua [range]).
   static HolidayRange month(List<HolidayRule> rules, DateTime month) => range(rules, DateTime(month.year, month.month), DateTime(month.year, month.month + 1));
 
+  /// Ba dịp gần nhất trong 90 ngày tới, kể cả hôm nay. Mỗi đợt nhiều ngày
+  /// chỉ lấy ngày đầu tiên còn trong khoảng để có thể mở chi tiết ngày đó.
+  static List<HolidayOccurrence> upcoming(List<HolidayRule> rules, DateTime today) {
+    final days = range(rules, today, DateTime(today.year, today.month, today.day + 91));
+    final seen = <(String, DateTime)>{};
+    return days.sorted
+        .expand((entry) => entry.value)
+        .where((occ) => seen.add((occ.rule.id, occ.start)))
+        .take(3)
+        .toList();
+  }
+
   static HolidayRange _compute(List<HolidayRule> rules, DateTime f, DateTime t) {
     final out = <DateTime, List<HolidayOccurrence>>{};
     final seen = <String>{};
