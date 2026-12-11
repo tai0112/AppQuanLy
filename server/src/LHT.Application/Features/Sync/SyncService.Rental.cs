@@ -53,6 +53,50 @@ public partial class SyncService
         return null;
     }
 
+    /// <summary>Tên bảng nhà cho thuê trong /sync/push: lô có các bảng này chạy trong transaction + khoá "rental:{user}".</summary>
+    internal static readonly HashSet<string> RentalEntityNames =
+    [
+        "rentalProperties", "rentalFloors", "rentalTenants", "rentalMeters", "rentalReadings", "rentalOccupancies",
+        "rentalFeeTemplates", "rentalPeriods", "rentalStatements", "rentalBills", "rentalAllocations",
+    ];
+
+    /// <summary>Nhà đã bị xoá mềm (trong DB hoặc đang chờ lưu cùng lô).</summary>
+    private async Task<bool> RentalPropertyDeletedAsync(Guid me, Guid propertyId, CancellationToken ct)
+        => (await MineAsync<RentalProperty>(me, propertyId, ct))?.DeletedAt is not null;
+
+    /// <summary>
+    /// Xoá nhà (tombstone) — chỉ cho nhà nhập nhầm / chưa sử dụng. Kiểm tra lại trên server, trong transaction có khoá
+    /// "rental:{user}" (mọi lần đẩy dữ liệu nhà của người này chạy tuần tự → thiết bị khác không chen ghi chỉ số / phạm vi thuê
+    /// giữa lúc kiểm tra và lúc lưu):
+    ///  - Có lịch sử (chỉ số công tơ, phạm vi thuê, kỳ đã quyết toán / đã huỷ, phiếu đã phát hành / huỷ, phân bổ tiền) → "rental_in_use": lưu trữ nhà.
+    ///  - Còn kỳ đang mở (chưa có lịch sử) → "rental_period_open": người dùng xử lý / xoá kỳ trước.
+    ///  - Còn lại: xoá mềm nhà + tầng + công tơ + mẫu phí của nhà trong CÙNG SaveChanges (nguyên tử). Người thuê (dùng chung giữa
+    ///    các nhà) và giao dịch thu chi giữ nguyên. Thử lại sau khi đã xoá → chấp nhận, không xoá lặp.
+    /// </summary>
+    private async Task<string?> ValidateRentalPropertyDeleteAsync(Guid me, RentalProperty? ep, CancellationToken ct)
+    {
+        if (ep is null) return null; // chưa từng lên server: chỉ lưu tombstone
+        if (ep.DeletedAt is not null) return null; // gửi lại → idempotent
+        var id = ep.Id;
+        var meterIds = await db.Set<RentalMeter>().IgnoreQueryFilters().Where(m => m.PropertyId == id && m.UserId == me).Select(m => m.Id).ToListAsync(ct);
+        if (meterIds.Count > 0 && await db.Set<RentalReading>().AnyAsync(r => r.UserId == me && meterIds.Contains(r.MeterId), ct)) return "rental_in_use";
+        if (await db.Set<RentalOccupancy>().AnyAsync(o => o.UserId == me && o.PropertyId == id, ct)) return "rental_in_use";
+        var periods = await db.Set<RentalPeriod>().Where(p => p.UserId == me && p.PropertyId == id).Select(p => new { p.Id, p.Status }).ToListAsync(ct);
+        if (periods.Any(p => p.Status != 1)) return "rental_in_use";
+        var pids = periods.Select(p => p.Id).ToList();
+        if (pids.Count > 0)
+        {
+            if (await db.Set<RentalStatement>().AnyAsync(s => s.UserId == me && pids.Contains(s.PeriodId) && s.Status != 1, ct)) return "rental_in_use";
+            if (await db.Set<RentalAllocation>().AnyAsync(a => a.UserId == me && pids.Contains(a.PeriodId), ct)) return "rental_in_use";
+            return "rental_period_open";
+        }
+        var now = clock.GetUtcNow();
+        foreach (var f in await db.Set<RentalFloor>().Where(x => x.UserId == me && x.PropertyId == id).ToListAsync(ct)) f.DeletedAt = now;
+        foreach (var m in await db.Set<RentalMeter>().Where(x => x.UserId == me && x.PropertyId == id).ToListAsync(ct)) m.DeletedAt = now;
+        foreach (var f in await db.Set<RentalFeeTemplate>().Where(x => x.UserId == me && x.PropertyId == id).ToListAsync(ct)) f.DeletedAt = now;
+        return null;
+    }
+
     internal async Task<string?> ValidateRentalAsync(Guid me, BaseEntity incoming, BaseEntity? existing, CancellationToken ct)
     {
         // Xoá mềm: chỉ cần đúng chủ sở hữu (đã kiểm ở trên), trừ các bản ghi có ràng buộc tiền / lịch sử.
@@ -62,6 +106,8 @@ public partial class SyncService
             {
                 case RentalPeriod dp:
                     return await ValidateRentalPeriodDeleteAsync(me, dp, existing as RentalPeriod, ct);
+                case RentalProperty:
+                    return await ValidateRentalPropertyDeleteAsync(me, existing as RentalProperty, ct);
                 case RentalStatement when existing is RentalStatement es && es.DeletedAt is null && es.Status != 1:
                     return "rental_locked"; // phiếu đã phát hành / đã huỷ là lịch sử: huỷ, không xoá
                 case RentalBill when existing is RentalBill eb && eb.DeletedAt is null
@@ -86,7 +132,7 @@ public partial class SyncService
             switch (incoming)
             {
                 case RentalPeriod rp when rp.Revision <= ((RentalPeriod)existing).Revision:
-                case RentalStatement or RentalBill or RentalAllocation:
+                case RentalStatement or RentalBill or RentalAllocation or RentalProperty:
                     return "rental_deleted";
             }
         }
@@ -99,19 +145,23 @@ public partial class SyncService
 
             case RentalFloor f:
                 if (string.IsNullOrWhiteSpace(f.Name)) return "rental_invalid";
-                return await MineAsync<RentalProperty>(me, f.PropertyId, ct) is null ? "rental_ref" : null;
+                if (await MineAsync<RentalProperty>(me, f.PropertyId, ct) is null) return "rental_ref";
+                return await RentalPropertyDeletedAsync(me, f.PropertyId, ct) ? "rental_deleted" : null;
 
             case RentalMeter m:
                 if (m.MeterType is < 1 or > 2 || m.Precision > 3 || string.IsNullOrWhiteSpace(m.Name)) return "rental_invalid";
                 if (m.RolloverLimit is { } lim && (lim <= 0 || lim > MaxReading || !Scale(lim, 3))) return "rental_invalid";
                 if (await MineAsync<RentalProperty>(me, m.PropertyId, ct) is null) return "rental_ref";
+                if (await RentalPropertyDeletedAsync(me, m.PropertyId, ct)) return "rental_deleted";
                 if (m.FloorId is { } fid && (await MineAsync<RentalFloor>(me, fid, ct))?.PropertyId != m.PropertyId) return "rental_ref";
                 if (m.ParentMeterId is { } pid && (pid == m.Id || (await MineAsync<RentalMeter>(me, pid, ct))?.PropertyId != m.PropertyId)) return "rental_ref";
                 return null;
 
             case RentalReading r:
                 if (r.ReadingKind is < 1 or > 5 || r.Value < 0 || r.Value > MaxReading || !Scale(r.Value, 3)) return "rental_invalid";
-                return await MineAsync<RentalMeter>(me, r.MeterId, ct) is null ? "rental_ref" : null;
+                var rm = await MineAsync<RentalMeter>(me, r.MeterId, ct);
+                if (rm is null) return "rental_ref";
+                return await RentalPropertyDeletedAsync(me, rm.PropertyId, ct) ? "rental_deleted" : null;
 
             case RentalTenant t:
                 return string.IsNullOrWhiteSpace(t.Name) ? "rental_invalid" : null;
@@ -119,6 +169,7 @@ public partial class SyncService
             case RentalOccupancy o:
                 if (o.Headcount < 0 || (o.EffectiveTo is { } to && to < o.EffectiveFrom)) return "rental_invalid";
                 if (await MineAsync<RentalTenant>(me, o.TenantId, ct) is null || await MineAsync<RentalProperty>(me, o.PropertyId, ct) is null) return "rental_ref";
+                if (await RentalPropertyDeletedAsync(me, o.PropertyId, ct)) return "rental_deleted";
                 return (await MineAsync<RentalFloor>(me, o.FloorId, ct))?.PropertyId != o.PropertyId ? "rental_ref" : null;
 
             case RentalFeeTemplate fee:
@@ -126,6 +177,7 @@ public partial class SyncService
                 if (fee.Amount < 0 || fee.Amount > RentalMaxMoney || (fee.Method == 5 && fee.Amount > 1000)) return "rental_invalid";
                 if (fee.StartPeriod.Day != 1 || (fee.EndPeriod is { } end && end < fee.StartPeriod)) return "rental_invalid";
                 if (await MineAsync<RentalProperty>(me, fee.PropertyId, ct) is null) return "rental_ref";
+                if (await RentalPropertyDeletedAsync(me, fee.PropertyId, ct)) return "rental_deleted";
                 if (fee.Method == 5)
                 {
                     // Phần trăm: cơ sở chỉ gồm khoản KHÔNG phải phần trăm → không thể có vòng phụ thuộc.
@@ -146,6 +198,7 @@ public partial class SyncService
                 // Trạng thái: 1 = mở, 2 = đã quyết toán, 3 = đã huỷ (phiếu phát hành đã huỷ, giữ lịch sử)
                 if (per.Period.Day != 1 || per.EndDate < per.StartDate || per.Status is < 1 or > 3 || per.Revision < 0) return "rental_invalid";
                 if (await MineAsync<RentalProperty>(me, per.PropertyId, ct) is null) return "rental_ref";
+                if (await RentalPropertyDeletedAsync(me, per.PropertyId, ct)) return "rental_deleted";
                 if (existing is RentalPeriod ep)
                 {
                     if (ep.PropertyId != per.PropertyId || ep.Period != per.Period) return "rental_invalid";

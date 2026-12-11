@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/format.dart';
 
+import 'api.dart';
 import 'local_store.dart';
 import 'logic.dart';
 import 'models.dart';
@@ -85,6 +86,73 @@ class RentalActions {
   void archive(String entity, String id, {bool archived = true}) {
     final r = store.get(entity, id);
     if (r != null) store.put(entity, {...r, 'isArchived': archived});
+  }
+
+  // ───────────── Xoá nhà ─────────────
+
+  /// Phụ thuộc hiện tại của nhà (đọc lại từ kho, không dùng bản chụp cũ của màn hình).
+  PropertyDependencies propertyDeps(String propertyId) => propertyDependencies(RentalData.of(store, propertyId));
+
+  /// Xoá nhà nhập nhầm / chưa sử dụng. Có đăng nhập: gửi tombstone nhà lên máy chủ và CHỜ xác nhận — máy chủ kiểm tra lại
+  /// phụ thuộc (dữ liệu mới từ thiết bị khác) và xoá mềm nhà + tầng + công tơ + mẫu phí trong một lần lưu; chỉ khi được chấp nhận
+  /// mới xoá trên máy (không bao giờ xoá dở một phần). Mất mạng / máy chủ từ chối → không đổi gì, trả lý do để thử lại.
+  /// Gửi lại sau khi đã xoá → máy chủ chấp nhận (idempotent). Chưa đăng nhập (dùng trên máy): xoá ngay trên máy.
+  /// KHÔNG xoá kỳ, người thuê (dùng chung), giao dịch thu chi.
+  Future<PropertyDeleteResult> deleteProperty(String propertyId, ApiClient? api) async {
+    final cur = store.get(E.rentalProperties, propertyId);
+    if (cur == null) return PropertyDeleteResult.deleted; // đã xoá (bấm lại)
+    final deps = propertyDeps(propertyId);
+    if (deps.removal == PropertyRemoval.archiveOnly) return PropertyDeleteResult.inUse;
+    if (deps.removal == PropertyRemoval.periodOpen) return PropertyDeleteResult.periodOpen;
+    final now = DateTime.now().toUtc().toIso8601String();
+    if (api == null || !api.isLoggedIn) {
+      _applyPropertyDelete(propertyId, now, confirmed: false);
+      return PropertyDeleteResult.deleted;
+    }
+    final Map<String, dynamic> res;
+    try {
+      res = await api.post<Map<String, dynamic>>('/sync/push', {
+        'changes': [
+          {
+            'entity': E.rentalProperties,
+            'data': {
+              for (final e in cur.entries)
+                if (!e.key.startsWith('_')) e.key: e.value,
+              'deletedAt': now,
+            },
+          },
+        ],
+      });
+    } on ApiException catch (e) {
+      return e.transient ? PropertyDeleteResult.offline : PropertyDeleteResult.failed;
+    }
+    final accepted = (res['accepted'] as List?)?.map((x) => x.toString()).toSet() ?? const <String>{};
+    if (accepted.contains(propertyId)) {
+      _applyPropertyDelete(propertyId, now, confirmed: true);
+      return PropertyDeleteResult.deleted;
+    }
+    final reason = ((res['rejected'] as List?) ?? const []).whereType<Map>().where((r) => r['id'] == propertyId).map((r) => r['reason']).firstOrNull;
+    // Thiết bị khác vừa ghi dữ liệu cho nhà này → kéo lại để màn hình thấy đúng lý do
+    if (reason == 'rental_in_use' || reason == 'rental_period_open') store.setMeta('needFullPull', '1');
+    return switch (reason) {
+      'rental_in_use' => PropertyDeleteResult.inUse,
+      'rental_period_open' => PropertyDeleteResult.periodOpen,
+      _ => PropertyDeleteResult.failed,
+    };
+  }
+
+  /// Ghi xoá trên máy: nhà + cấu hình con. Máy chủ đã tự xoá cấu hình con cùng lần lưu tombstone nhà → không đẩy riêng.
+  void _applyPropertyDelete(String propertyId, String now, {required bool confirmed}) {
+    for (final entity in const [E.rentalFloors, E.rentalMeters, E.rentalFeeTemplates]) {
+      for (final r in store.all(entity).where((r) => r['propertyId'] == propertyId).toList()) {
+        store.put(entity, {...r, 'deletedAt': now}, notify: false);
+        store.markSynced(entity, r['id'] as String);
+      }
+    }
+    final cur = store.get(E.rentalProperties, propertyId)!;
+    store.put(E.rentalProperties, {...cur, 'deletedAt': now}, notify: false);
+    if (confirmed) store.markSynced(E.rentalProperties, propertyId);
+    store.commit();
   }
 
   /// Nơi khoản phí đang được dùng: tháng của các phiếu đã phát hành / đã huỷ có dòng của khoản này (lịch sử),
@@ -656,4 +724,21 @@ class RentalActions {
     if (archiveOld) store.put(E.meters, {...legacy.m, 'isArchived': true});
     return id;
   }
+}
+
+/// Kết quả xoá nhà.
+enum PropertyDeleteResult {
+  deleted,
+
+  /// Còn kỳ đang mở → xử lý kỳ trước.
+  periodOpen,
+
+  /// Có lịch sử → lưu trữ thay vì xoá.
+  inUse,
+
+  /// Không kết nối được máy chủ (mất mạng, timeout, 5xx) — chưa xoá gì, thử lại sau.
+  offline,
+
+  /// Máy chủ từ chối vì lý do khác — chưa xoá gì.
+  failed,
 }

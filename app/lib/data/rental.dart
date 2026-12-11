@@ -1993,3 +1993,82 @@ PeriodDependencies periodDependencies(RentalData d, RPeriod p) {
     readings: d.readings.where((r) => meterIds.contains(r.meterId) && !r.readOn.isBefore(p.startDate) && !r.readOn.isAfter(p.endDate)).length,
   );
 }
+
+// ───────────────────────────── Xoá / lưu trữ nhà ─────────────────────────────
+
+/// Thao tác được phép với một nhà (cùng quy tắc với máy chủ — SyncService.ValidateRentalPropertyDeleteAsync).
+enum PropertyRemoval {
+  /// Nhà nhập nhầm / chưa sử dụng (chỉ có tầng, công tơ, mẫu phí tạo sẵn): xoá hẳn.
+  delete,
+
+  /// Còn kỳ đang mở (chưa có lịch sử): xử lý / xoá kỳ trước rồi thử lại.
+  periodOpen,
+
+  /// Có lịch sử thuê / chỉ số / phiếu / tiền: không xoá — lưu trữ để giữ lịch sử.
+  archiveOnly,
+}
+
+/// Phụ thuộc của một nhà (dữ liệu trên máy; máy chủ kiểm tra lại khi xoá).
+class PropertyDependencies {
+  PropertyDependencies({
+    required this.floors,
+    required this.meters,
+    required this.fees,
+    required this.readings,
+    required this.occupancies,
+    required this.lockedPeriods,
+    required this.issuedStatements,
+    required this.allocations,
+    required this.openPeriods,
+  });
+
+  /// Cấu hình chỉ thuộc nhà này — bị xoá theo nhà.
+  final int floors, meters, fees;
+
+  /// Lịch sử: có bất kỳ mục nào → chỉ lưu trữ.
+  final int readings, occupancies, lockedPeriods, issuedStatements, allocations;
+
+  /// Kỳ đang mở (sắp theo tháng) — chặn xoá cho tới khi người dùng xử lý.
+  final List<RPeriod> openPeriods;
+
+  bool get hasHistory => readings + occupancies + lockedPeriods + issuedStatements + allocations > 0;
+
+  PropertyRemoval get removal => hasHistory
+      ? PropertyRemoval.archiveOnly
+      : openPeriods.isNotEmpty
+      ? PropertyRemoval.periodOpen
+      : PropertyRemoval.delete;
+
+  /// Kỳ chặn việc xoá (mở từ cảnh báo).
+  RPeriod? get blockingPeriod => openPeriods.firstOrNull;
+
+  /// Lý do phải lưu trữ (hiển thị cho người dùng).
+  List<String> get historyReasons => [
+    if (occupancies > 0) '$occupancies phạm vi thuê',
+    if (readings > 0) '$readings chỉ số công tơ đã ghi',
+    if (lockedPeriods > 0) '$lockedPeriods kỳ đã quyết toán / đã huỷ',
+    if (issuedStatements > 0) '$issuedStatements phiếu đã phát hành / đã huỷ',
+    if (allocations > 0) '$allocations khoản thu / chi đã ghi',
+  ];
+
+  /// Cấu hình sẽ bị xoá theo nhà.
+  String get configSummary {
+    final parts = [if (floors > 0) '$floors tầng', if (meters > 0) '$meters công tơ', if (fees > 0) '$fees khoản phí'];
+    return parts.isEmpty ? 'không có cấu hình con' : parts.join(', ');
+  }
+}
+
+PropertyDependencies propertyDependencies(RentalData d) {
+  final open = d.periods.where((p) => !p.isLocked).toList();
+  return PropertyDependencies(
+    floors: d.floors.length,
+    meters: d.meters.length,
+    fees: d.fees.length,
+    readings: d.readings.length,
+    occupancies: d.occupancies.length,
+    lockedPeriods: d.periods.where((p) => p.isLocked).length,
+    issuedStatements: d.statements.where((s) => s.status != RStatement.draft).length,
+    allocations: d.allocations.length,
+    openPeriods: open,
+  );
+}

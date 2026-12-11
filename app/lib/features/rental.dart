@@ -1086,7 +1086,7 @@ class _ConflictCard extends ConsumerWidget {
       'allocation_exceeds' => 'Tổng phân bổ vượt số tiền của giao dịch',
       'rental_total' => 'Tổng phiếu không khớp các dòng',
       'rental_locked' => 'Bản ghi đã có tiền / đã phát hành / đã quyết toán trên máy khác — không xoá hay huỷ được',
-      'rental_deleted' => 'Kỳ đã bị xoá trên thiết bị khác — bản này không được khôi phục tự động',
+      'rental_deleted' => 'Kỳ hoặc nhà đã bị xoá trên thiết bị khác — bản này không được khôi phục tự động',
       _ => 'Máy chủ từ chối: $reason',
     };
     return Padding(
@@ -2759,20 +2759,7 @@ class RentalSettingsPage extends ConsumerWidget {
               ),
             ],
           ],
-          if (house) ...[
-            const SizedBox(height: 16),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: AppColors.expense),
-              onPressed: () async {
-                if (!await confirm(context, 'Lưu trữ nhà "${p.name}"?', message: 'Ẩn khỏi danh sách, giữ toàn bộ lịch sử.', danger: true, ok: 'Lưu trữ')) {
-                  return;
-                }
-                a.archive(E.rentalProperties, p.id);
-                if (context.mounted) Navigator.pop(context);
-              },
-              child: const Text('Lưu trữ nhà'),
-            ),
-          ],
+          if (house) ...[const SectionTitle('Ngừng dùng nhà'), _PropertyRemovalCard(d: d)],
         ],
       ),
     );
@@ -3429,6 +3416,161 @@ class RentalHomeBlock extends ConsumerWidget {
               ],
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Ngừng dùng nhà: **Lưu trữ** (ẩn, giữ lịch sử) hoặc **Xoá** (chỉ nhà nhập nhầm / chưa sử dụng). Lý do chặn theo dữ liệu thật:
+/// còn kỳ đang mở → mở đúng kỳ đó để xử lý; có lịch sử → chỉ lưu trữ. Nhà đã đồng bộ chỉ báo "đã xoá" khi máy chủ xác nhận.
+class _PropertyRemovalCard extends ConsumerStatefulWidget {
+  const _PropertyRemovalCard({required this.d});
+  final RentalData d;
+
+  @override
+  ConsumerState<_PropertyRemovalCard> createState() => _PropertyRemovalCardState();
+}
+
+class _PropertyRemovalCardState extends ConsumerState<_PropertyRemovalCard> {
+  bool _busy = false;
+
+  RProperty get p => widget.d.property;
+
+  Future<void> _archive() async {
+    if (!await confirm(
+      context,
+      'Lưu trữ nhà "${p.name}"?',
+      message: 'Ẩn khỏi danh sách nhà đang dùng. Giữ toàn bộ lịch sử, phiếu, báo cáo và số tiền đã thu.',
+      ok: 'Lưu trữ',
+    )) {
+      return;
+    }
+    final store = ref.read(storeProvider);
+    RentalActions(store).archive(E.rentalProperties, p.id);
+    if (store.meta(_metaProperty) == p.id) store.setMeta(_metaProperty, null);
+    if (!mounted) return;
+    showToast(context, 'Đã lưu trữ nhà "${p.name}"');
+    Navigator.pop(context);
+  }
+
+  Future<void> _delete(PropertyDependencies deps) async {
+    if (!await _confirmDelete(deps) || !mounted) return;
+    final store = ref.read(storeProvider);
+    setState(() => _busy = true);
+    final r = await RentalActions(store).deleteProperty(p.id, ref.read(apiProvider));
+    if (!mounted) return;
+    setState(() => _busy = false);
+    switch (r) {
+      case PropertyDeleteResult.deleted:
+        if (store.meta(_metaProperty) == p.id) store.setMeta(_metaProperty, null);
+        showToast(context, 'Đã xoá nhà "${p.name}"');
+        Navigator.pop(context);
+      case PropertyDeleteResult.offline:
+        showToast(context, 'Chưa kết nối được máy chủ — nhà chưa bị xoá. Kiểm tra mạng rồi bấm Xoá nhà lần nữa.', error: true);
+      case PropertyDeleteResult.periodOpen || PropertyDeleteResult.inUse:
+        // Thiết bị khác vừa thêm kỳ / dữ liệu: đồng bộ để thẻ hiện đúng lý do và lối xử lý
+        ref.read(syncProvider).schedule(const Duration(milliseconds: 50));
+        showToast(context, 'Nhà vừa có thêm dữ liệu (có thể từ thiết bị khác) — chưa xoá. Xem lý do bên dưới.', error: true);
+      case PropertyDeleteResult.failed:
+        showToast(context, 'Máy chủ chưa cho xoá nhà này — chưa thay đổi gì. Thử lại sau.', error: true);
+    }
+  }
+
+  /// Gõ đúng tên nhà mới bật nút Xoá (tránh xoá nhầm nhà).
+  Future<bool> _confirmDelete(PropertyDependencies deps) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => _DeletePropertyDialog(name: p.name, configSummary: deps.configSummary),
+      ) ??
+      false;
+
+  @override
+  Widget build(BuildContext context) {
+    final deps = propertyDependencies(widget.d);
+    final scheme = Theme.of(context).colorScheme;
+    final period = deps.blockingPeriod;
+    final deleteHint = switch (deps.removal) {
+      PropertyRemoval.delete => 'Dành cho nhà nhập nhầm / chưa sử dụng. Xoá cả ${deps.configSummary}.',
+      PropertyRemoval.periodOpen => '${_month(period!.period)} đang mở. Xử lý kỳ này (xoá kỳ nháp nếu tạo nhầm) rồi thử lại.',
+      PropertyRemoval.archiveOnly => 'Đã có ${deps.historyReasons.join(', ')} — dùng Lưu trữ để giữ lịch sử.',
+    };
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: const Text('Lưu trữ nhà'),
+            subtitle: const Text('Ẩn khỏi danh sách, giữ toàn bộ lịch sử và báo cáo.'),
+            onTap: _busy ? null : _archive,
+          ),
+          const Divider(height: 1),
+          ListTile(
+            key: const ValueKey('deleteProperty'),
+            leading: _busy
+                ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(Icons.delete_outline_rounded, color: deps.removal == PropertyRemoval.delete ? AppColors.expense : scheme.outline),
+            title: Text('Xoá nhà', style: TextStyle(color: deps.removal == PropertyRemoval.delete ? AppColors.expense : scheme.outline)),
+            subtitle: Text(deleteHint),
+            trailing: period != null && deps.removal == PropertyRemoval.periodOpen
+                ? TextButton(onPressed: () => _openPeriod(context, p.id, period.id), child: const Text('Mở kỳ'))
+                : null,
+            onTap: _busy || deps.removal != PropertyRemoval.delete ? null : () => _delete(deps),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Hộp thoại xoá nhà: tự giữ / huỷ bộ điều khiển ô nhập (không huỷ khi hiệu ứng đóng còn chạy).
+class _DeletePropertyDialog extends StatefulWidget {
+  const _DeletePropertyDialog({required this.name, required this.configSummary});
+  final String name;
+  final String configSummary;
+
+  @override
+  State<_DeletePropertyDialog> createState() => _DeletePropertyDialogState();
+}
+
+class _DeletePropertyDialogState extends State<_DeletePropertyDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final match = _ctrl.text.trim() == widget.name.trim();
+    return AlertDialog(
+      title: Text('Xoá nhà "${widget.name}"?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Xoá hẳn nhà nhập nhầm / chưa sử dụng, cùng ${widget.configSummary}. Không thể hoàn tác.'),
+          const SizedBox(height: 4),
+          Text('Muốn ngừng dùng mà vẫn giữ lịch sử, hãy chọn Lưu trữ.', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('deletePropertyName'),
+            controller: _ctrl,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Nhập tên nhà để xác nhận'),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Huỷ')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.expense, minimumSize: const Size(64, 40)),
+          onPressed: match ? () => Navigator.pop(context, true) : null,
+          child: const Text('Xoá nhà'),
         ),
       ],
     );

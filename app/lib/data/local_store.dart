@@ -503,7 +503,10 @@ class LocalStore extends ChangeNotifier {
       }
       return;
     }
-    if (reason == 'conflict' || reason == 'forbidden') {
+    // Xoá nhà bị máy chủ từ chối (máy chủ có lịch sử / kỳ đang mở mà máy này chưa thấy) → bỏ tombstone, kéo lại bản máy chủ.
+    final propertyDeleteRejected = entity == E.rentalProperties && (reason == 'rental_in_use' || reason == 'rental_period_open');
+    if (propertyDeleteRejected) setMeta('needFullPull', '1');
+    if (reason == 'conflict' || reason == 'forbidden' || propertyDeleteRejected) {
       // Server đã có bản khác → bỏ bản local, lần pull tới sẽ lấy bản server.
       _dirty.delete(key);
       _cache[entity]?.remove(id);

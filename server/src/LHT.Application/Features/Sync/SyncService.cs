@@ -138,6 +138,8 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         _deletingJars = deletingIds.Count == 0 ? [] : (await db.Set<SavingsJar>().IgnoreQueryFilters().Where(j => deletingIds.Contains(j.Id) && j.UserId == me).Select(j => j.Id).ToListAsync(ct)).ToHashSet();
         // Sổ hũ: khoá tuần tự theo người dùng để hai thiết bị không cùng rút / chi quá số dư hũ.
         var needsJarLock = operations.Count > 0 || ordered.Any(v => v.Change.Entity == "jarTransactions");
+        // Nhà cho thuê: khoá tuần tự theo người dùng — xoá nhà / xoá kỳ kiểm tra phụ thuộc rồi lưu, không để thiết bị khác chen ghi giữa chừng.
+        var needsRentalLock = ordered.Any(v => RentalEntityNames.Contains(v.Change.Entity));
 
         async Task ExecuteBatchAsync()
         {
@@ -204,7 +206,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
             }
         }
 
-        if ((hasDebtChanges || needsJarLock) && db.IsRelationalDatabase)
+        if ((hasDebtChanges || needsJarLock || needsRentalLock) && db.IsRelationalDatabase)
         {
             // Khoá tuần tự theo người dùng trong transaction SQL Server để chống 2 thiết bị đồng thời trả vượt dư nợ / rút quá hũ.
             var strategy = db.Database.CreateExecutionStrategy();
@@ -216,6 +218,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
                 if (hasDebtChanges) await db.AcquireAppLockAsync($"debt:{me:N}", ct);
                 if (needsJarLock) await db.AcquireAppLockAsync($"jar:{me:N}", ct);
+                if (needsRentalLock) await db.AcquireAppLockAsync($"rental:{me:N}", ct);
                 await ExecuteBatchAsync();
                 await tx.CommitAsync(ct);
             });
