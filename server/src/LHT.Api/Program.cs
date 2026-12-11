@@ -81,6 +81,8 @@ builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketManualEnt
 builder.Services.AddHostedService<MarketPriceWorker>();
 // Cập nhật APK Android phân phối trực tiếp — xem Controllers/AppUpdatesController.cs
 var appUpdateOptions = config.GetSection("AppUpdates").Get<LHT.Application.Features.AppUpdates.AppUpdateOptions>() ?? new();
+// Root tương đối tính từ thư mục API (IIS có thể chạy với thư mục làm việc khác)
+if (!Path.IsPathRooted(appUpdateOptions.Root)) appUpdateOptions.Root = Path.Combine(builder.Environment.ContentRootPath, appUpdateOptions.Root);
 builder.Services.AddSingleton(appUpdateOptions);
 builder.Services.AddSingleton<LHT.Application.Features.AppUpdates.AndroidReleaseService>();
 
