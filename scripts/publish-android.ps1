@@ -46,8 +46,8 @@ $Package = 'vn.lht.lht_money'
 $ApprovedCertDefault = '3f5cfd7691e2301bf853b86ee715654266612e145c88ffcec4683ae1ef34fbde'
 $MaxBytes = 100MB
 
-function Fail([string]$msg) { Write-Host "✖ $msg" -ForegroundColor Red; exit 1 }
-function Step([string]$msg) { Write-Host "▶ $msg" -ForegroundColor Cyan }
+function Fail([string]$msg) { Write-Host "[LOI] $msg" -ForegroundColor Red; exit 1 }
+function Step([string]$msg) { Write-Host ">> $msg" -ForegroundColor Cyan }
 
 $expected = if ($env:LINTIN_EXPECTED_CERT_SHA256) { $env:LINTIN_EXPECTED_CERT_SHA256 } else { $ApprovedCertDefault }
 $expected = ($expected -replace '[:\s]', '').ToLowerInvariant()
@@ -55,9 +55,20 @@ $Server = $Server.TrimEnd('/')
 if ($NotesFile) { $Notes = (Get-Content -Raw -Encoding UTF8 $NotesFile).Trim() }
 
 # ── Cong cu Android ─────────────────────────────────────────────────────────────────────────────────────────────
-$sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA 'Android\Sdk')) |
-    Where-Object { $_ -and (Test-Path (Join-Path $_ 'build-tools')) } | Select-Object -First 1
-if (-not $sdk) { Fail 'Khong thay Android SDK (dat ANDROID_HOME).' }
+# Thu tu tim SDK: ANDROID_HOME / ANDROID_SDK_ROOT -> sdk.dir trong app\android\local.properties (Flutter tu ghi khi build)
+# -> %LOCALAPPDATA%\Android\Sdk (Android Studio mac dinh)
+$localSdk = $null
+$localProps = Join-Path $AppDir 'android\local.properties'
+if (Test-Path $localProps) {
+    $line = Get-Content $localProps | Where-Object { $_ -match '^\s*sdk\.dir\s*=' } | Select-Object -First 1
+    if ($line) { $localSdk = (($line -replace '^\s*sdk\.dir\s*=\s*', '') -replace '\\:', ':' -replace '\\\\', '\').Trim() }
+}
+$sdkCandidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, $localSdk, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }))
+$sdk = $sdkCandidates | Where-Object { $_ -and (Test-Path (Join-Path $_ 'build-tools')) } | Select-Object -First 1
+if (-not $sdk) {
+    Fail ("Khong thay Android SDK (can thu muc co build-tools). Da tim: " + (($sdkCandidates | Where-Object { $_ }) -join '; ') +
+        ". Chay 'flutter doctor -v' xem dong 'Android SDK at ...', roi dat: setx ANDROID_HOME ""<duong dan do>"" va mo cua so moi.")
+}
 $bt = Get-ChildItem (Join-Path $sdk 'build-tools') -Directory |
     Where-Object { (Test-Path (Join-Path $_.FullName 'apksigner.bat')) -and (Test-Path (Join-Path $_.FullName 'aapt2.exe')) } |
     Sort-Object { try { [version]($_.Name -replace '-.*$', '') } catch { [version]'0.0' } } | Select-Object -Last 1
@@ -69,7 +80,7 @@ $flutter = if ($env:FLUTTER) { $env:FLUTTER } else { 'flutter' }
 
 # ── 1. Build ────────────────────────────────────────────────────────────────────────────────────────────────────
 if (-not $Apk) {
-    Step 'Build APK release (arm + arm64, universal — khong split-per-abi)'
+    Step 'Build APK release (arm + arm64, universal - khong split-per-abi)'
     Push-Location $AppDir
     try {
         & $flutter build apk --release --target-platform android-arm,android-arm64
@@ -94,7 +105,7 @@ $signers = @([regex]::Matches($certOut, 'Signer #\d+ certificate SHA-256 digest:
     ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
 if ($signers.Count -ne 1) { Fail "APK co $($signers.Count) signer: $($signers -join ', ')" }
 $cert = $signers[0]
-if ($cert -ne $expected) { Fail "Chung chi ky $cert khac fingerprint da duyet $expected — KHONG phat (nguoi dung cu se khong cai de duoc)." }
+if ($cert -ne $expected) { Fail "Chung chi ky $cert khac fingerprint da duyet $expected - KHONG phat (nguoi dung cu se khong cai de duoc)." }
 
 $badging = @(Invoke-Native { & $aapt2 dump badging $Apk }) | Where-Object { $_ -like 'package:*' } | Select-Object -First 1
 if (-not $badging) { Fail 'aapt2 khong doc duoc APK' }
@@ -119,7 +130,7 @@ if ($Apk -ne $named) { Copy-Item $Apk $named -Force }
 Write-Host "  artifact: $named"
 
 if ($DryRun) {
-    Write-Host '✔ Dry run: APK hop le, chua gui len may chu.' -ForegroundColor Green
+    Write-Host '[OK] Dry run: APK hop le, chua gui len may chu.' -ForegroundColor Green
     exit 0
 }
 
@@ -160,7 +171,7 @@ Step "Ban dang phat tren $Server"
 $latest = Invoke-Api GET "$api/latest"
 $cur = if ($latest.data) { [long]$latest.data.versionCode } else { 0 }
 Write-Host "  latest versionCode=$cur"
-if ($vc -le $cur) { Fail "versionCode $vc phai lon hon ban dang phat $cur — tang so build trong pubspec.yaml" }
+if ($vc -le $cur) { Fail "versionCode $vc phai lon hon ban dang phat $cur - tang so build trong pubspec.yaml" }
 
 $token = $env:LINTIN_ACCESS_TOKEN
 if (-not $token) {
@@ -193,10 +204,10 @@ try {
     try { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing } catch { Fail "Khong tai duoc $url -> $(Get-ErrorMessage $_)" }
     $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant()
 } finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
-if ($got -ne $sha) { Fail "Tai ve sai SHA-256 ($got) — chua cong bo" }
+if ($got -ne $sha) { Fail "Tai ve sai SHA-256 ($got) - chua cong bo" }
 
 Step 'Cong bo'
 Invoke-Api POST "$api/releases/$vc/publish" -Token $token | Out-Null
 $now = Invoke-Api GET "$api/latest"
 if ([long]$now.data.versionCode -ne $vc) { Fail "Manifest latest = $($now.data.versionCode), khong phai $vc" }
-Write-Host "✔ Da phat LinTin $vn ($vc): $url" -ForegroundColor Green
+Write-Host "[OK] Da phat LinTin $vn ($vc): $url" -ForegroundColor Green
