@@ -48,7 +48,10 @@ public sealed class GroupChatExperience2Tests : IAsyncLifetime
             .AddInterceptors(new AuditInterceptor(TimeProvider.System))
             .Options);
 
-    private ChatService Chat(AppDbContext db) => new(db, new SocialLookup(db, _rt), _rt, _push);
+    private ChatService Chat(AppDbContext db) => new(db, new SocialLookup(db, _rt), _rt);
+
+    // Push đi qua hàng đợi (HangDoiThongBaoDay): chạy một lượt worker như máy chủ thật
+    private Task<int> DrainPushAsync(AppDbContext db) => new ChatPushDispatcher(db, _push, TimeProvider.System).RunOnceAsync(default);
 
     public async Task InitializeAsync()
     {
@@ -158,6 +161,7 @@ public sealed class GroupChatExperience2Tests : IAsyncLifetime
         // C (unmuted) MUST still receive push (PUSH10), while B (muted) and A (sender) MUST NOT (PUSH11, PUSH13).
         var msgId = Guid.CreateVersion7();
         await chat.SendAsync(a, g.Id, new SendMessageRequest(msgId, MessageType.Text, "Chào cả nhóm", null, DateTimeOffset.UtcNow), default);
+        await DrainPushAsync(db);
 
         var pushed = _push.Sent.ToList();
         Assert.Single(pushed);
@@ -171,6 +175,10 @@ public sealed class GroupChatExperience2Tests : IAsyncLifetime
         _push.ThrowOnSend = true;
         var msg2 = await chat.SendAsync(a, g.Id, new SendMessageRequest(Guid.CreateVersion7(), MessageType.Text, "Tin quan trọng", null, DateTimeOffset.UtcNow), default);
         Assert.Equal("Tin quan trọng", msg2.Content);
+        await DrainPushAsync(db);
+        var failed = await db.Set<PushOutbox>().AsNoTracking().SingleAsync(o => o.MessageId == msg2.Id && o.RecipientUserId == c);
+        Assert.Null(failed.SentAt); // lỗi nhà cung cấp → giữ lại để thử lại, không mất
+        Assert.True(failed.NextAttemptAt > DateTimeOffset.UtcNow);
 
         // GC15: Search messages & media pagination.
         var search = await chat.SearchMessagesAsync(c, g.Id, "quan trọng", null, 10, default);
@@ -188,6 +196,7 @@ public sealed class GroupChatExperience2Tests : IAsyncLifetime
         await db.SaveChangesAsync();
 
         await chat.SendAsync(a, g.Id, new SendMessageRequest(Guid.CreateVersion7(), MessageType.Text, "Nội dung bí mật", null, DateTimeOffset.UtcNow), default);
+        await DrainPushAsync(db);
         var privPush = _push.Sent.Single();
         Assert.Equal("Có tin nhắn mới trong nhóm", privPush.Body);
         Assert.DoesNotContain("bí mật", privPush.Body);

@@ -158,6 +158,7 @@ class ApkDownload {
   }
 
   Future<String> run(void Function(int received) onProgress) async {
+    if (_cancelled) throw DownloadCancelled(); // huỷ trước khi bắt đầu → không mở kết nối
     final target = await _final();
     if (await target.exists() && await target.length() == size) return target.path;
     final part = await _part();

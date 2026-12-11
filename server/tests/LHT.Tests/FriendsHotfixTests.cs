@@ -80,7 +80,7 @@ public sealed class FriendsHotfixTests : IAsyncLifetime
         await using (var db = CreateDb())
         {
             var lookup = new SocialLookup(db, _rt);
-            var chat = new ChatService(db, lookup, _rt, new V5SocialNoopPush());
+            var chat = new ChatService(db, lookup, _rt);
             for (var i = 0; i < 20; i++)
             {
                 var conv = await chat.GetOrCreateDirectAsync(me, friends[i], CancellationToken.None);
@@ -92,7 +92,7 @@ public sealed class FriendsHotfixTests : IAsyncLifetime
         var listCounter = new HotfixCommandCounter();
         await using (var db = CreateDb(listCounter))
         {
-            var chat = new ChatService(db, new SocialLookup(db, _rt), _rt, new V5SocialNoopPush());
+            var chat = new ChatService(db, new SocialLookup(db, _rt), _rt);
             var list = await chat.ListAsync(me, CancellationToken.None);
             Assert.Equal(20, list.Count);
             Assert.All(list, c => Assert.Equal(1, c.UnreadCount));
@@ -103,7 +103,7 @@ public sealed class FriendsHotfixTests : IAsyncLifetime
         var directCounter = new HotfixCommandCounter();
         await using (var db = CreateDb(directCounter))
         {
-            var chat = new ChatService(db, new SocialLookup(db, _rt), _rt, new V5SocialNoopPush());
+            var chat = new ChatService(db, new SocialLookup(db, _rt), _rt);
             var dto = await chat.GetOrCreateDirectAsync(me, friends[0], CancellationToken.None);
             Assert.Equal(1, dto.UnreadCount);
         }
@@ -129,12 +129,12 @@ public sealed class FriendsHotfixTests : IAsyncLifetime
             Task.Run(async () =>
             {
                 await using var db = CreateDb();
-                await new ChatService(db, new SocialLookup(db, _rt), _rt, new V5SocialNoopPush()).GetOrCreateDirectAsync(a, b, CancellationToken.None);
+                await new ChatService(db, new SocialLookup(db, _rt), _rt).GetOrCreateDirectAsync(a, b, CancellationToken.None);
             }),
             Task.Run(async () =>
             {
                 await using var db = CreateDb();
-                await new ChatService(db, new SocialLookup(db, _rt), _rt, new V5SocialNoopPush()).GetOrCreateDirectAsync(b, a, CancellationToken.None);
+                await new ChatService(db, new SocialLookup(db, _rt), _rt).GetOrCreateDirectAsync(b, a, CancellationToken.None);
             }));
 
         await using (var db = CreateDb())

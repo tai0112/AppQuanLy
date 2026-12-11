@@ -67,32 +67,48 @@ public sealed class FcmPushSender(
         return SendManyAsync([userId], title, body, dict, ct);
     }
 
-    public async Task SendManyAsync(
+    public Task SendManyAsync(
+        IReadOnlyCollection<Guid> userIds,
+        string title,
+        string? body,
+        IReadOnlyDictionary<string, string>? data = null,
+        CancellationToken ct = default)
+        => DeliverAsync(userIds, title, body, data, ct);
+
+    /// <summary>
+    /// Gửi tới mọi thiết bị của người nhận. Người nhận cần thử lại = có thiết bị lỗi TẠM THỜI (mạng, Unavailable/Internal/QuotaExceeded)
+    /// và không thiết bị nào nhận được. Token hỏng (Unregistered/InvalidArgument) bị xoá, không thử lại.
+    /// </summary>
+    public async Task<PushDelivery> DeliverAsync(
         IReadOnlyCollection<Guid> userIds,
         string title,
         string? body,
         IReadOnlyDictionary<string, string>? data = null,
         CancellationToken ct = default)
     {
-        if (userIds.Count == 0) return;
+        if (userIds.Count == 0) return PushDelivery.Ok;
         var messaging = GetMessaging();
         if (messaging is null)
         {
+            // Máy chủ chưa cấu hình Firebase: không thử lại mãi (cấu hình sau cũng không gửi bù thông báo cũ)
             logger.LogInformation("[PUSH-SKIP-NO-CRED] → {Count} users: {Title}", userIds.Count, title);
-            return;
+            return PushDelivery.Ok;
         }
 
-        List<(Guid Id, string Token)> targets;
+        List<(Guid Id, string Token, Guid UserId)> targets;
         await using (var scope = scopeFactory.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
             targets = await db.Set<Device>().AsNoTracking()
                 .Where(d => userIds.Contains(d.UserId) && d.FcmToken != null && d.FcmToken != "")
-                .Select(d => new ValueTuple<Guid, string>(d.Id, d.FcmToken!))
+                .Select(d => new ValueTuple<Guid, string, Guid>(d.Id, d.FcmToken!, d.UserId))
                 .ToListAsync(ct);
         }
 
-        if (targets.Count == 0) return;
+        if (targets.Count == 0) return PushDelivery.Ok;
+        var delivered = new HashSet<Guid>();
+        var transient = new HashSet<Guid>();
+        string? lastError = null;
 
         var payloadData = data is null ? new Dictionary<string, string>() : new Dictionary<string, string>(data);
         payloadData.TryGetValue("conversationId", out var convId);
@@ -150,7 +166,12 @@ public sealed class FcmPushSender(
                 for (var i = 0; i < res.Responses.Count; i++)
                 {
                     var r = res.Responses[i];
-                    if (r.IsSuccess) continue;
+                    var owners = chunk.Where(x => x.Token == tokens[i]).Select(x => x.UserId);
+                    if (r.IsSuccess)
+                    {
+                        delivered.UnionWith(owners);
+                        continue;
+                    }
                     var code = r.Exception?.MessagingErrorCode;
                     if (code is MessagingErrorCode.Unregistered or MessagingErrorCode.InvalidArgument)
                     {
@@ -160,12 +181,17 @@ public sealed class FcmPushSender(
                     else
                     {
                         logger.LogWarning("[PUSH] Gửi thất bại ({Code}): {Msg}", code, r.Exception?.Message);
+                        lastError = $"{code}: {r.Exception?.Message}";
+                        if (code is null or MessagingErrorCode.Unavailable or MessagingErrorCode.Internal or MessagingErrorCode.QuotaExceeded)
+                            transient.UnionWith(owners);
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "[PUSH] Lỗi gửi multicast tới {Count} thiết bị", tokens.Count);
+                lastError = ex.Message;
+                transient.UnionWith(chunk.Select(x => x.UserId));
             }
             finally
             {
@@ -188,6 +214,8 @@ public sealed class FcmPushSender(
                 logger.LogWarning(ex, "[PUSH] Không dọn được token hỏng");
             }
         }
+        transient.ExceptWith(delivered); // một thiết bị đã nhận là đủ — không gửi lại làm thiết bị kia báo trùng
+        return transient.Count == 0 ? PushDelivery.Ok : new PushDelivery(transient, lastError);
     }
 
     private static Dictionary<string, string> ToStringMap(object? data)

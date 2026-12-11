@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -81,12 +83,13 @@ class SyncEngine extends ChangeNotifier {
   }
 
   /// Lần chạy tự động: bật tự động đồng bộ → đồng bộ đủ; tắt → chỉ gửi bài viết / tin nhắn đang chờ.
+  /// Tự động thì tôn trọng thời gian chờ thử lại của hàng đợi (lỗi tạm thời trước đó); bấm "Đồng bộ" thì gửi ngay.
   Future<void> _autoRun() async {
-    if (autoSync) return sync();
+    if (autoSync) return sync(manual: false);
     if (!api.isLoggedIn || _running || store.outbox().isEmpty) return;
     _running = true;
     try {
-      await _sendOutbox();
+      await _sendOutbox(respectBackoff: true);
     } catch (_) {
       // mất mạng → lần sau gửi tiếp
     } finally {
@@ -123,7 +126,7 @@ class SyncEngine extends ChangeNotifier {
 
   bool get _cycleSyncEnabled => store.all(E.cycleSettings).any((s) => s['syncEnabled'] == true);
 
-  Future<void> sync({bool forceFull = false}) async {
+  Future<void> sync({bool forceFull = false, bool manual = true}) async {
     if (!api.isLoggedIn) {
       _setState(SyncState.localOnly);
       return;
@@ -138,7 +141,7 @@ class SyncEngine extends ChangeNotifier {
       runDueRecurringRules(store);
       await _uploadFiles();
       await _push();
-      await _sendOutbox();
+      await _sendOutbox(respectBackoff: !manual);
       // Thao tác tiền bị từ chối → kéo lại toàn bộ để số dư hũ / tài khoản khớp server
       final full = forceFull || store.meta('needFullPull') == '1';
       await _pull(forceFull: full);
@@ -168,6 +171,7 @@ class SyncEngine extends ChangeNotifier {
   /// Đặt lại mốc đồng bộ và kéo lại toàn bộ dữ liệu từ máy chủ.
   Future<void> resetAndPullAll() async {
     store.setMeta('lastPulledAt', null);
+    store.setMeta(_cursorKey, null);
     await sync(forceFull: true);
   }
 
@@ -176,6 +180,7 @@ class SyncEngine extends ChangeNotifier {
     await store.wipe();
     seedDefaults(store);
     store.setMeta('lastPulledAt', null);
+    store.setMeta(_cursorKey, null);
     await sync(forceFull: true);
   }
 
@@ -183,6 +188,7 @@ class SyncEngine extends ChangeNotifier {
   Future<void> firstSyncAfterLogin() async {
     try {
       store.setMeta('lastPulledAt', null);
+      store.setMeta(_cursorKey, null);
       final res = await api.get<Map<String, dynamic>>('/sync/pull');
       final changes = (res['changes'] as Map<String, dynamic>? ?? {});
       _remapLocalReferences(changes);
@@ -190,7 +196,7 @@ class SyncEngine extends ChangeNotifier {
         store.dropUntouchedSeeds();
       }
       _apply(changes);
-      store.setMeta('lastPulledAt', res['serverTime'] as String);
+      await _commitPull(res);
       await sync();
     } catch (e) {
       debugPrint('firstSyncAfterLogin error: $e');
@@ -523,9 +529,44 @@ class SyncEngine extends ChangeNotifier {
       if (!e.key.startsWith('_')) e.key: e.value,
   };
 
-  Future<void> _sendOutbox() async {
+  static const _retryKey = 'outboxRetry';
+  static const _cursorKey = 'syncCursor';
+
+  /// Chờ trước lần thử lại thứ [attempt] (1, 2, …): 2s, 4s, 8s … tối đa 5 phút, lệch ngẫu nhiên ±20% để nhiều máy không dồn cùng lúc.
+  /// Máy chủ gửi Retry-After → dùng giá trị đó (tối đa 5 phút).
+  @visibleForTesting
+  static Duration retryDelay(int attempt, {Duration? retryAfter, double jitter = 0}) {
+    const cap = Duration(minutes: 5);
+    if (retryAfter != null) return retryAfter > cap ? cap : retryAfter;
+    final base = Duration(seconds: 2) * (1 << (attempt - 1).clamp(0, 10));
+    final d = base > cap ? cap : base;
+    return d * (1 + jitter.clamp(-0.2, 0.2));
+  }
+
+  /// Lần thử lại hàng đợi kế tiếp (lỗi tạm thời trước đó), null = gửi được ngay.
+  DateTime? get outboxRetryAt {
+    final raw = store.meta(_retryKey);
+    if (raw == null) return null;
+    final m = jsonDecode(raw) as Map<String, dynamic>;
+    return DateTime.tryParse(m['at'] as String? ?? '');
+  }
+
+  /// Gửi bài viết / tin nhắn đang chờ theo đúng thứ tự soạn. ID do máy sinh nên gửi lại (kể cả khi máy chủ đã ghi nhưng
+  /// phản hồi bị mất) không tạo bản trùng.
+  ///  - Lỗi tạm thời (mất mạng, timeout, 408/425/429/5xx): GIỮ mục và mọi mục sau nó, hẹn thử lại theo backoff / Retry-After.
+  ///  - Lỗi nghiệp vụ (4xx khác): bỏ khỏi hàng gửi — tin nhắn thành "message_failed" (Gửi lại / Hủy), bài viết còn bản nháp.
+  ///  - Mục của tài khoản khác (đổi tài khoản giữa chừng) → bỏ, không gửi dưới phiên hiện tại.
+  Future<void> _sendOutbox({bool respectBackoff = false}) async {
+    final waitUntil = outboxRetryAt;
+    if (respectBackoff && waitUntil != null && DateTime.now().isBefore(waitUntil)) return;
+    final me = store.meta('lastUserId');
     for (final item in store.outbox()) {
       if (item.kind == 'message_failed') continue; // chờ người dùng bấm Gửi lại
+      final owner = store.outboxOwner(item.id);
+      if (owner != null && me != null && owner != me) {
+        store.dequeue(item.id);
+        continue;
+      }
       try {
         final Map<String, dynamic> result;
         if (item.kind == 'post') {
@@ -541,9 +582,20 @@ class SyncEngine extends ChangeNotifier {
           result = {};
         }
         store.dequeue(item.id);
+        store.setMeta(_retryKey, null);
         _sent.add((kind: item.kind, result: result));
       } on ApiException catch (e) {
-        if (e.offline) rethrow;
+        if (e.transient) {
+          // Giữ nguyên hàng đợi (cả các mục sau, để không đảo thứ tự tin nhắn), hẹn lần thử lại
+          final prev = store.meta(_retryKey);
+          final attempt = (prev == null ? 0 : ((jsonDecode(prev) as Map)['n'] as int? ?? 0)) + 1;
+          final wait = retryDelay(attempt, retryAfter: e.retryAfter, jitter: (Random().nextDouble() - 0.5) * 0.4);
+          store.setMeta(_retryKey, jsonEncode({'n': attempt, 'at': DateTime.now().add(wait).toIso8601String(), 'error': e.message}));
+          if (e.offline) rethrow; // mất mạng: lượt đồng bộ báo "ngoại tuyến", có mạng lại sẽ tự chạy
+          _debounce?.cancel();
+          _debounce = Timer(wait, _autoRun);
+          return;
+        }
         store.dequeue(item.id); // lỗi nghiệp vụ (vd hết quyền) → bỏ khỏi hàng gửi, tránh kẹt hàng đợi
         if (item.kind == 'message') {
           store.enqueue('message_failed', {...item.payload, '_error': e.message});
@@ -553,16 +605,27 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
+  /// Lưu cursor / mốc pull SAU KHI dữ liệu của lượt đó đã nằm trên đĩa (tắt app giữa chừng → lượt sau kéo lại, không mất).
+  /// Máy chủ cũ không trả cursor → xoá cursor, dùng mốc giờ như trước.
+  Future<void> _commitPull(Map<String, dynamic> res) async {
+    await store.persistRecords();
+    store.setMeta(_cursorKey, res['cursor'] as String?);
+    store.setMeta('lastPulledAt', res['serverTime'] as String);
+    await store.persistMeta();
+  }
+
   Future<void> _pull({bool forceFull = false}) async {
     // Nếu máy chưa có giao dịch và tài khoản nào, tự động kéo toàn bộ (full pull) để tránh kẹt mốc since cũ
     final isEmpty = store.all(E.transactions).isEmpty && store.all(E.accounts).isEmpty;
     final shouldFullPull = forceFull || isEmpty;
 
     final since = shouldFullPull ? null : store.meta('lastPulledAt');
-    final query = <String, dynamic>{if (since != null) 'since': since, if (shouldFullPull) 'full': 'true'};
+    // Cursor theo thứ tự commit (máy chủ mới). Gửi kèm since để máy chủ cũ (bỏ qua cursor) vẫn kéo theo mốc giờ, không kéo đầy đủ.
+    final cursor = shouldFullPull ? null : store.meta(_cursorKey);
+    final query = <String, dynamic>{if (cursor != null) 'cursor': cursor, if (since != null) 'since': since, if (shouldFullPull) 'full': 'true'};
     final res = await api.get<Map<String, dynamic>>('/sync/pull', query: query.isEmpty ? null : query);
     _apply(res['changes'] as Map<String, dynamic>? ?? {});
-    store.setMeta('lastPulledAt', res['serverTime'] as String);
+    await _commitPull(res);
   }
 
   void _apply(Map<String, dynamic> changes) {

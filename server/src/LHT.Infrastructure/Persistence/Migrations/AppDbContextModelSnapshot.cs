@@ -86,6 +86,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự sắp xếp");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<byte>("Type")
                         .HasColumnType("tinyint")
                         .HasColumnName("Loai")
@@ -102,6 +109,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -278,6 +287,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NhoTaiKhoanLanTruoc")
                         .HasComment("Tự chọn tài khoản đã dùng ở giao dịch trước");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("Theme")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -305,6 +321,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId")
                         .IsUnique()
                         .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -357,6 +375,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -372,6 +397,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("FileId");
 
                     b.HasIndex("OwnerType", "OwnerId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -438,6 +465,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("PhamVi")
                         .HasComment("Phạm vi: 1=tổng, 2=danh mục, 3=tài khoản");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -454,6 +488,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Ngưỡng cảnh báo sắp vượt (%), mặc định 80");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -509,6 +545,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự sắp xếp");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<byte>("Type")
                         .HasColumnType("tinyint")
                         .HasColumnName("Loai")
@@ -527,6 +570,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ParentId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -788,6 +833,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ViTriKyHieu")
                         .HasComment("Vị trí ký hiệu: 1=sau số, 2=trước số");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -803,6 +855,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId", "Code")
                         .IsUnique()
                         .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -855,6 +909,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("TrieuChungJson")
                         .HasComment("Triệu chứng (JSON mảng mã)");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -866,6 +927,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -921,6 +984,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("DoiTuong")
                         .HasComment("Theo dõi cho: 1=bản thân, 2=người yêu");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -932,6 +1002,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1005,6 +1077,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ChoPhepDongBo")
                         .HasComment("Cho phép đồng bộ dữ liệu chu kỳ lên server");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -1020,6 +1099,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId", "Subject")
                         .IsUnique()
                         .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1091,6 +1172,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NguoiLienQuan")
                         .HasComment("Tên người vay hoặc người cho vay");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -1106,6 +1194,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("AccountId");
 
                     b.HasIndex("UserId", "DueDate");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1158,6 +1248,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThoiDiem")
                         .HasComment("Thời điểm thanh toán");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -1173,6 +1270,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("AccountId");
 
                     b.HasIndex("DebtId", "OccurredAt");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1300,6 +1399,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("BangGiaId")
                         .HasComment("Bảng giá đã dùng");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<Guid?>("TransactionId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("GiaoDichId")
@@ -1322,6 +1428,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("MeterId", "Period");
 
                     b.HasIndex("UserId", "Period");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1395,6 +1503,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("TenantName")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)")
@@ -1416,6 +1531,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("PriceTableId");
 
                     b.HasIndex("UserId", "SortOrder");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1460,6 +1577,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("Ten")
                         .HasComment("Tên bảng giá, vd EVN sinh hoạt 2025");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -1477,6 +1601,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Thuế VAT (%)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1519,6 +1645,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("BangGiaId")
                         .HasComment("Bảng giá");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<int>("TierOrder")
                         .HasColumnType("int")
                         .HasColumnName("Bac")
@@ -1544,6 +1677,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("PriceTableId", "TierOrder")
                         .IsUnique()
                         .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1688,6 +1823,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("BatDau")
                         .HasComment("Bắt đầu");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1712,6 +1854,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("PlanId");
 
                     b.HasIndex("UserId", "StartAt");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -1803,6 +1947,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("GioBatDau")
                         .HasComment("Giờ bắt đầu");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1816,6 +1967,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("SyncVersion");
 
                     b.HasIndex("UpdatedAt");
 
@@ -1864,6 +2017,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("TrangThai")
                         .HasComment("Trạng thái: 1=đã mời, 2=đồng ý, 3=từ chối");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -1872,6 +2032,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ParticipantUserId");
+
+                    b.HasIndex("SyncVersion");
 
                     b.HasIndex("UpdatedAt");
 
@@ -1938,6 +2100,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -1948,6 +2117,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("EventItemId");
 
                     b.HasIndex("FileId");
+
+                    b.HasIndex("SyncVersion");
 
                     b.HasIndex("UpdatedAt");
 
@@ -1999,6 +2170,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("Nguon")
                         .HasComment("Nguồn: 0 = nhập tay, 1 = tự động (job lấy tỷ giá thị trường)");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("ToCode")
                         .IsRequired()
                         .HasMaxLength(10)
@@ -2017,6 +2195,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -2154,6 +2334,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NghiepVuId")
                         .HasComment("Nghiệp vụ liên kết (chi thực hiện mục tiêu): rút hũ + giao dịch chi cùng Id");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -2169,6 +2356,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("OperationId");
 
                     b.HasIndex("JarId", "OccurredAt");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -2232,6 +2421,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NgayBatDau")
                         .HasComment("Ngày bắt đầu yêu");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -2247,6 +2443,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId")
                         .IsUnique()
                         .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -2796,6 +2994,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -2809,6 +3014,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -2886,6 +3093,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NgayMoc")
                         .HasComment("Ngày của mốc (ngày địa phương)");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -2901,6 +3115,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId", "SnapshotDate")
                         .IsUnique()
                         .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -2942,6 +3158,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("GhiChu")
                         .HasComment("Ghi chú");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -2963,6 +3186,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("ItemId", "EffectiveDate");
 
                     b.HasIndex("UserId", "ItemId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3166,6 +3391,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NgayBatDau")
                         .HasComment("Ngày bắt đầu");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -3184,6 +3416,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3426,6 +3660,90 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.PushOutbox", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int")
+                        .HasColumnName("SoLanThu")
+                        .HasComment("Số lần đã nhận việc gửi");
+
+                    b.Property<Guid?>("ClaimToken")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("MaNhanViec")
+                        .HasComment("Mã lượt worker đang giữ việc, NULL = chưa ai nhận");
+
+                    b.Property<DateTimeOffset?>("ClaimedUntil")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("GiuViecDen")
+                        .HasComment("Hạn giữ việc (UTC): quá hạn mà chưa xong thì worker khác được nhận lại");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateTimeOffset?>("GaveUpAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("BoCuocLuc")
+                        .HasComment("Thời điểm bỏ cuộc sau quá số lần thử, NULL = chưa");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("LoiGanNhat")
+                        .HasComment("Lỗi gần nhất hoặc lý do bỏ qua");
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TinNhanId")
+                        .HasComment("Tin nhắn cần báo");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThuLaiLuc")
+                        .HasComment("Thời điểm sớm nhất được gửi / thử lại (UTC)");
+
+                    b.Property<Guid>("RecipientUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiNhanId")
+                        .HasComment("Người nhận thông báo");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("DaGuiLuc")
+                        .HasComment("Thời điểm hoàn tất (đã gửi hoặc bỏ qua theo cài đặt người nhận), NULL = chưa xong");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasFilter("[DaGuiLuc] IS NULL AND [BoCuocLuc] IS NULL");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("MessageId", "RecipientUserId")
+                        .IsUnique();
+
+                    b.ToTable("HangDoiThongBaoDay", null, t =>
+                        {
+                            t.HasComment("Hàng đợi thông báo đẩy tin nhắn (ghi cùng giao dịch với tin nhắn, worker gửi FCM/APNs)");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.Reaction", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3524,6 +3842,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("QuyTacLap")
                         .HasComment("Quy tắc lặp theo chuẩn RRULE (RFC 5545)");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("TemplateJson")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
@@ -3541,6 +3866,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3667,6 +3994,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự sắp xếp");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("Times")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -3698,6 +4032,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Các thứ nhắc khi lặp theo thứ: 1=Thứ 2 ... 7=Chủ nhật, vd 1,3,5");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3740,6 +4076,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("KyThuTienId")
                         .HasComment("Kỳ thu");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<Guid>("TargetId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("PhieuHoacHoaDonId")
@@ -3772,6 +4115,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("TransactionId");
 
                     b.HasIndex("TargetType", "TargetId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3856,6 +4201,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NhaCungCap")
                         .HasComment("Nhà cung cấp");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -3869,6 +4221,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PeriodId", "FeeGroup");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -3978,6 +4332,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("KyBatDau")
                         .HasComment("Áp dụng từ kỳ");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -3991,6 +4352,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PropertyId", "SortOrder");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4044,6 +4407,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị (đổi thứ tự không đổi Id)");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -4057,6 +4427,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PropertyId", "SortOrder");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4162,6 +4534,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<string>("Unit")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -4184,6 +4563,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("FloorId");
 
                     b.HasIndex("PropertyId", "SortOrder");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4240,6 +4621,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("NhaChoThueId")
                         .HasComment("Nhà");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("NguoiThueId")
@@ -4260,6 +4648,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("FloorId");
 
                     b.HasIndex("TenantId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4343,6 +4733,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("TrangThai")
                         .HasComment("Trạng thái: 1=đang mở, 2=đã quyết toán");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -4356,6 +4753,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PropertyId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4431,6 +4830,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("ThuTu")
                         .HasComment("Thứ tự hiển thị");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -4444,6 +4850,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "SortOrder");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4495,6 +4903,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("LoaiChiSo")
                         .HasComment("Loại: 1=định kỳ, 2=bàn giao, 3=số đầu công tơ mới, 4=số cuối công tơ cũ (thay), 5=sau quay vòng");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -4514,6 +4929,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("MeterId", "ReadOn");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4591,6 +5008,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("TrangThai")
                         .HasComment("Trạng thái: 1=nháp, 2=đã phát hành, 3=đã huỷ");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("NguoiThueId")
@@ -4617,6 +5041,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId");
 
                     b.HasIndex("PeriodId", "TenantId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4666,6 +5092,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("SoDienThoai")
                         .HasComment("Số điện thoại (tuỳ chọn)");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayCapNhat")
@@ -4677,6 +5110,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasComment("Người dùng sở hữu bản ghi");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -4998,6 +5433,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("BatNhac")
                         .HasComment("Bật nhắc tiến độ / hạn");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<decimal>("TargetAmount")
                         .HasPrecision(19, 4)
                         .HasColumnType("decimal(19,4)")
@@ -5019,6 +5461,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("CategoryId");
 
                     b.HasIndex("CompletionOperationId");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 
@@ -5192,6 +5636,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("GiaoDichDinhKyId")
                         .HasComment("Sinh ra từ giao dịch định kỳ");
 
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
                     b.Property<Guid?>("ToAccountId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("TaiKhoanNhanId")
@@ -5233,6 +5684,8 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasIndex("ToAccountId");
 
                     b.HasIndex("UserId", "OccurredAt");
+
+                    b.HasIndex("UserId", "SyncVersion");
 
                     b.HasIndex("UserId", "UpdatedAt");
 

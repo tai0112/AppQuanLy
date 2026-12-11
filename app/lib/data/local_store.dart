@@ -790,7 +790,14 @@ class LocalStore extends ChangeNotifier {
 
   void enqueue(String kind, Map<String, dynamic> payload) {
     final id = payload['id'] as String? ?? newId();
-    _outbox.put(id, jsonEncode({'kind': kind, 'payload': payload}));
+    // Gắn tài khoản soạn: mục của tài khoản khác không bao giờ được gửi dưới phiên hiện tại.
+    _outbox.put(id, jsonEncode({'kind': kind, 'payload': payload, 'owner': meta('lastUserId')}));
+    // Người dùng vừa gửi → thử ngay, không chờ hết lượt backoff của lần lỗi trước (lỗi lại thì backoff tiếp tục tăng)
+    final retry = meta('outboxRetry');
+    if (retry != null) {
+      final m = jsonDecode(retry) as Map<String, dynamic>;
+      setMeta('outboxRetry', jsonEncode({...m, 'at': null}));
+    }
     notifyListeners();
     onLocalChange?.call();
   }
@@ -802,6 +809,18 @@ class LocalStore extends ChangeNotifier {
         return (id: k, kind: m['kind'] as String, payload: m['payload'] as Map<String, dynamic>);
       }(),
   ];
+
+  /// Tài khoản đã soạn mục [id] trong hàng đợi (null = mục tạo trước khi có trường này).
+  String? outboxOwner(String id) {
+    final raw = _outbox.get(id);
+    return raw == null ? null : (jsonDecode(raw) as Map<String, dynamic>)['owner'] as String?;
+  }
+
+  /// Đợi mọi bản ghi đã ghi (applyRemote / put) nằm hẳn trên đĩa — gọi trước khi tiến cursor đồng bộ.
+  Future<void> persistRecords() => _records.flush();
+
+  /// Đợi meta (cursor đồng bộ…) nằm hẳn trên đĩa.
+  Future<void> persistMeta() => _meta.flush();
 
   void dequeue(String id) {
     _outbox.delete(id);

@@ -233,9 +233,16 @@ public sealed class DebtSyncIntegrationTests : IAsyncLifetime
             var migrator = db.GetService<IMigrator>();
             // 1. Migrate tới phiên bản trước QuanLyCongNo
             await migrator.MigrateAsync("20261125093500_ViTriGiaoDich");
-            var (uid, accId, _) = await SeedUserAsync(db, "upgrade_u");
-            // Chèn bằng SQL theo lược đồ CŨ (model hiện tại có thêm cột mà DB cũ chưa có)
+            // Chèn bằng SQL theo lược đồ CŨ (model hiện tại có thêm cột mà DB cũ chưa có, VD PhienBanDongBo)
             var now = DateTimeOffset.UtcNow;
+            var uid = Guid.CreateVersion7();
+            var accId = Guid.CreateVersion7();
+            db.Users.Add(new User { Id = uid, Email = "upgrade_u@test.local", Username = "upgrade_u", PasswordHash = "hash", DisplayName = "upgrade_u" });
+            await db.SaveChangesAsync();
+            foreach (var (id, name, cur, bal) in new[] { (accId, "Ví VND", "VND", 20_000_000m), (Guid.CreateVersion7(), "Ví USD", "USD", 1_000m) })
+                await db.Database.ExecuteSqlInterpolatedAsync($@"
+                    INSERT INTO TaiKhoan (Id, NguoiDungId, Ten, Loai, MaTienTe, SoDuBanDau, TinhVaoTong, DaLuuTru, ThuTu, NgayTao, NgayCapNhat)
+                    VALUES ({id}, {uid}, {name}, 1, {cur}, {bal}, 1, 0, 0, {now}, {now})");
             await db.Database.ExecuteSqlInterpolatedAsync($@"
                 INSERT INTO HuTietKiem (Id, NguoiDungId, Ten, SoTienMucTieu, MaTienTe, DaDong, NgayTao, NgayCapNhat)
                 VALUES ({Guid.CreateVersion7()}, {uid}, N'Hũ cũ', 1000000, 'VND', 0, {now}, {now})");

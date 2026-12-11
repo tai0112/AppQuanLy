@@ -70,7 +70,7 @@ public sealed class V5SocialTests : IAsyncLifetime
         var lookup = new SocialLookup(db, _rt);
         var notif = new NotificationService(db, _rt, new V5SocialNoopPush(), lookup);
         return new Svc(db, new PostService(db, lookup, notif, _rt), new FriendService(db, lookup, notif, _rt),
-            new ModerationService(db, lookup, TimeProvider.System, _rt), new ChatService(db, lookup, _rt, new V5SocialNoopPush()));
+            new ModerationService(db, lookup, TimeProvider.System, _rt), new ChatService(db, lookup, _rt));
     }
 
     public async Task InitializeAsync()

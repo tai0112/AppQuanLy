@@ -64,7 +64,7 @@ public sealed class V5Chat_MessageActionsTests : IAsyncLifetime
             .AddInterceptors(new AuditInterceptor(TimeProvider.System))
             .Options);
 
-    private ChatService Chat(AppDbContext db) => new(db, new SocialLookup(db, _rt), _rt, new V5ChatNoPush());
+    private ChatService Chat(AppDbContext db) => new(db, new SocialLookup(db, _rt), _rt);
     private FileService Files(AppDbContext db) => new(db, _storage);
 
     public async Task InitializeAsync()

@@ -42,6 +42,10 @@ builder.Services.AddSingleton<IApiLogQueue>(sp => sp.GetRequiredService<ApiLogQu
 builder.Services.AddHostedService<ApiLogProcessor>();
 builder.Services.AddHostedService<ApiLogRetentionWorker>();
 builder.Services.AddHostedService<RecurringRuleWorker>();
+// Thông báo đẩy tin nhắn qua hàng đợi SQL (ghi cùng giao dịch với tin) — xem ChatPushDispatcher
+builder.Services.AddSingleton<PushOutboxSignal>();
+builder.Services.AddSingleton<IPushOutboxSignal>(sp => sp.GetRequiredService<PushOutboxSignal>());
+builder.Services.AddHostedService<ChatPushWorker>();
 // Lấy bảng tỷ giá (Vietcombank / ExchangeRate-API) — một lần gọi nguồn dùng chung cho tỷ giá hạch toán và Thị trường
 builder.Services.AddHttpClient<FxFeedClient>(c => c.Timeout = TimeSpan.FromSeconds(20))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });

@@ -9,20 +9,20 @@ import 'local_store.dart';
 
 /// Lỗi API đã dịch sang thông điệp tiếng Việt.
 class ApiException implements Exception {
-  ApiException(
-    this.message, {
-    this.code,
-    this.status,
-    this.offline = false,
-    this.canceled = false,
-    this.fieldErrors = const {},
-  });
+  ApiException(this.message, {this.code, this.status, this.offline = false, this.canceled = false, this.fieldErrors = const {}, this.retryAfter});
   final String message;
   final String? code;
   final int? status;
   final bool offline;
   final bool canceled;
   final Map<String, String> fieldErrors;
+
+  /// Header Retry-After (giây) của phản hồi 429 / 503.
+  final Duration? retryAfter;
+
+  /// Lỗi tạm thời — gửi lại sau là được (dữ liệu chưa bị máy chủ từ chối): mất mạng / timeout, huỷ, 408, 425, 429, 5xx.
+  /// Ngược lại (4xx khác) là lỗi nghiệp vụ cần người dùng xử lý.
+  bool get transient => offline || canceled || status == null || status == 408 || status == 425 || status == 429 || status! >= 500;
   @override
   String toString() => message;
 }
@@ -122,6 +122,8 @@ class ApiClient {
       if (e.type == DioExceptionType.cancel) {
         throw ApiException('Đã huỷ yêu cầu', canceled: true);
       }
+      final ra = int.tryParse(e.response?.headers.value('retry-after')?.trim() ?? '');
+      final retryAfter = ra == null || ra < 0 ? null : Duration(seconds: ra);
       final data = e.response?.data;
       if (data is Map && data['error'] is Map) {
         final err = data['error'] as Map;
@@ -134,12 +136,12 @@ class ApiClient {
           }
           msg = details.values.first.toString();
         }
-        throw ApiException(msg, code: err['code'] as String?, status: e.response?.statusCode, fieldErrors: fields);
+        throw ApiException(msg, code: err['code'] as String?, status: e.response?.statusCode, fieldErrors: fields, retryAfter: retryAfter);
       }
       if (e.response?.statusCode == 403) throw ApiException('Bạn không có quyền dùng chức năng này', status: 403);
-      if (e.response?.statusCode == 429) throw ApiException('Thao tác quá nhanh, vui lòng thử lại sau', status: 429);
+      if (e.response?.statusCode == 429) throw ApiException('Thao tác quá nhanh, vui lòng thử lại sau', status: 429, retryAfter: retryAfter);
       if (e.response == null) throw ApiException('Không kết nối được máy chủ', offline: true);
-      throw ApiException('Lỗi máy chủ (${e.response?.statusCode})', status: e.response?.statusCode);
+      throw ApiException('Lỗi máy chủ (${e.response?.statusCode})', status: e.response?.statusCode, retryAfter: retryAfter);
     }
   }
 

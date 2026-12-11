@@ -1,3 +1,4 @@
+using LHT.Application.Features.Sync;
 using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -93,18 +94,46 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     // Nhật ký hệ thống
     public DbSet<ApiLog> ApiLogs => Set<ApiLog>();
+    public DbSet<PushOutbox> PushOutbox => Set<PushOutbox>();
 
     public bool IsRelationalDatabase => Database.IsRelational();
 
+    public async Task<long?> MinActiveRowVersionAsync(CancellationToken ct = default)
+    {
+        if (Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) != true) return null;
+        // binary(8) → bigint: big-endian, khớp NumberToBytesConverter<long> của cột PhienBanDongBo
+        return await Database.SqlQueryRaw<long>("SELECT CAST(MIN_ACTIVE_ROWVERSION() AS bigint) AS [Value]").SingleAsync(ct);
+    }
+
+    /// <summary>Thời gian chờ khoá ứng dụng (ms). Test đặt nhỏ để kiểm tra nhánh hết giờ.</summary>
+    public int AppLockTimeoutMs { get; set; } = 10_000;
+
+    /// <summary>
+    /// Lấy khoá độc quyền <paramref name="resource"/> trong transaction hiện tại (sp_getapplock, LockOwner = Transaction).
+    /// Đọc MÃ TRẢ VỀ: 0/1 = có khoá; -1 hết giờ, -2 bị huỷ, -3 deadlock → ném <see cref="AppLockException"/> (503, thử lại được)
+    /// để thao tác cần khoá không chạy; -999 (tham số / không có transaction) → lỗi lập trình.
+    /// </summary>
     public async Task AcquireAppLockAsync(string resource, CancellationToken ct = default)
     {
-        if (Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true)
-        {
-            await Database.ExecuteSqlInterpolatedAsync(
-                $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;",
-                ct);
-        }
+        if (Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) != true) return;
+        if (Database.CurrentTransaction is null)
+            throw new InvalidOperationException($"AcquireAppLockAsync({resource}) phải chạy trong transaction (LockOwner = Transaction)");
+
+        var res = new Microsoft.Data.SqlClient.SqlParameter("@res", System.Data.SqlDbType.NVarChar, 255) { Value = resource };
+        var timeout = new Microsoft.Data.SqlClient.SqlParameter("@timeout", System.Data.SqlDbType.Int) { Value = AppLockTimeoutMs };
+        var rc = new Microsoft.Data.SqlClient.SqlParameter("@rc", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
+        await Database.ExecuteSqlRawAsync(
+            "DECLARE @r int; EXEC @r = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = @timeout; SET @rc = @r;",
+            [res, timeout, rc], ct);
+
+        var result = rc.Value is int v ? v : -999;
+        if (result >= 0) return;
+        ct.ThrowIfCancellationRequested(); // -2 do chính yêu cầu bị huỷ → huỷ, không báo "bận"
+        if (result == -999) throw new InvalidOperationException($"sp_getapplock({resource}) lỗi tham số / phiên (-999)");
+        throw new LHT.Application.Common.AppLockException(resource, result);
     }
+
+    private static readonly HashSet<Type> SyncedTypes = [.. SyncService.Entities.Select(e => e.Type)];
 
     /// <summary>Tên cột dạng văn bản dài → nvarchar(max).</summary>
     private static readonly HashSet<string> LongTextColumns =
@@ -130,6 +159,22 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
             // Id do app sinh (UUID v7), DB không tự sinh.
             entity.Property(nameof(BaseEntity.Id)).ValueGeneratedNever();
+
+            // Bảng được đồng bộ: cột rowversion (SQL Server tự tăng ở MỌI lệnh ghi, kể cả worker / SQL trực tiếp) làm cursor pull.
+            // Thuộc tính ẩn (không nằm trong entity / JSON / SetValues), không phải concurrency token.
+            if (SyncedTypes.Contains(clr))
+            {
+                entity.Property<long>(SyncService.SyncVersionProperty)
+                    .HasColumnType("rowversion")
+                    .HasConversion(new Microsoft.EntityFrameworkCore.Storage.ValueConversion.NumberToBytesConverter<long>())
+                    .ValueGeneratedOnAddOrUpdate()
+                    .IsConcurrencyToken(false)
+                    .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+                if (typeof(OwnedEntity).IsAssignableFrom(clr))
+                    entity.HasIndex(nameof(OwnedEntity.UserId), SyncService.SyncVersionProperty);
+                else
+                    entity.HasIndex(SyncService.SyncVersionProperty);
+            }
 
             // Tên bảng/cột tiếng Việt không dấu + mô tả tiếng Việt có dấu → MS_Description.
             var tableDesc = clr.GetCustomAttribute<DescriptionAttribute>()?.Description;

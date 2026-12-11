@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:lht_money/data/api.dart';
@@ -42,7 +43,7 @@ class _FakeApi extends ApiClient {
   }
 
   @override
-  Future<T> get<T>(String path, {Map<String, dynamic>? query}) async => <String, dynamic>{
+  Future<T> get<T>(String path, {Map<String, dynamic>? query, CancelToken? cancelToken}) async => <String, dynamic>{
     'changes': <String, dynamic>{for (final e in server.entries) e.key: e.value.values.toList()},
     'serverTime': DateTime.now().toUtc().toIso8601String(),
   } as T;

@@ -266,9 +266,19 @@ class AppUpdater extends ChangeNotifier {
     _set(UpdatePhase.idle);
   }
 
+  /// Đang trong download() (kể cả đoạn chuẩn bị trước khi phase = downloading). Đặt ĐỒNG BỘ trước await đầu tiên:
+  /// bấm "Tải" nhanh 2 lần không mở 2 lượt tải cùng ghi một tệp .part.
+  bool _downloadActive = false;
+  bool _cancelRequested = false;
+
+  @visibleForTesting
+  bool get downloadActive => _downloadActive;
+
   Future<void> download() async {
     final r = release;
-    if (r == null || phase == UpdatePhase.downloading || phase == UpdatePhase.verifying) return;
+    if (r == null || _downloadActive || phase == UpdatePhase.downloading || phase == UpdatePhase.verifying || phase == UpdatePhase.installing) return;
+    _downloadActive = true;
+    _cancelRequested = false;
     note = null;
     needsPermission = false;
     try {
@@ -281,9 +291,12 @@ class AppUpdater extends ChangeNotifier {
         );
         return;
       }
+      if (_cancelRequested) throw net.DownloadCancelled();
       await net.cleanUpdateDir(keepVersionCode: r.versionCode, keepSha256: r.sha256);
+      if (_cancelRequested) throw net.DownloadCancelled();
       final d = _download = net.ApkDownload(r.downloadUrl, r.versionCode, r.sizeBytes, r.sha256, trusted: isTrustedUpdateUrl);
       received = await d.existingBytes();
+      if (_cancelRequested) d.cancel();
       _set(UpdatePhase.downloading);
       final path = await d.run((got) {
         received = got;
@@ -308,11 +321,16 @@ class AppUpdater extends ChangeNotifier {
     } catch (e) {
       _download = null;
       _set(UpdatePhase.error, err: '${net.describeError(e)} Phần đã tải được giữ lại để tải tiếp.');
+    } finally {
+      _downloadActive = false;
     }
   }
 
-  /// Huỷ tải: dừng kết nối và xoá tệp dở.
-  void cancelDownload() => _download?.cancel();
+  /// Huỷ tải: dừng kết nối và xoá tệp dở. Bấm huỷ khi còn đang chuẩn bị (chưa mở kết nối) cũng có tác dụng.
+  void cancelDownload() {
+    if (_downloadActive) _cancelRequested = true;
+    _download?.cancel();
+  }
 
   Future<void> _verify(String path) async {
     final r = release!;

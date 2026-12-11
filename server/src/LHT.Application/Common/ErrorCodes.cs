@@ -9,4 +9,6 @@ public static class ErrorCodes
     public const string Unauthorized = "UNAUTHORIZED";
     public const string Forbidden = "FORBIDDEN";
     public const string Conflict = "CONFLICT";
+    /// <summary>Tạm thời không xử lý được (VD không lấy được khoá) — thử lại sau, dữ liệu chưa bị ghi.</summary>
+    public const string Busy = "BUSY";
 }

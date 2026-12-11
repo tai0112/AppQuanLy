@@ -14,7 +14,7 @@ namespace LHT.Application.Features.Social;
 ///  - Xoá phía tôi: chỉ ẩn với chính người thao tác (bảng riêng theo người + tin), đồng bộ mọi thiết bị của họ, không báo cho người khác.
 ///  - Cảm xúc: một cảm xúc / người / tin, đổi hoặc bỏ được; không cho tin đã thu hồi; không gửi thông báo đẩy (tránh spam).
 /// </summary>
-public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifier realtime, IPushSender push)
+public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifier realtime, IPushOutboxSignal? pushSignal = null)
 {
     public const string RecalledText = "Tin nhắn đã được thu hồi";
     private const int ReplyPreviewMax = 200;
@@ -296,6 +296,11 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         conv.LastMessageAt = now;
         var mine = await db.Set<ConversationMember>().FirstAsync(m => m.ConversationId == conversationId && m.MemberUserId == me, ct);
         mine.LastReadMessageId = msg.Id;
+        // Thông báo đẩy: ghi hàng đợi CÙNG giao dịch với tin (mất điện / API khởi động lại sau commit vẫn còn việc để gửi).
+        // Tắt tiếng / chặn / cài đặt thông báo được xét lúc worker gửi.
+        var members = await MemberIdsAsync(conversationId, ct);
+        foreach (var uid in members.Where(u => u != me))
+            db.Set<PushOutbox>().Add(new PushOutbox { Id = Guid.CreateVersion7(), MessageId = msg.Id, RecipientUserId = uid, NextAttemptAt = now });
         try
         {
             await db.SaveChangesAsync(ct);
@@ -309,70 +314,15 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             return await ExistingAsync(me, conversationId, winner, ct);
         }
 
+        pushSignal?.Notify();
         var dto = (await MapAsync(me, [msg], ct))[0];
-        var members = await MemberIdsAsync(conversationId, ct);
         // Bản phát cho mọi thành viên không mang trạng thái riêng của người gửi (ẩn phía tôi / cảm xúc của tôi)
         var shared = dto.ReplyTo is { IsHidden: true } ? (await MapAsync(Guid.Empty, [msg], ct))[0] : dto;
         await realtime.ToUsersChatAsync(members, "MessageReceived", shared, ct);
-
-        var sender = await lookup.UserAsync(me, ct);
-        var preview = msg.Type == MessageType.Image ? "Đã gửi một ảnh" : (msg.Content ?? "");
-        var unmutedTargets = await db.Set<ConversationMember>().AsNoTracking()
-            .Where(m => m.ConversationId == conversationId && m.MemberUserId != me && !m.IsMuted)
-            .Select(m => m.MemberUserId)
-            .ToListAsync(ct);
-        if (unmutedTargets.Count > 0)
-        {
-            var blockedIds = (await db.Set<Friendship>().AsNoTracking()
-                .Where(f => f.Status == FriendshipStatus.Blocked &&
-                    ((f.RequesterId == me && unmutedTargets.Contains(f.AddresseeId)) ||
-                     (f.AddresseeId == me && unmutedTargets.Contains(f.RequesterId))))
-                .Select(f => f.RequesterId == me ? f.AddresseeId : f.RequesterId)
-                .ToListAsync(ct)).ToHashSet();
-            unmutedTargets = unmutedTargets.Where(u => !blockedIds.Contains(u)).ToList();
-        }
-        if (unmutedTargets.Count > 0)
-        {
-            var prefsMap = await db.Set<AppSettings>().AsNoTracking()
-                .Where(s => unmutedTargets.Contains(s.UserId))
-                .ToDictionaryAsync(s => s.UserId, s => s.NotificationJson, ct);
-
-            var normalTargets = new List<Guid>();
-            var privateTargets = new List<Guid>();
-            foreach (var uid in unmutedTargets)
-            {
-                var (enabled, hidePreview) = ParseChatNotifyPrefs(prefsMap.GetValueOrDefault(uid));
-                if (!enabled) continue;
-                if (hidePreview) privateTargets.Add(uid);
-                else normalTargets.Add(uid);
-            }
-
-            var isGroup = conv.Type == ConversationType.Group;
-            var pushTitle = isGroup ? (conv.Name ?? "Nhóm chat") : sender.DisplayName;
-            var pushData = new Dictionary<string, string>
-            {
-                ["type"] = "chat",
-                ["conversationId"] = conversationId.ToString(),
-                ["messageId"] = msg.Id.ToString(),
-                ["senderId"] = me.ToString(),
-                ["conversationType"] = ((int)conv.Type).ToString(),
-            };
-            try
-            {
-                if (normalTargets.Count > 0)
-                    await push.SendManyAsync(normalTargets, pushTitle, isGroup ? $"{sender.DisplayName}: {preview}" : preview, pushData, ct);
-                if (privateTargets.Count > 0)
-                    await push.SendManyAsync(privateTargets, isGroup ? (conv.Name ?? "Nhóm chat") : "Tin nhắn mới", isGroup ? "Có tin nhắn mới trong nhóm" : "Bạn có tin nhắn mới", pushData, ct);
-            }
-            catch
-            {
-                // Lỗi nhà cung cấp push không được làm thất bại việc gửi tin nhắn.
-            }
-        }
         return dto;
     }
 
-    private static (bool Enabled, bool HidePreview) ParseChatNotifyPrefs(string? json)
+    internal static (bool Enabled, bool HidePreview) ParseChatNotifyPrefs(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return (true, false);
         try

@@ -252,10 +252,57 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         return new SyncPushResponse(accepted, rejected, clock.GetUtcNow());
     }
 
-    public async Task<SyncPullResponse> PullAsync(Guid me, DateTimeOffset? since, CancellationToken ct)
+    /// <summary>Thuộc tính ẩn rowversion trên mọi bảng đồng bộ (xem AppDbContext).</summary>
+    public const string SyncVersionProperty = "SyncVersion";
+
+    /// <summary>
+    /// App cũ chỉ gửi since (mốc giờ máy chủ lượt trước). UpdatedAt được gán lúc SaveChanges, TRƯỚC commit → giao dịch commit muộn
+    /// có thể mang UpdatedAt nhỏ hơn mốc đã trả. Lùi since một khoảng để app cũ vẫn kéo được phần lớn ca đó (trùng lặp vô hại:
+    /// app bỏ qua bản ghi cùng nội dung / đang sửa dở). App mới dùng cursor rowversion — không cần.
+    /// </summary>
+    public static readonly TimeSpan LegacySinceOverlap = TimeSpan.FromSeconds(30);
+
+    private const string CursorPrefix = "rv1:";
+
+    /// <summary>Cửa sổ pull: theo rowversion (After, Upper) / theo mốc giờ (Since, app cũ) / đầy đủ (cả hai null).</summary>
+    private sealed record PullWindow(long? After, long? Upper, DateTimeOffset? Since);
+
+    public static string? FormatCursor(long? value) => value is null ? null : CursorPrefix + value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static long? ParseCursor(string? cursor) =>
+        cursor is not null && cursor.StartsWith(CursorPrefix, StringComparison.Ordinal) &&
+        long.TryParse(cursor.AsSpan(CursorPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var v) && v >= 0
+            ? v : null;
+
+    /// <summary>
+    /// MIN_ACTIVE_ROWVERSION(): rowversion nhỏ nhất còn có thể thuộc giao dịch CHƯA commit. Mọi bản ghi có rowversion nhỏ hơn
+    /// đều đã commit → dùng làm cận trên của lượt pull và cursor kế tiếp (= giá trị − 1). Thứ tự commit được bảo đảm,
+    /// không suy từ mốc giờ hay Id.
+    /// </summary>
+    private Task<long?> MinActiveRowVersionAsync(CancellationToken ct) => db.MinActiveRowVersionAsync(ct);
+
+    /// <summary>
+    /// Kéo thay đổi. Ưu tiên [cursor] (app mới) — chỉ trả thay đổi ĐÃ COMMIT trong (cursor, MIN_ACTIVE_ROWVERSION), kể cả ghi từ worker /
+    /// SQL trực tiếp, xoá mềm. Không cursor + có [since] → chế độ app cũ (lùi <see cref="LegacySinceOverlap"/>). Không gì → đầy đủ.
+    /// Cursor lớn hơn mốc hiện tại (CSDL khôi phục từ sao lưu…) → trả ảnh chụp đầy đủ, Reset = true.
+    /// Lịch trình người dùng vừa được mời / chấp nhận trong cửa sổ → kèm toàn bộ dữ liệu lịch trình đó (bản ghi cũ hơn cursor).
+    /// </summary>
+    public async Task<SyncPullResponse> PullAsync(Guid me, DateTimeOffset? since, CancellationToken ct, string? cursor = null)
     {
         var serverTime = clock.GetUtcNow();
-        var from = since ?? DateTimeOffset.MinValue;
+        var upper = await MinActiveRowVersionAsync(ct);
+        var after = ParseCursor(cursor);
+        var reset = false;
+        PullWindow window;
+        if (after is not null && upper is not null)
+        {
+            if (after.Value < upper.Value) window = new(after, upper, null);
+            else { window = new(null, null, null); reset = true; }
+        }
+        else if (since is not null) window = new(null, null, since.Value - LegacySinceOverlap);
+        else window = new(null, null, null);
+
+        var granted = await GrantedEventsAsync(me, window, ct);
         var result = new Dictionary<string, List<JsonElement>>();
         var canPullDebt = perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
         var canPullNetWorth = perms is null || await perms.HasAsync(me, Perm.TaiSanRong, ct);
@@ -263,11 +310,23 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         {
             if (!canPullDebt && (type == typeof(Debt) || type == typeof(DebtPayment))) continue;
             if (!canPullNetWorth && NetWorthEntities.Contains(name)) continue;
-            var task = (Task<List<JsonElement>>)PullMethod.MakeGenericMethod(type).Invoke(this, [me, from, ct])!;
+            var task = (Task<List<JsonElement>>)PullMethod.MakeGenericMethod(type).Invoke(this, [me, window, granted, ct])!;
             var items = await task;
             if (items.Count > 0) result[name] = items;
         }
-        return new SyncPullResponse(result, serverTime);
+        return new SyncPullResponse(result, serverTime, FormatCursor(upper - 1), reset);
+    }
+
+    /// <summary>Lịch trình người dùng vừa được thêm / chấp nhận tham gia trong cửa sổ pull (quyền truy cập mới).</summary>
+    private async Task<HashSet<Guid>> GrantedEventsAsync(Guid me, PullWindow w, CancellationToken ct)
+    {
+        if (w.After is null && w.Since is null) return []; // kéo đầy đủ đã gồm mọi lịch trình
+        var q = db.Set<EventParticipant>().IgnoreQueryFilters().AsNoTracking()
+            .Where(p => p.ParticipantUserId == me && p.DeletedAt == null && p.Status != ParticipantStatus.Declined);
+        q = w.After is { } a
+            ? q.Where(p => EF.Property<long>(p, SyncVersionProperty) > a && EF.Property<long>(p, SyncVersionProperty) < w.Upper!.Value)
+            : q.Where(p => p.UpdatedAt > w.Since!.Value);
+        return [.. await q.Select(p => p.EventId).Distinct().ToListAsync(ct)];
     }
 
     private Task<string?> RunUpsert(Guid me, SyncChange change, HashSet<Guid> sharedEvents, CancellationToken ct)
@@ -407,7 +466,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
 
     // ---------------------------------------------------------------- Pull
 
-    private async Task<List<JsonElement>> PullEntityAsync<T>(Guid me, DateTimeOffset since, CancellationToken ct) where T : BaseEntity
+    private async Task<List<JsonElement>> PullEntityAsync<T>(Guid me, PullWindow w, HashSet<Guid> granted, CancellationToken ct) where T : BaseEntity
     {
         var set = db.Set<T>().IgnoreQueryFilters().AsNoTracking();
         var accessibleEvents = db.Set<Event>().IgnoreQueryFilters().Where(e => e.UserId == me).Select(e => e.Id)
@@ -425,7 +484,33 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
             _ => set.Where(OwnedBy<T>(me)),
         };
 
-        var list = await q.Where(x => x.UpdatedAt > since).OrderBy(x => x.UpdatedAt).ToListAsync(ct);
+        List<T> list;
+        if (w.After is { } after)
+        {
+            var upper = w.Upper!.Value;
+            list = await q.Where(x => EF.Property<long>(x, SyncVersionProperty) > after && EF.Property<long>(x, SyncVersionProperty) < upper)
+                .OrderBy(x => EF.Property<long>(x, SyncVersionProperty)).ToListAsync(ct);
+        }
+        else if (w.Since is { } since) list = await q.Where(x => x.UpdatedAt > since).OrderBy(x => x.UpdatedAt).ToListAsync(ct);
+        else list = await q.ToListAsync(ct);
+
+        // Quyền xem lịch trình mới cấp: dữ liệu cũ của lịch trình đó không nằm trong cửa sổ → kéo kèm toàn bộ
+        if (granted.Count > 0 && (w.After is not null || w.Since is not null))
+        {
+            var extra = typeof(T) switch
+            {
+                var t when t == typeof(Event) => await q.Where(x => granted.Contains(x.Id)).ToListAsync(ct),
+                var t when t == typeof(EventPhoto) => (await ((IQueryable<EventPhoto>)q).Where(x => granted.Contains(x.EventId)).ToListAsync(ct)).Cast<T>().ToList(),
+                var t when t == typeof(EventItem) => (await ((IQueryable<EventItem>)q).Where(x => granted.Contains(x.EventId)).ToListAsync(ct)).Cast<T>().ToList(),
+                var t when t == typeof(EventParticipant) => (await ((IQueryable<EventParticipant>)q).Where(x => granted.Contains(x.EventId)).ToListAsync(ct)).Cast<T>().ToList(),
+                _ => [],
+            };
+            if (extra.Count > 0)
+            {
+                var seen = list.Select(x => x.Id).ToHashSet();
+                list.AddRange(extra.Where(x => seen.Add(x.Id)));
+            }
+        }
         return list.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList();
     }
 

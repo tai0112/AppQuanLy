@@ -21,8 +21,21 @@ class Realtime extends ChangeNotifier {
   Stream<RtEvent> get events => _events.stream;
   bool get connected => _notify?.state == HubConnectionState.Connected;
 
-  static const _chatMethods = ['MessageReceived', 'MessageRead', 'Typing', 'ConversationCreated', 'MessageUpdated', 'MessageHidden', 'MessageReactions'];
-  static const _notifyMethods = ['Notification', 'PostCreated', 'SyncHint', 'PresenceChanged', 'ProfileUpdated'];
+  @visibleForTesting
+  static const chatMethods = ['MessageReceived', 'MessageRead', 'Typing', 'ConversationCreated', 'MessageUpdated', 'MessageHidden', 'MessageReactions'];
+
+  /// Phải khớp tên máy chủ gửi qua NotificationHub (IRealtimeNotifier.ToUsersAsync) — thiếu tên nào thì listener tương ứng không bao giờ chạy.
+  @visibleForTesting
+  static const notifyMethods = [
+    'Notification',
+    'PostCreated',
+    'PostUpdated',
+    'PostReactions',
+    'RelationshipChanged',
+    'SyncHint',
+    'PresenceChanged',
+    'ProfileUpdated',
+  ];
 
   Future<void> connect(String baseUrl, Future<String> Function() token) async {
     await disconnect();
@@ -33,10 +46,10 @@ class Realtime extends ChangeNotifier {
 
     _chat = build('/hubs/chat');
     _notify = build('/hubs/notifications');
-    for (final m in _chatMethods) {
+    for (final m in chatMethods) {
       _chat!.on(m, (args) => _emit(m, args));
     }
-    for (final m in _notifyMethods) {
+    for (final m in notifyMethods) {
       _notify!.on(m, (args) => _emit(m, args));
     }
     for (final c in [_chat!, _notify!]) {

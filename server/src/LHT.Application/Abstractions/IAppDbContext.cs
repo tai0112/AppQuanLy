@@ -14,5 +14,7 @@ public interface IAppDbContext
     bool IsRelationalDatabase { get; }
     /// <summary>Khoá ứng dụng theo tài nguyên trong phạm vi transaction hiện tại (SQL Server sp_getapplock).</summary>
     Task AcquireAppLockAsync(string resource, CancellationToken ct = default);
+    /// <summary>MIN_ACTIVE_ROWVERSION() (SQL Server): mọi rowversion nhỏ hơn giá trị này đều đã commit. null nếu không phải SQL Server.</summary>
+    Task<long?> MinActiveRowVersionAsync(CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
