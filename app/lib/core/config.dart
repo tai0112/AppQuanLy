@@ -22,6 +22,28 @@ class AppConfig {
     return 'http://localhost:5000';
   }
 
+  // ── Cập nhật APK (Android phân phối trực tiếp) ─────────────────────────────────────────────────────────────
+  // Máy chủ phát hành CHỐT lúc build — đổi "Máy chủ" trong Cài đặt KHÔNG đổi nơi lấy APK.
+  //   --dart-define=UPDATE_URL=https://...        máy chủ phát hành khác (mặc định = prodApiUrl)
+  //   --dart-define=UPDATE_HOSTS=cdn.example.com  thêm host tải APK tin cậy (phân cách dấu phẩy, kiểm cả sau redirect)
+  //   --dart-define=DIRECT_APK=false              tắt mục Cập nhật ứng dụng (VD bản phát qua cửa hàng)
+  static const _updateUrl = String.fromEnvironment('UPDATE_URL');
+  static const _updateHosts = String.fromEnvironment('UPDATE_HOSTS');
+  static const directApkChannel = bool.fromEnvironment('DIRECT_APK', defaultValue: true);
+
+  /// Gốc máy chủ phát hành. Bản debug (chưa đặt UPDATE_URL) dùng máy chủ dev để thử nghiệm.
+  static String updateBaseUrl() => _updateUrl.isNotEmpty ? _updateUrl : (kReleaseMode ? prodApiUrl : defaultApiUrl());
+
+  /// Host được phép phục vụ manifest / APK.
+  static Set<String> trustedUpdateHosts() => {
+    Uri.parse(updateBaseUrl()).host.toLowerCase(),
+    for (final h in _updateHosts.split(','))
+      if (h.trim().isNotEmpty) h.trim().toLowerCase(),
+  };
+
+  /// Chỉ bản debug mới cho phép http (máy chủ dev trong LAN); bản phát hành bắt buộc HTTPS.
+  static bool get updateAllowsHttp => !kReleaseMode;
+
   static const syncInterval = Duration(seconds: 60);
   static const appName = 'LinTin';
 }

@@ -13,6 +13,7 @@ import 'data/local_store.dart';
 import 'features/accounts.dart';
 import 'features/admin.dart';
 import 'features/api_logs.dart';
+import 'features/app_update_page.dart';
 import 'features/system_logs.dart';
 import 'features/moderation.dart';
 import 'features/budgets.dart';
@@ -243,6 +244,7 @@ final router = GoRouter(
     GoRoute(path: '/settings/banner', pageBuilder: (c, s) => _page(s, const GlobalBannerPage())),
     GoRoute(path: '/settings/menu', pageBuilder: (c, s) => _page(s, const MenuConfigPage())),
     GoRoute(path: '/settings/sync', pageBuilder: (c, s) => _page(s, const SyncStatusPage())),
+    GoRoute(path: '/settings/app-update', pageBuilder: (c, s) => _page(s, const AppUpdatePage())),
     GoRoute(path: '/settings/import-mm', pageBuilder: (c, s) => _page(s, const MoneyManagerImportPage())),
     GoRoute(path: '/settings/notifications', pageBuilder: (c, s) => _page(s, const NotifySettingsPage())),
     GoRoute(path: '/settings/time', pageBuilder: (c, s) => _page(s, const TimeSettingsPage())),

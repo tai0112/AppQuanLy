@@ -1,9 +1,11 @@
 import 'dart:typed_data';
+
 import 'package:flutter/painting.dart' show PaintingBinding;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
+import 'data/app_update.dart';
 import 'data/api.dart';
 import 'data/couple.dart';
 import 'data/home_style.dart';
@@ -58,6 +60,9 @@ final syncProvider = ChangeNotifierProvider<SyncEngine>((ref) => services.sync);
 final realtimeProvider = ChangeNotifierProvider<Realtime>((ref) => services.realtime);
 final sessionProvider = ChangeNotifierProvider<Session>((ref) => services.session);
 final apiProvider = Provider<ApiClient>((ref) => services.api);
+
+/// Cài đặt → Cập nhật ứng dụng (Android APK trực tiếp): một bộ điều khiển dùng chung, giữ tiến độ tải khi rời màn.
+final appUpdaterProvider = ChangeNotifierProvider<AppUpdater>((ref) => AppUpdater(services.store));
 final notifierProvider = Provider<LocalNotifier>((ref) => services.notifier);
 
 /// Truy vấn tài chính, tự tính lại khi dữ liệu local thay đổi.

@@ -1,8 +1,41 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// ── Ký bản release ───────────────────────────────────────────────────────────────────────────────────────────────
+// MỌI máy build / CI phải ký bằng CÙNG một keystore + alias, nếu không Android từ chối cài đè (người dùng phải gỡ app → mất dữ liệu offline).
+// Nguồn (ưu tiên biến môi trường cho CI, sau đó android/key.properties — file này đã được .gitignore):
+//   LINTIN_KEYSTORE_PATH / storeFile · LINTIN_KEYSTORE_PASSWORD / storePassword · LINTIN_KEY_ALIAS / keyAlias · LINTIN_KEY_PASSWORD / keyPassword
+// Mẫu: android/key.properties.example. Hướng dẫn: docs/android-release.md. Thiếu cấu hình → build release DỪNG với lỗi rõ ràng.
+val keystoreProperties = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProperties.getProperty(prop)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = signingValue("LINTIN_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = signingValue("LINTIN_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("LINTIN_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("LINTIN_KEY_PASSWORD", "keyPassword")
+val releaseStoreFile = releaseStorePath?.let { rootProject.file(it) }
+val releaseSigningProblem: String? = when {
+    releaseStorePath == null || releaseStorePassword == null || releaseKeyAlias == null || releaseKeyPassword == null ->
+        "Thiếu cấu hình ký release (storeFile, storePassword, keyAlias, keyPassword)."
+    releaseStoreFile?.exists() != true -> "Không thấy keystore tại $releaseStoreFile."
+    else -> null
+}
+
+// versionCode Android = 2000 + số build trong pubspec. Lý do: bản APK arm64 đã phát (split-per-abi) mang versionCode 2007;
+// thiếu phần cộng này, mọi bản universal sau (13, 14, …) bị Android coi là hạ cấp trên các máy đó. iOS không bị ảnh hưởng.
+// Phát hành bằng scripts/publish-android.sh (APK universal, KHÔNG --split-per-abi — split sẽ cộng thêm ABI×1000).
+val androidVersionCodeOffset = 2000
 
 android {
     namespace = "vn.lht.lht_money"
@@ -27,20 +60,40 @@ android {
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
-        versionCode = flutter.versionCode
+        versionCode = flutter.versionCode + androidVersionCodeOffset
         versionName = flutter.versionName
+    }
+
+    signingConfigs {
+        if (releaseSigningProblem == null) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Debug build vẫn dùng khoá debug mặc định; release chỉ dùng khoá chuẩn của LinTin (không bao giờ rơi về khoá debug ngầm).
+            signingConfig = if (releaseSigningProblem == null) signingConfigs.getByName("release") else null
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+}
+
+// Đóng gói release mà thiếu khoá → dừng ngay (biên dịch kiểm tra như compileReleaseKotlin vẫn chạy được).
+gradle.taskGraph.whenReady {
+    val problem = releaseSigningProblem ?: return@whenReady
+    val releasePackaging = setOf("assembleRelease", "bundleRelease", "packageRelease", "packageReleaseBundle", "signReleaseBundle", "packageReleaseUniversalApk")
+    val packaging = allTasks.any { t -> t.project == project && t.name in releasePackaging }
+    if (packaging) {
+        throw GradleException("$problem Bản release LinTin phải ký bằng keystore chuẩn — xem docs/android-release.md (không commit keystore/mật khẩu).")
     }
 }
 

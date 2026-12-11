@@ -37,3 +37,5 @@ dist/
 
 # Log hệ thống của API
 server/src/LHT.Api/logs/
+# Bản phát APK Android trên máy chủ (dữ liệu, không phải mã nguồn)
+server/src/LHT.Api/releases/

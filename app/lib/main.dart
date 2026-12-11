@@ -7,6 +7,7 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'app.dart';
 import 'core/http_overrides.dart';
+import 'data/app_update.dart';
 import 'data/background.dart';
 import 'data/home_style.dart';
 import 'data/logic.dart';
@@ -34,6 +35,7 @@ Future<void> main() async {
     runDueRecurringRules(services.store);
     services.sync.start();
     startBackgroundTasks(services);
+    unawaited(AppUpdater.onLaunch(services.store)); // vừa cài bản cập nhật APK → ghi nhận + dọn tệp tải (không gọi mạng)
     runApp(const ProviderScope(child: LhtApp()));
     listenHomeWidgetLaunch();
     // Bấm thông báo ngày quan trọng → mở đúng lịch trình (cả khi app đang tắt).

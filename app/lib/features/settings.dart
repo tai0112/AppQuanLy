@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
+import '../data/app_update.dart' show AppUpdater;
 import '../data/local_store.dart';
 import '../data/models.dart';
 import '../data/session.dart';

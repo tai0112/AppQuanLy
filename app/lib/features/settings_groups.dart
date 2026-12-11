@@ -592,6 +592,16 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
       items: [
         if (version != null)
           _S(id: 'version', icon: Icons.verified_rounded, color: const Color(0xFF0090FF), title: 'Phiên bản', value: version, keywords: 'phien ban version'),
+        if (AppUpdater.supported)
+          _S(
+            id: 'app-update',
+            icon: Icons.system_update_rounded,
+            color: const Color(0xFF30A46C),
+            title: 'Cập nhật ứng dụng',
+            subtitle: 'Kiểm tra và cài bản LinTin mới',
+            keywords: 'cap nhat ung dung phien ban moi apk tai ve update nang cap',
+            onTap: () => context.push('/settings/app-update'),
+          ),
         _S(
           id: 'terms',
           icon: Icons.gavel_rounded,

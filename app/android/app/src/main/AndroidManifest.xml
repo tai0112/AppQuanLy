@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- Lập lại thông báo hẹn giờ sau khi khởi động lại máy / cập nhật app (flutter_local_notifications) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Cài Đặt → Cập nhật ứng dụng: bản APK phân phối trực tiếp tự tải bản mới rồi mở trình cài của Android (người dùng xác nhận).
+         Nếu sau này phát qua Google Play: bỏ quyền này cho bản Play (tools:node="remove" trong manifest của flavor). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Lưu ảnh chat/bài viết vào thư viện (gal): Android 10+ ghi qua MediaStore, không cần quyền.
          Android 9 trở xuống cần WRITE_EXTERNAL_STORAGE (maxSdkVersion 28) — plugin camera đã khai báo sẵn, không thêm lại.
          Không xin quyền đọc / toàn bộ bộ nhớ. -->

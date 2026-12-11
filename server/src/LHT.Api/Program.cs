@@ -73,6 +73,10 @@ builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketRefreshSe
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketQueryService>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketManualEntryService>();
 builder.Services.AddHostedService<MarketPriceWorker>();
+// Cập nhật APK Android phân phối trực tiếp — xem Controllers/AppUpdatesController.cs
+var appUpdateOptions = config.GetSection("AppUpdates").Get<LHT.Application.Features.AppUpdates.AppUpdateOptions>() ?? new();
+builder.Services.AddSingleton(appUpdateOptions);
+builder.Services.AddSingleton<LHT.Application.Features.AppUpdates.AndroidReleaseService>();
 
 // Xác thực JWT (dùng cho cả REST và SignalR)
 var jwtKey = config["Jwt:Key"];

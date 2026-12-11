@@ -1,0 +1,7 @@
+# Sao chép thành android/key.properties (đã .gitignore) trên máy được phép build release.
+# Mọi máy dùng CÙNG keystore + alias; chỉ đường dẫn file là khác nhau. Không commit file thật, không dán mật khẩu vào log/chat.
+# CI: dùng biến môi trường LINTIN_KEYSTORE_PATH, LINTIN_KEYSTORE_PASSWORD, LINTIN_KEY_ALIAS, LINTIN_KEY_PASSWORD thay cho file này.
+storeFile=/duong/dan/tuyet/doi/lintin-release.keystore
+storePassword=
+keyAlias=
+keyPassword=

@@ -54,3 +54,39 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: true
+
+  # Android (APK phân phối trực tiếp, cập nhật qua Cài đặt → Cập nhật ứng dụng).
+  # Cần trong Codemagic:
+  #   - Code signing identities → Android keystores: tải lên ĐÚNG keystore chuẩn của LinTin, reference "lintin_release"
+  #     (Codemagic đưa ra CM_KEYSTORE_PATH / CM_KEYSTORE_PASSWORD / CM_KEY_ALIAS / CM_KEY_PASSWORD).
+  #   - Group "android_publish" (tuỳ chọn, chỉ khi muốn CI tự phát): LINTIN_ADMIN_LOGIN, LINTIN_ADMIN_PASSWORD, LINTIN_PUBLISH=true.
+  # Mặc định chỉ build + kiểm tra fingerprint/package/version rồi lưu artifact — người phụ trách tự phát bằng script.
+  android-release:
+    name: Android APK Release
+    working_directory: app
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      android_signing:
+        - lintin_release
+      # Bỏ dấu # khi đã tạo group "android_publish" (Codemagic báo lỗi nếu group chưa tồn tại)
+      # groups:
+      #   - android_publish
+      flutter: stable
+      java: 17
+    scripts:
+      - name: Get Flutter packages
+        script: |
+          flutter packages pub get
+      - name: Build + verify APK (signer fingerprint, package, versionCode)
+        script: |
+          export LINTIN_KEYSTORE_PATH="$CM_KEYSTORE_PATH" LINTIN_KEYSTORE_PASSWORD="$CM_KEYSTORE_PASSWORD" \
+                 LINTIN_KEY_ALIAS="$CM_KEY_ALIAS" LINTIN_KEY_PASSWORD="$CM_KEY_PASSWORD"
+          ../scripts/publish-android.sh --dry-run
+      - name: Publish to update server (only when LINTIN_PUBLISH=true)
+        script: |
+          if [ "${LINTIN_PUBLISH:-false}" != "true" ]; then echo "Bỏ qua phát hành (LINTIN_PUBLISH != true)"; exit 0; fi
+          ../scripts/publish-android.sh --apk build/app/outputs/flutter-apk/app-release.apk --notes "${LINTIN_RELEASE_NOTES:-}"
+    artifacts:
+      - ../dist/android/*.apk
+      - ../dist/android/*.sha256
