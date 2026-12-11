@@ -33,6 +33,40 @@ void main() {
       expect(r.publishedAt, isNotNull);
     });
 
+    test('chọn APK theo ABI đầu tiên máy hỗ trợ, cùng versionCode', () {
+      final arts = [
+        {'abi': 'armeabi-v7a', 'downloadUrl': '/downloads/android/2014/a32.apk', 'sizeBytes': 2000, 'sha256': 'c' * 64},
+        {'abi': 'arm64-v8a', 'downloadUrl': '/downloads/android/2014/a64.apk', 'sizeBytes': 2100, 'sha256': 'D' * 64},
+      ];
+      final r64 = parseRelease(body({'artifacts': arts}), manifest, abis: ['arm64-v8a', 'armeabi-v7a', 'armeabi'], hosts: hosts)!;
+      expect(r64.abi, 'arm64-v8a');
+      expect(r64.downloadUrl.path, '/downloads/android/2014/a64.apk');
+      expect(r64.sizeBytes, 2100);
+      expect(r64.sha256, 'd' * 64);
+      expect(r64.versionCode, 2014);
+      final r32 = parseRelease(body({'artifacts': arts}), manifest, abis: ['armeabi-v7a', 'armeabi'], hosts: hosts)!;
+      expect(r32.abi, 'armeabi-v7a');
+      // Máy ảo x86_64 có lớp dịch ARM: không có APK x86_64 → dùng arm64
+      expect(parseRelease(body({'artifacts': arts}), manifest, abis: ['x86_64', 'arm64-v8a'], hosts: hosts)!.abi, 'arm64-v8a');
+      // Không biết ABI / không có ABI phù hợp → universal
+      final uni = parseRelease(body({'artifacts': arts}), manifest, hosts: hosts)!;
+      expect(uni.abi, isNull);
+      expect(uni.sizeBytes, 5000);
+      expect(parseRelease(body({'artifacts': arts}), manifest, abis: ['x86'], hosts: hosts)!.abi, isNull);
+    });
+
+    test('artifact lỗi (host lạ, hash sai, thiếu trường) → bỏ qua, dùng universal', () {
+      final arts = [
+        {'abi': 'arm64-v8a', 'downloadUrl': 'https://evil.example/a64.apk', 'sizeBytes': 2100, 'sha256': 'd' * 64},
+        {'abi': 'armeabi-v7a', 'downloadUrl': '/a32.apk', 'sizeBytes': 2000, 'sha256': 'xyz'},
+        {'abi': 'x86_64', 'downloadUrl': '/x.apk'},
+        'rác',
+      ];
+      final r = parseRelease(body({'artifacts': arts}), manifest, abis: ['arm64-v8a', 'armeabi-v7a', 'x86_64'], hosts: hosts)!;
+      expect(r.abi, isNull);
+      expect(r.downloadUrl.path, '/downloads/android/2014/LinTin-1.0.8-2014.apk');
+    });
+
     test('chưa có bản phát → null', () {
       expect(parseRelease({'success': true, 'data': null}, manifest, hosts: hosts), isNull);
     });
@@ -84,9 +118,11 @@ void main() {
     late List<int> payload;
     var failAfter = -1; // ngắt kết nối sau N byte (một lần)
     var supportRange = true;
+    var badRange = false; // 206 với Content-Range lệch phần đã có
     final seenRanges = <String?>[];
 
     bool trusted(Uri u) => u.host == '127.0.0.1';
+    final shaX = '0123456789abcdef' * 4;
 
     setUp(() async {
       dir = await Directory.systemTemp.createTemp('lht-update-');
@@ -94,6 +130,7 @@ void main() {
       payload = List.generate(300 * 1024, (i) => Random(i).nextInt(256));
       failAfter = -1;
       supportRange = true;
+      badRange = false;
       seenRanges.clear();
       server = await HttpServer.bind('127.0.0.1', 0);
       server.listen((req) async {
@@ -106,6 +143,8 @@ void main() {
             if (range != null && supportRange) {
               start = int.parse(RegExp(r'bytes=(\d+)-').firstMatch(range)!.group(1)!);
               res.statusCode = 206;
+              final from = badRange ? start + 1 : start;
+              res.headers.set('content-range', 'bytes $from-${payload.length - 1}/${payload.length}');
             }
             final bytes = payload.sublist(start);
             res.contentLength = bytes.length;
@@ -147,49 +186,65 @@ void main() {
 
     test('tải đủ, đổi tên .part → .apk, tiến độ tăng dần', () async {
       final progress = <int>[];
-      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, trusted: trusted).run(progress.add);
+      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run(progress.add);
       expect(await File(path).readAsBytes(), payload);
-      expect(path.endsWith('LinTin-2014.apk'), isTrue);
+      expect(path.endsWith('LinTin-2014-0123456789abcdef.apk'), isTrue);
       expect(progress.last, payload.length);
       expect(dir.listSync().length, 1);
     });
 
     test('mất kết nối giữa chừng → giữ phần dở, lần sau tải tiếp bằng Range', () async {
       failAfter = 100 * 1024;
-      final d = net.ApkDownload(url('/apk'), 2014, payload.length, trusted: trusted);
+      final d = net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted);
       await expectLater(d.run((_) {}), throwsA(anything));
-      final kept = await net.ApkDownload(url('/apk'), 2014, payload.length, trusted: trusted).existingBytes();
+      final kept = await net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).existingBytes();
       expect(kept, greaterThan(0));
-      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, trusted: trusted).run((_) {});
+      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run((_) {});
       expect(seenRanges.last, 'bytes=$kept-');
       expect(await File(path).readAsBytes(), payload);
     });
 
+    test('206 nhưng Content-Range lệch → bỏ phần dở, tải lại cả tệp, vẫn đúng', () async {
+      failAfter = 80 * 1024;
+      await expectLater(net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run((_) {}), throwsA(anything));
+      badRange = true;
+      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run((_) {});
+      expect(seenRanges.last, isNull); // lượt cuối không gửi Range
+      expect(await File(path).readAsBytes(), payload);
+    });
+
+    test('phần tải dở gắn với đúng tệp: SHA khác → không nối tiếp', () async {
+      failAfter = 60 * 1024;
+      await expectLater(net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run((_) {}), throwsA(anything));
+      expect(await net.ApkDownload(url('/apk'), 2014, payload.length, 'f' * 64, trusted: trusted).existingBytes(), 0);
+      expect(await net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).existingBytes(), greaterThan(0));
+    });
+
     test('máy chủ không hỗ trợ Range → tải lại từ đầu, vẫn đúng', () async {
       failAfter = 50 * 1024;
-      await expectLater(net.ApkDownload(url('/apk'), 2014, payload.length, trusted: trusted).run((_) {}), throwsA(anything));
+      await expectLater(net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run((_) {}), throwsA(anything));
       supportRange = false;
-      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, trusted: trusted).run((_) {});
+      final path = await net.ApkDownload(url('/apk'), 2014, payload.length, shaX, trusted: trusted).run((_) {});
       expect(await File(path).readAsBytes(), payload);
     });
 
     test('redirect cùng host được phép, sang host lạ bị chặn', () async {
-      final ok = await net.ApkDownload(url('/redirect-ok'), 1, payload.length, trusted: trusted).run((_) {});
+      final ok = await net.ApkDownload(url('/redirect-ok'), 1, payload.length, shaX, trusted: trusted).run((_) {});
       expect(await File(ok).length(), payload.length);
       await expectLater(
-        net.ApkDownload(url('/redirect-evil'), 2, payload.length, trusted: trusted).run((_) {}),
+        net.ApkDownload(url('/redirect-evil'), 2, payload.length, shaX, trusted: trusted).run((_) {}),
         throwsA(isA<UpdateException>().having((e) => e.retryable, 'retryable', false)),
       );
     });
 
     test('404 và sai dung lượng báo lỗi rõ; sai dung lượng không giữ tệp dở', () async {
-      await expectLater(net.ApkDownload(url('/none'), 3, 10, trusted: trusted).run((_) {}), throwsA(isA<UpdateException>()));
-      await expectLater(net.ApkDownload(url('/apk'), 4, payload.length - 1, trusted: trusted).run((_) {}), throwsA(isA<UpdateException>()));
-      expect(dir.listSync().where((f) => f.path.contains('LinTin-4')), isEmpty);
+      await expectLater(net.ApkDownload(url('/none'), 3, 10, shaX, trusted: trusted).run((_) {}), throwsA(isA<UpdateException>()));
+      await expectLater(net.ApkDownload(url('/apk'), 4, payload.length - 1, shaX, trusted: trusted).run((_) {}), throwsA(isA<UpdateException>()));
+      expect(dir.listSync().where((f) => f.path.contains('LinTin-4-')), isEmpty);
     });
 
     test('huỷ → xoá tệp dở', () async {
-      final d = net.ApkDownload(url('/slow'), 5, payload.length, trusted: trusted);
+      final d = net.ApkDownload(url('/slow'), 5, payload.length, shaX, trusted: trusted);
       final f = d.run((_) {});
       await Future<void>.delayed(const Duration(milliseconds: 300));
       d.cancel();
@@ -198,12 +253,14 @@ void main() {
     });
 
     test('dọn thư mục: giữ bản đang cần, xoá bản đã cài / tệp lạ', () async {
-      for (final n in ['LinTin-10.apk', 'LinTin-11.apk.part', 'LinTin-12.apk', 'rac.tmp']) {
+      const h = '0123456789abcdef';
+      for (final n in ['LinTin-10-$h.apk', 'LinTin-11-$h.apk.part', 'LinTin-12-$h.apk', 'LinTin-12.apk', 'rac.tmp']) {
         File('${dir.path}/$n').writeAsStringSync('x');
       }
       await net.cleanUpdateDir(installedVersionCode: 11);
-      expect(dir.listSync().map((f) => f.uri.pathSegments.last), ['LinTin-12.apk']);
-      await net.cleanUpdateDir(keepVersionCode: 13);
+      expect(dir.listSync().map((f) => f.uri.pathSegments.last), ['LinTin-12-$h.apk']);
+      // Cùng versionCode nhưng tệp khác (đổi sang APK ABI khác) → xoá
+      await net.cleanUpdateDir(keepVersionCode: 12, keepSha256: 'f' * 64);
       expect(dir.listSync(), isEmpty);
     });
   });

@@ -23,6 +23,7 @@ class AndroidRelease {
     required this.sha256,
     required this.publishedAt,
     this.releaseNotes,
+    this.abi,
   });
   final int versionCode;
   final String versionName;
@@ -31,16 +32,22 @@ class AndroidRelease {
   final String sha256;
   final DateTime? publishedAt;
   final String? releaseNotes;
+
+  /// APK riêng cho ABI này (nhẹ hơn); null = APK universal.
+  final String? abi;
 }
 
 /// Bản đang cài (đọc từ PackageManager — nguồn duy nhất đáng tin về versionCode / chữ ký).
 @immutable
 class InstalledApp {
-  const InstalledApp({required this.packageName, required this.versionCode, required this.versionName, required this.certSha256});
+  const InstalledApp({required this.packageName, required this.versionCode, required this.versionName, required this.certSha256, this.abis = const []});
   final String packageName;
   final int versionCode;
   final String versionName;
   final List<String> certSha256;
+
+  /// Build.SUPPORTED_ABIS (thứ tự ưu tiên của hệ điều hành).
+  final List<String> abis;
 }
 
 /// Kết quả đọc APK đã tải (native).
@@ -71,7 +78,9 @@ bool isTrustedUpdateUrl(Uri u, {Set<String>? hosts, bool? allowHttp}) {
 }
 
 /// Đọc payload manifest. `data == null` → chưa có bản phát. Trường thiếu / sai kiểu / URL không tin cậy → lỗi.
-AndroidRelease? parseRelease(Object? body, Uri manifestUrl, {Set<String>? hosts, bool? allowHttp}) {
+/// [abis]: ABI máy hỗ trợ theo thứ tự ưu tiên → dùng APK theo ABI đầu tiên có trong `artifacts` (cùng versionCode,
+/// nhẹ hơn); artifact lỗi / không có ABI phù hợp → APK universal.
+AndroidRelease? parseRelease(Object? body, Uri manifestUrl, {List<String> abis = const [], Set<String>? hosts, bool? allowHttp}) {
   if (body is! Map || body['success'] != true) throw const UpdateException('Máy chủ trả dữ liệu cập nhật không hợp lệ');
   final d = body['data'];
   if (d == null) return null;
@@ -88,14 +97,36 @@ AndroidRelease? parseRelease(Object? body, Uri manifestUrl, {Set<String>? hosts,
   }
   final notes = d['releaseNotes'];
   final published = d['publishedAt'];
+  var pick = (url: download, size: size, sha: hash, abi: null as String?);
+  final arts = d['artifacts'];
+  if (arts is List && abis.isNotEmpty) {
+    final byAbi = <String, ({Uri url, int size, String sha})>{};
+    for (final a in arts) {
+      if (a is! Map) continue;
+      final abi = a['abi'], aUrl = a['downloadUrl'], aSize = a['sizeBytes'], aSha = a['sha256'];
+      if (abi is! String || aUrl is! String || aSize is! int || aSize <= 0 || aSha is! String) continue;
+      final h = aSha.toLowerCase();
+      final u = manifestUrl.resolve(aUrl);
+      if (!_hex64.hasMatch(h) || !isTrustedUpdateUrl(u, hosts: hosts, allowHttp: allowHttp)) continue;
+      byAbi[abi] = (url: u, size: aSize, sha: h);
+    }
+    for (final abi in abis) {
+      final a = byAbi[abi];
+      if (a != null) {
+        pick = (url: a.url, size: a.size, sha: a.sha, abi: abi);
+        break;
+      }
+    }
+  }
   return AndroidRelease(
     versionCode: vc,
     versionName: name,
-    downloadUrl: download,
-    sizeBytes: size,
-    sha256: hash,
+    downloadUrl: pick.url,
+    sizeBytes: pick.size,
+    sha256: pick.sha,
     publishedAt: published is String ? DateTime.tryParse(published)?.toLocal() : null,
     releaseNotes: notes is String && notes.trim().isNotEmpty ? notes.trim() : null,
+    abi: pick.abi,
   );
 }
 
@@ -183,6 +214,7 @@ class AppUpdater extends ChangeNotifier {
       versionCode: (m['versionCode'] as num).toInt(),
       versionName: m['versionName'] as String? ?? '',
       certSha256: [for (final c in (m['certSha256'] as List? ?? const [])) c as String],
+      abis: [for (final a in (m['abis'] as List? ?? const [])) a as String],
     );
   }
 
@@ -206,15 +238,15 @@ class AppUpdater extends ChangeNotifier {
       final app = await _installed();
       final manifest = Uri.parse(AppConfig.updateBaseUrl()).resolve('/api/v1/app-updates/android/latest');
       final body = await net.fetchJson(manifest, trusted: isTrustedUpdateUrl);
-      final r = parseRelease(body, manifest);
+      final r = parseRelease(body, manifest, abis: app.abis);
       if (r == null || r.versionCode <= app.versionCode) {
         release = null;
         _set(UpdatePhase.upToDate);
         unawaited(net.cleanUpdateDir(keepVersionCode: null));
         return;
       }
-      // Bản khác bản đang tải dở → bỏ tệp cũ
-      if (release?.versionCode != r.versionCode) {
+      // Bản / tệp khác bản đang tải dở → bỏ tệp cũ
+      if (release?.versionCode != r.versionCode || release?.sha256 != r.sha256) {
         received = 0;
         _apkPath = null;
       }
@@ -249,8 +281,8 @@ class AppUpdater extends ChangeNotifier {
         );
         return;
       }
-      await net.cleanUpdateDir(keepVersionCode: r.versionCode);
-      final d = _download = net.ApkDownload(r.downloadUrl, r.versionCode, r.sizeBytes, trusted: isTrustedUpdateUrl);
+      await net.cleanUpdateDir(keepVersionCode: r.versionCode, keepSha256: r.sha256);
+      final d = _download = net.ApkDownload(r.downloadUrl, r.versionCode, r.sizeBytes, r.sha256, trusted: isTrustedUpdateUrl);
       received = await d.existingBytes();
       _set(UpdatePhase.downloading);
       final path = await d.run((got) {

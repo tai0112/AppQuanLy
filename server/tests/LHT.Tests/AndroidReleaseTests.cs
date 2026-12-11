@@ -174,4 +174,80 @@ public sealed class AndroidReleaseTests : IDisposable
         Assert.Contains(true, results);
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, "android"), "*.tmp", SearchOption.AllDirectories));
     }
+
+    [Fact]
+    public async Task Ban_phat_theo_ABI_chi_cong_bo_khi_du_tep_va_manifest_co_artifact()
+    {
+        var s = Svc();
+        var uni = FakeApk(6000, 1);
+        var arm64 = FakeApk(3500, 2);
+        var arm32 = FakeApk(3400, 3);
+        await s.CreateAsync(new(2016, "1.0.10", uni.Length, Sha(uni), null,
+            [new("arm64-v8a", arm64.Length, Sha(arm64)), new("armeabi-v7a", arm32.Length, Sha(arm32))]));
+        await s.UploadAsync(2016, new MemoryStream(uni));
+        await s.UploadAsync(2016, new MemoryStream(arm64), abi: "arm64-v8a");
+        await Assert.ThrowsAsync<AppException>(() => s.PublishAsync(2016)); // thiếu armeabi-v7a
+        Assert.Null(await s.GetLatestAsync());
+
+        // Sai hash cho ABI → từ chối, không đánh dấu đã tải
+        await Assert.ThrowsAsync<AppException>(() => s.UploadAsync(2016, new MemoryStream(FakeApk(3400, 9)), abi: "armeabi-v7a"));
+        await Assert.ThrowsAsync<AppException>(() => s.UploadAsync(2016, new MemoryStream(arm32), abi: "x86")); // ABI không khai báo
+        await s.UploadAsync(2016, new MemoryStream(arm32), abi: "armeabi-v7a");
+        Assert.NotNull(await s.ResolveFileAsync(2016, "LinTin-1.0.10-2016-arm64-v8a.apk"));
+
+        // Chạy lại script (trước khi công bố) với đúng các tệp → hợp lệ; khác một tệp ABI → phải tăng versionCode
+        var again = await s.CreateAsync(new(2016, "1.0.10", uni.Length, Sha(uni), null,
+            [new("armeabi-v7a", arm32.Length, Sha(arm32)), new("arm64-v8a", arm64.Length, Sha(arm64))]));
+        Assert.True(again.Uploaded);
+        await Assert.ThrowsAsync<AppException>(() => s.CreateAsync(new(2016, "1.0.10", uni.Length, Sha(uni), null,
+            [new("armeabi-v7a", arm32.Length, Sha(arm32)), new("arm64-v8a", arm64.Length, Sha(FakeApk(3500, 7)))])));
+
+        await s.PublishAsync(2016);
+        var dto = s.ToDto((await s.GetLatestAsync())!);
+        Assert.Equal("/downloads/android/2016/LinTin-1.0.10-2016.apk", dto.DownloadUrl);
+        Assert.Equal(2, dto.Artifacts.Count);
+        var a64 = dto.Artifacts.Single(a => a.Abi == "arm64-v8a");
+        Assert.Equal("/downloads/android/2016/LinTin-1.0.10-2016-arm64-v8a.apk", a64.DownloadUrl);
+        Assert.Equal(Sha(arm64), a64.Sha256);
+        Assert.Equal(arm64.Length, a64.SizeBytes);
+
+    }
+
+    [Fact]
+    public async Task Khai_bao_ABI_sai_hoac_trung_bi_tu_choi()
+    {
+        var s = Svc();
+        var uni = FakeApk(2000);
+        await Assert.ThrowsAsync<AppException>(() => s.CreateAsync(new(30, "1.2", uni.Length, Sha(uni), null, [new("mips", 10, Sha(uni))])));
+        await Assert.ThrowsAsync<AppException>(() =>
+            s.CreateAsync(new(30, "1.2", uni.Length, Sha(uni), null, [new("arm64-v8a", 10, Sha(uni)), new("arm64-v8a", 10, Sha(uni))])));
+        await Assert.ThrowsAsync<AppException>(() => s.CreateAsync(new(30, "1.2", uni.Length, Sha(uni), null, [new("arm64-v8a", 10, "abc")])));
+    }
+
+    [Fact]
+    public async Task Tep_ABI_mat_tren_dia_thi_manifest_bo_rieng_ABI_do()
+    {
+        var s = Svc();
+        var uni = FakeApk(2500, 4);
+        var arm64 = FakeApk(1500, 5);
+        await s.CreateAsync(new(40, "1.3", uni.Length, Sha(uni), null, [new("arm64-v8a", arm64.Length, Sha(arm64))]));
+        await s.UploadAsync(40, new MemoryStream(uni));
+        await s.UploadAsync(40, new MemoryStream(arm64), abi: "arm64-v8a");
+        await s.PublishAsync(40);
+        File.Delete(Path.Combine(_root, "android", "40", "LinTin-1.3-40-arm64-v8a.apk"));
+        var latest = await s.GetLatestAsync();
+        Assert.NotNull(latest); // universal vẫn phát
+        Assert.Empty(s.ToDto(latest!).Artifacts);
+    }
+
+    [Fact]
+    public async Task Ban_cu_khong_co_artifact_van_doc_duoc()
+    {
+        var s = Svc();
+        var apk = FakeApk(2200, 6);
+        await Ship(s, 2015, apk, "1.0.9");
+        var dto = s.ToDto((await s.GetLatestAsync())!);
+        Assert.Empty(dto.Artifacts);
+        Assert.Equal(Sha(apk), dto.Sha256);
+    }
 }

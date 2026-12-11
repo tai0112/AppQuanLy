@@ -14,7 +14,12 @@
   .\scripts\publish-android.ps1 -Apk D:\LinTin-1.0.9-2015.apk -NotesFile notes.txt
   Dung APK co san, bo buoc build.
 
+.EXAMPLE
+  .\scripts\publish-android.ps1 -NoSplit -NotesFile notes.txt
+  Chi phat APK universal (bo APK theo ABI).
+
 .NOTES
+  Mac dinh build APK universal + APK rieng arm64-v8a / armeabi-v7a (nhe hon ~40%), cung versionCode; app tu chon APK theo ABI.
   Chay duoc tren Windows PowerShell 5.1 va PowerShell 7. Neu bi chan: PowerShell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 ...
   Bien moi truong (tuy chon):
     LINTIN_EXPECTED_CERT_SHA256   fingerprint chung chi ky da duyet (mac dinh: khoa da ky moi APK da phat)
@@ -30,6 +35,7 @@ param(
     [string]$Notes = '',
     [string]$NotesFile = '',
     [string]$Apk = '',
+    [switch]$NoSplit,
     [switch]$DryRun
 )
 
@@ -118,6 +124,8 @@ $env:JAVA_HOME = $javaHome
 $env:Path = (Join-Path $javaHome 'bin') + ';' + $env:Path
 Write-Host "   Java: $javaHome"
 
+$AbiApks = [ordered]@{}
+
 # ── 1. Build ────────────────────────────────────────────────────────────────────────────────────────────────────
 if (-not $Apk) {
     Step 'Build APK release (arm + arm64, universal - khong split-per-abi)'
@@ -148,12 +156,27 @@ if (-not $Apk) {
             $buildArgs = @('--build-name', $newName, '--build-number', "$newBuild")
         }
     }
+    $apkOut = Join-Path $AppDir 'build\app\outputs\flutter-apk'
+    if (Test-Path $apkOut) { Get-ChildItem $apkOut -Filter 'app-*release.apk' -File | Remove-Item -Force } # khong lan APK cu
     Push-Location $AppDir
     try {
         & $flutter build apk --release --target-platform android-arm,android-arm64 @buildArgs
         if ($LASTEXITCODE -ne 0) { Fail 'flutter build that bai (xem loi phia tren; thieu khoa ky -> xem docs/android-release.md).' }
+        if (-not $NoSplit) {
+            # APK rieng tung ABI (~40% nhe hon universal), cung versionCode (build.gradle.kts bo phan cong ABIx1000 cua Flutter)
+            Step 'Build APK theo ABI (arm64-v8a, armeabi-v7a)'
+            & $flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 @buildArgs
+            if ($LASTEXITCODE -ne 0) { Fail 'flutter build --split-per-abi that bai (xem loi phia tren).' }
+        }
     } finally { Pop-Location }
-    $Apk = Join-Path $AppDir 'build\app\outputs\flutter-apk\app-release.apk'
+    $Apk = Join-Path $apkOut 'app-release.apk'
+    if (-not $NoSplit) {
+        foreach ($abi in 'arm64-v8a', 'armeabi-v7a') {
+            $p = Join-Path $apkOut "app-$abi-release.apk"
+            if (-not (Test-Path $p)) { Fail "Khong thay APK $abi sau khi build: $p" }
+            $AbiApks[$abi] = $p
+        }
+    }
 }
 if (-not (Test-Path $Apk)) { Fail "Khong thay APK: $Apk" }
 $Apk = (Resolve-Path $Apk).Path
@@ -166,27 +189,38 @@ function Invoke-Native([scriptblock]$Cmd) {
     $ErrorActionPreference = 'Continue'
     try { return (& $Cmd 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $old }
 }
-$certOut = (Invoke-Native { & $apksigner verify --print-certs $Apk }) -join "`n"
-if ($LASTEXITCODE -ne 0) { Fail "apksigner verify that bai:`n$certOut" }
-$signers = @([regex]::Matches($certOut, 'Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})') |
-    ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
-if ($signers.Count -ne 1) { Fail "APK co $($signers.Count) signer: $($signers -join ', ')" }
-$cert = $signers[0]
-if ($cert -ne $expected) { Fail "Chung chi ky $cert khac fingerprint da duyet $expected - KHONG phat (nguoi dung cu se khong cai de duoc)." }
+# Kiem tra mot APK: chu ky = fingerprint da duyet, dung package; tra ve versionCode/versionName/size/sha256/native-code
+function Test-Apk([string]$Path) {
+    $certOut = (Invoke-Native { & $apksigner verify --print-certs $Path }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { Fail "apksigner verify that bai ($Path):`n$certOut" }
+    $signers = @([regex]::Matches($certOut, 'Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})') |
+        ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
+    if ($signers.Count -ne 1) { Fail "APK co $($signers.Count) signer: $($signers -join ', ')" }
+    $cert = $signers[0]
+    if ($cert -ne $expected) { Fail "Chung chi ky $cert khac fingerprint da duyet $expected - KHONG phat (nguoi dung cu se khong cai de duoc)." }
 
-$badging = @(Invoke-Native { & $aapt2 dump badging $Apk }) | Where-Object { $_ -like 'package:*' } | Select-Object -First 1
-if (-not $badging) { Fail 'aapt2 khong doc duoc APK' }
-$m = [regex]::Match([string]$badging, "^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'")
-if (-not $m.Success) { Fail "Khong doc duoc package/version tu: $badging" }
-$pkg = $m.Groups[1].Value
-$vc = [long]$m.Groups[2].Value
-$vn = $m.Groups[3].Value
-if ($pkg -ne $Package) { Fail "Package $pkg khac $Package" }
-$size = (Get-Item $Apk).Length
-if ($size -gt $MaxBytes) { Fail "APK $size byte vuot gioi han $MaxBytes (Cloudflare chan upload > 100 MB)" }
-$sha = (Get-FileHash -Algorithm SHA256 $Apk).Hash.ToLowerInvariant()
-Write-Host "  package=$pkg versionName=$vn versionCode=$vc size=$size"
-Write-Host "  cert=$cert"
+    $lines = @(Invoke-Native { & $aapt2 dump badging $Path })
+    $badging = $lines | Where-Object { $_ -like 'package:*' } | Select-Object -First 1
+    if (-not $badging) { Fail "aapt2 khong doc duoc APK $Path" }
+    $m = [regex]::Match([string]$badging, "^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'")
+    if (-not $m.Success) { Fail "Khong doc duoc package/version tu: $badging" }
+    if ($m.Groups[1].Value -ne $Package) { Fail "Package $($m.Groups[1].Value) khac $Package" }
+    $native = @($lines | Where-Object { $_ -like 'native-code:*' } | ForEach-Object { [regex]::Matches($_, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })
+    $size = (Get-Item $Path).Length
+    if ($size -gt $MaxBytes) { Fail "APK $size byte vuot gioi han $MaxBytes (Cloudflare chan upload > 100 MB)" }
+    return [pscustomobject]@{
+        Path = $Path; Cert = $cert; VersionCode = [long]$m.Groups[2].Value; VersionName = $m.Groups[3].Value
+        Size = $size; Sha = (Get-FileHash -Algorithm SHA256 $Path).Hash.ToLowerInvariant(); Native = $native
+    }
+}
+
+$main = Test-Apk $Apk
+$vc = $main.VersionCode
+$vn = $main.VersionName
+$size = $main.Size
+$sha = $main.Sha
+Write-Host "  package=$Package versionName=$vn versionCode=$vc size=$size"
+Write-Host "  cert=$($main.Cert)"
 Write-Host "  sha256=$sha"
 
 $out = Join-Path $Root 'dist\android'
@@ -195,6 +229,20 @@ $named = Join-Path $out "LinTin-$vn-$vc.apk"
 if ($Apk -ne $named) { Copy-Item $Apk $named -Force }
 [IO.File]::WriteAllText("$named.sha256", "$sha  LinTin-$vn-$vc.apk`n")
 Write-Host "  artifact: $named"
+
+$artifacts = @()
+foreach ($abi in $AbiApks.Keys) {
+    $a = Test-Apk $AbiApks[$abi]
+    # Moi APK cua mot dot phat phai cung versionCode/versionName: may da cai APK ABI van cai de duoc ban universal sau va nguoc lai
+    if ($a.VersionCode -ne $vc -or $a.VersionName -ne $vn) { Fail "APK $abi co version $($a.VersionName)/$($a.VersionCode) khac universal $vn/$vc" }
+    if ($a.Native.Count -ne 1 -or $a.Native[0] -ne $abi) { Fail "APK $abi chua native-code: $($a.Native -join ', ')" }
+    $abiNamed = Join-Path $out "LinTin-$vn-$vc-$abi.apk"
+    Copy-Item $a.Path $abiNamed -Force
+    [IO.File]::WriteAllText("$abiNamed.sha256", "$($a.Sha)  LinTin-$vn-$vc-$abi.apk`n")
+    $pct = [int](100 - 100 * $a.Size / $size)
+    Write-Host "  $abi : size=$($a.Size) (nhe hon universal $pct%) sha256=$($a.Sha)"
+    $artifacts += [pscustomobject]@{ Abi = $abi; Path = $abiNamed; Size = $a.Size; Sha = $a.Sha }
+}
 
 if ($DryRun) {
     Write-Host '[OK] Dry run: APK hop le, chua gui len may chu.' -ForegroundColor Green
@@ -275,22 +323,46 @@ if (-not $token) {
 }
 
 Step "Khai bao ban $vn ($vc)"
-$meta = [ordered]@{ versionCode = $vc; versionName = $vn; sizeBytes = $size; sha256 = $sha; releaseNotes = $(if ($Notes) { $Notes } else { $null }) }
-Invoke-Api POST "$api/releases" -Json ($meta | ConvertTo-Json -Compress) -Token $token | Out-Null
+$meta = [ordered]@{
+    versionCode = $vc; versionName = $vn; sizeBytes = $size; sha256 = $sha; releaseNotes = $(if ($Notes) { $Notes } else { $null })
+    artifacts = @($artifacts | ForEach-Object { [ordered]@{ abi = $_.Abi; sizeBytes = $_.Size; sha256 = $_.Sha } })
+}
+Invoke-Api POST "$api/releases" -Json ($meta | ConvertTo-Json -Compress -Depth 5) -Token $token | Out-Null
 
-Step 'Tai APK len'
+Step 'Tai APK universal len'
 $rel = Invoke-Api PUT "$api/releases/$vc/apk" -File $Apk -Token $token
-$fileName = Get-Prop (Get-Prop $rel 'data') 'fileName'
+foreach ($a in $artifacts) {
+    Step "Tai APK $($a.Abi) len"
+    $rel = Invoke-Api PUT "$api/releases/$vc/apk?abi=$($a.Abi)" -File $a.Path -Token $token
+}
+$relData = Get-Prop $rel 'data'
+$fileName = Get-Prop $relData 'fileName'
 if (-not $fileName) { Fail 'May chu khong tra ve ten file APK' }
 
-Step 'Thu tai ve tu URL cong khai va doi chieu SHA-256'
+# Thu tai tung tep qua URL cong khai (qua Cloudflare neu co) truoc khi cong bo
+$checks = @([pscustomobject]@{ Label = 'universal'; File = $fileName; Sha = $sha })
+foreach ($sa in @(Get-Prop $relData 'artifacts')) {
+    if (-not $sa) { continue }
+    $want = $artifacts | Where-Object { $_.Abi -eq (Get-Prop $sa 'abi') } | Select-Object -First 1
+    if ($want) { $checks += [pscustomobject]@{ Label = $want.Abi; File = (Get-Prop $sa 'fileName'); Sha = $want.Sha } }
+}
+if ($checks.Count -ne 1 + $artifacts.Count) { Fail "May chu tra ve $($checks.Count - 1)/$($artifacts.Count) APK theo ABI" }
+foreach ($c in $checks) {
+    Step "Thu tai $($c.Label) tu URL cong khai va doi chieu SHA-256"
+    $u = "$Server/downloads/android/$vc/$($c.File)"
+    $tmp = [IO.Path]::GetTempFileName()
+    try {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $r = $null
+        try { $r = Invoke-WebRequest -Uri $u -OutFile $tmp -UseBasicParsing -PassThru } catch { Fail "Khong tai duoc $u -> $(Get-ErrorMessage $_)" }
+        $sw.Stop()
+        $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant()
+        $cache = if ($r -and $r.Headers['cf-cache-status']) { " cf-cache=$($r.Headers['cf-cache-status'])" } else { '' }
+        Write-Host ("  {0:N1} MB trong {1:N1} giay{2}" -f ((Get-Item $tmp).Length / 1MB), $sw.Elapsed.TotalSeconds, $cache)
+    } finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+    if ($got -ne $c.Sha) { Fail "Tai ve $($c.Label) sai SHA-256 ($got) - chua cong bo" }
+}
 $url = "$Server/downloads/android/$vc/$fileName"
-$tmp = [IO.Path]::GetTempFileName()
-try {
-    try { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing } catch { Fail "Khong tai duoc $url -> $(Get-ErrorMessage $_)" }
-    $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLowerInvariant()
-} finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
-if ($got -ne $sha) { Fail "Tai ve sai SHA-256 ($got) - chua cong bo" }
 
 Step 'Cong bo'
 Invoke-Api POST "$api/releases/$vc/publish" -Token $token | Out-Null

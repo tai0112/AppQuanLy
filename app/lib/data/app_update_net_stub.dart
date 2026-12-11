@@ -6,14 +6,14 @@ Future<Object?> fetchJson(Uri url, {required bool Function(Uri) trusted}) => thr
 
 String describeError(Object e) => 'Không cập nhật được trên nền tảng này.';
 
-Future<void> cleanUpdateDir({int? keepVersionCode, int? installedVersionCode}) async {}
+Future<void> cleanUpdateDir({int? keepVersionCode, String? keepSha256, int? installedVersionCode}) async {}
 
 Future<void> deleteFile(String path) async {}
 
 Future<bool> fileExists(String path) async => false;
 
 class ApkDownload {
-  ApkDownload(Uri url, int versionCode, int size, {required bool Function(Uri) trusted});
+  ApkDownload(Uri url, int versionCode, int size, String sha256, {required bool Function(Uri) trusted});
   Future<int> existingBytes() async => 0;
   Future<String> run(void Function(int received) onProgress) => throw UnsupportedError('app update');
   void cancel() {}

@@ -78,15 +78,17 @@ workflows:
       - name: Get Flutter packages
         script: |
           flutter packages pub get
-      - name: Build + verify APK (signer fingerprint, package, versionCode)
+      # Build APK universal + APK theo ABI (cùng versionCode) → kiểm tra chữ ký/package/version từng tệp.
+      # LINTIN_PUBLISH=true → cùng lượt đó tải lên, thử tải qua URL công khai rồi công bố; ngược lại chỉ kiểm tra (dry run).
+      - name: Build + verify (+ publish when LINTIN_PUBLISH=true)
         script: |
           export LINTIN_KEYSTORE_PATH="$CM_KEYSTORE_PATH" LINTIN_KEYSTORE_PASSWORD="$CM_KEYSTORE_PASSWORD" \
                  LINTIN_KEY_ALIAS="$CM_KEY_ALIAS" LINTIN_KEY_PASSWORD="$CM_KEY_PASSWORD"
-          ../scripts/publish-android.sh --dry-run
-      - name: Publish to update server (only when LINTIN_PUBLISH=true)
-        script: |
-          if [ "${LINTIN_PUBLISH:-false}" != "true" ]; then echo "Bỏ qua phát hành (LINTIN_PUBLISH != true)"; exit 0; fi
-          ../scripts/publish-android.sh --apk build/app/outputs/flutter-apk/app-release.apk --notes "${LINTIN_RELEASE_NOTES:-}"
+          if [ "${LINTIN_PUBLISH:-false}" = "true" ]; then
+            ../scripts/publish-android.sh --notes "${LINTIN_RELEASE_NOTES:-}"
+          else
+            ../scripts/publish-android.sh --dry-run
+          fi
     artifacts:
       - ../dist/android/*.apk
       - ../dist/android/*.sha256

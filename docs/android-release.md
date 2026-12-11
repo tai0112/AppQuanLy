@@ -79,7 +79,7 @@ LINTIN_ADMIN_LOGIN=<tài khoản quản trị> scripts/publish-android.sh --note
 cd D:\duong-dan\LHT
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -DryRun
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -NotesFile notes.txt
-#   -Apk D:\LinTin-1.0.9-2015.apk  dùng APK có sẵn · -Server https://... máy chủ khác
+#   -Apk D:\LinTin-1.0.9-2015.apk  dùng APK có sẵn (chỉ universal) · -NoSplit chỉ universal · -Server https://... máy chủ khác
 ```
 
 Ghi chú có dấu tiếng Việt phải để trong file UTF-8 (`notes.txt`, lưu bằng Notepad) và truyền qua `-NotesFile`. Gõ thẳng `-Notes "..."` trong cmd làm mất dấu, vì cmd chuyển tham số qua bảng mã ANSI; script phát hiện trường hợp này và dừng.
@@ -99,6 +99,44 @@ Script dừng nếu chứng chỉ khác fingerprint đã duyệt, sai package, v
 - Lần mở app sau khi cài, app đọc versionCode thực tế để ghi nhận thành công và dọn tệp tải.
 - Quyền `REQUEST_INSTALL_PACKAGES` nằm trong manifest chính, vì hiện chỉ có kênh phân phối trực tiếp. Nếu sau này phát qua Google Play, cần bỏ quyền này ở flavor Play và build với `--dart-define=DIRECT_APK=false`.
 
+## 5a. Tải nhanh: APK theo ABI và Cloudflare
+
+**Artifact theo ABI.** Mỗi đợt phát gồm 3 APK cùng một versionCode:
+
+| APK | 1.0.10 (2016) | So với universal |
+|---|---|---|
+| universal (ARM32 + ARM64) | 36,7 MB | — |
+| `arm64-v8a` | 21,4 MB | nhẹ hơn 42% |
+| `armeabi-v7a` | 20,7 MB | nhẹ hơn 44% |
+
+- `build.gradle.kts` đặt versionCode của **mọi** output bằng `2000 + số build`. Mặc định `--split-per-abi` của Flutter cộng thêm ABI×1000 (arm64 → 4015, arm32 → 3015). Khi đó, máy đã cài APK ABI sẽ không cài đè được bản universal kế tiếp (2016 < 4015). Đã kiểm tra bằng `aapt2`: cả 3 APK đều mang 2015/2016.
+- Manifest `latest` giữ các trường cũ (APK universal, để app 1.0.8–1.0.10 vẫn cập nhật được) và có thêm `artifacts: [{abi, downloadUrl, sizeBytes, sha256}]`.
+- App đọc `Build.SUPPORTED_ABIS` rồi chọn ABI đầu tiên có trong `artifacts`. Máy ảo x86_64 có lớp dịch ARM sẽ nhận `arm64-v8a`. Nếu artifact lỗi hoặc không có ABI phù hợp, app dùng universal.
+- Máy chủ chỉ công bố khi đã nhận đủ mọi APK đã khai báo và băm lại khớp. Nếu một tệp ABI bị mất trên đĩa, manifest bỏ riêng ABI đó và app dùng universal.
+- Script build hai lượt (universal rồi `--split-per-abi`). Lượt build thử đầy đủ mất khoảng 4 phút trên máy dev. Thêm `-NoSplit` / `--no-split` để chỉ phát universal.
+
+**Tải tiếp an toàn.** Tệp tải tên `LinTin-{versionCode}-{16 ký tự đầu SHA-256}.apk(.part)`, nên phần tải dở chỉ được nối tiếp khi cùng đúng tệp. Server trả `206` mà `Content-Range` lệch thì app bỏ phần dở và tải lại từ đầu; trả `200` cũng tải lại từ đầu. Mọi trường hợp đều xác minh SHA-256 sau khi tải xong.
+
+**Cloudflare (đo 11/12/2026 trên `api.lehuutai.xyz`).** `/downloads/android/...` đã được cache: `.apk` nằm trong danh sách đuôi mặc định Cloudflare cache, và API trả `Cache-Control: public, max-age=31536000, immutable`.
+
+| Đo | Kết quả |
+|---|---|
+| Range `bytes=0-99`, lần 1 / lần 2 | `206`, `Content-Range` đúng, `cf-cache-status` MISS → HIT |
+| GET đủ tệp khi cache nóng (curl, máy dev) | 36,7 MB trong khoảng 1,2 giây; TTFB 0,16–0,26 giây; SHA-256 khớp |
+| Bản 2015 trước khi tối ưu (80 MB, cache nguội → nóng) | 7,1 giây → 2,1 giây |
+| Mã tải của app (Dart, máy dev → CDN) | 36,7 MB trong 1,5–2,8 giây |
+| Manifest `latest` | `cf-cache-status: DYNAMIC`, `Cache-Control: no-cache` (bản mới hiện ngay) |
+
+Mỗi URL APK gắn với versionCode và không bao giờ bị ghi đè, nên không cần purge cache khi phát bản mới. Số đo trên là từ mạng có dây của máy dev; **chưa đo** trên Wi-Fi/4G của điện thoại thật.
+
+**Trước / sau (cùng mã nguồn).**
+
+| | Trước (1.0.9, 2015) | Sau |
+|---|---|---|
+| MB tải trên máy ARM64 | 80,0 MB | 21,4 MB (−73%) |
+| Thao tác phát hành | sửa `pubspec.yaml` → chạy lệnh → gõ ghi chú trong cmd (mất dấu) | bấm đúp `PhatHanhAndroid.bat` → gõ mật khẩu + ghi chú → **Phát hành** (tự chọn số phiên bản) |
+| Thời gian từ bấm tải đến trình cài | chưa đo (cần máy thật) | chưa đo (cần máy thật) |
+
 ## 6. Kiểm thử
 
 ### Đã chạy (máy dev, không có thiết bị Android/KVM)
@@ -111,6 +149,11 @@ Script dừng nếu chứng chỉ khác fingerprint đã duyệt, sai package, v
 | App ↔ server thật (`LINTIN_UPDATE_E2E=… flutter test test/app_update_e2e_test.dart`): manifest, huỷ giữa chừng, tải đủ 87,6 MB, SHA-256 khớp | Đạt |
 | Gradle: thiếu cấu hình hoặc sai đường dẫn keystore thì build release dừng với lỗi rõ; build bằng biến môi trường CI chạy được; `compileReleaseKotlin` không bị chặn | Đạt |
 | APK N = 1.0.8 (2014) và N+1 = 1.0.9 (2015) build cùng cấu hình: cùng fingerprint `3f5cfd…`, cùng package, versionCode tăng, đều > 2007 | Đạt (xem mục 7) |
+| Server theo ABI (`AndroidReleaseTests`, thêm 4 ca): chỉ công bố khi đủ APK ABI; sai hash/ABI lạ/ABI khai báo trùng bị từ chối; chạy lại script cùng tệp hợp lệ, khác tệp bị chặn; tệp ABI mất thì manifest bỏ riêng ABI đó; bản cũ không có artifact vẫn đọc được. Toàn bộ 154 test .NET đạt | Đạt |
+| App theo ABI (`app_update_test.dart`, 24 ca): chọn arm64 / arm32 / x86_64→arm64 / universal; artifact lỗi thì dùng universal; `Content-Range` lệch thì tải lại cả tệp; phần dở gắn với SHA, khác SHA không nối tiếp | Đạt |
+| API cục bộ, mô phỏng production: phát 2015 chỉ universal, rồi chạy `publish-android.sh` đầy đủ: tự chọn 1.0.10 (2016), không sửa `pubspec.yaml`; 3 APK cùng versionCode 2016 và đúng chữ ký; tải thử cả 3 tệp khớp SHA rồi mới công bố; manifest có 2 artifact | Đạt |
+| E2E (mã tải của app) với API cục bộ, giả lập `SUPPORTED_ABIS`: arm64 → 21,4 MB; arm32 → 20,7 MB; x86_64+arm64 → arm64; không rõ ABI → universal 36,7 MB; SHA-256 khớp | Đạt |
+| E2E với server thật `api.lehuutai.xyz` (chưa deploy bản có artifact): app dùng universal 2016, 36,7 MB, SHA-256 khớp — tương thích ngược | Đạt |
 
 ### Còn chờ thiết bị thật (chưa làm được trên máy này)
 
@@ -118,3 +161,5 @@ Script dừng nếu chứng chỉ khác fingerprint đã duyệt, sai package, v
 2. Trên bản 2014: phát 2015 lên máy chủ **thử nghiệm** rồi dùng nút *Cập nhật ứng dụng* (bản build có `--dart-define=UPDATE_URL=<máy chủ thử>`). Kiểm tra lần lượt: tải → xác nhận → app mở lại ở 2015, có dòng "Đã cập nhật lên…", dữ liệu, đăng nhập, cài đặt và mục chờ đồng bộ còn nguyên.
 3. Các ca lỗi trên máy thật: tắt mạng giữa lúc tải rồi tải tiếp; từ chối quyền cài rồi bật lại; bấm Huỷ trong trình cài Android; thử APK ký khóa khác (app phải báo "ký bằng khóa khác" trước khi mở trình cài).
 4. Xác định nhóm C (nếu có).
+5. Chuyển kiểu APK: máy đang cài universal (2016) cập nhật lên bản có artifact (2017) qua nút → nhận APK ABI và cài đè được; máy đang cài APK ABI cập nhật tiếp lên bản sau. Ghi thời gian từ lúc bấm *Tải* tới lúc trình cài hiện ra, trên Wi-Fi và 4G.
+6. Kiểm tra ARM32 thật (nếu còn người dùng máy 32-bit) và máy ảo Android 11+ (APK arm64 chạy qua lớp dịch).

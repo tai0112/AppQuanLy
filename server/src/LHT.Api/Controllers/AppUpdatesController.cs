@@ -29,11 +29,12 @@ public class AppUpdatesController(AndroidReleaseService releases) : BaseApiContr
     [HttpPost("releases"), HasPermission(Perm.QuanTriPhatHanhApp)]
     public async Task<ActionResult<ApiResponse<AndroidRelease>>> Create(CreateAndroidReleaseRequest req, CancellationToken ct) => OkResponse(await releases.CreateAsync(req, ct));
 
-    /// <summary>Thân request là nguyên tệp APK (Content-Type: application/vnd.android.package-archive), không multipart.</summary>
+    /// <summary>Thân request là nguyên tệp APK (Content-Type: application/vnd.android.package-archive), không multipart.
+    /// ?abi=arm64-v8a → APK của ABI đó (đã khai báo lúc tạo); bỏ trống → APK universal.</summary>
     [HttpPut("releases/{versionCode:long}/apk"), HasPermission(Perm.QuanTriPhatHanhApp)]
     [RequestSizeLimit(200L * 1024 * 1024)]
-    public async Task<ActionResult<ApiResponse<AndroidRelease>>> Upload(long versionCode, CancellationToken ct) =>
-        OkResponse(await releases.UploadAsync(versionCode, Request.Body, ct));
+    public async Task<ActionResult<ApiResponse<AndroidRelease>>> Upload(long versionCode, [FromQuery] string? abi, CancellationToken ct) =>
+        OkResponse(await releases.UploadAsync(versionCode, Request.Body, ct, abi));
 
     [HttpPost("releases/{versionCode:long}/publish"), HasPermission(Perm.QuanTriPhatHanhApp)]
     public async Task<ActionResult<ApiResponse<AndroidRelease>>> Publish(long versionCode, CancellationToken ct) => OkResponse(await releases.PublishAsync(versionCode, ct));

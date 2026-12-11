@@ -85,13 +85,17 @@ Future<Directory> _dir() async {
   return d;
 }
 
-final _nameRx = RegExp(r'^LinTin-(\d+)\.apk(\.part)?$');
+/// Tệp tải gắn với đúng artifact: LinTin-{versionCode}-{16 ký tự đầu SHA-256}.apk(.part) — phần tải dở chỉ được nối tiếp
+/// khi cùng tệp trên máy chủ (đổi sang APK ABI khác / bản phát khác → tên khác → tải lại từ đầu).
+final _nameRx = RegExp(r'^LinTin-(\d+)-([0-9a-f]{16})\.apk(\.part)?$');
+
+String _fileBase(int versionCode, String sha256) => 'LinTin-$versionCode-${sha256.substring(0, 16)}';
 
 /// Dọn thư mục tải:
-///  - [keepVersionCode]: giữ tệp của bản này, xoá mọi tệp khác;
+///  - [keepVersionCode] (+ [keepSha256]): giữ tệp của bản/tệp này, xoá mọi tệp khác;
 ///  - [installedVersionCode]: xoá tệp của bản đã cài (≤), giữ bản mới hơn đang tải dở (trừ khi quá 7 ngày);
 ///  - không truyền gì: xoá hết.
-Future<void> cleanUpdateDir({int? keepVersionCode, int? installedVersionCode}) async {
+Future<void> cleanUpdateDir({int? keepVersionCode, String? keepSha256, int? installedVersionCode}) async {
   try {
     final d = await _dir();
     final now = DateTime.now();
@@ -103,7 +107,7 @@ Future<void> cleanUpdateDir({int? keepVersionCode, int? installedVersionCode}) a
       if (vc == null) {
         keep = false;
       } else if (keepVersionCode != null) {
-        keep = vc == keepVersionCode;
+        keep = vc == keepVersionCode && (keepSha256 == null || keepSha256.startsWith(m!.group(2)!));
       } else if (installedVersionCode != null) {
         keep = vc > installedVersionCode && now.difference(await f.lastModified()).inDays < 7;
       } else {
@@ -124,10 +128,11 @@ Future<bool> fileExists(String path) => File(path).exists();
 
 /// Một lượt tải APK: ghi vào `.part`, tải tiếp bằng Range nếu có phần dở, xong thì đổi tên thành `.apk`.
 class ApkDownload {
-  ApkDownload(this.url, this.versionCode, this.size, {required this.trusted});
+  ApkDownload(this.url, this.versionCode, this.size, this.sha256, {required this.trusted});
   final Uri url;
   final int versionCode;
   final int size;
+  final String sha256;
   final bool Function(Uri) trusted;
 
   HttpClient? _client;
@@ -135,8 +140,8 @@ class ApkDownload {
   Completer<void>? _done;
   bool _cancelled = false;
 
-  Future<File> _part() async => File('${(await _dir()).path}/LinTin-$versionCode.apk.part');
-  Future<File> _final() async => File('${(await _dir()).path}/LinTin-$versionCode.apk');
+  Future<File> _part() async => File('${(await _dir()).path}/${_fileBase(versionCode, sha256)}.apk.part');
+  Future<File> _final() async => File('${(await _dir()).path}/${_fileBase(versionCode, sha256)}.apk');
 
   /// Số byte đã có (tải dở lần trước) để hiện tiến độ ngay.
   Future<int> existingBytes() async {
@@ -164,6 +169,12 @@ class ApkDownload {
       if (_cancelled) throw DownloadCancelled();
       if (have > 0 && res.statusCode == 200) {
         have = 0; // máy chủ không hỗ trợ tải tiếp → tải lại từ đầu
+      } else if (have > 0 && res.statusCode == 206 && !_rangeMatches(res.headers.value(HttpHeaders.contentRangeHeader), have, size)) {
+        // Phạm vi trả về không khớp phần đã có (CDN/proxy lệch) → bỏ phần dở, tải lại cả tệp
+        await res.drain<void>().catchError((_) {});
+        await part.delete().catchError((_) => part);
+        have = 0;
+        res = await _open(c, url, trusted);
       } else if (have > 0 && res.statusCode == 416) {
         await res.drain<void>();
         await part.delete().catchError((_) => part);
@@ -223,6 +234,13 @@ class ApkDownload {
       c.close(force: true);
       _client = null;
     }
+  }
+
+  /// `Content-Range: bytes {have}-{size-1}/{size}` — đúng điểm nối tiếp và đúng tổng dung lượng.
+  static bool _rangeMatches(String? header, int have, int size) {
+    final m = RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$').firstMatch(header?.trim() ?? '');
+    if (m == null) return false;
+    return int.parse(m.group(1)!) == have && int.parse(m.group(2)!) == size - 1 && (m.group(3) == '*' || int.parse(m.group(3)!) == size);
   }
 
   void cancel() {

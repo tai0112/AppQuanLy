@@ -34,7 +34,7 @@ val releaseSigningProblem: String? = when {
 
 // versionCode Android = 2000 + số build trong pubspec. Lý do: bản APK arm64 đã phát (split-per-abi) mang versionCode 2007;
 // thiếu phần cộng này, mọi bản universal sau (13, 14, …) bị Android coi là hạ cấp trên các máy đó. iOS không bị ảnh hưởng.
-// Phát hành bằng scripts/publish-android.sh (APK universal, KHÔNG --split-per-abi — split sẽ cộng thêm ABI×1000).
+// Mọi APK (universal và --split-per-abi) cùng versionCode này — xem khối androidComponents bên dưới.
 val androidVersionCodeOffset = 2000
 
 android {
@@ -96,6 +96,13 @@ androidComponents {
         // Nén .so trong APK: APK ~80 MB → ~37 MB (tải/cập nhật nhanh gấp đôi). Đổi lại Android giải nén .so khi cài
         // (chiếm thêm ~40 MB bộ nhớ máy, cài lâu hơn vài giây); RAM/CPU lúc chạy không đổi.
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+    // Mọi APK của một đợt phát (universal + từng ABI) cùng một versionCode = 2000 + số build. Flutter --split-per-abi mặc định
+    // cộng ABI×1000 (arm64 → 4015, arm32 → 3015): máy đã cài APK ABI sẽ không cài đè được bản universal kế tiếp (2016 < 4015).
+    // Khối onVariants của app chạy sau khối của plugin Flutter nên giá trị này thắng.
+    onVariants { variant ->
+        val unified = flutter.versionCode + androidVersionCodeOffset
+        variant.outputs.forEach { output -> output.versionCode.set(unified) }
     }
 }
 

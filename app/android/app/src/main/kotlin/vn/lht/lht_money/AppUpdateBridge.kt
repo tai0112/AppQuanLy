@@ -151,6 +151,8 @@ class AppUpdateBridge(private val activity: Activity, messenger: BinaryMessenger
             "versionName" to info.versionName,
             "certSha256" to certs(info),
             "canInstall" to canInstall(),
+            // ABI hệ điều hành hỗ trợ, theo thứ tự ưu tiên → chọn APK theo ABI trong manifest
+            "abis" to Build.SUPPORTED_ABIS.toList(),
         )
     }
 
