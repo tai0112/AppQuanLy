@@ -71,7 +71,7 @@ LINTIN_ADMIN_LOGIN=<tài khoản quản trị> scripts/publish-android.sh --note
 #    hoặc dùng APK có sẵn từ CI: scripts/publish-android.sh --apk LinTin-1.0.9-2015.apk --notes-file notes.txt
 ```
 
-**Công cụ bấm đúp (Windows):** mở `PhatHanhAndroid.bat` ở thư mục gốc repo. Cửa sổ có các ô máy chủ, tài khoản, mật khẩu, nguồn APK (build mới hoặc chọn file có sẵn) và ghi chú (gõ được tiếng Việt có dấu). Bấm **Phát hành** để chạy `publish-android.ps1` bên dưới; nhật ký hiện ngay trong cửa sổ, dòng lỗi màu đỏ. Ô "Chỉ kiểm tra" tương đương `-DryRun`. Công cụ nhớ máy chủ và tài khoản trong `%APPDATA%\LinTin\publish-tool.json`; mật khẩu không được lưu, chỉ truyền cho tiến trình con qua biến môi trường.
+**Công cụ bấm đúp (Windows):** mở `PhatHanhAndroid.bat` ở thư mục gốc repo. Cửa sổ có các ô máy chủ, tài khoản, mật khẩu, nguồn APK (build mới hoặc chọn file có sẵn) và ghi chú (gõ được tiếng Việt có dấu). Bấm **Phát hành** để chạy `publish-android.ps1` bên dưới; nhật ký hiện ngay trong cửa sổ, dòng lỗi màu đỏ. Ô "Chỉ kiểm tra" tương đương `-DryRun`. Khi build bản mới, `publish-android.ps1` hỏi máy chủ bản đang phát; nếu số trong `pubspec.yaml` không lớn hơn thì tự build với số kế tiếp (`--build-name`/`--build-number`, không sửa `pubspec.yaml`). Công cụ nhớ máy chủ và tài khoản trong `%APPDATA%\LinTin\publish-tool.json`; mật khẩu không được lưu, chỉ truyền cho tiến trình con qua biến môi trường.
 
 **Trên Windows** (VD build ngay trên máy server) dùng bản PowerShell `scripts/publish-android.ps1`. Bản này không cần Git Bash hay `jq` và chạy được trên Windows PowerShell 5.1 lẫn PowerShell 7:
 

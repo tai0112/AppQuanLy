@@ -45,6 +45,7 @@ $AppDir = Join-Path $Root 'app'
 $Package = 'vn.lht.lht_money'
 $ApprovedCertDefault = '3f5cfd7691e2301bf853b86ee715654266612e145c88ffcec4683ae1ef34fbde'
 $MaxBytes = 100MB
+$VersionCodeOffset = 2000 # khop app/android/app/build.gradle.kts (versionCode = 2000 + so build)
 
 function Fail([string]$msg) { Write-Host "[LOI] $msg" -ForegroundColor Red; exit 1 }
 function Step([string]$msg) { Write-Host ">> $msg" -ForegroundColor Cyan }
@@ -120,9 +121,36 @@ Write-Host "   Java: $javaHome"
 # ── 1. Build ────────────────────────────────────────────────────────────────────────────────────────────────────
 if (-not $Apk) {
     Step 'Build APK release (arm + arm64, universal - khong split-per-abi)'
+    # Tu chon so phien ban: neu so trong pubspec.yaml khong lon hon ban dang phat tren may chu -> dung so ke tiep.
+    # Chi truyen cho 'flutter build' (--build-name/--build-number), khong sua pubspec.yaml -> git pull khong bi xung dot.
+    $buildArgs = @()
+    $pubLine = Get-Content -Encoding UTF8 (Join-Path $AppDir 'pubspec.yaml') | Where-Object { $_ -match '^version:\s*\S+' } | Select-Object -First 1
+    if ($pubLine -and ($pubLine -match '^version:\s*(\d+)\.(\d+)\.(\d+)[^+\s]*\+(\d+)')) {
+        $pubName = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
+        $pubBuild = [long]$Matches[4]
+        $srvVc = 0; $srvName = $null
+        try {
+            $r = Invoke-WebRequest -Uri "$($Server.TrimEnd('/'))/api/v1/app-updates/android/latest" -UseBasicParsing
+            $text = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }
+            $d = ($text | ConvertFrom-Json).PSObject.Properties['data']
+            if ($d -and $d.Value) {
+                $srvVc = [long]$d.Value.versionCode
+                if ("$($d.Value.versionName)" -match '^(\d+)\.(\d+)\.(\d+)') { $srvName = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+            }
+        } catch {
+            Write-Host "  (khong hoi duoc ban dang phat tren may chu: $($_.Exception.Message) - dung so trong pubspec.yaml)" -ForegroundColor Yellow
+        }
+        if ($srvVc -ge ($pubBuild + $VersionCodeOffset)) {
+            $newBuild = $srvVc - $VersionCodeOffset + 1
+            $base = if ($srvName -and $srvName -ge $pubName) { $srvName } else { $pubName }
+            $newName = if ($srvName -and $srvName -ge $pubName) { "$($base.Major).$($base.Minor).$($base.Build + 1)" } else { "$pubName" }
+            Write-Host "  May chu dang phat versionCode $srvVc >= pubspec ($pubName+$pubBuild) -> tu dung $newName+$newBuild (versionCode $($newBuild + $VersionCodeOffset))" -ForegroundColor Yellow
+            $buildArgs = @('--build-name', $newName, '--build-number', "$newBuild")
+        }
+    }
     Push-Location $AppDir
     try {
-        & $flutter build apk --release --target-platform android-arm,android-arm64
+        & $flutter build apk --release --target-platform android-arm,android-arm64 @buildArgs
         if ($LASTEXITCODE -ne 0) { Fail 'flutter build that bai (xem loi phia tren; thieu khoa ky -> xem docs/android-release.md).' }
     } finally { Pop-Location }
     $Apk = Join-Path $AppDir 'build\app\outputs\flutter-apk\app-release.apk'
@@ -228,7 +256,7 @@ $latest = Invoke-Api GET "$api/latest"
 $latestData = Get-Prop $latest 'data'
 $cur = if ($latestData) { [long](Get-Prop $latestData 'versionCode') } else { 0 }
 Write-Host "  latest versionCode=$cur"
-if ($vc -le $cur) { Fail "versionCode $vc phai lon hon ban dang phat $cur - tang so build trong pubspec.yaml" }
+if ($vc -le $cur) { Fail "versionCode $vc phai lon hon ban dang phat $cur - tang so build trong pubspec.yaml (hoac build lai, script tu chon so)" }
 
 $token = $env:LINTIN_ACCESS_TOKEN
 if (-not $token) {

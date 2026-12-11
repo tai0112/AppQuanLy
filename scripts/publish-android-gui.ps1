@@ -119,7 +119,7 @@ Add-Row 'Mật khẩu' $txtPass
 
 $lblVersion = New-Label ''
 $pv = Get-PubspecVersion
-$lblVersion.Text = if ($pv) { "$pv  - theo app\pubspec.yaml (mỗi lần phát phải tăng số sau dấu +)" } else { 'Không đọc được app\pubspec.yaml' }
+$lblVersion.Text = if ($pv) { "$pv  - theo app\pubspec.yaml; khi build, nếu máy chủ đã có số này thì tự dùng số kế tiếp" } else { 'Không đọc được app\pubspec.yaml' }
 Add-Row 'Phiên bản' $lblVersion
 
 $srcPanel = New-Object System.Windows.Forms.FlowLayoutPanel
@@ -314,7 +314,7 @@ $btnRun.Add_Click({
         if ($ans -ne 'Yes') { return }
     }
     if (-not $dry) {
-        $what = if ($rbApk.Checked) { [IO.Path]::GetFileName($txtApk.Text.Trim()) } else { "bản build mới ($(Get-PubspecVersion))" }
+        $what = if ($rbApk.Checked) { [IO.Path]::GetFileName($txtApk.Text.Trim()) } else { "bản build mới (số phiên bản tự chọn)" }
         $ans = [System.Windows.Forms.MessageBox]::Show($form, "Phát hành $what lên $server cho người dùng?", 'Xác nhận', 'YesNo', 'Question')
         if ($ans -ne 'Yes') { return }
     }
