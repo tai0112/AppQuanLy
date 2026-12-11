@@ -36,7 +36,7 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # thanh tien do cua Invoke-WebRequest lam tai/gui file lon cham di nhieu lan
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { } # chay an (tu cong cu phat hanh) co the khong co console
 # Windows PowerShell 5.1 mac dinh chua bat TLS 1.2
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
