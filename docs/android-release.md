@@ -57,7 +57,7 @@ Fingerprint đầy đủ đã duyệt: `3f5cfd7691e2301bf853b86ee715654266612e14
 - APK: `GET /downloads/android/{versionCode}/LinTin-{versionName}-{versionCode}.apk`. Mỗi versionCode có URL riêng, cache vĩnh viễn và hỗ trợ Range để tải tiếp. Đường dẫn nằm ngoài `/api` để middleware nhật ký không đệm cả tệp vào RAM.
 - Lưu trữ: thư mục `AppUpdates:Root` (mặc định `releases/` cạnh API). Cấu trúc gồm `android/latest.json` và `android/{versionCode}/{release.json, *.apk}`. Đặt `AppUpdates:PublicBaseUrl` nếu phục vụ APK qua CDN; khi đó nhớ thêm host vào `UPDATE_HOSTS` của bản build.
 - Quyền phát: chức năng **`QUAN_TRI.PHAT_HANH_APP`**, tự tạo khi khởi động. Vai trò ADMIN tự có quyền này; có thể gán cho vai trò khác trong Quản trị.
-- Giới hạn: `AppUpdates:MaxApkBytes` mặc định 100 MB, vì Cloudflare gói miễn phí chặn request lớn hơn mức này. APK 1.0.8 nặng 91,9 MB. Nếu API chạy sau IIS, cần tăng `maxAllowedContentLength` trong `web.config` lên khoảng 110 MB cho `PUT …/apk`.
+- Giới hạn: `AppUpdates:MaxApkBytes` mặc định 100 MB, vì Cloudflare gói miễn phí chặn request lớn hơn mức này. APK 1.0.8 nặng 91,9 MB; từ 1.0.9 bản release bỏ thư mục `lib/x86*` và nén thư viện native (`useLegacyPackaging`) nên còn khoảng 37 MB. Nếu API chạy sau IIS, cần tăng `maxAllowedContentLength` trong `web.config` lên khoảng 110 MB cho `PUT …/apk`.
 - An toàn khi publish: khai báo (size + SHA-256) → upload (server băm khi ghi, kiểm chữ ký zip, sai thì xóa) → tải thử từ URL công khai → publish (server băm lại file trên đĩa, rồi ghi `latest.json` bằng ghi file tạm + đổi tên nguyên tử). Lỗi ở bất kỳ bước nào thì `latest` cũ được giữ nguyên. Mỗi versionCode bất biến; không publish được bản thấp hơn bản đang phát.
 
 ## 4. Quy trình phát một bản

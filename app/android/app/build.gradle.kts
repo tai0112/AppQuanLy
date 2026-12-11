@@ -93,6 +93,9 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.packaging.jniLibs.excludes.addAll(listOf("lib/x86/**", "lib/x86_64/**"))
+        // Nén .so trong APK: APK ~80 MB → ~37 MB (tải/cập nhật nhanh gấp đôi). Đổi lại Android giải nén .so khi cài
+        // (chiếm thêm ~40 MB bộ nhớ máy, cài lâu hơn vài giây); RAM/CPU lúc chạy không đổi.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 
