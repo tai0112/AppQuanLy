@@ -80,7 +80,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\publish-android.ps1 -Notes "N
 #   -Apk D:\LinTin-1.0.9-2015.apk  dùng APK có sẵn · -NotesFile notes.txt · -Server https://... máy chủ khác
 ```
 
-Máy Windows cần Flutter, Android SDK (đặt `ANDROID_HOME` nếu SDK không nằm ở `%LOCALAPPDATA%\Android\Sdk`), JDK 17 (`JAVA_HOME`), cùng **bản sao keystore chuẩn** khai báo trong `app\android\key.properties`. Trong file này, `storeFile` phải dùng dấu `/`, VD `D:/LinTinSigning/lintin-release.keystore`.
+Máy Windows cần Flutter, Android SDK (đặt `ANDROID_HOME` nếu SDK không nằm ở `%LOCALAPPDATA%\Android\Sdk`), JDK 17 (script tự tìm JDK đi kèm Android Studio; nếu không thấy thì đặt `JAVA_HOME`), cùng **bản sao keystore chuẩn** khai báo trong `app\android\key.properties`. Trong file này, `storeFile` phải dùng dấu `/`, VD `D:/LinTinSigning/lintin-release.keystore`.
 
 Script dừng nếu chứng chỉ khác fingerprint đã duyệt, sai package, versionCode không lớn hơn bản đang phát, APK vượt 100 MB, máy chủ không dùng HTTPS, hoặc tải thử sai SHA-256. Artifact và file `.sha256` được lưu ở `dist/android/`.
 

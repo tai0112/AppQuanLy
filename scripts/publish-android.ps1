@@ -75,8 +75,43 @@ $bt = Get-ChildItem (Join-Path $sdk 'build-tools') -Directory |
 if (-not $bt) { Fail "Khong thay build-tools (apksigner.bat, aapt2.exe) trong $sdk" }
 $apksigner = Join-Path $bt.FullName 'apksigner.bat'
 $aapt2 = Join-Path $bt.FullName 'aapt2.exe'
-if ($env:JAVA_HOME) { $env:Path = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path }
 $flutter = if ($env:FLUTTER) { $env:FLUTTER } else { 'flutter' }
+
+# Java cho apksigner: Flutter tu dung JDK cua Android Studio nen build chay duoc ma khong can JAVA_HOME,
+# con apksigner.bat thi bat buoc co java -> tim: JAVA_HOME -> 'flutter config' jdk-dir -> jbr cua Android Studio -> java tren PATH
+function Test-Jdk($dir) { $dir -and (Test-Path (Join-Path $dir 'bin\java.exe')) }
+$javaHome = $null
+if (Test-Jdk $env:JAVA_HOME) { $javaHome = $env:JAVA_HOME }
+if (-not $javaHome) {
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $cfg = (& $flutter config --list 2>$null) | Where-Object { "$_" -match '^\s*jdk-dir:\s*(.+)$' } | Select-Object -First 1
+        if ($cfg -and ("$cfg" -match '^\s*jdk-dir:\s*(.+)$') -and (Test-Jdk $Matches[1].Trim())) { $javaHome = $Matches[1].Trim() }
+    } catch { } finally { $ErrorActionPreference = $old }
+}
+if (-not $javaHome) {
+    $studioDirs = @(
+        $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Android\Android Studio' }),
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\Android Studio' }),
+        $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Android\Android Studio' })
+    ) | Where-Object { $_ }
+    foreach ($d in $studioDirs) {
+        foreach ($sub in 'jbr', 'jre') {
+            if (-not $javaHome -and (Test-Jdk (Join-Path $d $sub))) { $javaHome = Join-Path $d $sub }
+        }
+    }
+}
+if (-not $javaHome) {
+    $javaCmd = Get-Command java.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($javaCmd) { $javaHome = Split-Path (Split-Path $javaCmd.Source -Parent) -Parent }
+}
+if (-not $javaHome) {
+    Fail ("Khong thay Java (apksigner can java). Chay 'flutter doctor -v' xem dong 'Java binary at: ...\bin\java', " +
+        "roi dat: setx JAVA_HOME ""<thu muc truoc \bin>"" va mo cua so moi.")
+}
+$env:JAVA_HOME = $javaHome
+$env:Path = (Join-Path $javaHome 'bin') + ';' + $env:Path
+Write-Host "   Java: $javaHome"
 
 # ── 1. Build ────────────────────────────────────────────────────────────────────────────────────────────────────
 if (-not $Apk) {
