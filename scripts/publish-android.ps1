@@ -211,7 +211,8 @@ function Invoke-Api([string]$Method, [string]$Url, [string]$Json = $null, [strin
     $headers = @{}
     if ($Token) { $headers['Authorization'] = "Bearer $Token" }
     $p = @{ Method = $Method; Uri = $Url; Headers = $headers; UseBasicParsing = $true }
-    if ($null -ne $Json) { $p.Body = [Text.Encoding]::UTF8.GetBytes($Json); $p.ContentType = 'application/json; charset=utf-8' }
+    # [string] bien `$null thanh '' -> chi gan Body khi thuc su co JSON (GET kem Body bi .NET tu choi)
+    if ($Json) { $p.Body = [Text.Encoding]::UTF8.GetBytes($Json); $p.ContentType = 'application/json; charset=utf-8' }
     if ($File) { $p.InFile = $File; $p.ContentType = 'application/vnd.android.package-archive' }
     try {
         $r = Invoke-WebRequest @p
