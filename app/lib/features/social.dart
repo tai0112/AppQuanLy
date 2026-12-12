@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
@@ -20,6 +21,7 @@ import '../data/models.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'avatar_editor.dart';
+import 'media_viewer.dart' show openMediaViewer;
 import 'moderation.dart';
 import 'post_photo_layout.dart';
 import 'reactions_ui.dart';
@@ -31,6 +33,16 @@ import '../core/motion.dart';
 
 /// Màu đại diện cố định theo tên (để mỗi người một màu, lần nào cũng giống nhau).
 Color avatarColor(String name) => AppColors.autoPalette[name.hashCode.abs() % AppColors.autoPalette.length];
+
+/// Mã ảnh đại diện ĐANG HIỆU LỰC của [user] (đúng cái [UserAvatar] đang vẽ): của mình → theo phiên; người khác → bản cập nhật
+/// realtime nếu có (kể cả đã gỡ ảnh = null), không thì theo dữ liệu đang có. Gọi trong build (dùng ref.watch).
+String? effectiveAvatarId(WidgetRef ref, Map<String, dynamic> user) {
+  final session = ref.watch(sessionProvider);
+  final current = user['id'] != null && user['id'] == session.userId ? (session.user ?? user) : user;
+  final id = current['id'] as String?;
+  final update = ref.watch(realtimeProvider.select((r) => (r.avatarUpdates.containsKey(id), r.avatarUpdates[id])));
+  return id == session.userId || !update.$1 ? current['avatarFileId'] as String? : update.$2;
+}
 
 /// Ảnh đại diện người dùng: nền gradient theo tên + chấm online.
 class UserAvatar extends ConsumerWidget {
@@ -46,11 +58,7 @@ class UserAvatar extends ConsumerWidget {
     final online = user['isOnline'] == true || ref.watch(realtimeProvider).online.contains(user['id']);
     final name = (user['displayName'] as String?) ?? '?';
     final isPartner = user['id'] != null && user['id'] == myPartnerId(ref);
-    final session = ref.watch(sessionProvider);
-    final current = user['id'] != null && user['id'] == session.userId ? (session.user ?? user) : user;
-    final id = current['id'] as String?;
-    final update = ref.watch(realtimeProvider.select((r) => (r.avatarUpdates.containsKey(id), r.avatarUpdates[id])));
-    final fid = id == session.userId || !update.$1 ? current['avatarFileId'] as String? : update.$2;
+    final fid = effectiveAvatarId(ref, user);
     final scheme = Theme.of(context).colorScheme;
     // Màu tự gán theo tên có thể sáng (vàng, xám) → làm đậm để chữ cái trắng luôn đọc rõ (≥ 4.5:1)
     final c = whiteReadable(avatarColor(name));
@@ -712,7 +720,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
                 shape: BoxShape.circle,
                 border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
               ),
-              child: isMe ? InkWell(onTap: () => editAvatar(context, ref), child: Stack(clipBehavior: Clip.none, children: [UserAvatar(u, radius: 44), const Positioned(right: -2, bottom: -2, child: CircleAvatar(radius: 13, child: Icon(Icons.camera_alt, size: 15)))])) : UserAvatar(u, radius: 44),
+              child: isMe
+                  ? InkWell(
+                      onTap: () => editAvatar(context, ref),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          UserAvatar(u, radius: 44),
+                          const Positioned(right: -2, bottom: -2, child: CircleAvatar(radius: 13, child: Icon(Icons.camera_alt, size: 15))),
+                        ],
+                      ),
+                    )
+                  : _ProfileAvatar(user: u),
             ).fx().scaleXY(begin: 0.8, end: 1, duration: 450.ms, curve: Curves.easeOutBack),
             const SizedBox(height: 10),
             Text(
@@ -822,6 +841,33 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
   }
 }
 
+/// Ảnh đại diện trên hồ sơ người khác: chạm → xem lớn (thu phóng) đúng ảnh đang hiển thị (theo cả cập nhật realtime).
+/// Chưa có ảnh / đã gỡ → không phải nút (chỉ chữ cái đầu). Ảnh không còn quyền đọc → trình xem tự báo lỗi ảnh, hồ sơ vẫn dùng bình thường.
+class _ProfileAvatar extends ConsumerWidget {
+  const _ProfileAvatar({required this.user});
+  final Map<String, dynamic> user;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final fid = effectiveAvatarId(ref, user);
+    final avatar = UserAvatar(user, radius: 44);
+    if (fid == null) return avatar;
+    return Semantics(
+      button: true,
+      label: 'Xem ảnh đại diện của ${user['displayName'] ?? ''}',
+      excludeSemantics: true,
+      child: Pressable(
+        key: const ValueKey('profileAvatar'),
+        onTap: () {
+          Haptic.selectionClick();
+          openMediaViewer(context, [fid], 0);
+        },
+        child: avatar,
+      ),
+    );
+  }
+}
+
 class _ProfileChip extends StatelessWidget {
   const _ProfileChip({required this.text, this.color = Colors.white});
   final String text;
@@ -883,11 +929,22 @@ class _PostSkeleton extends StatelessWidget {
   }
 }
 
+/// Mở trang chi tiết bài (cùng chuyển trang của app). Truyền sẵn bài đang có → trang hiện nội dung ngay, làm mới ngầm.
+void openPost(BuildContext context, Map<String, dynamic> post) {
+  final id = post['id'] as String?;
+  if (id == null) return;
+  Haptic.selectionClick();
+  context.push('/post', extra: {'id': id, 'post': post});
+}
+
 class PostCard extends ConsumerWidget {
-  const PostCard({super.key, required this.post, required this.onChanged, required this.onDeleted});
+  const PostCard({super.key, required this.post, required this.onChanged, required this.onDeleted, this.detail = false});
   final Map<String, dynamic> post;
   final ValueChanged<Map<String, dynamic>> onChanged;
   final VoidCallback onDeleted;
+
+  /// Đang ở trang chi tiết → chạm thời gian / nội dung không mở lại chính nó.
+  final bool detail;
 
   /// Cập nhật lạc quan qua kho dùng chung (Feed/Profile/Detail cùng thấy); lỗi → kho tự hoàn tác, ở đây chỉ báo.
   void _react(BuildContext context, WidgetRef ref, int? kind) {
@@ -936,14 +993,20 @@ class PostCard extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      Text(
-                        '${Fmt.relative(DateTime.parse(post['createdAt'] as String).toLocal())}'
-                        '${post['location'] != null ? ' · 📍 ${post['location']}' : ''} · ${switch (post['visibility']) {
-                          2 => '🔒',
-                          3 => '👥',
-                          _ => '🌐',
-                        }}',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      // Chạm dòng thời gian → mở bài (như các mạng xã hội quen dùng)
+                      GestureDetector(
+                        key: ValueKey('postTime:${post['id']}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: detail ? null : () => openPost(context, post),
+                        child: Text(
+                          '${Fmt.relative(DateTime.parse(post['createdAt'] as String).toLocal())}'
+                          '${post['location'] != null ? ' · 📍 ${post['location']}' : ''} · ${switch (post['visibility']) {
+                            2 => '🔒',
+                            3 => '👥',
+                            _ => '🌐',
+                          }}',
+                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
                       ),
                     ],
                   ),
@@ -1018,7 +1081,8 @@ class PostCard extends ConsumerWidget {
             if ((post['content'] as String?)?.isNotEmpty == true)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: ExpandableText(post['content'] as String, style: const TextStyle(fontSize: 15)),
+                // Chạm phần chữ → mở bài; "Xem thêm" / "Thu gọn" là nút riêng nên luôn được ưu tiên
+                child: ExpandableText(post['content'] as String, style: const TextStyle(fontSize: 15), onTap: detail ? null : () => openPost(context, post)),
               ),
             if (photos.isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -1047,14 +1111,24 @@ class PostCard extends ConsumerWidget {
             const SizedBox(height: 6),
             Row(
               children: [
-                ReactionSummary(view: rv, onTap: () => showReactors(context, postId: post['id'] as String, view: rv)),
+                // Chữ lớn / màn hẹp: hai bên tự co, không tràn
+                Flexible(
+                  child: ReactionSummary(view: rv, onTap: () => showReactors(context, postId: post['id'] as String, view: rv)),
+                ),
                 const Spacer(),
                 if ((post['commentCount'] as int) > 0)
-                  InkWell(
-                    onTap: () => _comments(context, ref),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text('${post['commentCount']} bình luận', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  Flexible(
+                    child: InkWell(
+                      onTap: () => _comments(context, ref),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          '${post['commentCount']} bình luận',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -1075,7 +1149,15 @@ class PostCard extends ConsumerWidget {
                         children: [
                           Icon(Icons.chat_bubble_outline_rounded, size: 20),
                           SizedBox(width: 6),
-                          Text('Bình luận', style: TextStyle(fontWeight: FontWeight.w600)),
+                          Flexible(
+                            child: Text(
+                              'Bình luận',
+                              maxLines: 1,
+                              overflow: TextOverflow.fade,
+                              softWrap: false,
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -1089,24 +1171,31 @@ class PostCard extends ConsumerWidget {
     );
   }
 
-  void openComments(BuildContext context, WidgetRef ref) => _comments(context, ref);
+  Future<void> openComments(BuildContext context, WidgetRef ref) => _comments(context, ref);
 
-  void _comments(BuildContext context, WidgetRef ref) {
-    showModalBottomSheet(
+  Future<void> _comments(BuildContext context, WidgetRef ref) {
+    // Bảng giữ hàm của LẦN MỞ này: đếm số bình luận đã thêm để gửi nhiều lần vẫn đúng tổng (không +1 từ cùng bản cũ)
+    final base = post['commentCount'] as int? ?? 0;
+    var added = 0;
+    return showModalBottomSheet<void>(
       sheetAnimationStyle: kSheetAnim,
       context: context,
       isScrollControlled: true,
-      builder: (c) => _CommentsSheet(postId: post['id'] as String, onAdded: () => onChanged({...post, 'commentCount': (post['commentCount'] as int) + 1})),
+      useSafeArea: true,
+      builder: (c) => _CommentsSheet(postId: post['id'] as String, onAdded: () => onChanged({...post, 'commentCount': base + ++added})),
     );
   }
 }
 
 /// Nội dung dài: thu gọn còn [maxLines] dòng, nút "Xem thêm" / "Thu gọn" (chỉ hiện khi thực sự bị cắt).
 class ExpandableText extends StatefulWidget {
-  const ExpandableText(this.text, {super.key, this.style, this.maxLines = 8});
+  const ExpandableText(this.text, {super.key, this.style, this.maxLines = 8, this.onTap});
   final String text;
   final TextStyle? style;
   final int maxLines;
+
+  /// Chạm vào đoạn chữ (không gồm nút Xem thêm).
+  final VoidCallback? onTap;
 
   @override
   State<ExpandableText> createState() => _ExpandableTextState();
@@ -1134,7 +1223,11 @@ class _ExpandableTextState extends State<ExpandableText> {
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topLeft,
-            child: Text(widget.text, style: widget.style, maxLines: open ? null : widget.maxLines, overflow: open ? null : TextOverflow.fade),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onTap,
+              child: Text(widget.text, style: widget.style, maxLines: open ? null : widget.maxLines, overflow: open ? null : TextOverflow.fade),
+            ),
           ),
           if (overflow)
             TextButton(
@@ -1400,11 +1493,22 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
     _load();
   }
 
+  /// Bình luận đã gửi thành công trong lần mở bảng này — danh sách tải về (bắt đầu trước khi gửi xong) thiếu chúng thì vẫn giữ.
+  final _sent = <String, Map<String, dynamic>>{};
+
   Future<void> _load() async {
     setState(() => loadError = null);
     try {
       final r = await ref.read(apiProvider).get<List<dynamic>>('/posts/${widget.postId}/comments');
-      if (mounted) setState(() => items = r.cast<Map<String, dynamic>>());
+      if (!mounted) return;
+      final server = r.cast<Map<String, dynamic>>();
+      final ids = {for (final c in server) c['id']};
+      setState(() {
+        // Mỗi bình luận chỉ một lần: bản máy chủ thắng; bản vừa gửi chưa có trong danh sách → nối cuối
+        items = [...server, ..._sent.values.where((c) => !ids.contains(c['id']))];
+        // Đang gửi mà máy chủ đã có (gửi lại cùng Id) → bỏ dòng "đang gửi"; dòng lỗi giữ để người dùng quyết định
+        pending.removeWhere((p) => !p.failed && ids.contains(p.id));
+      });
     } on ApiException catch (e) {
       if (mounted) setState(() => loadError = e.offline ? 'Đang offline, chưa tải được bình luận' : e.message);
     }
@@ -1426,10 +1530,11 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
     try {
       final r = await ref.read(apiProvider).post<Map<String, dynamic>>('/posts/${widget.postId}/comments', {'id': c.id, 'content': c.content});
       if (!mounted) return;
-      final isNew = !(items ?? const []).any((x) => x['id'] == r['id']);
+      final isNew = !_sent.containsKey(r['id']);
+      _sent[r['id'] as String] = r;
       setState(() {
         pending.removeWhere((p) => p.id == c.id);
-        if (isNew) items = [...?items, r];
+        if (!(items ?? const []).any((x) => x['id'] == r['id'])) items = [...?items, r];
       });
       if (isNew) widget.onAdded();
     } on ApiException catch (e) {
@@ -1442,95 +1547,145 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
     }
   }
 
+  Widget _commentTile(Map<String, dynamic> c, String? me) {
+    final a = (c['author'] as Map).cast<String, dynamic>();
+    return ListTile(
+      key: ValueKey(c['id']),
+      onLongPress: a['id'] == me
+          ? null
+          : () async {
+              final hide = await showContentActions(
+                context,
+                ref,
+                type: ReportTarget.comment,
+                id: c['id'] as String,
+                userId: a['id'] as String,
+                userName: a['displayName'] as String,
+              );
+              if (hide && mounted) setState(() => items = [...?items]..removeWhere((x) => x['id'] == c['id']));
+            },
+      leading: UserAvatar(a, radius: 16),
+      title: Text(a['displayName'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+      subtitle: Text(c['content'] as String),
+      trailing: Text(Fmt.relative(DateTime.parse(c['createdAt'] as String).toLocal()), style: const TextStyle(fontSize: 11)),
+    );
+  }
+
+  Widget _pendingTile(({String id, String content, bool failed}) p, Map<String, dynamic>? me, ColorScheme scheme) => ListTile(
+    key: ValueKey('pending-${p.id}'),
+    leading: UserAvatar(me ?? const {}, radius: 16),
+    title: Text(p.content),
+    subtitle: p.failed
+        ? Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            children: [
+              const Text('Chưa gửi được', style: TextStyle(color: AppColors.expense, fontSize: 12)),
+              TextButton(onPressed: () => _send(p), child: const Text('Thử lại')),
+              TextButton(
+                onPressed: () => setState(() {
+                  pending.removeWhere((x) => x.id == p.id);
+                  text.text = p.content;
+                }),
+                child: const Text('Sửa'),
+              ),
+            ],
+          )
+        : Text('Đang gửi...', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final me = ref.read(sessionProvider);
+    final session = ref.read(sessionProvider);
+    final mq = MediaQuery.of(context);
+    final inset = mq.viewInsets.bottom;
+    // Khung cố định 70% màn; bàn phím mở thì co lại vừa phần còn trống (không tràn, ô gửi luôn ngay trên bàn phím)
+    final height = math.min(mq.size.height * 0.7, math.max(160.0, mq.size.height - inset - mq.padding.top - 12));
+    final reduced = Motion.of(context);
+    final list = items;
+    final shownPending = [
+      for (final p in pending)
+        if (!(list ?? const []).any((c) => c['id'] == p.id)) p,
+    ];
+
+    // Vùng nội dung: skeleton → danh sách / trống / lỗi chuyển nhẹ ở MỨC VÙNG (không chạy từng dòng, không phát lại khi cuộn)
+    final Widget body;
+    final String bodyKey;
+    if (loadError != null && list == null) {
+      bodyKey = 'error';
+      body = EmptyState(
+        icon: Icons.cloud_off_rounded,
+        title: 'Chưa tải được bình luận',
+        subtitle: loadError,
+        action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+      );
+    } else if (list == null) {
+      bodyKey = 'loading';
+      body = const SkeletonList();
+    } else if (list.isEmpty && shownPending.isEmpty) {
+      bodyKey = 'empty';
+      body = const EmptyState(icon: Icons.chat_bubble_outline_rounded, title: 'Chưa có bình luận', subtitle: 'Hãy là người đầu tiên bình luận');
+    } else {
+      bodyKey = 'list';
+      // Dựng theo vùng nhìn thấy: bài nhiều bình luận vẫn mở nhanh
+      body = ListView.builder(
+        key: const PageStorageKey('comments'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        itemCount: list.length + shownPending.length,
+        itemBuilder: (c, i) => i < list.length ? _commentTile(list[i], session.userId) : _pendingTile(shownPending[i - list.length], session.user, scheme),
+      );
+    }
+
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(bottom: inset),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
+        height: height,
         child: Column(
           children: [
-            const Text('Bình luận', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
-            Expanded(
-              child: loadError != null && items == null
-                  ? EmptyState(
-                      icon: Icons.cloud_off_rounded,
-                      title: 'Chưa tải được bình luận',
-                      subtitle: loadError,
-                      action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
-                    )
-                  : items == null
-                  ? const SkeletonList()
-                  : items!.isEmpty && pending.isEmpty
-                  ? const EmptyState(icon: Icons.chat_bubble_outline_rounded, title: 'Chưa có bình luận', subtitle: 'Hãy là người đầu tiên bình luận')
-                  : ListView(
-                      children: [
-                        for (final (i, c) in items!.indexed)
-                          ListTile(
-                            key: ValueKey(c['id']),
-                            onLongPress: (c['author'] as Map)['id'] == me.userId
-                                ? null
-                                : () async {
-                                    final a = (c['author'] as Map).cast<String, dynamic>();
-                                    final hide = await showContentActions(
-                                      context,
-                                      ref,
-                                      type: ReportTarget.comment,
-                                      id: c['id'] as String,
-                                      userId: a['id'] as String,
-                                      userName: a['displayName'] as String,
-                                    );
-                                    if (hide && mounted) setState(() => items!.remove(c));
-                                  },
-                            leading: UserAvatar((c['author'] as Map).cast<String, dynamic>(), radius: 16),
-                            title: Text((c['author'] as Map)['displayName'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                            subtitle: Text(c['content'] as String),
-                            trailing: Text(Fmt.relative(DateTime.parse(c['createdAt'] as String).toLocal()), style: const TextStyle(fontSize: 11)),
-                          ).stagger(i),
-                        for (final p in pending)
-                          ListTile(
-                            key: ValueKey('pending-${p.id}'),
-                            leading: UserAvatar(me.user ?? const {}, radius: 16),
-                            title: Text(p.content),
-                            subtitle: p.failed
-                                ? Wrap(
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    spacing: 4,
-                                    children: [
-                                      const Text('Chưa gửi được', style: TextStyle(color: AppColors.expense, fontSize: 12)),
-                                      TextButton(onPressed: () => _send(p), child: const Text('Thử lại')),
-                                      TextButton(
-                                        onPressed: () => setState(() {
-                                          pending.removeWhere((x) => x.id == p.id);
-                                          text.text = p.content;
-                                        }),
-                                        child: const Text('Sửa'),
-                                      ),
-                                    ],
-                                  )
-                                : Text('Đang gửi...', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                          ),
-                      ],
-                    ),
+            const Padding(
+              padding: EdgeInsets.only(top: 12, bottom: 4),
+              child: Text('Bình luận', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
             ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: text,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.newline,
-                      decoration: const InputDecoration(hintText: 'Viết bình luận...'),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: reduced ? const Duration(milliseconds: 120) : const Duration(milliseconds: 200),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (cur, prev) => Stack(fit: StackFit.expand, children: [...prev, ?cur]),
+                transitionBuilder: (c, a) => FadeTransition(
+                  opacity: a,
+                  child: reduced
+                      ? c
+                      : SlideTransition(
+                          position: Tween(begin: const Offset(0, 0.02), end: Offset.zero).animate(a),
+                          child: c,
+                        ),
+                ),
+                child: KeyedSubtree(key: ValueKey(bodyKey), child: body),
+              ),
+            ),
+            SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 4),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('commentInput'),
+                        controller: text,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.newline,
+                        decoration: const InputDecoration(hintText: 'Viết bình luận...'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton.filled(tooltip: 'Gửi', onPressed: items == null ? null : _submit, icon: const Icon(Icons.send_rounded)),
-                ],
+                    const SizedBox(width: 6),
+                    IconButton.filled(tooltip: 'Gửi', onPressed: list == null ? null : _submit, icon: const Icon(Icons.send_rounded)),
+                  ],
+                ),
               ),
             ),
           ],
@@ -3289,20 +3444,25 @@ Future<void> openNotification(BuildContext context, WidgetRef ref, Map<String, d
   }
 }
 
-/// Một bài viết riêng lẻ (mở từ thông báo). [comments] = mở luôn phần bình luận.
+/// Một bài viết riêng lẻ (mở từ bảng tin / hồ sơ / thông báo). [initial] = bài đã có sẵn → hiện ngay, làm mới ngầm.
+/// [comments] = mở bảng bình luận MỘT lần cho lần điều hướng này, sau khi chuyển trang xong (làm mới không mở lại).
 class PostDetailPage extends ConsumerStatefulWidget {
-  const PostDetailPage({super.key, required this.id, this.comments = false});
+  const PostDetailPage({super.key, required this.id, this.comments = false, this.initial});
   final String id;
   final bool comments;
+  final Map<String, dynamic>? initial;
 
   @override
   ConsumerState<PostDetailPage> createState() => _PostDetailPageState();
 }
 
 class _PostDetailPageState extends ConsumerState<PostDetailPage> {
-  Map<String, dynamic>? post;
+  late Map<String, dynamic>? post = widget.initial?['id'] == widget.id ? widget.initial : null;
   String? error;
   final _cardKey = GlobalKey();
+
+  /// Đã xử lý yêu cầu "mở bình luận" của lần điều hướng này (mở rồi, hoặc người dùng đã rời trang).
+  bool _commentsHandled = false;
 
   @override
   void initState() {
@@ -3319,13 +3479,42 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         post = p;
         error = null;
       });
-      if (widget.comments) {
-        await Future<void>.delayed(const Duration(milliseconds: 350));
-        if (mounted) PostCard(post: p, onChanged: _changed, onDeleted: _deleted).openComments(context, ref);
-      }
+      _maybeOpenComments();
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = e.offline ? 'Đang offline, thử lại sau' : e.message);
+      if (!mounted) return;
+      final msg = e.offline ? 'Đang offline, thử lại sau' : e.message;
+      if (post == null || e.status == 404 || e.status == 403) {
+        // Bài bị xoá / mất quyền → không giữ nội dung cũ
+        setState(() {
+          post = null;
+          error = msg;
+        });
+      } else {
+        showToast(context, msg, error: true); // đang có bài → giữ nguyên, chỉ báo
+      }
     }
+  }
+
+  /// Chờ chuyển trang vào xong rồi mới mở bảng (không chồng hai chuyển động lớn); trang không còn trên cùng → bỏ.
+  Future<void> _maybeOpenComments() async {
+    if (!widget.comments || _commentsHandled) return;
+    _commentsHandled = true;
+    final route = ModalRoute.of(context);
+    final anim = route?.animation;
+    if (anim != null && anim.status != AnimationStatus.completed) {
+      final done = Completer<void>();
+      void l(AnimationStatus s) {
+        if (s == AnimationStatus.completed || s == AnimationStatus.dismissed || s == AnimationStatus.reverse) {
+          if (!done.isCompleted) done.complete();
+        }
+      }
+
+      anim.addStatusListener(l);
+      await done.future;
+      anim.removeStatusListener(l);
+    }
+    if (!mounted || post == null || route?.isCurrent != true) return;
+    PostCard(post: post!, onChanged: _changed, onDeleted: _deleted, detail: true).openComments(context, ref);
   }
 
   void _changed(Map<String, dynamic> p) => setState(() => post = p);
@@ -3333,21 +3522,51 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = Motion.of(context);
+    final Widget body;
+    if (error != null) {
+      body = EmptyState(
+        key: const ValueKey('error'),
+        icon: Icons.article_outlined,
+        title: error!,
+        subtitle: 'Bài có thể đã bị xoá hoặc bạn không có quyền xem',
+      );
+    } else if (post == null) {
+      // Không cuộn được, chỉ để khung xương không tràn ở màn thấp / chữ lớn
+      body = const SingleChildScrollView(
+        key: ValueKey('loading'),
+        physics: NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.all(12),
+        child: _PostSkeleton(),
+      );
+    } else {
+      body = RefreshIndicator(
+        key: const ValueKey('post'),
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 40),
+          children: [PostCard(key: _cardKey, post: post!, onChanged: _changed, onDeleted: _deleted, detail: true)],
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Bài viết')),
-      body: error != null
-          ? EmptyState(icon: Icons.article_outlined, title: error!, subtitle: 'Bài có thể đã bị xoá hoặc bạn không có quyền xem')
-          : post == null
-          ? const Padding(padding: EdgeInsets.all(12), child: _PostSkeleton())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 40),
-                children: [
-                  PostCard(key: _cardKey, post: post!, onChanged: _changed, onDeleted: _deleted).fx().fadeIn(duration: 300.ms).slideY(begin: 0.05, end: 0),
-                ],
-              ),
-            ),
+      // Khung trang hiện ngay cùng chuyển trang; nội dung tải sau chỉ mờ dần nhẹ thay skeleton (một lần, đổi số tương tác không phát lại)
+      body: AnimatedSwitcher(
+        duration: reduced ? const Duration(milliseconds: 120) : const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev, ?cur]),
+        transitionBuilder: (c, a) => FadeTransition(
+          opacity: a,
+          child: reduced
+              ? c
+              : SlideTransition(
+                  position: Tween(begin: const Offset(0, 0.015), end: Offset.zero).animate(a),
+                  child: c,
+                ),
+        ),
+        child: body,
+      ),
     );
   }
 }

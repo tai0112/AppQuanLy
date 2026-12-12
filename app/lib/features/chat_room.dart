@@ -815,7 +815,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                 mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (!mine) SizedBox(width: 36, child: lastOfGroup ? UserAvatar(userOf(m['senderId'] as String), radius: 14) : null),
+                  // Avatar cạnh cụm tin của người khác → hồ sơ đúng người gửi (vùng riêng, không giành cử chỉ của bong bóng)
+                  if (!mine) SizedBox(width: 36, child: lastOfGroup ? _SenderAvatar(user: userOf(m['senderId'] as String)) : null),
                   if (mine && state == MsgState.pending)
                     Padding(
                       padding: const EdgeInsets.only(right: 4, bottom: 4),
@@ -892,7 +893,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       appBar: AppBar(
         titleSpacing: 0,
         title: InkWell(
-          onTap: isGroup ? _openGroupInfo : null,
+          // Nhóm → thông tin nhóm (như cũ); chat riêng → hồ sơ người kia
+          onTap: isGroup ? _openGroupInfo : (others.isNotEmpty && others.first['id'] != null ? () => openProfile(context, others.first) : null),
           borderRadius: BorderRadius.circular(10),
           child: Row(
             children: [
@@ -1004,7 +1006,16 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (!isGroup && others.isNotEmpty) UserAvatar(others.first, radius: 40),
+                            if (!isGroup && others.isNotEmpty)
+                              Semantics(
+                                button: others.first['id'] != null,
+                                label: 'Xem trang cá nhân của ${others.first['displayName'] ?? ''}',
+                                child: Pressable(
+                                  key: const ValueKey('emptyChatAvatar'),
+                                  onTap: () => openProfile(context, others.first),
+                                  child: UserAvatar(others.first, radius: 40),
+                                ),
+                              ),
                             const SizedBox(height: 12),
                             Text(
                               title,
@@ -1581,5 +1592,23 @@ class _TypingBubble extends StatelessWidget {
         ),
       ),
     ).fx().fadeIn(duration: 200.ms).scale(begin: const Offset(0.8, 0.8), alignment: Alignment.bottomLeft);
+  }
+}
+
+/// Avatar người gửi cạnh cụm tin: chạm → trang cá nhân của đúng người đó. Không rõ người (đã rời nhóm, thiếu Id) → chỉ hiển thị.
+class _SenderAvatar extends StatelessWidget {
+  const _SenderAvatar({required this.user});
+  final Map<String, dynamic> user;
+
+  @override
+  Widget build(BuildContext context) {
+    final avatar = UserAvatar(user, radius: 14);
+    if (user['id'] == null) return avatar;
+    return Semantics(
+      button: true,
+      label: 'Xem trang cá nhân của ${user['displayName'] ?? ''}',
+      excludeSemantics: true,
+      child: Pressable(key: ValueKey('senderAvatar:${user['id']}'), onTap: () => openProfile(context, user), child: avatar),
+    );
   }
 }

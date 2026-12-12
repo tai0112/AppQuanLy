@@ -56,7 +56,14 @@ class ReactionSummary extends StatelessWidget {
                   child: Text(reactionEmoji[k] ?? '', style: const TextStyle(fontSize: 14)),
                 ),
               if (top.isNotEmpty) const SizedBox(width: 4),
-              Text(label, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                ),
+              ),
             ],
           ),
         ),
@@ -206,6 +213,9 @@ class _ReactorsSheetState extends ConsumerState<ReactorsSheet> {
   bool gone = false;
   int _gen = 0;
 
+  /// Hướng chuyển tab (1 = sang phải theo thứ tự chip, -1 = sang trái) cho hiệu ứng trượt nhẹ của vùng danh sách.
+  int _dir = 1;
+
   @override
   void initState() {
     super.initState();
@@ -254,11 +264,12 @@ class _ReactorsSheetState extends ConsumerState<ReactorsSheet> {
     }
   }
 
-  void _select(int? k) {
+  void _select(int? k, List<int?> order) {
     if (k == kind) return;
     Haptic.selectionClick();
     _gen++; // huỷ kết quả đang chờ của bộ lọc cũ
     setState(() {
+      _dir = order.indexOf(k) >= order.indexOf(kind) ? 1 : -1;
       kind = k;
       loading = false;
       error = null;
@@ -271,6 +282,83 @@ class _ReactorsSheetState extends ConsumerState<ReactorsSheet> {
     final scheme = Theme.of(context).colorScheme;
     final v = ref.watch(reactionStoreProvider.select((s) => s.knows(widget.postId) ? s.viewOf(widget.postId) : null)) ?? widget.view;
     final page = _pages[kind];
+    final order = <int?>[null, for (final e in v.sorted) e.key];
+    final reduced = Motion.of(context);
+    final shownKind = kind;
+
+    // Vùng danh sách: chỉ phần này đổi khi chuyển tab (tiêu đề + chip đứng yên). Khoá theo (tab, trạng thái) → tải thêm nối
+    // tại chỗ, không chạy lại hiệu ứng. Danh sách mỗi tab nhớ vị trí cuộn riêng (PageStorageKey).
+    final Widget body;
+    final String state;
+    if (gone) {
+      state = 'gone';
+      body = const EmptyState(icon: Icons.lock_outline_rounded, title: 'Không còn xem được', subtitle: 'Bài viết đã bị xoá hoặc bạn không còn quyền xem');
+    } else if (error != null && (page == null || page.items.isEmpty)) {
+      state = 'error';
+      body = EmptyState(
+        icon: Icons.cloud_off_rounded,
+        title: 'Chưa tải được danh sách',
+        subtitle: error,
+        action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+      );
+    } else if (page == null) {
+      state = 'loading';
+      body = const SkeletonList(count: 5);
+    } else if (page.items.isEmpty) {
+      state = 'empty';
+      body = const EmptyState(icon: Icons.sentiment_neutral_rounded, title: 'Chưa có ai', compact: true);
+    } else {
+      state = 'list';
+      body = NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          // Danh sách tab cũ đang mờ dần cũng phát cuộn → chỉ tab đang chọn mới được tải thêm
+          if (shownKind == kind && n.metrics.extentAfter < 200) _load(more: true);
+          return false;
+        },
+        child: ListView.builder(
+          key: PageStorageKey('reactors:$shownKind'),
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
+          itemCount: page.items.length + 1,
+          itemBuilder: (c, i) {
+            if (i == page.items.length) {
+              if (loading) {
+                return const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                );
+              }
+              if (error != null) {
+                return Center(
+                  child: TextButton.icon(onPressed: () => _load(more: true), icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
+                );
+              }
+              return const SizedBox(height: 8);
+            }
+            final it = page.items[i];
+            final u = (it['user'] as Map).cast<String, dynamic>();
+            final k = (it['kind'] as num?)?.toInt();
+            return ListTile(
+              key: ValueKey(u['id']),
+              onTap: () {
+                Navigator.of(context).pop();
+                openProfile(context, u);
+              },
+              leading: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  UserAvatar(u, radius: 20),
+                  Positioned(right: -4, bottom: -4, child: Text(reactionEmoji[k] ?? '', style: const TextStyle(fontSize: 15))),
+                ],
+              ),
+              title: Text(u['displayName'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(reactionNames[k] ?? '', style: TextStyle(color: scheme.onSurfaceVariant)),
+            );
+          },
+        ),
+      );
+    }
+    final dir = _dir;
+
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.7,
       child: Column(
@@ -287,7 +375,7 @@ class _ReactorsSheetState extends ConsumerState<ReactorsSheet> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(label: Text('Tất cả · ${v.total}'), selected: kind == null, onSelected: (_) => _select(null)),
+                  child: ChoiceChip(label: Text('Tất cả · ${v.total}'), selected: kind == null, onSelected: (_) => _select(null, order)),
                 ),
                 for (final e in v.sorted)
                   Padding(
@@ -295,7 +383,7 @@ class _ReactorsSheetState extends ConsumerState<ReactorsSheet> {
                     child: ChoiceChip(
                       label: Text('${reactionEmoji[e.key]} ${reactionNames[e.key]} · ${e.value}'),
                       selected: kind == e.key,
-                      onSelected: (_) => _select(e.key),
+                      onSelected: (_) => _select(e.key, order),
                     ),
                   ),
               ],
@@ -303,63 +391,26 @@ class _ReactorsSheetState extends ConsumerState<ReactorsSheet> {
           ),
           const SizedBox(height: 4),
           Expanded(
-            child: gone
-                ? const EmptyState(icon: Icons.lock_outline_rounded, title: 'Không còn xem được', subtitle: 'Bài viết đã bị xoá hoặc bạn không còn quyền xem')
-                : error != null && (page == null || page.items.isEmpty)
-                ? EmptyState(
-                    icon: Icons.cloud_off_rounded,
-                    title: 'Chưa tải được danh sách',
-                    subtitle: error,
-                    action: FilledButton.tonalIcon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
-                  )
-                : page == null
-                ? const SkeletonList(count: 5)
-                : page.items.isEmpty
-                ? const EmptyState(icon: Icons.sentiment_neutral_rounded, title: 'Chưa có ai', compact: true)
-                : NotificationListener<ScrollNotification>(
-                    onNotification: (n) {
-                      if (n.metrics.extentAfter < 200) _load(more: true);
-                      return false;
-                    },
-                    child: ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
-                      itemCount: page.items.length + 1,
-                      itemBuilder: (c, i) {
-                        if (i == page.items.length) {
-                          if (loading)
-                            return const Padding(
-                              padding: EdgeInsets.all(16),
-                              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                            );
-                          if (error != null) {
-                            return Center(
-                              child: TextButton.icon(onPressed: () => _load(more: true), icon: const Icon(Icons.refresh_rounded), label: const Text('Thử lại')),
-                            );
-                          }
-                          return const SizedBox(height: 8);
-                        }
-                        final it = page.items[i];
-                        final u = (it['user'] as Map).cast<String, dynamic>();
-                        final k = (it['kind'] as num?)?.toInt();
-                        return ListTile(
-                          key: ValueKey(u['id']),
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            openProfile(context, u);
-                          },
-                          leading: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              UserAvatar(u, radius: 20),
-                              Positioned(right: -4, bottom: -4, child: Text(reactionEmoji[k] ?? '', style: const TextStyle(fontSize: 15))),
-                            ],
-                          ),
-                          title: Text(u['displayName'] as String? ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          subtitle: Text(reactionNames[k] ?? '', style: TextStyle(color: scheme.onSurfaceVariant)),
-                        );
-                      },
-                    ),
-                  ),
+            child: AnimatedSwitcher(
+              // Mất quyền / bài bị xoá → thay ngay, không để danh sách cũ mờ dần
+              duration: gone ? Duration.zero : (reduced ? const Duration(milliseconds: 120) : const Duration(milliseconds: 200)),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (cur, prev) => Stack(fit: StackFit.expand, children: [if (!gone) ...prev, ?cur]),
+              transitionBuilder: (c, a) {
+                final incoming = c.key == ValueKey((shownKind, state));
+                return FadeTransition(
+                  opacity: a,
+                  child: reduced
+                      ? c
+                      : SlideTransition(
+                          position: Tween(begin: Offset((incoming ? dir : -dir) * 0.06, 0), end: Offset.zero).animate(a),
+                          child: c,
+                        ),
+                );
+              },
+              child: KeyedSubtree(key: ValueKey((shownKind, state)), child: body),
+            ),
           ),
         ],
       ),

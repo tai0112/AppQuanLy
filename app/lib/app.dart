@@ -225,7 +225,10 @@ final router = GoRouter(
     ),
     GoRoute(
       path: '/post',
-      pageBuilder: (c, s) => _page(s, PostDetailPage(id: _extra(s)['id'] as String, comments: _extra(s)['comments'] == true)),
+      pageBuilder: (c, s) => _page(
+        s,
+        PostDetailPage(id: _extra(s)['id'] as String, comments: _extra(s)['comments'] == true, initial: (_extra(s)['post'] as Map?)?.cast<String, dynamic>()),
+      ),
     ),
     GoRoute(path: '/notifications', pageBuilder: (c, s) => _page(s, const NotificationsPage())),
     GoRoute(path: '/chat', pageBuilder: (c, s) => _page(s, const ChatListPage())),
