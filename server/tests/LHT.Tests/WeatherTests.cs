@@ -520,12 +520,11 @@ public sealed class WeatherTests
     }
 
     [Fact]
-    public void W10_DefaultConfig_ProductionOff_DevelopmentOn()
+    public void W10_DefaultConfig_EmptySecret_DevelopmentOn()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "LHT.Api");
         var prod = new ConfigurationBuilder().AddJsonFile(Path.Combine(root, "appsettings.json")).Build();
-        var o = prod.GetSection("Weather").Get<WeatherOptions>()!;
-        Assert.False(o.Enabled);
+        var o = prod.GetSection("Weather").Get<WeatherOptions>()!; // Enabled do người quản lý bật / tắt — không khẳng định ở đây
         Assert.True(string.IsNullOrEmpty(o.ApiKey)); // secret mẫu rỗng
         Assert.Equal("https://api.open-meteo.com/v1/forecast", o.BaseUrl);
         var dev = new ConfigurationBuilder().AddJsonFile(Path.Combine(root, "appsettings.json")).AddJsonFile(Path.Combine(root, "appsettings.Development.json")).Build();

@@ -93,11 +93,11 @@ Không cần bảng SQL, cron, port, Tunnel hay service mới.
 
 ## 3. Cấu hình
 
-Mục `Weather` trong `appsettings.json`. File này **mặc định tắt cho production**:
+Mục `Weather` trong `appsettings.json`. Production đã được người quản lý **bật** ngày 13/12/2026 (`Enabled: true`); muốn tắt thì đổi về `false`:
 
 ```json
 "Weather": {
-  "Enabled": false,
+  "Enabled": true,
   "BaseUrl": "https://api.open-meteo.com/v1/forecast",
   "ApiKey": "",
   "TimeoutSeconds": 5,
