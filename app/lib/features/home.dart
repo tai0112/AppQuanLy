@@ -27,6 +27,7 @@ import 'schedule.dart';
 import 'shell.dart';
 import 'social.dart';
 import 'transactions.dart';
+import 'weather.dart';
 import 'banner_settings.dart';
 import '../core/motion.dart';
 
@@ -182,6 +183,10 @@ SectionTitle(
         trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/currencies'), child: const Text('Chi tiết')),
       ),
       _RatesCard(f: f, max: homeLayout.detailed ? 8 : 4, onTap: previewLayout != null ? null : () => context.push('/currencies')),
+    ],
+    // Thời tiết (mặc định tắt): chỉ khi đăng nhập; xem trước bố cục / giao diện dùng mẫu tĩnh, không GPS, không mạng.
+    'weather': <Widget>[
+      if (session.isLoggedIn || previewLayout != null || previewing) WeatherHomeBlock(preview: previewLayout != null || previewing),
     ],
     'love': <Widget>[
 if (love != null) ...[

@@ -201,6 +201,16 @@ const features = <Feature>[
     keywords: 'kinh nguyet chu ky rung trung',
   ),
   Feature(
+    'weather',
+    'Thời tiết',
+    Icons.wb_sunny_rounded,
+    '/weather',
+    loginOnly: true,
+    color: Color(0xFF0EA5E9),
+    group: FeatureGroup.life,
+    keywords: 'thoi tiet du bao mua nang nhiet do do am gio weather',
+  ),
+  Feature(
     'reminders',
     'Nhắc nhở',
     Icons.alarm_rounded,
@@ -429,6 +439,7 @@ class HomeLayout {
     HomeBlockSpec('networth', 'Tài sản ròng', 'Tài chính', defaultVisible: false),
     HomeBlockSpec('love', 'Ngày yêu', 'Tiện ích'),
     HomeBlockSpec('important', 'Ngày quan trọng', 'Tiện ích', defaultVisible: false),
+    HomeBlockSpec('weather', 'Thời tiết', 'Tiện ích', defaultVisible: false),
     HomeBlockSpec('today', 'Lịch trình hôm nay', 'Tổng quan'),
     HomeBlockSpec('recent', 'Giao dịch gần đây', 'Tổng quan'),
   ];
@@ -436,7 +447,7 @@ class HomeLayout {
   static final Map<String, String> labels = {for (final s in specs) s.id: s.label};
 
   /// Khối mới thêm sau này: chèn ngay sau khối anh em (vàng / xăng sau Tỷ giá) thay vì cuối danh sách.
-  static const _insertAfter = {'gold': 'rates', 'fuel': 'gold', 'rental': 'debts'};
+  static const _insertAfter = {'gold': 'rates', 'fuel': 'gold', 'rental': 'debts', 'weather': 'utilities'};
 
   factory HomeLayout.defaults() =>
       HomeLayout(order: [for (final s in specs) s.id], hidden: {for (final s in specs) if (!s.defaultVisible) s.id});

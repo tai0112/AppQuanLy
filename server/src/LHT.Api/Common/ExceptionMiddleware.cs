@@ -38,6 +38,8 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
                 logger.LogWarning("Không lấy được khoá {Resource} (mã {Result}): {Method} {Path}", busy.Resource, busy.LockResult, context.Request.Method, context.Request.Path);
                 if (!context.Response.HasStarted) context.Response.Headers.RetryAfter = busy.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
+            if (ex is LHT.Application.Features.Weather.WeatherException { RetryAfterSeconds: { } wait } && !context.Response.HasStarted)
+                context.Response.Headers.RetryAfter = wait.ToString(System.Globalization.CultureInfo.InvariantCulture);
             await Write(context, ex.StatusCode, ApiResponse<object>.Fail(ex.Code, ex.Message, ex.Details));
         }
         catch (DbUpdateConcurrencyException)

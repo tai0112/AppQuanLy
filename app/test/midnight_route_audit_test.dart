@@ -197,6 +197,7 @@ final _cases = <(String path, String location, Map<String, dynamic>? Function() 
   ('/admin/logs', '/admin/logs', () => null, 'ngoại tuyến'),
   ('/admin/system-logs', '/admin/system-logs', () => null, ''),
   ('/admin/streaks', '/admin/streaks', () => null, 'ngoại tuyến'),
+  ('/weather', '/weather', () => null, 'chưa chọn nơi — không GPS, không mạng'),
   ('/legal/:doc', '/legal/privacy', () => null, 'decorate: false (nền đặc)'),
   ('/settings/blocked', '/settings/blocked', () => null, 'ngoại tuyến'),
   ('/settings/delete-account', '/settings/delete-account', () => null, ''),

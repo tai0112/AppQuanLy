@@ -45,6 +45,7 @@ import 'features/shell.dart';
 import 'features/social.dart';
 import 'features/stats.dart';
 import 'features/transactions.dart';
+import 'features/weather.dart';
 import 'providers.dart';
 import 'core/app_style.dart';
 import 'core/motion.dart';
@@ -180,6 +181,7 @@ final router = GoRouter(
     GoRoute(path: '/love', pageBuilder: (c, s) => _page(s, const LovePage())),
     GoRoute(path: '/cycle', pageBuilder: (c, s) => _page(s, const CyclePage())),
     GoRoute(path: '/reminders', pageBuilder: (c, s) => _page(s, const RemindersPage())),
+    GoRoute(path: '/weather', pageBuilder: (c, s) => _page(s, const WeatherPage())),
     GoRoute(
       path: '/reminders/edit',
       pageBuilder: (c, s) => _page(s, ReminderEditPage(id: _extra(s)['id'] as String?)),

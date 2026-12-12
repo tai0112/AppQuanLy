@@ -1,6 +1,6 @@
 {
   "appName": "LinTin",
-  "updated": "10/12/2026",
+  "updated": "12/12/2026",
   "contact": "tai023156@gmail.com",
   "privacy": {
     "title": "Chính sách quyền riêng tư",
@@ -20,11 +20,11 @@
       },
       {
         "title": "4. Vị trí",
-        "body": "Khi bạn tạo một giao dịch mới, ứng dụng có thể tự ghi lại địa điểm hiện tại (toạ độ GPS và địa chỉ gần đúng) để bạn biết khoản chi phát sinh ở đâu. Việc này chỉ diễn ra khi bạn đang mở ứng dụng và đang tạo giao dịch; ứng dụng không theo dõi vị trí chạy nền.\n• Ứng dụng chỉ hỏi quyền vị trí một lần. Nếu bạn từ chối, ứng dụng không hỏi lại và giao dịch được lưu không kèm địa điểm.\n• Bạn có thể bỏ địa điểm của từng giao dịch ngay trên màn hình giao dịch, hoặc thu hồi quyền vị trí bất cứ lúc nào trong Cài đặt của thiết bị.\n• Địa điểm được lưu cùng giao dịch: chỉ trên thiết bị nếu bạn không đăng nhập, hoặc đồng bộ lên máy chủ cùng giao dịch nếu bạn có tài khoản. Địa điểm không được chia sẻ cho người khác hay bên thứ ba."
+        "body": "Khi bạn tạo một giao dịch mới, ứng dụng có thể tự ghi lại địa điểm hiện tại (toạ độ GPS và địa chỉ gần đúng) để bạn biết khoản chi phát sinh ở đâu. Việc này chỉ diễn ra khi bạn đang mở ứng dụng và đang tạo giao dịch; ứng dụng không theo dõi vị trí chạy nền.\n• Ứng dụng chỉ hỏi quyền vị trí một lần. Nếu bạn từ chối, ứng dụng không hỏi lại và giao dịch được lưu không kèm địa điểm.\n• Bạn có thể bỏ địa điểm của từng giao dịch ngay trên màn hình giao dịch, hoặc thu hồi quyền vị trí bất cứ lúc nào trong Cài đặt của thiết bị.\n• Địa điểm được lưu cùng giao dịch: chỉ trên thiết bị nếu bạn không đăng nhập, hoặc đồng bộ lên máy chủ cùng giao dịch nếu bạn có tài khoản. Địa điểm không được chia sẻ cho người khác hay bên thứ ba.\n• Thời tiết (chỉ khi bạn chọn \"Dùng vị trí hiện tại\" và đồng ý trong mục Thời tiết): thiết bị làm tròn tọa độ (khoảng 1 km) trước khi gửi qua máy chủ LinTin tới Open-Meteo để lấy dự báo, khi bạn mở mục Thời tiết hoặc thẻ thời tiết trên Trang chủ. LinTin không lưu vị trí này theo tài khoản; kết quả dự báo được lưu tạm theo khu vực tối đa 60 phút. Open-Meteo không nhận tên, email hay tài khoản của bạn nhưng có thể giữ nhật ký kỹ thuật chứa tọa độ đến 90 ngày. Tính năng không theo dõi vị trí dưới nền. Bạn có thể chọn địa điểm thủ công (không cần quyền vị trí) hoặc \"Ngừng dùng vị trí\" bất cứ lúc nào trong mục Thời tiết."
       },
       {
         "title": "5. Mục đích sử dụng",
-        "body": "Dữ liệu chỉ dùng để cung cấp tính năng cho chính bạn: lưu trữ, đồng bộ giữa các thiết bị, thống kê, nhắc nhở, và chia sẻ với những người bạn chủ động chọn (bạn bè, người tham gia lịch trình, người nhận tin nhắn). Chúng tôi không bán dữ liệu, không dùng cho quảng cáo, không theo dõi bạn trên ứng dụng / trang web khác và không chia sẻ cho bên thứ ba."
+        "body": "Dữ liệu chỉ dùng để cung cấp tính năng cho chính bạn: lưu trữ, đồng bộ giữa các thiết bị, thống kê, nhắc nhở, và chia sẻ với những người bạn chủ động chọn (bạn bè, người tham gia lịch trình, người nhận tin nhắn). Chúng tôi không bán dữ liệu, không dùng cho quảng cáo, không theo dõi bạn trên ứng dụng / trang web khác và không chia sẻ cho bên thứ ba, trừ tọa độ đã làm tròn gửi tới nhà cung cấp dự báo thời tiết khi bạn bật thời tiết theo vị trí (mục 4)."
       },
       {
         "title": "6. Lưu trữ và bảo mật",

@@ -83,6 +83,8 @@ builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketRefreshSe
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketQueryService>();
 builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketManualEntryService>();
 builder.Services.AddHostedService<MarketPriceWorker>();
+// Thời tiết theo vị trí (Open-Meteo qua máy chủ, cache RAM theo ô tọa độ) — mục "Weather", xem Services/OpenMeteoWeatherProvider.cs
+builder.Services.AddWeather(config);
 // Cập nhật APK Android phân phối trực tiếp — xem Controllers/AppUpdatesController.cs
 var appUpdateOptions = config.GetSection("AppUpdates").Get<LHT.Application.Features.AppUpdates.AppUpdateOptions>() ?? new();
 // Root tương đối tính từ thư mục API (IIS có thể chạy với thư mục làm việc khác)

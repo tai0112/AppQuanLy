@@ -117,6 +117,21 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<!-- Thời tiết: tọa độ làm tròn 0,01° (vị trí gần đúng) gửi qua máy chủ LinTin tới Open-Meteo khi người dùng đồng ý.
+		     Máy chủ không lưu theo tài khoản (cache theo ô tọa độ ≤ 60 phút); nhà cung cấp chỉ nhận tọa độ, không nhận danh tính → không gắn danh tính.
+		     Vị trí chính xác của giao dịch / lịch trình vẫn khai báo ở mục PreciseLocation phía trên. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>

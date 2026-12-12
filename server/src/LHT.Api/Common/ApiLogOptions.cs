@@ -29,9 +29,15 @@ public sealed class ApiLogOptions
         "/api/v1/conversations",
         "/api/v1/devices",
         "/api/v1/files",
+        "/api/v1/weather",
     ];
 
-    public IReadOnlyList<string> EffectiveNoBodyPaths => NoBodyPaths is { Length: > 0 } p ? p : DefaultNoBodyPaths;
+    /// <summary>
+    /// Luôn không lưu nội dung, kể cả khi cấu hình máy chủ ghi đè NoBodyPaths: thời tiết (body là tọa độ người dùng).
+    /// </summary>
+    public static readonly string[] AlwaysNoBodyPaths = ["/api/v1/weather"];
+
+    public IReadOnlyList<string> EffectiveNoBodyPaths => [.. NoBodyPaths is { Length: > 0 } p ? p : DefaultNoBodyPaths, .. AlwaysNoBodyPaths];
 
     public bool IsNoBody(string path)
     {
