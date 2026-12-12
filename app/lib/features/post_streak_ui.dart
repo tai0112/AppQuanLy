@@ -200,6 +200,13 @@ class _PostStreakSheet extends ConsumerWidget {
                   'Mỗi tháng có ${st.monthly} lượt khôi phục. Chỉ nối được khi bỏ lỡ đúng một ngày, đã đăng lại hôm sau và bấm trong ngày đó.',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
+                const SizedBox(height: 6),
+                Text(
+                  'Bạn bè thấy số ngày hiện tại (🔥) cạnh tên bạn. Số này tính cả những ngày bạn chỉ đăng bài riêng tư, '
+                  'nhưng bạn bè không thấy nội dung, ngày đăng hay lượt khôi phục của bạn.',
+                  key: const ValueKey('streakPrivacyNote'),
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
               ],
             ),
     );

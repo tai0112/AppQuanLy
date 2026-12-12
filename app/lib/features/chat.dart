@@ -12,6 +12,7 @@ import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
 import '../providers.dart';
+import 'post_streak_badge.dart';
 import 'relationship_action.dart';
 import 'social.dart';
 import 'chat_room.dart';
@@ -75,7 +76,10 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
       final r = await ref.read(apiProvider).get<List<dynamic>>('/conversations');
       final list = r.cast<Map<String, dynamic>>();
       saveConversationCache(ref.read(storeProvider), ref.read(sessionProvider).userId, list);
-      if (mounted) setState(() => items = list);
+      if (mounted) {
+        setState(() => items = list);
+        _wantBadges(list);
+      }
     } catch (_) {
       if (mounted) setState(() => items ??= []);
     } finally {
@@ -85,6 +89,15 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
         unawaited(_load());
       }
     }
+  }
+
+  /// Huy hiệu chuỗi của người còn lại trong các phòng RIÊNG (bỏ nhóm, phòng thiếu đối phương) — một lô.
+  void _wantBadges(List<Map<String, dynamic>> list) {
+    final me = ref.read(sessionProvider).userId;
+    wantStreakBadges(ref, [
+      for (final c in list)
+        if (c['type'] != 2) ((c['members'] as List?) ?? const []).cast<Map>().where((m) => m['id'] != me).firstOrNull?['id'] as String?,
+    ]);
   }
 
   Future<void> _newGroup() async {
@@ -222,6 +235,7 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
           ? const SkeletonList()
           : RefreshIndicator(
               onRefresh: () async {
+                ref.read(postStreakBadgesProvider).refreshVisible();
                 await Future.wait([_load(), _loadFriends()]);
               },
               child: ListView(
@@ -367,10 +381,10 @@ class _ChatListPageState extends ConsumerState<ChatListPage> {
                           child: Row(
                             children: [
                               Flexible(
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                // Chat riêng: tên + huy hiệu chuỗi của đối phương (nhóm không có huy hiệu)
+                                child: StreakName(
+                                  userId: isGroup ? null : other?['id'] as String?,
+                                  name: title,
                                   style: TextStyle(fontSize: 15.5, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w700),
                                 ),
                               ),

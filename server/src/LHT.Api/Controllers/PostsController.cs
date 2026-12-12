@@ -10,7 +10,7 @@ namespace LHT.Api.Controllers;
 [HasPermission(Perm.BaiViet)]
 public class PostsController(PostService posts, PostStreakService streaks) : BaseApiController
 {
-    /// <summary>Chuỗi đăng bài của CHÍNH MÌNH (không có API xem chuỗi người khác → không lộ ngày đăng bài riêng tư).</summary>
+    /// <summary>Chuỗi đăng bài đầy đủ (lượt / lịch sử khôi phục, ngày đăng) của CHÍNH MÌNH. Người khác chỉ đọc được số ngày qua <see cref="StreakBadges"/>.</summary>
     [HttpGet("streak")]
     public async Task<ActionResult<ApiResponse<PostStreakDto>>> Streak(CancellationToken ct) => OkResponse(await streaks.GetAsync(CurrentUserId, ct));
 
@@ -18,6 +18,14 @@ public class PostsController(PostService posts, PostStreakService streaks) : Bas
     [HttpPost("streak/recover")]
     public async Task<ActionResult<ApiResponse<PostStreakDto>>> RecoverStreak(RecoverStreakRequest req, CancellationToken ct)
         => OkResponse(await streaks.RecoverAsync(CurrentUserId, req, ct));
+
+    /// <summary>
+    /// Huy hiệu 🔥N cạnh tên, theo lô (≤ 100 ID): chỉ chính mình + bạn bè đã chấp nhận, không chặn nhau, chưa xoá tài khoản.
+    /// Chỉ trả số ngày hiện tại (dương) — không ngày đăng, phạm vi bài hay lịch sử khôi phục. ID thiếu trong kết quả = không có huy hiệu.
+    /// </summary>
+    [HttpPost("streak/badges")]
+    public async Task<ActionResult<ApiResponse<StreakBadgesDto>>> StreakBadges(StreakBadgesRequest req, CancellationToken ct)
+        => OkResponse(await streaks.BadgesAsync(CurrentUserId, req, ct));
 
     [HttpGet("feed")]
     public async Task<ActionResult<ApiResponse<CursorPage<PostDto>>>> Feed([FromQuery] DateTimeOffset? before, [FromQuery] int limit = 20, CancellationToken ct = default)

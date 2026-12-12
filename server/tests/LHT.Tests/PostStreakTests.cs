@@ -409,4 +409,192 @@ public sealed class PostStreakTests : IAsyncLifetime
         var op = PermissionCatalog.Modules.SelectMany(m => m.Operations).Single(o => o.Code == Perm.QuanTriChuoiDangBai);
         Assert.False(op.ForUser);
     }
+
+    // ─────────────────────────── Huy hiệu 🔥N theo lô (POST /posts/streak/badges)
+
+    private async Task FriendAsync(Guid a, Guid b, FriendshipStatus status = FriendshipStatus.Accepted)
+    {
+        await using var db = CreateDb();
+        db.Set<Friendship>().Add(new Friendship
+        {
+            Id = Guid.CreateVersion7(), RequesterId = a, AddresseeId = b, Status = status,
+            AcceptedAt = status == FriendshipStatus.Accepted ? DateTimeOffset.UtcNow : null,
+        });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Người có bài ở các ngày [days] (tháng 12/2026) và bản tóm tắt đã tính tại [asOf].</summary>
+    private async Task<Guid> StreakerAsync(DateTimeOffset asOf, params int[] days)
+    {
+        var u = await UserAsync("s");
+        foreach (var d in days) await PostAtAsync(u, Vn(d), PostVisibility.Private);
+        await StateAsync(u, asOf);
+        return u;
+    }
+
+    private async Task<Dictionary<Guid, int>> BadgesAsync(Guid me, DateTimeOffset now, IEnumerable<Guid> ids, V5SocialCommandCounter? counter = null)
+    {
+        var b = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(TestDb.ConnStr(_dbName)).AddInterceptors(new AuditInterceptor(TimeProvider.System));
+        if (counter is not null) b.AddInterceptors(counter);
+        await using var db = new AppDbContext(b.Options);
+        var svc = new PostStreakService(db, _rt, NullLogger<PostStreakService>.Instance) { Now = () => now };
+        var r = await svc.BadgesAsync(me, new StreakBadgesRequest(ids.ToList()), default);
+        Assert.Equal(StreakRules.VnDay(now), r.AsOfVnDay);
+        Assert.All(r.Items, i => Assert.True(i.CurrentDays > 0));
+        return r.Items.ToDictionary(i => i.UserId, i => i.CurrentDays);
+    }
+
+    [Fact]
+    public async Task SB01_badges_only_self_and_accepted_friends_not_blocked_either_way_not_deleted()
+    {
+        var at = Vn(12);
+        var me = await StreakerAsync(at, 11, 12);
+        var friend = await StreakerAsync(at, 10, 11, 12);
+        var stranger = await StreakerAsync(at, 12);
+        var pending = await StreakerAsync(at, 12);
+        var iBlocked = await StreakerAsync(at, 12);
+        var blockedMe = await StreakerAsync(at, 12);
+        var deleted = await StreakerAsync(at, 12);
+        var friendZero = await UserAsync("z"); // bạn nhưng chưa có chuỗi
+        await FriendAsync(me, friend);
+        await FriendAsync(pending, me, FriendshipStatus.Pending);
+        await FriendAsync(iBlocked, me); // còn dòng bạn bè (chiều kia) + dòng chặn → vẫn ẩn
+        await FriendAsync(me, iBlocked, FriendshipStatus.Blocked);
+        await FriendAsync(me, blockedMe);
+        await FriendAsync(blockedMe, me, FriendshipStatus.Blocked);
+        await FriendAsync(deleted, me);
+        await FriendAsync(me, friendZero);
+        await using (var db = CreateDb())
+        {
+            var u = await db.Users.SingleAsync(x => x.Id == deleted);
+            u.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var r = await BadgesAsync(me, at, [me, friend, stranger, pending, iBlocked, blockedMe, deleted, friendZero, Guid.NewGuid()]);
+        Assert.Equal(new Dictionary<Guid, int> { [me] = 2, [friend] = 3 }, r);
+        // Phía bị chặn / người lạ gọi trực tiếp bằng ID cũng không thấy gì
+        Assert.Empty(await BadgesAsync(stranger, at, [me, friend]));
+        Assert.Empty(await BadgesAsync(iBlocked, at, [me]));
+        Assert.Empty(await BadgesAsync(blockedMe, at, [me]));
+        // Bạn bè thấy chính mình theo chiều ngược lại (quan hệ hai chiều)
+        Assert.Equal(new Dictionary<Guid, int> { [me] = 2, [friend] = 3 }, await BadgesAsync(friend, at, [me, friend]));
+    }
+
+    [Fact]
+    public async Task SB02_validation_limit_duplicates_empty()
+    {
+        var at = Vn(12);
+        var me = await StreakerAsync(at, 12);
+        Assert.Empty(await BadgesAsync(me, at, []));
+        Assert.Empty(await BadgesAsync(me, at, [Guid.Empty]));
+        Assert.Equal(1, (await BadgesAsync(me, at, [me, me, me]))[me]);
+        var hundred = Enumerable.Range(0, 99).Select(_ => Guid.NewGuid()).Append(me).ToList();
+        Assert.Single(await BadgesAsync(me, at, hundred));
+        var ex = await Assert.ThrowsAsync<AppException>(() => BadgesAsync(me, at, hundred.Append(Guid.NewGuid())));
+        Assert.Equal(400, ex.StatusCode);
+        Assert.Equal(ErrorCodes.Validation, ex.Code);
+        await using var db = CreateDb();
+        var svc = new PostStreakService(db, _rt, NullLogger<PostStreakService>.Instance);
+        Assert.Empty((await svc.BadgesAsync(me, new StreakBadgesRequest(null), default)).Items);
+    }
+
+    [Fact]
+    public async Task SB03_valid_today_and_yesterday_vn_expires_after_midnight_without_writes()
+    {
+        var me = await StreakerAsync(Vn(11), 10, 11);
+        var friend = await StreakerAsync(Vn(11), 9, 10, 11);
+        await FriendAsync(me, friend);
+        Assert.Equal(3, (await BadgesAsync(me, Vn(11), [friend]))[friend]);
+        // Hôm sau chưa đăng: vẫn giữ trong cả ngày 12, kể cả 23:59 giờ VN
+        Assert.Equal(3, (await BadgesAsync(me, Vn(12, hour: 23).AddMinutes(59), [friend]))[friend]);
+        // 00:00 ngày 13 (VN) — mới 17:00 UTC ngày 12 — đã hết hiệu lực
+        var midnight = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.FromHours(7));
+        Assert.Empty(await BadgesAsync(me, midnight, [friend]));
+        Assert.Equal(3, (await BadgesAsync(me, midnight.AddSeconds(-1), [friend]))[friend]);
+        // Đọc huy hiệu không ghi DB: bản tóm tắt cũ giữ nguyên
+        await using var db = CreateDb();
+        Assert.Equal(3, (await db.Set<PostStreak>().SingleAsync(x => x.UserId == friend)).CurrentDays);
+    }
+
+    [Fact]
+    public async Task SB04_matches_compute_after_post_same_day_delete_moderation_recovery()
+    {
+        var me = await UserAsync("m");
+        var friend = await UserAsync("f");
+        var reporter = await UserAsync("r");
+        await FriendAsync(me, friend);
+        var now = DateTimeOffset.UtcNow;
+        await PostAtAsync(friend, now.AddDays(-2));
+        await PostAtAsync(friend, now.AddDays(-1));
+        await StateAsync(friend, now);
+        async Task<int> Badge() => (await BadgesAsync(me, DateTimeOffset.UtcNow, [friend])).GetValueOrDefault(friend);
+        async Task<int> Truth() => (await StateAsync(friend, DateTimeOffset.UtcNow)).CurrentDays;
+        Assert.Equal(2, await Badge());
+
+        // Đăng bài đầu ngày → +1 (tóm tắt cập nhật ngay trong CreateAsync); bài thứ hai và gửi lại cùng Id không cộng thêm
+        Guid first, second;
+        await using (var s = Make())
+        {
+            first = (await s.Posts.CreateAsync(friend, new CreatePostRequest(Guid.CreateVersion7(), "1", PostVisibility.Friends, null, null, null, null, null, null, null), default)).Id;
+            Assert.Equal(3, await Badge());
+            second = (await s.Posts.CreateAsync(friend, new CreatePostRequest(Guid.CreateVersion7(), "2", PostVisibility.Private, null, null, null, null, null, null, null), default)).Id;
+        }
+        await using (var s = Make())
+            await s.Posts.CreateAsync(friend, new CreatePostRequest(second, "2", PostVisibility.Private, null, null, null, null, null, null, null), default);
+        Assert.Equal(3, await Badge());
+        Assert.Equal(await Truth(), await Badge());
+
+        // Xoá một bài: còn bài kia cùng ngày → giữ; gỡ bài còn lại qua kiểm duyệt → hôm nay trống, còn 2 (hôm qua vẫn hiệu lực)
+        await using (var s = Make()) await s.Posts.DeleteAsync(friend, first, default);
+        Assert.Equal(3, await Badge());
+        await using (var s = Make())
+        {
+            var rid = await s.Moderation.ReportAsync(reporter, new CreateReportRequest(ReportTarget.Post, second, ReportReason.Spam, null), default);
+            await s.Moderation.ResolveAsync(reporter, rid, true, default);
+        }
+        Assert.Equal(2, await Badge());
+        Assert.Equal(await Truth(), await Badge());
+    }
+
+    [Fact]
+    public async Task SB05_recovery_counts_real_post_days_only()
+    {
+        // Ví dụ trong kế hoạch: đăng 1, 2; lỡ 3; đăng 4 và khôi phục → 3 ngày đăng
+        var me = await UserAsync("m");
+        var friend = await StreakerAsync(Vn(4), 1, 2, 4);
+        await FriendAsync(friend, me);
+        Assert.Equal(1, (await BadgesAsync(me, Vn(4), [friend]))[friend]);
+        await RecoverAsync(friend, Vn(4), new DateOnly(2026, 12, 3));
+        Assert.Equal(3, (await BadgesAsync(me, Vn(4), [friend]))[friend]);
+        Assert.Equal(3, (await BadgesAsync(me, Vn(5), [friend]))[friend]);
+        Assert.Empty(await BadgesAsync(me, Vn(6), [friend]));
+    }
+
+    [Fact]
+    public async Task SB06_query_count_constant_regardless_of_people_and_endpoint_contract()
+    {
+        var at = Vn(12);
+        var me = await StreakerAsync(at, 12);
+        var friends = new List<Guid>();
+        for (var i = 0; i < 8; i++)
+        {
+            var f = await StreakerAsync(at, 11, 12);
+            await FriendAsync(i % 2 == 0 ? me : f, i % 2 == 0 ? f : me);
+            friends.Add(f);
+        }
+        var c2 = new V5SocialCommandCounter();
+        Assert.Equal(2, (await BadgesAsync(me, at, friends.Take(2), c2)).Count);
+        var c8 = new V5SocialCommandCounter();
+        Assert.Equal(9, (await BadgesAsync(me, at, friends.Append(me), c8)).Count);
+        Assert.Equal(c2.Count, c8.Count);
+        Assert.True(c8.Count <= 2, $"{c8.Count} truy vấn");
+
+        // Hợp đồng: POST streak/badges trên PostsController (quyền BaiViet ở mức controller)
+        var m = typeof(LHT.Api.Controllers.PostsController).GetMethod("StreakBadges")!;
+        var post = m.GetCustomAttributes(true).OfType<Microsoft.AspNetCore.Mvc.HttpPostAttribute>().Single();
+        Assert.Equal("streak/badges", post.Template);
+        Assert.Contains(typeof(LHT.Api.Controllers.PostsController).GetCustomAttributes(true), a => a.GetType().Name == "HasPermissionAttribute" &&
+            ((Microsoft.AspNetCore.Authorization.AuthorizeAttribute)a).Policy!.EndsWith(Perm.BaiViet));
+    }
 }

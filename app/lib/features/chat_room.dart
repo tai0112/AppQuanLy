@@ -25,6 +25,7 @@ import 'common.dart';
 import 'group_info.dart';
 import 'media_viewer.dart';
 import 'moderation.dart';
+import 'post_streak_badge.dart';
 import 'social.dart';
 
 /// Thời gian hoạt động / đăng nhập cuối dễ đọc.
@@ -128,6 +129,10 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     }
     _rt.joinConversation(id);
     _notifier.activeConversation = id;
+    // Phòng riêng (kể cả mở từ thông báo trước khi danh sách tải xong): hỏi huy hiệu chuỗi của đối phương
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) wantStreakBadges(ref, [_otherId]);
+    });
     _sub = _rt.events.listen(_onEvent);
     final sync = ref.read(syncProvider);
     _sentSub = sync.outboxSent.listen((s) {
@@ -879,6 +884,10 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     return KeyedSubtree(key: ValueKey(mid), child: row);
   }
 
+  /// Người còn lại của phòng riêng (null với nhóm / phòng thiếu đối phương).
+  String? get _otherId =>
+      _conv['type'] == 2 ? null : ((_conv['members'] as List?) ?? const []).cast<Map>().where((m) => m['id'] != me).firstOrNull?['id'] as String?;
+
   @override
   Widget build(BuildContext context) {
     final members = (_conv['members'] as List).cast<Map<String, dynamic>>();
@@ -913,10 +922,9 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    StreakName(
+                      userId: isGroup ? null : others.firstOrNull?['id'] as String?,
+                      name: title,
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                     AnimatedSwitcher(

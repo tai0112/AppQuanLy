@@ -2,6 +2,7 @@ using System.Text.Json;
 using LHT.Application.Abstractions;
 using LHT.Application.Common;
 using LHT.Domain.Entities;
+using LHT.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -82,6 +83,15 @@ public sealed record PostStreakDto(
     DateOnly? RecoverableMissedDay, DateTimeOffset? RecoverDeadline, List<StreakRecoveryDto> Recoveries);
 
 public sealed record RecoverStreakRequest(Guid RequestId, DateOnly MissedDay);
+
+/// <summary>Đọc huy hiệu chuỗi (🔥N cạnh tên) theo lô — tối đa <see cref="PostStreakService.MaxBadgeIds"/> người.</summary>
+public sealed record StreakBadgesRequest(List<Guid>? UserIds);
+
+/// <summary>Chỉ số ngày hiện tại (dương) — không ngày đăng, không lượt / lịch sử khôi phục.</summary>
+public sealed record StreakBadgeItem(Guid UserId, int CurrentDays);
+
+/// <summary>Thiếu một ID đã hỏi trong <see cref="Items"/> = không hiện huy hiệu cho người đó (0, hết chuỗi, không được xem…).</summary>
+public sealed record StreakBadgesDto(DateOnly AsOfVnDay, List<StreakBadgeItem> Items);
 
 public sealed record AdminStreakRow(Guid UserId, string DisplayName, string? Username, int CurrentDays, int LongestDays, DateOnly? LastPostDay,
     int RecoveriesUsedThisMonth, DateTimeOffset? ComputedAt);
@@ -170,6 +180,51 @@ public class PostStreakService(IAppDbContext db, IRealtimeNotifier realtime, ILo
             await tx.CommitAsync(ct);
             return r;
         });
+    }
+
+    public const int MaxBadgeIds = 100;
+
+    /// <summary>
+    /// Huy hiệu chuỗi cho nhiều người một lần (bảng tin, bạn bè, chat riêng). Chỉ trả cho CHÍNH MÌNH hoặc BẠN BÈ đã chấp nhận,
+    /// không chặn nhau (chiều nào cũng vậy), tài khoản chưa xoá; người khác bị bỏ qua lặng lẽ (không nêu lý do → không dò được quan hệ).
+    /// Đọc bản tóm tắt theo tập ID — số truy vấn cố định, không tính lại lịch sử, không ghi DB. Chuỗi còn hiệu lực khi ngày đăng cuối
+    /// là hôm nay hoặc hôm qua (giờ Việt Nam). Số ngày có thể gồm cả ngày chỉ đăng bài riêng tư (chủ tài khoản được báo ở màn chuỗi).
+    /// </summary>
+    public async Task<StreakBadgesDto> BadgesAsync(Guid me, StreakBadgesRequest req, CancellationToken ct)
+    {
+        var raw = req.UserIds ?? [];
+        if (raw.Count > MaxBadgeIds) throw new AppException(ErrorCodes.Validation, $"Tối đa {MaxBadgeIds} người mỗi lần", 400);
+        var today = Today;
+        var ids = raw.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0) return new StreakBadgesDto(today, []);
+
+        var others = ids.Where(id => id != me).ToList();
+        var allowed = new HashSet<Guid>();
+        if (ids.Contains(me)) allowed.Add(me);
+        if (others.Count > 0)
+        {
+            // Một truy vấn cho mọi quan hệ giữa mình và các ID được hỏi (chấp nhận / chặn, mỗi cặp có thể có nhiều dòng)
+            var rel = await db.Set<Friendship>().AsNoTracking()
+                .Where(f => (f.Status == FriendshipStatus.Accepted || f.Status == FriendshipStatus.Blocked) &&
+                            ((f.RequesterId == me && others.Contains(f.AddresseeId)) || (f.AddresseeId == me && others.Contains(f.RequesterId))))
+                .Select(f => new { Other = f.RequesterId == me ? f.AddresseeId : f.RequesterId, f.Status })
+                .ToListAsync(ct);
+            var blocked = rel.Where(r => r.Status == FriendshipStatus.Blocked).Select(r => r.Other).ToHashSet();
+            foreach (var r in rel)
+                if (r.Status == FriendshipStatus.Accepted && !blocked.Contains(r.Other)) allowed.Add(r.Other);
+        }
+        if (allowed.Count == 0) return new StreakBadgesDto(today, []);
+
+        var yesterday = today.AddDays(-1);
+        var list = allowed.ToList();
+        // Nối Người dùng (bộ lọc xoá mềm) → tài khoản đã xoá không có huy hiệu
+        var items = await (
+                from s in db.Set<PostStreak>().AsNoTracking()
+                join u in db.Set<User>() on s.UserId equals u.Id
+                where list.Contains(s.UserId) && s.CurrentDays > 0 && s.LastPostDay != null && s.LastPostDay >= yesterday && s.LastPostDay <= today
+                select new StreakBadgeItem(s.UserId, s.CurrentDays))
+            .ToListAsync(ct);
+        return new StreakBadgesDto(today, items);
     }
 
     /// <summary>Trạng thái chuỗi của chính mình (tính từ nguồn, cập nhật bản tóm tắt nếu lệch → dùng được cả khi chưa chạy tính lại toàn bộ).</summary>

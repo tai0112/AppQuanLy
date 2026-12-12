@@ -24,6 +24,7 @@ import 'avatar_editor.dart';
 import 'media_viewer.dart' show openMediaViewer;
 import 'moderation.dart';
 import 'post_photo_layout.dart';
+import 'post_streak_badge.dart';
 import 'post_streak_ui.dart';
 import 'reactions_ui.dart';
 import 'relationship_action.dart';
@@ -374,6 +375,10 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
     if (cached != null) {
       posts = (jsonDecode(cached) as List).cast<Map<String, dynamic>>();
       ref.read(reactionStoreProvider).seedAll(posts, notify: false);
+      final authors = [for (final p in posts) (p['author'] as Map?)?['id'] as String?];
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) wantStreakBadges(ref, authors); // bài từ cache: số đọc mới (không lưu số vào cache)
+      });
     }
     loadPosts(reset: true);
     _sub = ref.read(realtimeProvider).events.listen((e) {
@@ -475,6 +480,7 @@ mixin PagedPosts<W extends ConsumerStatefulWidget> on ConsumerState<W> {
   void prependPost(Map<String, dynamic> p) {
     if (posts.any((x) => x['id'] == p['id']) || incoming.any((x) => x['id'] == p['id'])) return;
     ref.read(reactionStoreProvider).seedAll([p]);
+    wantStreakBadges(ref, [(p['author'] as Map?)?['id'] as String?]);
     final reading = scroll.hasClients && scroll.offset > 200;
     setState(() => reading ? incoming.insert(0, p) : posts.insert(0, p));
   }
@@ -509,6 +515,8 @@ mixin PagedPosts<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       final items = (r['items'] as List).cast<Map<String, dynamic>>().where((p) => ids.add(p['id'])).toList();
       if (!mounted) return;
       ref.read(reactionStoreProvider).seedAll(items);
+      // Huy hiệu chuỗi của các tác giả trong trang (một lô); tải lại từ đầu sau lần đầu = kéo làm mới → hỏi lại
+      wantStreakBadges(ref, [for (final p in items) (p['author'] as Map?)?['id'] as String?], force: reset && loadedOnce);
       setState(() {
         if (reset) {
           posts = items;
@@ -983,18 +991,13 @@ class PostCard extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: author['displayName'] as String,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                              recognizer: TapGestureRecognizer()..onTap = () => openProfile(context, author),
-                            ),
-                            if (post['feeling'] != null) TextSpan(text: ' đang cảm thấy ${post['feeling']}'),
-                            if (tagged.isNotEmpty) TextSpan(text: ' cùng ${tagged.map((t) => t['displayName']).join(', ')}'),
-                          ],
-                        ),
+                      // Tên tác giả + huy hiệu chuỗi 🔥N (đo để không tăng dòng) + cảm xúc + gắn thẻ
+                      PostHeadline(
+                        authorId: author['id'] as String?,
+                        name: author['displayName'] as String,
+                        onNameTap: () => openProfile(context, author),
+                        feeling: post['feeling'] as String?,
+                        tagged: [for (final t in tagged) '${t['displayName']}'],
                       ),
                       // Chạm dòng thời gian → mở bài (như các mạng xã hội quen dùng)
                       GestureDetector(
@@ -2784,6 +2787,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
     _debounce?.cancel();
     _searchCancel?.cancel();
     _relSub?.close();
+    _badgeSub?.close();
     searchText.dispose();
     super.dispose();
   }
@@ -2793,6 +2797,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
   Timer? _debounce;
   CancelToken? _searchCancel;
   ProviderSubscription<int>? _relSub;
+  ProviderSubscription<List<Map<String, dynamic>>>? _badgeSub;
 
   // ---- Tìm bạn: giữ chữ đang tìm, kết quả và vị trí khi mở hồ sơ rồi quay lại (trang vẫn sống trong ngăn xếp).
   final searchText = TextEditingController();
@@ -2814,9 +2819,16 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
     _relSub = ref.listenManual(relationshipProvider.select((s) => s.revision), (_, _) {
       if (mounted) ref.read(friendsProvider).refreshAll(force: true);
     });
+    // Danh sách bạn đổi (tải xong / từ cache) → hỏi huy hiệu chuỗi một lô; không tải lại danh sách bạn chỉ để cập nhật số
+    _badgeSub = ref.listenManual(friendsProvider.select((s) => s.friends), (_, list) {
+      if (mounted) wantStreakBadges(ref, [for (final f in list) f['id'] as String?]);
+    }, fireImmediately: true);
   }
 
-  Future<void> _loadFriendsOnly() => ref.read(friendsProvider).ensureFriends(force: true);
+  Future<void> _loadFriendsOnly() {
+    ref.read(postStreakBadgesProvider).refreshVisible(); // kéo làm mới → hỏi lại cả huy hiệu chuỗi
+    return ref.read(friendsProvider).ensureFriends(force: true);
+  }
   Future<void> _loadRequestsOnly() => ref.read(friendsProvider).ensureRequests(force: true);
 
   /// Gõ tìm: chờ 300ms mới gọi; huỷ request cũ bằng CancelToken riêng + latest-wins sequence ID.
@@ -3116,7 +3128,12 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(f['displayName'] as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                        StreakName(
+                                          userId: f['id'] as String?,
+                                          name: f['displayName'] as String,
+                                          maxLines: null,
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                                        ),
                                         const SizedBox(height: 2),
                                         Text(
                                           [
@@ -3484,6 +3501,12 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   @override
   void initState() {
     super.initState();
+    final initialAuthor = (post?['author'] as Map?)?['id'] as String?;
+    if (initialAuthor != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) wantStreakBadges(ref, [initialAuthor]);
+      });
+    }
     _load();
   }
 
@@ -3492,6 +3515,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       final p = await ref.read(apiProvider).get<Map<String, dynamic>>('/posts/${widget.id}');
       if (!mounted) return;
       ref.read(reactionStoreProvider).seedAll([p]);
+      wantStreakBadges(ref, [(p['author'] as Map?)?['id'] as String?]);
       setState(() {
         post = p;
         error = null;
