@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Social;
 
-public class PostService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime)
+public class PostService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime, PostStreakService streaks)
 {
     /// <summary>Bảng tin: bài của mình + bài bạn bè mình được phép xem (bỏ người chặn / bị chặn).</summary>
     public async Task<CursorPage<PostDto>> FeedAsync(Guid me, DateTimeOffset? before, int limit, CancellationToken ct)
@@ -90,6 +90,8 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         }
 
         var dto = (await MapAsync(me, [post], ct))[0];
+        // Chuỗi đăng bài: chỉ bài MỚI được lưu (gửi lại cùng Id ở nhánh trên không tính thêm); ngày theo giờ máy chủ ghi nhận
+        await streaks.RefreshAfterPostChangeAsync(me, ct);
         var viewers = post.Visibility switch
         {
             PostVisibility.Friends => friends,
@@ -164,6 +166,8 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         await db.SaveChangesAsync(ct);
 
         var dto = (await MapAsync(me, [post], ct))[0];
+        // Chuỗi đăng bài: chỉ bài MỚI được lưu (gửi lại cùng Id ở nhánh trên không tính thêm); ngày theo giờ máy chủ ghi nhận
+        await streaks.RefreshAfterPostChangeAsync(me, ct);
         var viewers = post.Visibility switch
         {
             PostVisibility.Friends => friends,
@@ -184,6 +188,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         if (post.AuthorId != me) throw AppException.Forbidden();
         db.Set<Post>().Remove(post);
         await db.SaveChangesAsync(ct);
+        await streaks.RefreshAfterPostChangeAsync(me, ct);
     }
 
     /// <summary>

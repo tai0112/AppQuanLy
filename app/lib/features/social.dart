@@ -24,6 +24,7 @@ import 'avatar_editor.dart';
 import 'media_viewer.dart' show openMediaViewer;
 import 'moderation.dart';
 import 'post_photo_layout.dart';
+import 'post_streak_ui.dart';
 import 'reactions_ui.dart';
 import 'relationship_action.dart';
 import '../data/relationships.dart' show Relation;
@@ -410,6 +411,7 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
     final pending = ref.watch(storeProvider).outbox().where((o) => o.kind == 'post').toList();
     // Danh sách dựng LƯỜI: chỉ bài đang thấy (± vùng đệm) mới được dựng → cuộn mượt dù có hàng trăm bài.
     final head = <Widget>[
+      const PostStreakCard(), // chuỗi đăng bài của chính mình (gọn, chạm xem chi tiết)
       if (offline)
         const Padding(
           padding: EdgeInsets.only(bottom: 8),
@@ -817,6 +819,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
         onRefresh: () => loadPosts(reset: true),
         child: postList(context, [
           header,
+          if (isMe) const PostStreakCard(),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
             child: Text(
@@ -1011,71 +1014,7 @@ class PostCard extends ConsumerWidget {
                     ],
                   ),
                 ),
-                if (isMe)
-                  PopupMenuButton<String>(
-                    tooltip: 'Tuỳ chọn bài viết',
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'edit',
-                        child: Row(children: [Icon(Icons.edit_rounded, size: 20), SizedBox(width: 10), Text('Sửa bài viết')]),
-                      ),
-                      PopupMenuItem(
-                        value: 'del',
-                        child: Row(
-                          children: [Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.expense), SizedBox(width: 10), Text('Xoá bài viết')],
-                        ),
-                      ),
-                    ],
-                    onSelected: (v) async {
-                      if (v == 'edit') {
-                        final updated = await Navigator.of(context).push<Map<String, dynamic>>(
-                          MaterialPageRoute(fullscreenDialog: true, builder: (_) => ComposePostPage(editing: post)),
-                        );
-                        if (updated != null) {
-                          ref.read(reactionStoreProvider).seedAll([updated]);
-                          onChanged(updated);
-                        }
-                        return;
-                      }
-                      if (await confirm(context, 'Xoá bài viết?', danger: true, ok: 'Xoá')) {
-                        await ref.read(apiProvider).delete('/posts/${post['id']}');
-                        onDeleted();
-                      }
-                    },
-                  )
-                else
-                  // Bài của người khác: báo cáo / chặn (ẩn ngay khỏi bảng tin của mình)
-                  PopupMenuButton<String>(
-                    icon: Icon(Icons.more_horiz_rounded, color: scheme.onSurfaceVariant),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(
-                        value: 'report',
-                        child: Row(
-                          children: [
-                            Icon(Icons.flag_rounded, size: 20, color: AppColors.warning),
-                            SizedBox(width: 10),
-                            Text('Báo cáo bài viết'),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'block',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.block_rounded, size: 20, color: AppColors.expense),
-                            const SizedBox(width: 10),
-                            Text('Chặn ${author['displayName']}'),
-                          ],
-                        ),
-                      ),
-                    ],
-                    onSelected: (v) async {
-                      final hide = v == 'report'
-                          ? await reportContent(context, type: ReportTarget.post, id: post['id'] as String, userName: author['displayName'] as String)
-                          : await blockUser(context, ref, userId: author['id'] as String, name: author['displayName'] as String);
-                      if (hide) onDeleted();
-                    },
-                  ),
+                _PostMenu(post: post, isMe: isMe, author: author, onChanged: onChanged, onDeleted: onDeleted),
               ],
             ),
             if ((post['content'] as String?)?.isNotEmpty == true)
@@ -1108,30 +1047,20 @@ class PostCard extends ConsumerWidget {
                   ),
                 ),
               ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                // Chữ lớn / màn hẹp: hai bên tự co, không tràn
-                Flexible(
-                  child: ReactionSummary(view: rv, onTap: () => showReactors(context, postId: post['id'] as String, view: rv)),
-                ),
-                const Spacer(),
-                if ((post['commentCount'] as int) > 0)
-                  Flexible(
-                    child: InkWell(
-                      onTap: () => _comments(context, ref),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Text(
-                          '${post['commentCount']} bình luận',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-                        ),
+            // Hàng cảm xúc: chỉ khi có cảm xúc (cao theo nội dung); chạm → ai đã bày tỏ. Số bình luận nằm ở nút Bình luận bên dưới.
+            AnimatedSize(
+              duration: Motion.d(context, const Duration(milliseconds: 200)),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topLeft,
+              child: rv.total > 0
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: ReactionSummary(view: rv, onTap: () => showReactors(context, postId: post['id'] as String, view: rv)),
                       ),
-                    ),
-                  ),
-              ],
+                    )
+                  : const SizedBox(width: double.infinity),
             ),
             const Divider(height: 12),
             Row(
@@ -1140,28 +1069,7 @@ class PostCard extends ConsumerWidget {
                   child: ReactionButton(mine: mine, onSet: (k) => _react(context, ref, k)),
                 ),
                 Expanded(
-                  child: Pressable(
-                    onTap: () => _comments(context, ref),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.chat_bubble_outline_rounded, size: 20),
-                          SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'Bình luận',
-                              maxLines: 1,
-                              overflow: TextOverflow.fade,
-                              softWrap: false,
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  child: _CommentButton(count: post['commentCount'] as int? ?? 0, onTap: () => _comments(context, ref)),
                 ),
               ],
             ),
@@ -1183,6 +1091,113 @@ class PostCard extends ConsumerWidget {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (c) => _CommentsSheet(postId: post['id'] as String, onAdded: () => onChanged({...post, 'commentCount': base + ++added})),
+    );
+  }
+}
+
+/// Nút Bình luận kèm số: "Bình luận · 12"; 0 → chỉ "Bình luận". Cả nút là vùng chạm mở bảng bình luận.
+class _CommentButton extends StatelessWidget {
+  const _CommentButton({required this.count, required this.onTap});
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = count > 0 ? 'Bình luận · $count' : 'Bình luận';
+    return Semantics(
+      button: true,
+      label: count > 0 ? '$count bình luận. Mở bình luận' : 'Bình luận',
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+              const SizedBox(width: 6),
+              Flexible(
+                child: AnimatedSwitcher(
+                  duration: Motion.d(context, const Duration(milliseconds: 180)),
+                  child: Text(
+                    label,
+                    key: ValueKey(label),
+                    maxLines: 1,
+                    overflow: TextOverflow.fade,
+                    softWrap: false,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Menu ⋯ của bài: một kiểu cho mọi bài, mục theo quyền. Bài của mình: Sửa bài · Xoá bài (xác nhận).
+/// Bài người khác: Báo cáo · (nhóm quản lý người dùng) Chặn người này (xác nhận trong [blockUser]).
+class _PostMenu extends ConsumerWidget {
+  const _PostMenu({required this.post, required this.isMe, required this.author, required this.onChanged, required this.onDeleted});
+  final Map<String, dynamic> post;
+  final bool isMe;
+  final Map<String, dynamic> author;
+  final ValueChanged<Map<String, dynamic>> onChanged;
+  final VoidCallback onDeleted;
+
+  PopupMenuItem<String> _item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem(
+    value: value,
+    child: Row(
+      children: [
+        Icon(icon, size: 20, color: color),
+        const SizedBox(width: 12),
+        Flexible(child: Text(label, style: TextStyle(color: color))),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final name = author['displayName'] as String? ?? '';
+    return PopupMenuButton<String>(
+      key: ValueKey('postMenu:${post['id']}'),
+      tooltip: 'Tuỳ chọn bài viết',
+      icon: Icon(Icons.more_horiz_rounded, color: scheme.onSurfaceVariant),
+      itemBuilder: (_) => isMe
+          ? [
+              _item('edit', Icons.edit_rounded, 'Sửa bài'),
+              _item('del', Icons.delete_outline_rounded, 'Xoá bài', color: AppColors.expense),
+            ]
+          : [
+              _item('report', Icons.flag_rounded, 'Báo cáo'),
+              const PopupMenuDivider(),
+              _item('block', Icons.block_rounded, 'Chặn người này', color: AppColors.expense),
+            ],
+      onSelected: (v) async {
+        switch (v) {
+          case 'edit':
+            final updated = await Navigator.of(context).push<Map<String, dynamic>>(
+              MaterialPageRoute(fullscreenDialog: true, builder: (_) => ComposePostPage(editing: post)),
+            );
+            if (updated != null) {
+              ref.read(reactionStoreProvider).seedAll([updated]);
+              onChanged(updated);
+            }
+          case 'del':
+            if (await confirm(context, 'Xoá bài viết?', danger: true, ok: 'Xoá')) {
+              await ref.read(apiProvider).delete('/posts/${post['id']}');
+              onDeleted();
+            }
+          case 'report':
+            if (await reportContent(context, type: ReportTarget.post, id: post['id'] as String, userName: name)) onDeleted();
+          case 'block':
+            if (await blockUser(context, ref, userId: author['id'] as String, name: name)) onDeleted();
+        }
+      },
     );
   }
 }
@@ -1241,10 +1256,11 @@ class _ExpandableTextState extends State<ExpandableText> {
   );
 }
 
-/// Hiển thị ảnh bài viết (PL01–PL10):
-/// - Tự thích ứng theo số lượng (1, 2, 3, 4, 5+) và tỷ lệ thực tế của từng ảnh.
-/// - Không nền đen hai bên, không crop mặc định, không buộc vuốt ngang.
-/// - Bài >= 6 ảnh: xem trước tối đa 5 ảnh + badge `+N` + nút mở rộng/thu gọn theo chiều dọc.
+/// Hiển thị ảnh bài viết:
+/// - 1 ảnh: khung theo tỷ lệ thật (không crop, không nền đen).
+/// - ≥ 2 ảnh: collage lấp bề rộng card (2 chia đôi · 3 một lớn hai nhỏ · 4 lưới 2×2 · 5+ lưới 2×2 có nhãn +N), khe 3 dp,
+///   ô cắt vừa (cover) và có kích thước cố định ngay từ đầu (ảnh tải xong không làm nhảy chiều cao).
+/// - Chạm ảnh → trình xem đúng ảnh đó (tỷ lệ gốc, đúng thứ tự); chạm ô +N / "Xem tất cả" → mở rộng tại chỗ.
 class PostPhotoGallery extends ConsumerStatefulWidget {
   const PostPhotoGallery({super.key, required this.ids, this.heroScope = 'feed', this.onTap});
   final List<String> ids;
@@ -1257,7 +1273,7 @@ class PostPhotoGallery extends ConsumerStatefulWidget {
 
 class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
   static final Map<String, double> _aspectCache = {};
-  static const double _gap = 4.0;
+  static const double _gap = 3.0;
   final Map<String, (ImageStream, ImageStreamListener)> _activeStreams = {};
   bool _expanded = false;
 
@@ -1329,8 +1345,9 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
     for (var i = 0; i < visibleLimit; i++) {
       final fid = ids[i];
       ref.watch(storeProvider.select((s) => s.hasLocalFile(fid)));
-      _measureAspect(uid, fid, store, api);
     }
+    // Chỉ bài MỘT ảnh cần tỷ lệ thật; collage có ô cố định → không đo (nhẹ hơn, không dựng lại khi ảnh tải xong)
+    if (ids.length == 1) _measureAspect(uid, ids.first, store, api);
 
     final ratios = [for (final fid in ids) _aspectCache[_cacheKey(uid, fid)]];
 
@@ -1342,46 +1359,46 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
       }
     }
 
+    final collage = ids.length >= 2;
+    final radius = collage ? 6.0 : 10.0;
+
     Widget buildSlot(PostPhotoSlot slot, int hiddenCount) {
       final fid = ids[slot.index];
       final showMore = slot.isLastPreview && hiddenCount > 0;
       return SizedBox(
+        key: ValueKey('photoSlot:${slot.index}'),
         width: slot.width,
         height: slot.height,
-        child: Pressable(
-          onTap: () => open(slot.index),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              color: cellBg,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Hero(
-                    tag: 'post-photo-${widget.heroScope}-$fid-${slot.index}',
-                    child: FileImage2(fid, fit: BoxFit.contain, radius: 10),
-                  ),
-                  if (showMore)
-                    Positioned(
-                      right: 6,
-                      bottom: 6,
-                      child: GestureDetector(
-                        onTap: () => setState(() => _expanded = true),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: scheme.surface.withValues(alpha: 0.88),
-                            borderRadius: BorderRadius.circular(99),
-                            border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
-                          ),
+        child: Semantics(
+          button: true,
+          label: showMore ? 'Ảnh ${slot.index + 1}, còn $hiddenCount ảnh nữa. Xem tất cả' : 'Ảnh ${slot.index + 1} trên ${ids.length}',
+          excludeSemantics: true,
+          child: Pressable(
+            // Ô +N: mở rộng xem tất cả tại chỗ; ô thường: trình xem đúng ảnh
+            onTap: showMore ? () => setState(() => _expanded = true) : () => open(slot.index),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: Container(
+                color: cellBg, // placeholder cùng kích thước ô trong lúc tải / khi lỗi
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Hero(
+                      tag: 'post-photo-${widget.heroScope}-$fid-${slot.index}',
+                      child: FileImage2(fid, fit: collage ? BoxFit.cover : BoxFit.contain, radius: radius),
+                    ),
+                    if (showMore)
+                      ColoredBox(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        child: Center(
                           child: Text(
                             '+$hiddenCount',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: scheme.onSurface),
+                            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1418,7 +1435,7 @@ class _PostPhotoGalleryState extends ConsumerState<PostPhotoGallery> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           buildSlot(band.splitRight[0], 0),
-                          const SizedBox(width: _gap),
+                          const SizedBox(height: _gap),
                           buildSlot(band.splitRight[1], 0),
                         ],
                       ),

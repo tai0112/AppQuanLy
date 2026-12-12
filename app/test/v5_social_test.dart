@@ -481,7 +481,7 @@ void main() {
     );
     await t.tap(find.byTooltip('Tuỳ chọn bài viết'));
     await settle(t);
-    await t.tap(find.text('Sửa bài viết'));
+    await t.tap(find.text('Sửa bài'));
     await settle(t);
     return changed;
   }

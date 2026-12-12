@@ -31,6 +31,7 @@ class Realtime extends ChangeNotifier {
     'PostCreated',
     'PostUpdated',
     'PostReactions',
+    'PostStreak', // chuỗi đăng bài của chính mình (chỉ gửi tới chủ tài khoản, mọi máy)
     'RelationshipChanged',
     'SyncHint',
     'PresenceChanged',

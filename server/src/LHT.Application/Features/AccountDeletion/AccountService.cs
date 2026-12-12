@@ -98,6 +98,10 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
             await db.Set<Notification>().IgnoreQueryFilters().Where(n => n.ActorUserId == me).ExecuteDeleteAsync(ct);
             await db.Set<Report>().IgnoreQueryFilters().Where(r => r.ReporterId == me || r.TargetUserId == me).ExecuteDeleteAsync(ct);
             await db.Set<UserRole>().IgnoreQueryFilters().Where(r => r.MemberUserId == me).ExecuteDeleteAsync(ct);
+            // Chuỗi đăng bài: bản tóm tắt + lượt khôi phục + nhật ký quản trị về người này (giữ nhật ký do người này thực hiện trên người khác)
+            await db.Set<PostStreak>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
+            await db.Set<PostStreakRecovery>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
+            await db.Set<PostStreakAudit>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
             await db.Set<Conversation>().IgnoreQueryFilters().Where(c => c.AvatarFileId != null && fileIds.Contains(c.AvatarFileId.Value))
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.AvatarFileId, (Guid?)null), ct);
 

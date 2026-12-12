@@ -8,8 +8,17 @@ using Microsoft.AspNetCore.Mvc;
 namespace LHT.Api.Controllers;
 
 [HasPermission(Perm.BaiViet)]
-public class PostsController(PostService posts) : BaseApiController
+public class PostsController(PostService posts, PostStreakService streaks) : BaseApiController
 {
+    /// <summary>Chuỗi đăng bài của CHÍNH MÌNH (không có API xem chuỗi người khác → không lộ ngày đăng bài riêng tư).</summary>
+    [HttpGet("streak")]
+    public async Task<ActionResult<ApiResponse<PostStreakDto>>> Streak(CancellationToken ct) => OkResponse(await streaks.GetAsync(CurrentUserId, ct));
+
+    /// <summary>Dùng một lượt khôi phục (idempotent theo requestId).</summary>
+    [HttpPost("streak/recover")]
+    public async Task<ActionResult<ApiResponse<PostStreakDto>>> RecoverStreak(RecoverStreakRequest req, CancellationToken ct)
+        => OkResponse(await streaks.RecoverAsync(CurrentUserId, req, ct));
+
     [HttpGet("feed")]
     public async Task<ActionResult<ApiResponse<CursorPage<PostDto>>>> Feed([FromQuery] DateTimeOffset? before, [FromQuery] int limit = 20, CancellationToken ct = default)
         => OkResponse(await posts.FeedAsync(CurrentUserId, before, limit, ct));

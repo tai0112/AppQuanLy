@@ -26,6 +26,7 @@ public static class Perm
     public const string QuanTriNhatKy = "QUAN_TRI.NHAT_KY";
     public const string QuanTriGiaThiTruong = "QUAN_TRI.GIA_THI_TRUONG";
     public const string QuanTriPhatHanhApp = "QUAN_TRI.PHAT_HANH_APP";
+    public const string QuanTriChuoiDangBai = "QUAN_TRI.CHUOI_DANG_BAI";
 
     public const string RoleAdmin = "ADMIN";
     public const string RoleUser = "USER";

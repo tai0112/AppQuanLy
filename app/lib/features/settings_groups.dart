@@ -672,6 +672,16 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
               keywords: 'bao cao vi pham quan tri',
               onTap: () => context.push('/admin/reports'),
             ),
+          if (session.can(Perm.qtChuoiDangBai))
+            _S(
+              id: 'admin-streaks',
+              icon: Icons.local_fire_department_rounded,
+              color: const Color(0xFFF76B15),
+              title: 'Chuỗi đăng bài',
+              subtitle: 'Xem chuỗi, lượt khôi phục, tính lại có ghi nhật ký',
+              keywords: 'chuoi dang bai streak khoi phuc tinh lai quan tri',
+              onTap: () => context.push('/admin/streaks'),
+            ),
           if (session.can(Perm.qtNhatKy) || session.isAdmin)
             _S(
               id: 'admin-api-logs',

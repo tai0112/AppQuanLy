@@ -24,6 +24,7 @@ public static class DependencyInjection
         services.AddScoped<ChatService>();
         services.AddScoped<ChatPushDispatcher>();
         services.AddScoped<PostService>();
+        services.AddScoped<PostStreakService>();
         services.AddScoped<EventShareService>();
         services.AddScoped<SyncService>();
         services.AddScoped<FileService>();

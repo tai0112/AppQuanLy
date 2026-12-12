@@ -1,12 +1,13 @@
 using LHT.Api.Common;
 using LHT.Application.Common;
 using LHT.Application.Features.Permissions;
+using LHT.Application.Features.Social;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LHT.Api.Controllers;
 
 [Route("api/v1/admin")]
-public class AdminController(AdminService admin) : BaseApiController
+public class AdminController(AdminService admin, PostStreakService streaks) : BaseApiController
 {
     [HttpGet("roles"), HasPermission(Perm.QuanTriVaiTro)]
     public async Task<ActionResult<ApiResponse<List<RoleDto>>>> Roles(CancellationToken ct) => OkResponse(await admin.GetRolesAsync(ct));
@@ -94,4 +95,25 @@ public class AdminController(AdminService admin) : BaseApiController
     [HttpDelete("logs"), HasPermission(Perm.QuanTriNhatKy)]
     public async Task<ActionResult<ApiResponse<int>>> ClearLogs([FromQuery] int keepDays = 30, CancellationToken ct = default)
         => OkResponse(await admin.ClearApiLogsAsync(keepDays, ct));
+
+    // ----- Chuỗi đăng bài (chỉ số liệu, không trả nội dung bài) -----
+    [HttpGet("streaks"), HasPermission(Perm.QuanTriChuoiDangBai)]
+    public async Task<ActionResult<ApiResponse<PagedResult<AdminStreakRow>>>> Streaks([FromQuery] string? q, [FromQuery] int page = 1, [FromQuery] int pageSize = 30, CancellationToken ct = default)
+        => OkResponse(await streaks.AdminListAsync(q, page, pageSize, ct));
+
+    [HttpGet("streaks/{userId:guid}"), HasPermission(Perm.QuanTriChuoiDangBai)]
+    public async Task<ActionResult<ApiResponse<AdminStreakDetail>>> StreakDetail(Guid userId, CancellationToken ct)
+        => OkResponse(await streaks.AdminDetailAsync(userId, ct));
+
+    [HttpPost("streaks/{userId:guid}/recompute"), HasPermission(Perm.QuanTriChuoiDangBai)]
+    public async Task<ActionResult<ApiResponse<AdminStreakDetail>>> RecomputeStreak(Guid userId, AdminRecomputeRequest req, CancellationToken ct)
+        => OkResponse(await streaks.AdminRecomputeAsync(CurrentUserId, userId, req.Reason, ct));
+
+    [HttpPost("streaks/backfill"), HasPermission(Perm.QuanTriChuoiDangBai)]
+    public async Task<ActionResult<ApiResponse<BackfillResult>>> BackfillStreaks(BackfillRequest req, CancellationToken ct)
+        => OkResponse(await streaks.BackfillAsync(CurrentUserId, req, ct));
+
+    [HttpGet("streaks/audits"), HasPermission(Perm.QuanTriChuoiDangBai)]
+    public async Task<ActionResult<ApiResponse<List<AdminStreakAuditDto>>>> StreakAudits(CancellationToken ct)
+        => OkResponse(await streaks.SystemAuditsAsync(ct));
 }

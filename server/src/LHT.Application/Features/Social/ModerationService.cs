@@ -10,7 +10,7 @@ namespace LHT.Application.Features.Social;
 /// Kiểm duyệt nội dung do người dùng tạo (App Store Review Guideline 1.2):
 /// báo cáo vi phạm, chặn người dùng, quản trị viên xử lý báo cáo.
 /// </summary>
-public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvider clock, IRealtimeNotifier realtime)
+public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvider clock, IRealtimeNotifier realtime, PostStreakService streaks)
 {
     // ================================================================ Báo cáo
 
@@ -75,7 +75,10 @@ public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvid
             switch (report.TargetType)
             {
                 case ReportTarget.Post:
+                    var author = await db.Set<Post>().Where(p => p.Id == report.TargetId).Select(p => (Guid?)p.AuthorId).FirstOrDefaultAsync(ct);
                     await db.Set<Post>().Where(p => p.Id == report.TargetId).ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, now).SetProperty(p => p.UpdatedAt, now), ct);
+                    // Bài bị gỡ không còn là ngày hợp lệ → tính lại chuỗi của tác giả (ngày còn bài khác thì giữ nguyên)
+                    if (author is not null) await streaks.RefreshAfterPostChangeAsync(author.Value, ct);
                     break;
                 case ReportTarget.Comment:
                     var postId = await db.Set<Comment>().Where(c => c.Id == report.TargetId).Select(c => (Guid?)c.PostId).FirstOrDefaultAsync(ct);

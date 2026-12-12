@@ -1,4 +1,3 @@
-
 import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/app_style.dart';
+import '../core/theme.dart';
+import '../data/home_style.dart';
 import '../core/ui.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
@@ -152,6 +153,39 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
+/// Bố cục trang Menu sau khi lọc quyền: tối đa [maxShortcuts] lối tắt (bỏ mục đã có ở tab dưới),
+/// phần còn lại theo nhóm — không lặp giữa tab dưới, lối tắt đang hiện và nhóm. Mục ghim nhưng không lọt vào
+/// [maxShortcuts] ô đầu vẫn nằm trong nhóm gốc; mục rời khỏi tab dưới tự trở lại nhóm/lối tắt.
+class MenuSections {
+  MenuSections(this.shortcuts, this.groups);
+  final List<Feature> shortcuts;
+  final Map<FeatureGroup, List<Feature>> groups;
+
+  static const maxShortcuts = 4;
+
+  /// [barTabIds]: id các chức năng đang ở thanh điều hướng dưới (đã lọc quyền như [AppShell]).
+  factory MenuSections.of({required List<Feature> allowed, required Iterable<String> barTabIds, required List<String> pinned}) {
+    final bar = barTabIds.toSet();
+    final byId = {for (final f in allowed) f.id: f};
+    final shortcuts = <Feature>[
+      for (final id in pinned.toSet())
+        if (!bar.contains(id)) ?byId[id],
+    ].take(maxShortcuts).toList();
+    final shown = {...bar, for (final f in shortcuts) f.id};
+    final groups = <FeatureGroup, List<Feature>>{};
+    for (final g in FeatureGroup.values) {
+      final list = allowed.where((f) => f.group == g && !shown.contains(f.id)).toList();
+      if (list.isNotEmpty) groups[g] = list;
+    }
+    return MenuSections(shortcuts, groups);
+  }
+}
+
+/// Id các tab đang hiện trên thanh dưới — cùng cách lọc với [AppShell].
+List<String> menuBarTabIds(MenuLayout layout, Session session) => [
+  for (final id in layout.tabs)
+    if (featureById(id) case final f? when f.allowed(session)) f.id,
+].take(4).toList();
 
 /// Trang "Menu": toàn bộ chức năng được phép (theo quyền động), tài khoản, đồng bộ.
 class MenuPage extends ConsumerStatefulWidget {
@@ -178,19 +212,43 @@ class _MenuPageState extends ConsumerState<MenuPage> {
     super.dispose();
   }
 
-  Widget _grid(List<Feature> list, {bool animate = true}) => GridView.count(
-    crossAxisCount: 4,
-    shrinkWrap: true,
-    physics: const NeverScrollableScrollPhysics(),
-    mainAxisSpacing: 6,
-    crossAxisSpacing: 4,
-    childAspectRatio: 1.04,
-    children: [
-      for (final (i, f) in list.indexed)
-        animate && !_shown
-            ? FeatureTile(feature: f, onTap: () => context.push(f.route)).stagger(i)
-            : FeatureTile(feature: f, onTap: () => context.push(f.route)),
-    ],
+  void _clear() => setState(() {
+    _search.clear();
+    _q = '';
+  });
+
+  /// Lưới mục gọn: hai cột thông thường, một cột trên màn hẹp / chữ lớn. Ô cùng hàng cao bằng nhau (nhãn được xuống dòng).
+  Widget _compact(List<Feature> list, {bool animate = true, bool single = false}) => LayoutBuilder(
+    builder: (context, box) {
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final cols = single || box.maxWidth < 300 || scale >= 1.3 ? 1 : 2;
+      Widget item(int i, Feature f) {
+        final w = MenuFeatureItem(key: ValueKey('menuItem:${f.id}'), feature: f, onTap: () => context.push(f.route));
+        return animate && !_shown ? w.stagger(i) : w;
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var r = 0; r < list.length; r += cols)
+            Padding(
+              padding: EdgeInsets.only(top: r == 0 ? 0 : 8),
+              child: cols == 1
+                  ? item(r, list[r])
+                  : IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: item(r, list[r])),
+                          const SizedBox(width: 8),
+                          Expanded(child: r + 1 < list.length ? item(r + 1, list[r + 1]) : const SizedBox.shrink()),
+                        ],
+                      ),
+                    ),
+            ),
+        ],
+      );
+    },
   );
 
   @override
@@ -199,14 +257,18 @@ class _MenuPageState extends ConsumerState<MenuPage> {
     final sync = ref.watch(syncProvider);
     final store = ref.watchTables(const [E.appSettings]);
     final scheme = Theme.of(context).colorScheme;
-    // Chỉ những chức năng được phép thấy (quyền / đăng nhập) — tìm kiếm cũng chỉ tìm trong danh sách này.
+    final midnight = AppStyleTokens.of(context)?.style.preset == HomeStyle.midnight;
+    // Chỉ những chức năng được phép thấy (quyền / đăng nhập) — tìm kiếm cũng chỉ tìm trong danh sách này (kể cả lối tắt / tab dưới).
     final allowed = features.where((f) => f.id != 'home' && f.visible(session)).toList();
-    final shortcuts = [for (final id in MenuLayout.of(store).shortcuts) ?allowed.where((f) => f.id == id).firstOrNull];
+    final layout = MenuLayout.of(store);
+    final sections = MenuSections.of(allowed: allowed, barTabIds: menuBarTabIds(layout, session), pinned: layout.shortcuts);
     final results = _q.trim().isEmpty ? null : searchFeatures(allowed, _q);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
       appBar: AppBar(title: const Text('Menu')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        // Chừa đáy đủ để mục cuối cuộn qua khỏi thanh điều hướng nổi / vùng an toàn
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 32 + bottomInset),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
           AppCard(
@@ -263,16 +325,7 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
                 prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _q.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Xoá tìm kiếm',
-                        onPressed: () => setState(() {
-                          _search.clear();
-                          _q = '';
-                        }),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
+                suffixIcon: _q.isEmpty ? null : IconButton(tooltip: 'Xoá tìm kiếm', onPressed: _clear, icon: const Icon(Icons.close_rounded)),
               ),
             ),
           ),
@@ -284,7 +337,7 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                     key: const ValueKey('search'),
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 12),
                       if (results.isEmpty)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 24),
@@ -303,44 +356,132 @@ class _MenuPageState extends ConsumerState<MenuPage> {
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: scheme.onSurfaceVariant),
                               ),
-                              TextButton(
-                                onPressed: () => setState(() {
-                                  _search.clear();
-                                  _q = '';
-                                }),
-                                child: const Text('Xoá tìm kiếm'),
-                              ),
+                              TextButton(onPressed: _clear, child: const Text('Xoá tìm kiếm')),
                             ],
                           ),
                         )
                       else
-                        _grid(results, animate: false),
+                        _compact(results, animate: false, single: true),
                     ],
                   )
                 : Column(
                     key: const ValueKey('groups'),
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (shortcuts.isNotEmpty) ...[
+                      if (sections.shortcuts.isNotEmpty) ...[
                         SectionTitle(
                           'Lối tắt của bạn',
                           trailing: TextButton(onPressed: () => context.push('/settings/menu'), child: const Text('Chỉnh sửa')),
                         ),
-                        _grid(shortcuts),
+                        // Một hàng tối đa 4 ô — ô trống giữ chỗ để các ô không giãn to khi ghim ít
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var i = 0; i < MenuSections.maxShortcuts; i++)
+                              Expanded(
+                                child: i < sections.shortcuts.length
+                                    ? Builder(
+                                        builder: (_) {
+                                          final f = sections.shortcuts[i];
+                                          final w = FeatureTile(
+                                            key: ValueKey('menuShortcut:${f.id}'),
+                                            feature: f,
+                                            glow: !midnight,
+                                            onTap: () => context.push(f.route),
+                                          );
+                                          return _shown ? w : w.stagger(i);
+                                        },
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                          ],
+                        ),
                       ],
-                      for (final g in FeatureGroup.values)
-                        if (allowed.any((f) => f.group == g)) ...[SectionTitle(g.label), _grid(allowed.where((f) => f.group == g).toList())],
+                      for (final MapEntry(key: g, value: list) in sections.groups.entries) ...[SectionTitle(g.label), _compact(list)],
                       const SizedBox(height: 12),
                       ListTile(
                         leading: const Icon(Icons.dashboard_customize_rounded),
                         title: const Text('Tuỳ chỉnh menu'),
-                        subtitle: const Text('Chọn tab dưới cùng và tiện ích trang chủ'),
+                        subtitle: const Text('Chọn tab dưới cùng và lối tắt'),
                         onTap: () => context.push('/settings/menu'),
                       ),
                     ],
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Mục gọn trên Menu: icon nhỏ (34dp) + nhãn ngang (được xuống dòng), số chờ xử lý / ổ khoá bên phải.
+/// Phẳng, không bóng/glow — nhẹ và dịu trên nền tối (Midnight). Vùng chạm ≥ 52dp.
+class MenuFeatureItem extends ConsumerWidget {
+  const MenuFeatureItem({super.key, required this.feature, required this.onTap});
+  final Feature feature;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final locked = feature.locked(ref.watch(sessionProvider));
+    final count = featureCount(ref, feature.id);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      button: true,
+      label: feature.title,
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: locked
+            ? () {
+                showToast(context, '"${feature.title}" cần đăng nhập');
+                context.push('/login');
+              }
+            : onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh.withValues(alpha: dark ? 0.55 : 0.75),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              Opacity(
+                opacity: locked ? 0.45 : 1,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: feature.color.withValues(alpha: dark ? 0.22 : 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(feature.icon, size: 20, color: dark ? Color.lerp(feature.color, Colors.white, 0.35) : feature.color),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  feature.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: locked ? scheme.onSurfaceVariant : null),
+                ),
+              ),
+              if (locked)
+                Icon(Icons.lock_rounded, size: 16, color: scheme.onSurfaceVariant)
+              else if (count > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(color: AppColors.expense, borderRadius: BorderRadius.circular(10)),
+                  child: Text(
+                    count > 99 ? '99+' : '$count',
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

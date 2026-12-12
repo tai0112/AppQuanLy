@@ -288,7 +288,7 @@ void main() {
           ),
         ),
       );
-      await t.tap(find.text('Bình luận').first);
+      await t.tap(find.byIcon(Icons.chat_bubble_outline_rounded).first);
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
       expect(find.byType(SkeletonList), findsOneWidget, reason: 'skeleton hiện ngay khi bảng đang trượt lên');
@@ -344,7 +344,7 @@ void main() {
           ),
         ),
       );
-      await t.tap(find.text('Bình luận').first);
+      await t.tap(find.byIcon(Icons.chat_bubble_outline_rounded).first);
       await settle(t);
       await t.enterText(find.byKey(const ValueKey('commentInput')), 'mới');
       await t.tap(find.byTooltip('Gửi'));
@@ -399,7 +399,7 @@ void main() {
         ),
       ),
     );
-    await t.tap(find.text('Bình luận').first);
+    await t.tap(find.byIcon(Icons.chat_bubble_outline_rounded).first);
     await settle(t, 8);
     expect(find.text('Bình luận c0'), findsOneWidget);
     expect(t.takeException(), isNull);

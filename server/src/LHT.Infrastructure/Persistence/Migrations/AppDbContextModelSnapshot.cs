@@ -3614,6 +3614,267 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.PostStreak", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("ComputedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("TinhLuc")
+                        .HasComment("Thời điểm tính (UTC)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<int>("CurrentDays")
+                        .HasColumnType("int")
+                        .HasColumnName("SoNgayHienTai")
+                        .HasComment("Số ngày đăng của chuỗi hiện tại");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateOnly?>("LastPostDay")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayDangCuoi")
+                        .HasComment("Ngày đăng gần nhất (giờ Việt Nam)");
+
+                    b.Property<int>("LongestDays")
+                        .HasColumnType("int")
+                        .HasColumnName("SoNgayDaiNhat")
+                        .HasComment("Số ngày đăng của chuỗi dài nhất");
+
+                    b.Property<int>("PostDays")
+                        .HasColumnType("int")
+                        .HasColumnName("TongSoNgayDang")
+                        .HasComment("Số ngày có bài hợp lệ (tổng)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CurrentDays");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("ChuoiDangBai", null, t =>
+                        {
+                            t.HasComment("Chuỗi đăng bài (bản tóm tắt tính từ bài viết + khôi phục)");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.PostStreakAudit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)")
+                        .HasColumnName("ThaoTac")
+                        .HasComment("Thao tác: recompute / backfill / backfill-dry-run");
+
+                    b.Property<Guid>("ActorUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiThucHienId")
+                        .HasComment("Người thực hiện");
+
+                    b.Property<string>("AfterJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("SauJson")
+                        .HasComment("Kết quả sau (JSON)");
+
+                    b.Property<string>("BeforeJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("TruocJson")
+                        .HasComment("Kết quả trước (JSON)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("LyDo")
+                        .HasComment("Lý do");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng bị tác động (NULL = thao tác toàn hệ thống)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("NhatKyChuoiDangBai", null, t =>
+                        {
+                            t.HasComment("Nhật ký quản trị chuỗi đăng bài");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.PostStreakBackfillRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<int>("Changed")
+                        .HasColumnType("int")
+                        .HasColumnName("SoThayDoi")
+                        .HasComment("Số người có kết quả khác bản đang lưu");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<Guid?>("CursorUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("DiemDungNguoiDungId")
+                        .HasComment("Điểm dừng: Id người dùng cuối đã xử lý");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<bool>("DryRun")
+                        .HasColumnType("bit")
+                        .HasColumnName("ChayThu")
+                        .HasComment("Chỉ chạy thử (không ghi kết quả)");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("HoanTatLuc")
+                        .HasComment("Hoàn tất lúc (UTC), NULL = chưa xong");
+
+                    b.Property<int>("Processed")
+                        .HasColumnType("int")
+                        .HasColumnName("SoDaXuLy")
+                        .HasComment("Số người đã xử lý");
+
+                    b.Property<Guid>("StartedBy")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiChayId")
+                        .HasComment("Người khởi chạy");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.ToTable("DotTinhLaiChuoiDangBai", null, t =>
+                        {
+                            t.HasComment("Đợt tính lại chuỗi đăng bài");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.PostStreakRecovery", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateOnly>("ClaimDay")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayKhoiPhuc")
+                        .HasComment("Ngày bấm khôi phục (giờ Việt Nam)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateOnly>("MissedDay")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayBoLo")
+                        .HasComment("Ngày bỏ lỡ được nối (giờ Việt Nam)");
+
+                    b.Property<int>("MonthKey")
+                        .HasColumnType("int")
+                        .HasColumnName("ThangTruLuot")
+                        .HasComment("Tháng trừ lượt (yyyyMM, giờ Việt Nam)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("MaYeuCau")
+                        .HasComment("Mã yêu cầu do app sinh (gửi lại cùng mã không trừ thêm lượt)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("UserId", "MissedDay")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "MonthKey");
+
+                    b.HasIndex("UserId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("KhoiPhucChuoiDangBai", null, t =>
+                        {
+                            t.HasComment("Khôi phục chuỗi đăng bài");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.PostTag", b =>
                 {
                     b.Property<Guid>("Id")

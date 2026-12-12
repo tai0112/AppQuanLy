@@ -45,13 +45,14 @@ class PostPhotoLayoutPlan {
   final int hiddenCount;
 }
 
-/// Bộ tính bố cục ảnh bài viết thuần (PL02–PL05):
-/// - Tự thích ứng theo số lượng (1, 2, 3, 4, 5+) và tỷ lệ `width / height` thực tế.
-/// - Không crop mặc định, không kéo méo, không dùng nền đen cố định.
+/// Bộ tính bố cục ảnh bài viết thuần:
+/// - 1 ảnh: khung theo tỷ lệ thực tế (không crop, không nền đen).
+/// - ≥ 2 ảnh: collage lấp bề rộng card, khe đều, ô cố định (xem [collage]).
 class PostPhotoLayoutResolver {
   const PostPhotoLayoutResolver._();
 
-  static const int defaultPreviewLimit = 5;
+  /// Số ảnh xem trước tối đa khi chưa mở rộng (bài ≥ 5 ảnh: 4 ô, ô cuối có nhãn +N).
+  static const int defaultPreviewLimit = 4;
 
   /// Chuẩn hoá tỷ lệ `width / height`: bỏ NaN/0/âm, fallback về `fallback`.
   static double sanitizeRatio(double? r, {double fallback = 4 / 3}) {
@@ -63,7 +64,7 @@ class PostPhotoLayoutResolver {
     required double availableWidth,
     required double viewportHeight,
     required List<double?> ratios,
-    double gap = 4.0,
+    double gap = 3.0,
     int previewLimit = defaultPreviewLimit,
     bool expanded = false,
   }) {
@@ -101,186 +102,75 @@ class PostPhotoLayoutResolver {
       );
     }
 
-    // 2 ảnh: cạnh nhau nếu hợp lý, hoặc trên-dưới nếu cả hai đều ngang rộng / tỷ lệ lệch mạnh.
+    // ≥ 2 ảnh: collage lấp kín bề rộng, khe đều [gap], kích thước ô KHÔNG phụ thuộc tỷ lệ ảnh (biết trước khi ảnh tải xong →
+    // placeholder cùng kích thước, card không nhảy chiều cao). Ô xem trước cắt vừa (cover); trình xem vẫn hiện đủ ảnh gốc.
+    return collage(availableWidth: w, total: total, gap: gap, expanded: expanded, previewLimit: previewLimit);
+  }
+
+  /// Bố cục collage (2 / 3 / 4 / 5+ ảnh):
+  /// - 2 ảnh: chia đôi, ô vuông vức nhẹ (cao = 0.9 × rộng ô).
+  /// - 3 ảnh: một lớn trái (≈ 62%) + hai nhỏ xếp dọc phải.
+  /// - 4 ảnh: lưới 2×2.
+  /// - 5+ ảnh: lưới 2×2 xem trước, ô thứ 4 phủ nhãn +N; mở rộng → các ảnh còn lại theo hàng 2 ô (lẻ → ô cuối rộng hết hàng).
+  static PostPhotoLayoutPlan collage({required double availableWidth, required int total, double gap = 3.0, bool expanded = false, int previewLimit = defaultPreviewLimit}) {
+    final w = availableWidth;
+    final half = (w - gap) / 2;
     if (total == 2) {
-      final r0 = sanitizeRatio(ratios[0], fallback: 1.0);
-      final r1 = sanitizeRatio(ratios[1], fallback: 1.0);
-      final sideH = (w - gap) / (r0 + r1);
-      final ratioDiff = math.max(r0 / r1, r1 / r0);
-      final stackTwo = (r0 > 1.35 && r1 > 1.35) || sideH < 110.0 || ratioDiff > 2.3;
-      if (!stackTwo) {
-        final h = sideH.clamp(120.0, maxSingleH * 0.72);
-        final w0 = (h * r0).clamp(60.0, w - gap - 60.0);
-        final w1 = w - gap - w0;
-        return PostPhotoLayoutPlan(
-          bands: [
-            PostPhotoBand(
-              slots: [
-                PostPhotoSlot(index: 0, width: w0, height: h),
-                PostPhotoSlot(index: 1, width: w1, height: h),
-              ],
-              height: h,
-            ),
-          ],
-          visibleCount: 2,
-          hiddenCount: 0,
-        );
-      }
+      final h = (half * 0.9).floorToDouble();
       return PostPhotoLayoutPlan(
         bands: [
-          _singleBand(0, r0, w, maxSingleH * 0.52),
-          _singleBand(1, r1, w, maxSingleH * 0.52),
+          PostPhotoBand(
+            slots: [
+              PostPhotoSlot(index: 0, width: half, height: h),
+              PostPhotoSlot(index: 1, width: half, height: h),
+            ],
+            height: h,
+          ),
         ],
         visibleCount: 2,
         hiddenCount: 0,
       );
     }
-
-    // 3 ảnh: ảnh đầu dọc → 1 lớn trái + 2 nhỏ phải; ảnh đầu ngang/vuông → 1 lớn trên + 2 dưới.
     if (total == 3) {
-      final r0 = sanitizeRatio(ratios[0], fallback: 1.0);
-      final r1 = sanitizeRatio(ratios[1], fallback: 1.0);
-      final r2 = sanitizeRatio(ratios[2], fallback: 1.0);
-      if (r0 < 0.9 && w >= 260) {
-        final wL = ((w - gap) * 0.54).floorToDouble();
-        final wR = w - gap - wL;
-        final hR0 = (wR / r1).clamp(80.0, maxSingleH * 0.36);
-        final hR1 = (wR / r2).clamp(80.0, maxSingleH * 0.36);
-        final totalH = (hR0 + gap + hR1).clamp(164.0, maxSingleH * 0.85);
-        final adjR0 = (totalH - gap) * (hR0 / (hR0 + hR1));
-        final adjR1 = totalH - gap - adjR0;
-        return PostPhotoLayoutPlan(
-          bands: [
-            PostPhotoBand(
-              slots: [PostPhotoSlot(index: 0, width: wL, height: totalH)],
-              splitRight: [
-                PostPhotoSlot(index: 1, width: wR, height: adjR0),
-                PostPhotoSlot(index: 2, width: wR, height: adjR1),
-              ],
-              height: totalH,
-            ),
-          ],
-          visibleCount: 3,
-          hiddenCount: 0,
-        );
-      }
-      final topBand = _singleBand(0, r0, w, maxSingleH * 0.54);
-      final botPair = _pairBand(1, r1, 2, r2, w, gap, maxSingleH * 0.44);
+      final big = ((w - gap) * 0.62).floorToDouble();
+      final side = w - gap - big;
+      final h = (big * 0.95).floorToDouble();
+      final top = ((h - gap) / 2).floorToDouble();
       return PostPhotoLayoutPlan(
-        bands: [topBand, ...botPair],
+        bands: [
+          PostPhotoBand(
+            slots: [PostPhotoSlot(index: 0, width: big, height: h)],
+            splitRight: [
+              PostPhotoSlot(index: 1, width: side, height: top),
+              PostPhotoSlot(index: 2, width: side, height: h - gap - top),
+            ],
+            height: h,
+          ),
+        ],
         visibleCount: 3,
         hiddenCount: 0,
       );
     }
-
-    // 4 ảnh: lưới 2×2 thích ứng.
-    if (total == 4) {
-      final r0 = sanitizeRatio(ratios[0], fallback: 1.0);
-      final r1 = sanitizeRatio(ratios[1], fallback: 1.0);
-      final r2 = sanitizeRatio(ratios[2], fallback: 1.0);
-      final r3 = sanitizeRatio(ratios[3], fallback: 1.0);
-      return PostPhotoLayoutPlan(
-        bands: [
-          ..._pairBand(0, r0, 1, r1, w, gap, maxSingleH * 0.45),
-          ..._pairBand(2, r2, 3, r3, w, gap, maxSingleH * 0.45),
-        ],
-        visibleCount: 4,
-        hiddenCount: 0,
-      );
-    }
-
-    // 5+ ảnh: hiển thị tối đa previewLimit (5) ảnh (2 + 3 hoặc 3 + 2), phần còn lại mở rộng dọc khi expanded.
-    final visible = expanded ? total : math.min(total, previewLimit);
+    final limit = previewLimit.clamp(4, total);
+    final visible = expanded ? total : math.min(total, limit);
     final hidden = total - visible;
-    final r = [for (var i = 0; i < visible; i++) sanitizeRatio(ratios[i], fallback: 1.0)];
-
+    final cellH = (half * 0.8).floorToDouble();
     final bands = <PostPhotoBand>[];
-    final hasHidden = hidden > 0;
-    // 5 ảnh đầu tiên: 2 trên + 3 dưới (hoặc 3 + 2 nếu 3 ảnh đầu gọn hơn).
-    final firstTwoWide = (r[0] + r[1]) >= (r[2] + r[3] + r[4]) * 0.65;
-    if (firstTwoWide) {
-      bands.addAll(_pairBand(0, r[0], 1, r[1], w, gap, maxSingleH * 0.44));
-      bands.add(_row3Band(2, r[2], 3, r[3], 4, r[4], w, gap, maxSingleH * 0.36, lastIsMore: !expanded && hasHidden));
-    } else {
-      bands.add(_row3Band(0, r[0], 1, r[1], 2, r[2], w, gap, maxSingleH * 0.36));
-      bands.addAll(_pairBand(3, r[3], 4, r[4], w, gap, maxSingleH * 0.44, lastIsMore: !expanded && hasHidden));
-    }
-
-    // Các ảnh mở rộng (từ ảnh thứ 6 trở đi): xếp thành các hàng 2 ảnh thích ứng (hoặc 1 ảnh nếu lẻ).
-    if (expanded && visible > 5) {
-      var idx = 5;
-      while (idx < visible) {
-        if (idx + 1 < visible) {
-          bands.addAll(_pairBand(idx, r[idx], idx + 1, r[idx + 1], w, gap, maxSingleH * 0.44));
-          idx += 2;
-        } else {
-          bands.add(_singleBand(idx, r[idx], w, maxSingleH * 0.52));
-          idx += 1;
-        }
+    for (var i = 0; i < visible; i += 2) {
+      if (i + 1 < visible) {
+        bands.add(
+          PostPhotoBand(
+            slots: [
+              PostPhotoSlot(index: i, width: half, height: cellH),
+              PostPhotoSlot(index: i + 1, width: half, height: cellH, isLastPreview: hidden > 0 && i + 1 == visible - 1),
+            ],
+            height: cellH,
+          ),
+        );
+      } else {
+        bands.add(PostPhotoBand(slots: [PostPhotoSlot(index: i, width: w, height: cellH)], height: cellH));
       }
     }
-
     return PostPhotoLayoutPlan(bands: bands, visibleCount: visible, hiddenCount: hidden);
-  }
-
-  static PostPhotoBand _singleBand(int index, double r, double w, double maxH) {
-    final rawH = w / r;
-    final tileW = (rawH <= maxH ? w : (maxH * r).clamp(math.min(110.0, w), w)).toDouble();
-    final tileH = (rawH <= maxH ? rawH.clamp(72.0, maxH) : maxH).toDouble();
-    return PostPhotoBand(
-      slots: [PostPhotoSlot(index: index, width: tileW, height: tileH)],
-      height: tileH,
-    );
-  }
-
-  static List<PostPhotoBand> _pairBand(
-    int i0,
-    double r0,
-    int i1,
-    double r1,
-    double w,
-    double gap,
-    double maxH, {
-    bool lastIsMore = false,
-  }) {
-    final h = ((w - gap) / (r0 + r1)).clamp(92.0, maxH);
-    final w0 = (h * r0).clamp(56.0, w - gap - 56.0);
-    final w1 = w - gap - w0;
-    return [
-      PostPhotoBand(
-        slots: [
-          PostPhotoSlot(index: i0, width: w0, height: h),
-          PostPhotoSlot(index: i1, width: w1, height: h, isLastPreview: lastIsMore),
-        ],
-        height: h,
-      ),
-    ];
-  }
-
-  static PostPhotoBand _row3Band(
-    int i0,
-    double r0,
-    int i1,
-    double r1,
-    int i2,
-    double r2,
-    double w,
-    double gap,
-    double maxH, {
-    bool lastIsMore = false,
-  }) {
-    final avail = w - gap * 2;
-    final h = (avail / (r0 + r1 + r2)).clamp(84.0, maxH);
-    final w0 = (h * r0).clamp(48.0, avail - 96.0);
-    final w1 = (h * r1).clamp(48.0, avail - w0 - 48.0);
-    final w2 = avail - w0 - w1;
-    return PostPhotoBand(
-      slots: [
-        PostPhotoSlot(index: i0, width: w0, height: h),
-        PostPhotoSlot(index: i1, width: w1, height: h),
-        PostPhotoSlot(index: i2, width: w2, height: h, isLastPreview: lastIsMore),
-      ],
-      height: h,
-    );
   }
 }

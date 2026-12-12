@@ -561,10 +561,13 @@ class _QuickAction extends StatelessWidget {
 /// Ô chức năng (icon + tên) dùng ở lưới tiện ích trang chủ và bảng "Tất cả".
 /// Ô chức năng. Chức năng cần đăng nhập mà chưa đăng nhập: mờ đi + ổ khoá, bấm vào mở màn đăng nhập.
 class FeatureTile extends ConsumerWidget {
-  const FeatureTile({super.key, required this.feature, required this.onTap, this.badge});
+  const FeatureTile({super.key, required this.feature, required this.onTap, this.badge, this.glow = true});
   final Feature feature;
   final VoidCallback onTap;
   final int? badge;
+
+  /// Bóng màu dưới icon — tắt trên nền tối kiểu Midnight cho dịu.
+  final bool glow;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -609,7 +612,7 @@ class FeatureTile extends ConsumerWidget {
                         end: Alignment.bottomRight,
                         colors: [Color.lerp(feature.color, Colors.white, 0.12)!, Color.lerp(feature.color, Colors.black, 0.22)!],
                       ),
-                      boxShadow: locked ? null : [BoxShadow(color: feature.color.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 5))],
+                      boxShadow: locked || !glow ? null : [BoxShadow(color: feature.color.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 5))],
                     ),
                     child: Stack(
                       children: [
