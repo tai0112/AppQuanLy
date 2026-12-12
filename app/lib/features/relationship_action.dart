@@ -51,6 +51,7 @@ final friendsProvider = ChangeNotifierProvider<FriendsStore>((ref) {
       store.invalidate(friends: true, requests: true);
     }
   }
+
   rel.addListener(onRel);
   ref.onDispose(() => rel.removeListener(onRel));
   return store;
@@ -101,6 +102,18 @@ Future<bool> confirmUnblock(BuildContext context, WidgetRef ref, Map<String, dyn
   return runRelationAction(context, () => ref.read(relationshipProvider).unblock(user['id'] as String), 'Đã bỏ chặn $name');
 }
 
+/// Kiểu nút trên nền gradient của hồ sơ: trắng đặc (hành động chính) hoặc trắng trong suốt viền mảnh.
+ButtonStyle heroButtonStyle(Color color, {required bool solid}) => FilledButton.styleFrom(
+  backgroundColor: solid ? Colors.white : Colors.white.withValues(alpha: 0.18),
+  foregroundColor: solid ? color : Colors.white,
+  disabledBackgroundColor: Colors.white.withValues(alpha: solid ? 0.7 : 0.12),
+  disabledForegroundColor: solid ? color.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.7),
+  minimumSize: const Size.fromHeight(46),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+  side: solid ? null : BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+  textStyle: const TextStyle(fontWeight: FontWeight.w800),
+);
+
 Future<void> openDirectChat(BuildContext context, WidgetRef ref, Map<String, dynamic> user) async {
   final userId = user['id'] as String?;
   if (userId == null) return;
@@ -117,8 +130,12 @@ Future<void> openDirectChat(BuildContext context, WidgetRef ref, Map<String, dyn
 /// Kết bạn · Đã gửi (Thu hồi) · Chấp nhận / Từ chối · Bạn bè (Nhắn tin / Hủy kết bạn / Chặn) · Bỏ chặn.
 /// Đang xử lý → khoá nút người đó; trạng thái luôn lấy từ kho chuẩn.
 class RelationshipAction extends ConsumerWidget {
-  const RelationshipAction({super.key, required this.user, this.initial, this.initialFriendshipId});
+  const RelationshipAction({super.key, required this.user, this.initial, this.initialFriendshipId, this.heroColor});
   final Map<String, dynamic> user;
+
+  /// Đặt trên nền gradient của hồ sơ: nút cao 46, giãn hết chiều ngang ô chứa, màu trắng trong suốt
+  /// (riêng "Kết bạn"/"Chấp nhận" là nút trắng đặc, chữ màu [heroColor]).
+  final Color? heroColor;
 
   /// Quan hệ đã biết từ danh sách vừa tải (dùng khi kho chưa có).
   final String? initial;
@@ -138,6 +155,8 @@ class RelationshipAction extends ConsumerWidget {
 
     Widget spinner(Color? c) => SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c));
     final scheme = Theme.of(context).colorScheme;
+    final hero = heroColor;
+    if (hero != null) return _hero(context, ref, kind: kind, busy: busy, store: store, id: id, name: name, color: hero, spinner: spinner);
 
     final Widget child = switch (kind) {
       'outgoing' => PopupMenuButton<String>(
@@ -236,6 +255,105 @@ class RelationshipAction extends ConsumerWidget {
       transitionBuilder: (c, a) => FadeTransition(
         opacity: a,
         child: ScaleTransition(scale: Tween(begin: 0.92, end: 1.0).animate(a), child: c),
+      ),
+      child: child,
+    );
+  }
+
+  /// Bố cục trên hồ sơ: mỗi nút lấp đầy ô; "Lời mời" chia đôi Chấp nhận / Từ chối.
+  Widget _hero(
+    BuildContext context,
+    WidgetRef ref, {
+    required String kind,
+    required bool busy,
+    required RelationshipStore store,
+    required String id,
+    required String name,
+    required Color color,
+    required Widget Function(Color?) spinner,
+  }) {
+    final solid = heroButtonStyle(color, solid: true);
+    final ghost = heroButtonStyle(color, solid: false);
+    Widget btn(ButtonStyle style, IconData icon, String label, VoidCallback? onPressed, {Key? key}) => SizedBox(
+      key: key,
+      width: double.infinity,
+      child: FilledButton.icon(
+        style: style,
+        onPressed: busy ? null : onPressed,
+        icon: busy ? spinner(style == solid ? color : Colors.white) : Icon(icon, size: 18),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+    Widget menu(Key key, String tooltip, Widget button, List<PopupMenuEntry<String>> items, void Function(String) onSelected) => PopupMenuButton<String>(
+      key: key,
+      enabled: !busy,
+      tooltip: tooltip,
+      position: PopupMenuPosition.under,
+      onSelected: onSelected,
+      itemBuilder: (_) => items,
+      child: IgnorePointer(child: button),
+    );
+
+    final Widget child = switch (kind) {
+      'outgoing' => menu(const ValueKey('outgoing'), 'Lời mời đã gửi', btn(ghost, Icons.schedule_rounded, 'Đã gửi lời mời', () {}), const [
+        PopupMenuItem(
+          value: 'withdraw',
+          child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.undo_rounded), title: Text('Thu hồi lời mời')),
+        ),
+      ], (_) => runRelationAction(context, () => store.cancelRequest(id), 'Đã thu hồi lời mời')),
+      'incoming' => Row(
+        key: const ValueKey('incoming'),
+        children: [
+          Expanded(child: btn(solid, Icons.check_rounded, 'Chấp nhận', () => runRelationAction(context, () => store.accept(id), 'Hai bạn đã là bạn bè 🎉'))),
+          const SizedBox(width: 10),
+          Expanded(child: btn(ghost, Icons.close_rounded, 'Từ chối', () => runRelationAction(context, () => store.cancelRequest(id), 'Đã từ chối lời mời'))),
+        ],
+      ),
+      'friend' => menu(
+        const ValueKey('friend'),
+        'Tùy chọn bạn bè',
+        btn(ghost, Icons.how_to_reg_rounded, 'Bạn bè', () {}),
+        const [
+          PopupMenuItem(
+            value: 'unfriend',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.person_remove_rounded, color: AppColors.expense),
+              title: Text('Hủy kết bạn'),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'block',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.block_rounded, color: AppColors.expense),
+              title: Text('Chặn'),
+            ),
+          ),
+        ],
+        (v) async {
+          if (v == 'unfriend') {
+            await confirmUnfriend(context, ref, user);
+          } else {
+            await blockUser(context, ref, userId: id, name: name);
+          }
+        },
+      ),
+      'blocked' => btn(ghost, Icons.lock_open_rounded, 'Bỏ chặn', () => confirmUnblock(context, ref, user), key: const ValueKey('blocked')),
+      _ => btn(
+        solid,
+        Icons.person_add_alt_1_rounded,
+        'Kết bạn',
+        () => runRelationAction(context, () => store.sendRequest(id), 'Đã gửi lời mời kết bạn'),
+        key: const ValueKey('none'),
+      ),
+    };
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      transitionBuilder: (c, a) => FadeTransition(
+        opacity: a,
+        child: ScaleTransition(scale: Tween(begin: 0.96, end: 1.0).animate(a), child: c),
       ),
       child: child,
     );

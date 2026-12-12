@@ -773,24 +773,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
               ),
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: heroOf(base), minimumSize: const Size.fromHeight(46)),
-                onPressed: isMe ? () => context.push('/feed/compose') : _chat,
-                icon: Icon(isMe ? Icons.edit_rounded : Icons.chat_bubble_rounded, size: 18),
-                label: Text(isMe ? 'Viết bài mới' : 'Nhắn tin', style: const TextStyle(fontWeight: FontWeight.w800)),
-              ),
-            ),
-            if (!isMe && u['id'] != null) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: scheme.surface.withValues(alpha: 0.92), borderRadius: BorderRadius.circular(AppRadius.md)),
-                child: Center(child: RelationshipAction(user: u)),
-              ),
-            ],
+            _ProfileActions(user: u, isMe: isMe, color: heroOf(base), onChat: _chat),
           ],
         ),
       ),
@@ -849,6 +832,55 @@ class _ProfilePageState extends ConsumerState<ProfilePage> with PagedPosts<Profi
         ]),
       ),
     );
+  }
+}
+
+/// Hàng nút trên hồ sơ: hai nút cân đối cao 46 nằm ngay trong thẻ gradient.
+/// Hành động chính (trắng đặc) đứng trái: Nhắn tin với bạn bè, Kết bạn với người lạ; có lời mời → Chấp nhận / Từ chối
+/// lên trên, Nhắn tin xuống dưới; đã chặn → chỉ Bỏ chặn.
+class _ProfileActions extends ConsumerWidget {
+  const _ProfileActions({required this.user, required this.isMe, required this.color, required this.onChat});
+  final Map<String, dynamic> user;
+  final bool isMe;
+  final Color color;
+  final VoidCallback onChat;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    Widget main(IconData icon, String label, VoidCallback onPressed, {required bool solid}) => SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        style: heroButtonStyle(color, solid: solid),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+    final id = user['id'] as String?;
+    if (isMe) return main(Icons.edit_rounded, 'Viết bài mới', () => context.push('/feed/compose'), solid: true);
+    if (id == null) return main(Icons.chat_bubble_rounded, 'Nhắn tin', onChat, solid: true);
+
+    final kind = ref.watch(relationshipProvider.select((s) => s.of(id)?.kind)) ?? 'none';
+    final relation = RelationshipAction(user: user, heroColor: color);
+    final Widget child = switch (kind) {
+      'blocked' => relation,
+      'incoming' => Column(children: [relation, const SizedBox(height: 10), main(Icons.chat_bubble_rounded, 'Nhắn tin', onChat, solid: false)]),
+      'none' => Row(
+        children: [
+          Expanded(child: relation),
+          const SizedBox(width: 10),
+          Expanded(child: main(Icons.chat_bubble_rounded, 'Nhắn tin', onChat, solid: false)),
+        ],
+      ),
+      _ => Row(
+        children: [
+          Expanded(child: main(Icons.chat_bubble_rounded, 'Nhắn tin', onChat, solid: true)),
+          const SizedBox(width: 10),
+          Expanded(child: relation),
+        ],
+      ),
+    };
+    return AnimatedSize(duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic, alignment: Alignment.topCenter, child: child);
   }
 }
 
