@@ -258,6 +258,28 @@ public sealed class GroceryV3Tests : IAsyncLifetime
     // ───────────────────────────── Ma trận kiểm thử mục 4 ─────────────────────────────
 
     [Fact]
+    public async Task V3_AutoEnableDefaults_bat_san_WinMart_mot_lan_va_lap_lich_ngay()
+    {
+        await using var db = CreateDb();
+        var on = Options.Create(new GroceryOptions { AutoEnableDefaults = true });
+        await new GrocerySeeder(db, on).SeedAsync(default);
+        var wm = await db.Set<GrocerySource>().AsNoTracking().FirstAsync(x => x.Key == "winmart");
+        Assert.True(wm.CollectEnabled && wm.ScheduleEnabled && wm.DisplayEnabled);
+        Assert.Equal(1, wm.ActiveConfigVersion);
+        Assert.Equal("active", (await db.Set<GrocerySourceVersion>().AsNoTracking().FirstAsync(v => v.SourceId == wm.Id)).Status);
+        // GO! / BHX cần JavaScript → không bật
+        Assert.False((await db.Set<GrocerySource>().AsNoTracking().FirstAsync(x => x.Key == "go")).CollectEnabled);
+
+        // Quản trị tắt → khởi động lại không bật lại
+        var tracked = await db.Set<GrocerySource>().FirstAsync(x => x.Key == "winmart");
+        tracked.CollectEnabled = false;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await new GrocerySeeder(db, on).SeedAsync(default);
+        Assert.False((await db.Set<GrocerySource>().AsNoTracking().FirstAsync(x => x.Key == "winmart")).CollectEnabled);
+    }
+
+    [Fact]
     public async Task V3_01_Three_new_sources_different_html_and_jsonld_configured_only_through_admin_flow()
     {
         var f = new RouteFetcher(u => SiteC(u) ?? SiteD(u) ?? SiteE(u));

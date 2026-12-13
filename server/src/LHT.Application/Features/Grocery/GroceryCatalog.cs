@@ -121,8 +121,11 @@ public static class GroceryCatalog
 }
 
 /// <summary>Thêm nguồn / nguyên liệu / phạm vi mặc định còn thiếu. Không ghi đè chỉnh sửa của quản trị viên. Chạy lại an toàn.</summary>
-public sealed class GrocerySeeder(IAppDbContext db)
+public sealed class GrocerySeeder(IAppDbContext db, Microsoft.Extensions.Options.IOptions<GroceryOptions>? options = null)
 {
+    /// <summary>Nguồn web được bật sẵn khi <see cref="GroceryOptions.AutoEnableDefaults"/>: chỉ nguồn đọc được HTML tĩnh (GO! / BHX cần JavaScript → không có giá).</summary>
+    public static readonly string[] AutoEnableKeys = ["winmart"];
+
     public async Task SeedAsync(CancellationToken ct = default)
     {
         var sources = await db.Set<GrocerySource>().ToListAsync(ct);
@@ -184,6 +187,30 @@ public sealed class GrocerySeeder(IAppDbContext db)
             });
             await db.SaveChangesAsync(ct);
         }
+
+        if (options?.Value.AutoEnableDefaults == true) await AutoEnableAsync(sources, ct);
+    }
+
+    /// <summary>Bật sẵn nguồn mặc định chưa được quản trị chỉnh (chỉ có v1 nháp "Cấu hình mặc định", chưa từng kích hoạt). Lịch 05:30 VN đã qua → bộ lập lịch xếp lượt ngay.</summary>
+    private async Task AutoEnableAsync(List<GrocerySource> sources, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var src in sources.Where(s => AutoEnableKeys.Contains(s.Key) && s.ActiveConfigVersion == null))
+        {
+            var versions = await db.Set<GrocerySourceVersion>().Where(v => v.SourceId == src.Id).ToListAsync(ct);
+            if (versions is not [{ Version: 1, Status: "draft", ChangeNote: "Cấu hình mặc định", ActivatedAt: null } v]) continue;
+            v.Status = "active";
+            v.ActivatedAt = now;
+            src.ActiveConfigVersion = 1;
+            src.AdapterKey = v.AdapterKey;
+            src.CollectEnabled = true;
+            src.ScheduleEnabled = true;
+            src.DisplayStatus = "approved";
+            src.DisplayEnabled = true;
+            GroceryAudit.Add(db, now, null, "source.auto-enable", src.Id, 1, "Bật sẵn khi khởi động (Grocery:AutoEnableDefaults)",
+                new { collect = true, schedule = true, display = true, src.ScheduleTime });
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     private static DateTimeOffset CheckedOnNow() => DateTimeOffset.UtcNow;

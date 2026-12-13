@@ -248,6 +248,12 @@ public sealed class GroceryOptions
     /// <summary>Hiện dữ liệu thử (fixture) qua API — chỉ bật ở Development.</summary>
     public bool ShowTestData { get; set; }
 
+    /// <summary>
+    /// Khi khởi động: nguồn mặc định có cấu hình sẵn (WinMart) mà quản trị CHƯA đụng tới (chỉ có bản nháp v1 mặc định, chưa kích hoạt)
+    /// → kích hoạt v1, bật thu thập + lịch + hiển thị. Làm một lần: quản trị tắt sau đó thì không bật lại.
+    /// </summary>
+    public bool AutoEnableDefaults { get; set; }
+
     /// <summary>Giá cũ hơn số giờ này = tham khảo.</summary>
     public double StaleHours { get; set; } = 24;
 
