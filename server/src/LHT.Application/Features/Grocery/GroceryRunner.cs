@@ -97,7 +97,7 @@ public sealed class GroceryRunner(IGroceryFetcher fetcher, IEnumerable<IGroceryS
             return new RunReport(req.SourceKey, req.Label, req.RunKey, "-", started, started, [], "failed", Err.AdapterMissing, null, req.StartIndex);
         var pages = new List<PageResult>();
         var counters = new RunCounters();
-        var end = req.Limit is { } lim ? Math.Min(req.Urls.Count, req.StartIndex + Math.Max(0, lim)) : req.Urls.Count;
+        var end = req.Limit is { } lim ? Math.Min(req.Urls.Count, Math.Max(0, lim)) : req.Urls.Count;
         var consecutiveCritical = 0;
         string outcome = "succeeded";
         string? stop = null;
@@ -165,6 +165,14 @@ public sealed class GroceryRunner(IGroceryFetcher fetcher, IEnumerable<IGroceryS
                         page = new PageResult(i, url.ToString(), "error", fr.ErrorCode ?? Err.Blocked, null, [], fr.HttpStatus, at, null, null);
                         counters.Failed++;
                         outcome = "blocked"; stop = fr.ErrorCode ?? Err.Blocked; pause = at + BlockedPause; stopAfter = true;
+                        break;
+                    case FetchStatus.Failed when fr.ErrorCode is Err.RobotsUnavailable or Err.RobotsDisallow:
+                        page = new PageResult(i, url.ToString(), "error", fr.ErrorCode, null, [], fr.HttpStatus, at, null, null);
+                        counters.Failed++;
+                        stop = fr.ErrorCode;
+                        outcome = stop == Err.RobotsUnavailable ? "deferred" : "blocked";
+                        pause = at + (outcome == "deferred" ? MinRateLimitPause : TimeSpan.FromDays(1));
+                        stopAfter = true;
                         break;
                     default:
                         page = new PageResult(i, url.ToString(), "error", fr.ErrorCode ?? Err.Http, null, [], fr.HttpStatus, at, null, null);

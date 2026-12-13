@@ -95,6 +95,18 @@ public static class GroceryCatalog
         new("chicken", "Thịt gà", "meat", GroceryConst.Units.Gram, "thit ga|uc ga|dui ga|canh ga|ga ta|ga cong nghiep",
             "trung|xuc xich|vien|chien|nugget|bot|nuoc dung|hat nem"),
         new("rice", "Gạo", "rice", GroceryConst.Units.Gram, "gao", "banh|bot|giam|sua|ngu coc|nep cam|giay|ruou|mi"),
+        new("tomato", "Cà chua", "veg", GroceryConst.Units.Gram, "ca chua", "sot|xot|tuong|nuoc|vi|hop|mi|ca moi|cat mieng"),
+        new("cucumber", "Dưa chuột", "veg", GroceryConst.Units.Gram, "dua chuot|dua leo", "ngam|muoi|nuoc|vi|kim chi"),
+        new("carrot", "Cà rốt", "veg", GroceryConst.Units.Gram, "ca rot", "nuoc|chao|bot|sua|say|ep"),
+        new("potato", "Khoai tây", "veg", GroceryConst.Units.Gram, "khoai tay", "snack|bot|dong lanh|chien|que|soi|lat|vi|banh|say|lays"),
+        new("mushroom", "Nấm kim châm", "veg", GroceryConst.Units.Gram, "nam kim cham", "soi|sot|say|lau"),
+        new("beef", "Thịt bò", "meat", GroceryConst.Units.Gram, "thit bo|than bo|bap bo|ba chi bo|nam bo uc", "mi|pho|bun|vien|kho|chao|sot|xot|vi|xuc xich|hat nem|bot|banh|hop"),
+        new("banana", "Chuối", "fruit", GroceryConst.Units.Gram, "chuoi", "banh|say|sua|nuoc|snack|kem|bot|vi|keo|hoa|la"),
+        new("apple", "Táo", "fruit", GroceryConst.Units.Gram, "tao envy|tao gala|tao rockit|tao fuji|tao do my|tao xanh", "nuoc|ep|say|ruou|sua|vi|giam"),
+        new("oil", "Dầu ăn", "pantry", GroceryConst.Units.Ml, "dau an|dau cooking|dau dau nanh|dau huong duong", "mi|sot|ca ngu"),
+        new("fish-sauce", "Nước mắm", "pantry", GroceryConst.Units.Ml, "nuoc mam", "vi|snack|banh|sot|mi"),
+        new("milk", "Sữa tươi", "dairy", GroceryConst.Units.Ml, "sua tuoi|sua thanh trung|sua tiet trung", "banh|sua chua|keo|kem|bot|vi|thach|tra"),
+        new("noodles", "Bún khô", "pantry", GroceryConst.Units.Gram, "bun kho", "an lien|vi|goi gia vi"),
     ];
 
     public static IReadOnlyDictionary<string, ProductSeed> ProductByKey { get; } = Products.ToDictionary(p => p.Key);

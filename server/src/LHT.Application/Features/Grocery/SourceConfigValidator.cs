@@ -17,7 +17,7 @@ public interface ICssSelectorChecker
 /// </summary>
 public static partial class SourceConfigValidator
 {
-    public const int MaxPaths = 200;
+    public const int MaxPaths = 500;
     public const int MaxStores = 20;
     public const int MaxSelectorLength = 200;
     public static readonly string[] CrawlAdapters = ["winmart-next", "jsonld", "css"];

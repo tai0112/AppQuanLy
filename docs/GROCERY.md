@@ -1,7 +1,41 @@
-# Đi chợ theo ngân sách (V2 + V2.1)
+# Đi chợ theo ngân sách (V2.2)
 
 Người dùng nhập ngân sách và khu vực. App gợi ý giỏ hàng mua được ở từng cửa hàng, và mỗi giá đều kèm nguồn cùng thời điểm thu thập để tự kiểm tra lại.
 Phạm vi: dùng cá nhân và bạn bè. Không có liên kết tiếp thị, không thu phí, không phụ thuộc AI khi chạy.
+
+## V2.2 — Mở rộng danh sách WinMart
+
+Bản mặc định vẫn dùng 20 URL thử nghiệm. Danh sách đi kèm bổ sung 274 đường dẫn ứng viên từ các trang sản phẩm được lập chỉ mục công khai. Chỉ trang chi tiết đọc thành công mới cung cấp dữ liệu giá. Không bảo đảm còn hàng hoặc bao phủ toàn bộ WinMart. Giá thuộc phạm vi web mặc định, chưa xác minh theo chi nhánh.
+
+### Chạy từ thư mục gốc trên Linux với .NET 10
+
+```bash
+bash scripts/grocery.sh discover
+catalog=artifacts/grocery/discovery/winmart.json
+# Kiểm tra riêng 20 sản phẩm mới đầu tiên, không đụng SQL
+bash scripts/grocery.sh probe --source winmart --catalog "$catalog" --offset 20 --limit 20
+# Hoặc kiểm tra toàn bộ danh sách, không ghi SQL
+bash scripts/grocery.sh probe --source winmart --catalog "$catalog" --limit 500
+```
+
+Xem `artifacts/grocery/reports/<lượt>/summary.json`, đặc biệt là `uniqueSkus`, `completeNamePricePack`, `inStock` và `errorsByCode`. Với 294 URL và giãn cách tối thiểu 5 giây, một lượt đầy đủ mất ít nhất khoảng 24 phút. Khi bị chặn hoặc giới hạn, dừng và xem báo cáo. `ROBOTS_UNAVAILABLE` là chưa đọc được quy tắc, `ROBOTS_DISALLOW` là đường dẫn bị cấm. Không tắt kiểm tra robots.
+
+Nếu đã thiết lập CSDL dev theo hướng dẫn bên dưới và muốn lưu giá, dùng lệnh sau thay cho việc chạy lại toàn bộ probe. Lệnh tạo cấu hình dev theo tệp, chạy thử khi cần, kích hoạt bản đạt và bật thu thập trong CSDL dev. Lần sync-dev sau cần tiếp tục truyền cùng tệp để tránh quay về cấu hình 20 URL.
+
+```bash
+bash scripts/grocery.sh sync-dev --source winmart --catalog "$catalog" --limit 500
+```
+
+### Bổ sung đường dẫn
+
+- Dùng `bash scripts/grocery.sh discover /sitemap.xml /trung-dau-hu--c33` để đọc chỉ mục và phân trang của danh mục đã chọn, tối đa 20 trang mỗi lượt. Xem danh mục tìm được trong `artifacts/grocery/discovery/categories.txt`. Sitemap có thể chỉ có danh mục, trang tĩnh có thể chưa chứa sản phẩm.
+- Với danh mục tải bằng JavaScript, mở trang WinMart công khai, chờ sản phẩm xuất hiện, chạy nội dung `scripts/winmart-links.js` trong DevTools Snippets. Script chỉ xuất các liên kết hiện có trên trang ra TXT. Giữ các tệp muốn dùng và truyền cùng lúc, ví dụ `bash scripts/grocery.sh discover ~/Downloads/winmart-*.txt`. Có thể dùng HTML đã lưu hoặc XML, mỗi tệp tối đa 4 MB.
+- Mỗi lần discover tạo lại danh sách theo thứ tự 20 URL ban đầu, đầu vào, rồi danh sách đi kèm. Loại trùng theo mã sau `--s`, giới hạn 500 URL. Tách đầu vào thành nhiều lượt nếu chạm trần. Khi tải trang chỉ mục thất bại, tệp JSON cũ được giữ nguyên.
+- Trên Windows dùng cùng worker với `dotnet LHT.Grocery.Worker.dll --discover-winmart --report-dir discovery` và `dotnet LHT.Grocery.Worker.dll --once --dry-run --source winmart --catalog discovery/winmart.json --offset 20 --limit 20`.
+
+### Quản trị
+
+Trong màn sửa nguồn WinMart, chọn **Bổ sung danh sách sản phẩm WinMart** để ghép danh sách đi kèm vào cấu hình hiện có. Nếu dùng danh sách tự tạo, sửa mảng `paths` và `maxPages` theo tệp JSON, giữ thông tin cửa hàng đã cấu hình. Lưu nháp, chạy thử, xem kết quả rồi mới kích hoạt. Quyền thu thập và hiển thị vẫn do quản trị kiểm soát. Cập nhật API cùng worker trước khi dùng giao diện mới. GO!, Bách Hóa Xanh và Thành Long giữ nguyên trạng thái hiện tại.
 
 ## 1. Kiến trúc
 

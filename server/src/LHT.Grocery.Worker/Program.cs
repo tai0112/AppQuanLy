@@ -18,9 +18,25 @@ using Microsoft.Extensions.Options;
 // Mã thoát: 0 đạt · 2 cấu hình / tham số sai · 3 nguồn chặn / hoãn · 4 không có bản ghi đạt · 5 lỗi CSDL.
 
 Console.OutputEncoding = Encoding.UTF8;
-var cli = Cli.Parse(args);
+Cli cli;
+try { cli = Cli.Parse(args); }
+catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
+{
+    Console.Error.WriteLine($"Tham số không hợp lệ. {ex.Message}");
+    return 2;
+}
 if (cli.Help) { Console.WriteLine(Cli.Usage); return 0; }
 
+if (cli.Offset < 0 || (cli.Offset > 0 && (!cli.Once || !cli.DryRun || cli.Discover)) || cli.Limit is <= 0)
+{
+    Console.Error.WriteLine("Cần limit dương. Offset chỉ dành cho probe và phải không âm.");
+    return 2;
+}
+if (cli.Catalog != null && (cli.Source != "winmart" || !cli.Once || !(cli.DryRun || (cli.BootstrapDev && cli.RequireDevDb))))
+{
+    Console.Error.WriteLine("--catalog chỉ dùng khi probe hoặc sync-dev WinMart.");
+    return 2;
+}
 var settings = new HostApplicationBuilderSettings { Args = cli.HostArgs, ContentRootPath = AppContext.BaseDirectory };
 var builder = Host.CreateApplicationBuilder(settings);
 builder.Logging.ClearProviders();
@@ -69,6 +85,9 @@ if (!cli.Loop) Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel
 
 try
 {
+    if (cli.Discover)
+        return await WinMartDiscovery.DiscoverAsync(host.Services.GetRequiredService<IGroceryFetcher>(),
+            cli.Inputs.ToArray(), cli.ReportDir ?? "discovery", cts.Token);
     if (cli.Loop)
     {
         log.LogInformation("Chế độ liên tục — CSDL {Db}. Ctrl+C để dừng.", DevDbGuard.Describe(cs));
@@ -80,6 +99,11 @@ try
     if (cli.Once && cli.DryRun) return await Commands.ProbeAsync(host.Services, cli, cts.Token);
     if (cli.Once) return await Commands.SyncAsync(host.Services, cli, cts.Token);
     Console.Error.WriteLine(Cli.Usage);
+    return 2;
+}
+catch (Exception ex) when (ex is IOException or InvalidDataException or System.Xml.XmlException or System.Text.Json.JsonException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine($"Không đọc/ghi được dữ liệu: {ex.Message}");
     return 2;
 }
 catch (LHT.Application.Common.AppException ex)
@@ -100,17 +124,22 @@ catch (OperationCanceledException)
 
 public sealed class Cli
 {
+    public bool Discover;
+    public string? Catalog;
+    public List<string> Inputs = [];
     public bool Once, DryRun, Offline, Status, Loop, RequireDevDb, BootstrapDev, Help;
     public string? Source, Fixture, ReportDir, Store, RunKey;
     public int? Limit;
+    public int Offset;
     public long Budget;
     public int People = 2, Meals = 1, Reserve = 10;
     public string[] HostArgs = [];
 
     public const string Usage = """
         LHT.Grocery.Worker
-          --once --dry-run --source <mã> [--limit N] [--store <mã>] [--fixture DIR] [--report-dir DIR]
-          --once --source <mã> [--limit N] [--fixture DIR] [--run-key K] [--require-dev-db] [--bootstrap-dev] [--report-dir DIR]
+          --discover-winmart [--input <file hoặc /sitemap.xml hoặc /...--c123>] [--report-dir DIR]
+          --once --dry-run --source <mã> [--catalog FILE] [--offset N] [--limit N] [--store <mã>] [--fixture DIR] [--report-dir DIR]
+          --once --source <mã> [--catalog FILE] [--limit N] [--fixture DIR] [--run-key K] [--require-dev-db] [--bootstrap-dev] [--report-dir DIR]
           --offline --budget <VND> --fixture DIR [--people N] [--meals N] [--reserve P] [--report-dir DIR]
           --status
           --loop                    (mặc định khi không có tham số — dùng cho dịch vụ)
@@ -125,6 +154,9 @@ public sealed class Cli
             string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"Thiếu giá trị cho {args[i]}");
             switch (args[i])
             {
+                case "--discover-winmart": c.Discover = c.Once = c.DryRun = true; break;
+                case "--input": c.Inputs.Add(Next()); break;
+                case "--catalog": c.Catalog = Next(); break;
                 case "--once": c.Once = true; break;
                 case "--dry-run": c.DryRun = true; break;
                 case "--offline": c.Offline = true; break;
@@ -139,6 +171,7 @@ public sealed class Cli
                 case "--store": c.Store = Next(); break;
                 case "--run-key": c.RunKey = Next(); break;
                 case "--limit": c.Limit = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                case "--offset": c.Offset = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--budget": c.Budget = long.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--people": c.People = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--meals": c.Meals = int.Parse(Next(), CultureInfo.InvariantCulture); break;
@@ -154,6 +187,19 @@ public sealed class Cli
 
 internal static class Commands
 {
+    private static void ApplyCatalog(Cli cli, LocalSource src)
+    {
+        if (cli.Catalog is not { } file) return;
+        if (new FileInfo(file).Length > 1_000_000) throw new InvalidDataException("Danh mục quá lớn");
+        var cfg = SourceConfigValidator.Parse(File.ReadAllText(file));
+        if (cfg is null || cfg.Host != "winmart.vn" || cfg.Paths is not { Count: > 0 and <= SourceConfigValidator.MaxPaths }
+            || cfg.Paths.Any(p => p == null || WinMartCatalog.ProductPath(p) != p))
+            throw new InvalidDataException("Danh mục không hợp lệ");
+        // Chỉ lấy danh sách URL; không nhập cấu hình miền, chi nhánh hay quyền từ tệp.
+        src.Config.Paths = [];
+        WinMartCatalog.Extend(src.Config, cfg.Paths);
+    }
+
     private static string Commit => Environment.GetEnvironmentVariable("LINTIN_COMMIT") ?? "unknown";
 
     /// <summary>Probe: tải thật (hoặc fixture), KHÔNG tạo DbContext, không ghi hàng đợi.</summary>
@@ -161,19 +207,21 @@ internal static class Commands
     {
         var src = LocalSources.Load(AppContext.BaseDirectory).FirstOrDefault(s => s.Key == cli.Source);
         if (src is null) { Console.Error.WriteLine($"Không có nguồn '{cli.Source}' trong grocery-sources.json"); return 2; }
+        ApplyCatalog(cli, src);
         var hosts = sp.GetRequiredService<IConfiguration>().GetSection("Grocery:ApprovedHosts").Get<List<string>>() ?? [];
         var errors = SourceConfigValidator.Validate(src.AdapterKey, src.Config, hosts, new AngleSharpSelectorChecker());
         if (errors.Count > 0) { foreach (var (k, v) in errors) Console.Error.WriteLine($"  {k}: {v}"); return 2; }
         var runner = sp.GetRequiredService<GroceryRunner>();
         var store = src.Config.StoreOrDefault(cli.Store);
-        var urls = src.Config.Paths.Take(src.Config.MaxPages).Select(p => src.Config.UrlFor(p, store)).ToList();
+        var urls = src.Config.Paths.Take(src.Config.MaxPages).Skip(cli.Offset).Select(p => src.Config.UrlFor(p, store)).ToList();
+        if (urls.Count == 0) throw new InvalidDataException("Offset vượt danh sách sản phẩm.");
         var label = cli.Fixture is null ? "live" : "fixture";
         var delay = cli.Fixture is null ? TimeSpan.FromSeconds(Math.Max(5, src.Config.MinDelaySeconds)) : TimeSpan.Zero;
         Console.WriteLine($"PROBE [{label}] nguồn {src.Key} ({src.AdapterKey}) · {Math.Min(urls.Count, cli.Limit ?? urls.Count)} URL · giãn cách {delay.TotalSeconds:0}s · không ghi SQL");
         var report = await runner.RunAsync(new RunRequest(src.Key, src.AdapterKey, src.Config, urls, 0, cli.Limit, delay, label, $"probe:{DateTime.UtcNow:yyyyMMddHHmmss}"),
             new MemoryRunSink(), ct);
         Print(report, store);
-        if (cli.ReportDir is { } dir) Console.WriteLine("Báo cáo: " + ReportWriter.Write(dir, report, src.Config, store, $"--once --dry-run --source {src.Key} --limit {cli.Limit}", Commit));
+        if (cli.ReportDir is { } dir) Console.WriteLine("Báo cáo: " + ReportWriter.Write(dir, report, src.Config, store, $"--once --dry-run --source {src.Key} --offset {cli.Offset} --limit {cli.Limit}", Commit));
         return ExitCode(report);
     }
 
@@ -264,6 +312,7 @@ internal static class Commands
     {
         var local = LocalSources.Load(AppContext.BaseDirectory).FirstOrDefault(s => s.Key == source.Key);
         if (local is null) { Console.Error.WriteLine($"Không có cấu hình cục bộ cho {source.Key}"); return 2; }
+        ApplyCatalog(cli, local);
         var admin = sp.GetRequiredService<GroceryAdminService>();
         var queue = sp.GetRequiredService<GroceryJobQueue>();
         var exec = sp.GetRequiredService<GroceryJobExecutor>();

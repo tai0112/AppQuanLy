@@ -3,11 +3,12 @@
 #
 #   bash scripts/grocery.sh offline  [--budget 150000] [--people 2] [--meals 1] [--reserve 10]
 #        Gợi ý giỏ từ FIXTURE (Chợ mẫu A/B): không mạng, không SQL.
-#   bash scripts/grocery.sh probe    --source winmart [--limit 20] [--fixture]
+#   bash scripts/grocery.sh discover [file.html /sitemap.xml ...]  → artifacts/grocery/discovery/winmart.json
+#   bash scripts/grocery.sh probe    --source winmart [--catalog FILE] [--offset 0] [--limit 20] [--fixture]
 #        Tải thật trang công khai (hoặc fixture), KHÔNG tạo DbContext, không ghi SQL. Báo cáo: artifacts/grocery/reports/
 #   bash scripts/grocery.sh setup-dev-db
 #        Tạo CSDL LinTin_Grocery_Dev (container lht-sqlserver), áp migration, tạo login riêng chỉ đọc/ghi dữ liệu → server/.grocery-dev.env
-#   bash scripts/grocery.sh sync-dev [--source winmart] [--store CODE] [--limit 20] [--fixture]
+#   bash scripts/grocery.sh sync-dev [--source winmart] [--catalog FILE] [--store CODE] [--limit 20] [--fixture]
 #        Một lượt có ghi SQL — CHỈ vào CSDL dev trong danh sách cho phép. --fixture: nguồn fixture-a, dữ liệu đánh dấu thử.
 #   bash scripts/grocery.sh status
 #   bash scripts/grocery.sh run-dev
@@ -39,7 +40,7 @@ fi
 usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 build() {
-  dotnet build "$PROJ" -c Debug -nologo -v quiet -clp:ErrorsOnly >/dev/null || { echo "Build worker lỗi" >&2; exit 2; }
+  dotnet build "$PROJ" -m:1 -c Debug -nologo -v quiet -clp:ErrorsOnly || { echo "Build worker lỗi" >&2; exit 2; }
 }
 
 worker() { # chạy worker, giữ nguyên mã thoát
@@ -84,10 +85,20 @@ case "$cmd" in
     worker --offline --budget "$budget" --people "$people" --meals "$meals" --reserve "$reserve" --fixture "$FIXTURES" --report-dir "$REPORTS"
     ;;
 
+  discover)
+    args=()
+    for input in "$@"; do args+=(--input "$input"); done
+    build
+    worker --discover-winmart --report-dir "$ROOT/artifacts/grocery/discovery" "${args[@]}"
+    ;;
+
   probe)
-    source_key=""; limit=20; fixture=()
+    catalog=()
+    source_key=""; offset=0; limit=20; fixture=()
     while [ $# -gt 0 ]; do
       case "$1" in
+        --catalog) catalog=(--catalog "$2"); shift 2 ;;
+        --offset) offset="$2"; shift 2 ;;
         --source) source_key="$2"; shift 2 ;;
         --limit) limit="$2"; shift 2 ;;
         --fixture) fixture=(--fixture "$FIXTURES"); shift ;;
@@ -96,7 +107,7 @@ case "$cmd" in
     done
     [ -n "$source_key" ] || { echo "probe cần --source" >&2; exit 2; }
     build
-    worker --once --dry-run --source "$source_key" --limit "$limit" "${fixture[@]}" --report-dir "$REPORTS"
+    worker --once --dry-run --offset "$offset" --source "$source_key" --limit "$limit" "${catalog[@]}" "${fixture[@]}" --report-dir "$REPORTS"
     ;;
 
   setup-dev-db)
@@ -133,9 +144,11 @@ EOF
     ;;
 
   sync-dev)
+    catalog=()
     source_key=""; limit=""; fixture=0; store=""
     while [ $# -gt 0 ]; do
       case "$1" in
+        --catalog) catalog=(--catalog "$2"); shift 2 ;;
         --source) source_key="$2"; shift 2 ;;
         --store) store="$2"; shift 2 ;;
         --limit) limit="$2"; shift 2 ;;
@@ -155,7 +168,7 @@ EOF
     args+=(--source "$source_key")
     [ -n "$limit" ] && args+=(--limit "$limit")
     [ -n "$store" ] && args+=(--store "$store")
-    worker "${args[@]}"
+    worker "${args[@]}" "${catalog[@]}"
     ;;
 
   status)

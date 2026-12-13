@@ -62,6 +62,7 @@ public static class GroceryConst
         public const string Http = "HTTP_ERROR";
         public const string TooLarge = "TOO_LARGE";
         public const string HostNotAllowed = "HOST_NOT_ALLOWED";
+        public const string RobotsUnavailable = "ROBOTS_UNAVAILABLE";
         public const string RobotsDisallow = "ROBOTS_DISALLOW";
         public const string RedirectOut = "REDIRECT_OUT_OF_SCOPE";
         public const string PrivateAddress = "PRIVATE_ADDRESS";

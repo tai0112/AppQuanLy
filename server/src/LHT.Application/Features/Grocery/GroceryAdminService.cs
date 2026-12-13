@@ -40,6 +40,7 @@ public sealed class CreateSourceRequest
 
 public sealed class PatchSourceRequest
 {
+    public bool ExpandWinMart { get; set; }
     public string? Name { get; set; }
     public bool? CollectEnabled { get; set; }
     public bool? DisplayEnabled { get; set; }
@@ -162,12 +163,19 @@ public sealed class GroceryAdminService(IAppDbContext db, GroceryJobQueue queue,
     {
         var s = await db.Set<GrocerySource>().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw AppException.NotFound("Không tìm thấy nguồn");
         var errors = new Dictionary<string, string>();
-        if (req.Config is not null || req.AdapterKey is not null)
+        if (req.Config is not null || req.AdapterKey is not null || req.ExpandWinMart)
         {
             // Sửa cấu hình = phiên bản nháp MỚI; cấu hình đang chạy giữ nguyên tới khi bản mới chạy thử đạt và được kích hoạt
             var adapter = req.AdapterKey ?? s.AdapterKey;
             var cfg = req.Config ?? await LatestConfigAsync(s.Id, ct);
             foreach (var (k, v) in ValidateConfig(adapter, cfg)) errors[k] = v;
+            if (req.ExpandWinMart && errors.Count == 0)
+            {
+                if (cfg!.Host != "winmart.vn" || adapter != "winmart-next")
+                    errors["config"] = "Chỉ mở rộng cấu hình winmart-next của winmart.vn";
+                else
+                    WinMartCatalog.Extend(cfg, WinMartCatalog.Bundled());
+            }
             if (errors.Count == 0)
             {
                 var max = await db.Set<GrocerySourceVersion>().Where(v => v.SourceId == s.Id).MaxAsync(v => (int?)v.Version, ct) ?? 0;

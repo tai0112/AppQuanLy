@@ -261,6 +261,7 @@ class _ConfigEditorState extends State<_ConfigEditor> {
   Map<String, String> _errors = {};
   bool _saving = false;
 
+  bool _expandWinMart = false;
   bool get _isNew => widget.source == null;
 
   @override
@@ -300,7 +301,9 @@ class _ConfigEditorState extends State<_ConfigEditor> {
       if (_isNew) {
         await widget.api.create({'key': _key.text.trim(), 'name': _name.text.trim(), 'adapterKey': _adapter, 'config': cfg, 'changeNote': _note.text.trim()});
       } else {
-        await widget.api.patch(widget.source!['id'] as String, {'adapterKey': _adapter, 'config': cfg, 'changeNote': _note.text.trim()});
+        await widget.api.patch(widget.source!['id'] as String, {
+          if (_expandWinMart && _adapter == 'winmart-next') 'expandWinMart': true,
+          'adapterKey': _adapter, 'config': cfg, 'changeNote': _note.text.trim()});
       }
       if (mounted) Navigator.pop(context, true);
     } on ApiException catch (e) {
@@ -339,6 +342,14 @@ class _ConfigEditorState extends State<_ConfigEditor> {
           const SizedBox(height: 12),
           Text('Máy chủ được phép: ${widget.hosts.join(', ')}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
           const SizedBox(height: 8),
+          if (!_isNew && _adapter == 'winmart-next')
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Bổ sung danh sách sản phẩm WinMart'),
+              subtitle: const Text('Giữ đường dẫn cũ, thêm mã chưa có và tăng số trang mỗi lượt theo danh sách mới (tối đa 500). Lưu nháp để chạy thử trước.'),
+              value: _expandWinMart,
+              onChanged: _saving ? null : (v) => setState(() => _expandWinMart = v ?? false),
+            ),
           TextField(
             controller: _json,
             maxLines: 22,

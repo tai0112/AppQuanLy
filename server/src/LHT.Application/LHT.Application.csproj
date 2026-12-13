@@ -15,4 +15,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Features/Grocery/winmart-links.txt" LogicalName="winmart-links.txt" />
+  </ItemGroup>
 </Project>

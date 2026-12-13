@@ -83,11 +83,13 @@ public sealed class SafeGroceryFetcher(HttpClient http, GroceryFetchOptions opti
     public async Task<FetchResult> FetchAsync(Uri url, string? etag, string? lastModified, CancellationToken ct)
     {
         if (!HostAllowed(url)) return FetchResult.Error(FetchStatus.Failed, Err.HostNotAllowed);
-        if (options.RespectRobots && !await RobotsAllowAsync(url, ct)) return FetchResult.Error(FetchStatus.Failed, Err.RobotsDisallow);
+
 
         var current = url;
         for (var hop = 0; hop <= options.MaxRedirects; hop++)
         {
+            if (options.RespectRobots && await RobotsErrorAsync(current, ct) is { } error)
+                return FetchResult.Error(FetchStatus.Failed, error);
             using var req = new HttpRequestMessage(HttpMethod.Get, current);
             req.Headers.UserAgent.ParseAdd(options.UserAgent);
             req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml");
@@ -110,7 +112,7 @@ public sealed class SafeGroceryFetcher(HttpClient http, GroceryFetchOptions opti
                 {
                     if (resp.Headers.Location is not { } loc) return FetchResult.Error(FetchStatus.Failed, Err.Http, code);
                     var next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
-                    if (!HostAllowed(next)) return FetchResult.Error(FetchStatus.Failed, Err.RedirectOut, code);
+                    if (!HostAllowed(next) || next.Host != url.Host) return FetchResult.Error(FetchStatus.Failed, Err.RedirectOut, code);
                     current = next;
                     continue;
                 }
@@ -157,7 +159,7 @@ public sealed class SafeGroceryFetcher(HttpClient http, GroceryFetchOptions opti
         return enc.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
-    private async Task<bool> RobotsAllowAsync(Uri url, CancellationToken ct)
+    private async Task<string?> RobotsErrorAsync(Uri url, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         if (!_robots.TryGetValue(url.Host, out var cached) || now - cached.At > TimeSpan.FromHours(24))
@@ -171,18 +173,18 @@ public sealed class SafeGroceryFetcher(HttpClient http, GroceryFetchOptions opti
                 req.Headers.UserAgent.ParseAdd(options.UserAgent);
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 var code = (int)resp.StatusCode;
-                // RFC 9309: 4xx = không có hạn chế; 5xx / lỗi mạng = coi như chặn toàn bộ
+                // Chỉ 404/410 xác nhận không có tệp. Lỗi mạng không lưu thành lệnh cấm 24 giờ.
                 if (code == 200) rules = RobotsRules.Parse(await ReadLimitedAsync(resp.Content, 500_000, cts.Token), "LinTin-Grocery");
-                else if (code >= 500) rules = RobotsRules.DisallowAll;
+                else if (code is not (404 or 410)) return Err.RobotsUnavailable;
             }
             catch (Exception ex) when ((ex is HttpRequestException or OperationCanceledException or InvalidDataException) && !ct.IsCancellationRequested)
             {
-                rules = RobotsRules.DisallowAll;
+                return Err.RobotsUnavailable;
             }
             cached = (rules, now);
             _robots[url.Host] = cached;
         }
-        return cached.Rules.IsAllowed(url.PathAndQuery);
+        return cached.Rules.IsAllowed(url.PathAndQuery) ? null : Err.RobotsDisallow;
     }
 }
 
