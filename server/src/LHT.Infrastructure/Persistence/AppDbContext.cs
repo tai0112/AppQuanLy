@@ -92,6 +92,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<MarketQuote> MarketQuotes => Set<MarketQuote>();
     public DbSet<MarketSourceStatus> MarketSourceStatuses => Set<MarketSourceStatus>();
 
+    // Đi chợ (giá dùng chung do worker / CSV ghi; kế hoạch theo người dùng)
+    public DbSet<GrocerySource> GrocerySources => Set<GrocerySource>();
+    public DbSet<GrocerySourceVersion> GrocerySourceVersions => Set<GrocerySourceVersion>();
+    public DbSet<GroceryStore> GroceryStores => Set<GroceryStore>();
+    public DbSet<GroceryProduct> GroceryProducts => Set<GroceryProduct>();
+    public DbSet<GroceryListing> GroceryListings => Set<GroceryListing>();
+    public DbSet<GroceryOffer> GroceryOffers => Set<GroceryOffer>();
+    public DbSet<GroceryPriceHistory> GroceryPriceHistory => Set<GroceryPriceHistory>();
+    public DbSet<GroceryJob> GroceryJobs => Set<GroceryJob>();
+    public DbSet<GroceryIssue> GroceryIssues => Set<GroceryIssue>();
+    public DbSet<GroceryWorker> GroceryWorkers => Set<GroceryWorker>();
+    public DbSet<ShoppingPlan> ShoppingPlans => Set<ShoppingPlan>();
+    public DbSet<ShoppingItem> ShoppingItems => Set<ShoppingItem>();
+
     // Nhật ký hệ thống
     public DbSet<ApiLog> ApiLogs => Set<ApiLog>();
     public DbSet<PushOutbox> PushOutbox => Set<PushOutbox>();

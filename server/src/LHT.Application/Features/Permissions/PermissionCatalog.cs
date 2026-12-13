@@ -25,6 +25,7 @@ public static class PermissionCatalog
             new(Perm.NgayYeu, "Ngày yêu", "/love", "favorite"),
             new(Perm.ChuKy, "Chu kỳ", "/cycle", "water_drop"),
             new(Perm.NhacNho, "Nhắc nhở", "/reminders", "alarm"),
+            new(Perm.DiCho, "Đi chợ", "/grocery", "shopping_basket"),
         ]),
         new("LICH_TRINH", "Lịch trình", "event", 3,
         [
@@ -46,6 +47,7 @@ public static class PermissionCatalog
             new(Perm.QuanTriGiaThiTruong, "Nhập giá vàng, xăng dầu", "/admin/market", "price_change", false),
             new(Perm.QuanTriPhatHanhApp, "Phát hành bản cập nhật Android", "/admin/app-releases", "system_update", false),
             new(Perm.QuanTriChuoiDangBai, "Chuỗi đăng bài", "/admin/streaks", "local_fire_department", false),
+            new(Perm.QuanTriDiCho, "Nguồn giá Đi chợ", "/admin/grocery", "storefront", false),
         ]),
     ];
 }

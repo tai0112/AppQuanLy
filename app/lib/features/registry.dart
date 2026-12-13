@@ -201,6 +201,17 @@ const features = <Feature>[
     keywords: 'kinh nguyet chu ky rung trung',
   ),
   Feature(
+    'grocery',
+    'Đi chợ',
+    Icons.shopping_basket_rounded,
+    '/grocery',
+    perm: Perm.diCho,
+    loginOnly: true,
+    color: Color(0xFF30A46C),
+    group: FeatureGroup.life,
+    keywords: 'di cho mua sam ngan sach gia sieu thi rau trung thit gao bua an',
+  ),
+  Feature(
     'weather',
     'Thời tiết',
     Icons.wb_sunny_rounded,

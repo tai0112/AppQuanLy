@@ -2700,7 +2700,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     setState(() {});
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) { store.commit(); return; }
-    await Navigator.of(context).maybePop().then((popped) {
+    await Navigator.of(context).maybePop(saved['id']).then((popped) {
       if (!popped) { store.commit(); if (mounted) setState(() { _saving = false; _allowExit = false; _initialDraft = _draft(); }); return; }
       // Đợi hiệu ứng đóng màn xong (tối đa 600 ms) rồi mới báo cập nhật + đồng bộ.
       final done = route is TransitionRoute ? (route as TransitionRoute).completed : Future<void>.delayed(const Duration(milliseconds: 350));

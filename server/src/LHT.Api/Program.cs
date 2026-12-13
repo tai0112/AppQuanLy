@@ -85,6 +85,8 @@ builder.Services.AddScoped<LHT.Application.Features.MarketPrices.MarketManualEnt
 builder.Services.AddHostedService<MarketPriceWorker>();
 // Thời tiết theo vị trí (Open-Meteo qua máy chủ, cache RAM theo ô tọa độ) — mục "Weather", xem Services/OpenMeteoWeatherProvider.cs
 builder.Services.AddWeather(config);
+// Đi chợ theo ngân sách: API chỉ đọc giá trong SQL + quản trị nguồn / CSV. Thu thập chạy ở tiến trình riêng LHT.Grocery.Worker (không đăng ký scheduler crawler trong IIS).
+LHT.Infrastructure.Grocery.GroceryRegistration.AddGroceryCore(builder.Services, config);
 // Cập nhật APK Android phân phối trực tiếp — xem Controllers/AppUpdatesController.cs
 var appUpdateOptions = config.GetSection("AppUpdates").Get<LHT.Application.Features.AppUpdates.AppUpdateOptions>() ?? new();
 // Root tương đối tính từ thư mục API (IIS có thể chạy với thư mục làm việc khác)
@@ -164,6 +166,7 @@ var app = builder.Build();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             await db.Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<PermissionSeeder>().SeedAsync();
+            await scope.ServiceProvider.GetRequiredService<LHT.Application.Features.Grocery.GrocerySeeder>().SeedAsync();
             break;
         }
         catch (Exception ex) when (DateTime.UtcNow < waitUntil && ex is Microsoft.Data.SqlClient.SqlException or TimeoutException or InvalidOperationException)

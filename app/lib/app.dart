@@ -32,6 +32,8 @@ import 'features/net_worth_items.dart';
 import 'features/love.dart';
 import 'features/market.dart';
 import 'features/market_admin.dart';
+import 'features/grocery.dart';
+import 'features/grocery_admin.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
 import 'features/important_dates.dart';
@@ -182,6 +184,11 @@ final router = GoRouter(
     GoRoute(path: '/cycle', pageBuilder: (c, s) => _page(s, const CyclePage())),
     GoRoute(path: '/reminders', pageBuilder: (c, s) => _page(s, const RemindersPage())),
     GoRoute(path: '/weather', pageBuilder: (c, s) => _page(s, const WeatherPage())),
+    GoRoute(path: '/grocery', pageBuilder: (c, s) => _page(s, const GroceryPage())),
+    GoRoute(
+      path: '/grocery/plan/:id',
+      pageBuilder: (c, s) => _page(s, GroceryPlanPage(id: s.pathParameters['id']!)),
+    ),
     GoRoute(
       path: '/reminders/edit',
       pageBuilder: (c, s) => _page(s, ReminderEditPage(id: _extra(s)['id'] as String?)),
@@ -262,6 +269,11 @@ final router = GoRouter(
     ),
     GoRoute(path: '/admin', pageBuilder: (c, s) => _page(s, const AdminPage())),
     GoRoute(path: '/admin/market', pageBuilder: (c, s) => _page(s, const MarketAdminPage())),
+    GoRoute(path: '/admin/grocery', pageBuilder: (c, s) => _page(s, const GroceryAdminPage())),
+    GoRoute(
+      path: '/admin/grocery/source/:id',
+      pageBuilder: (c, s) => _page(s, GrocerySourceAdminPage(id: s.pathParameters['id']!)),
+    ),
     GoRoute(path: '/admin/reports', pageBuilder: (c, s) => _page(s, const AdminReportsPage())),
     GoRoute(path: '/admin/streaks', pageBuilder: (c, s) => _page(s, const AdminStreaksPage())),
     GoRoute(path: '/admin/logs', pageBuilder: (c, s) => _page(s, const ApiLogsPage())),

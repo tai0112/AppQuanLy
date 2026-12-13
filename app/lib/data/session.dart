@@ -25,6 +25,7 @@ class Perm {
   static const ngayYeu = 'TIEN_ICH.NGAY_YEU';
   static const chuKy = 'TIEN_ICH.CHU_KY';
   static const nhacNho = 'TIEN_ICH.NHAC_NHO';
+  static const diCho = 'TIEN_ICH.DI_CHO';
   static const lichTrinh = 'LICH_TRINH.LICH';
   static const banBe = 'XA_HOI.BAN_BE';
   static const tinNhan = 'XA_HOI.TIN_NHAN';
@@ -36,6 +37,7 @@ class Perm {
   static const qtNhatKy = 'QUAN_TRI.NHAT_KY';
   static const qtGiaThiTruong = 'QUAN_TRI.GIA_THI_TRUONG';
   static const qtChuoiDangBai = 'QUAN_TRI.CHUOI_DANG_BAI';
+  static const qtDiCho = 'QUAN_TRI.DI_CHO';
 
   /// Chức năng cá nhân dùng được khi chưa đăng nhập (offline).
   static const offline = {giaoDich, taiKhoan, thongKe, danhMuc, dinhMuc, huTietKiem, congNo, taiSanRong, tienDien, ngayYeu, chuKy, nhacNho, lichTrinh};

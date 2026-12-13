@@ -116,6 +116,7 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
             //    lượt nào vướng khoá ngoại thì để lượt sau, tới khi xoá sạch.
             var owned = new List<(string Name, Func<Task<int>> Delete)>
             {
+                Owned<ShoppingItem>(me, ct), Owned<ShoppingPlan>(me, ct),
                 Owned<Attachment>(me, ct), Owned<Transaction>(me, ct), Owned<RecurringRule>(me, ct), Owned<JarTransaction>(me, ct), Owned<DebtPayment>(me, ct), Owned<Debt>(me, ct), Owned<NetWorthValuation>(me, ct), Owned<NetWorthItem>(me, ct), Owned<NetWorthSnapshot>(me, ct), Owned<Budget>(me, ct),
                 Owned<ElectricityBill>(me, ct), Owned<ElectricityTier>(me, ct), Owned<ElectricityMeter>(me, ct), Owned<ElectricityPriceTable>(me, ct),
                 Owned<RentalAllocation>(me, ct), Owned<RentalStatement>(me, ct), Owned<RentalBill>(me, ct), Owned<RentalPeriod>(me, ct), Owned<RentalFeeTemplate>(me, ct),

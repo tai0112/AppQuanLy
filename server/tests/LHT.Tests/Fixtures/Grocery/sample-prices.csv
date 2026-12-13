@@ -1,0 +1,5 @@
+source,store,storeName,region,channel,sku,name,packQuantity,unit,priceVnd,observedAt,availability,product
+csv,cho-mau,Chợ mẫu (ví dụ),VN,instore,CM-TRUNG10,Trứng gà vỉ 10 quả,10,piece,38000,2026-12-12T07:30:00+07:00,in_stock,egg
+csv,cho-mau,Chợ mẫu (ví dụ),VN,instore,CM-DAUHU,Đậu hũ trắng 300g,300,g,10000,2026-12-12T07:30:00+07:00,in_stock,tofu
+csv,cho-mau,Chợ mẫu (ví dụ),VN,instore,CM-CAINGOT,Cải ngọt 500g,500,g,15000,2026-12-12T07:30:00+07:00,in_stock,leafy
+csv,cho-mau,Chợ mẫu (ví dụ),VN,instore,CM-GAO,Gạo thơm 5kg,5,kg,130000,2026-12-12T07:30:00+07:00,unknown,rice

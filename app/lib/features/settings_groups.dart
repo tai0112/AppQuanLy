@@ -662,6 +662,16 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
               keywords: 'nhap gia vang xang dau thi truong sjc petrolimex quan tri',
               onTap: () => context.push('/admin/market'),
             ),
+          if (session.can(Perm.qtDiCho))
+            _S(
+              id: 'admin-grocery',
+              icon: Icons.shopping_basket_rounded,
+              color: const Color(0xFF30A46C),
+              title: 'Nguồn giá Đi chợ',
+              subtitle: 'Nguồn thu thập, chạy thử, kích hoạt, nhập CSV, duyệt giá',
+              keywords: 'di cho nguon gia crawl thu thap sieu thi winmart csv quan tri',
+              onTap: () => context.push('/admin/grocery'),
+            ),
           if (session.can(Perm.qtBaoCao))
             _S(
               id: 'admin-reports',

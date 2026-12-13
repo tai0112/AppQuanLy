@@ -15,6 +15,7 @@ public static class Perm
     public const string NgayYeu = "TIEN_ICH.NGAY_YEU";
     public const string ChuKy = "TIEN_ICH.CHU_KY";
     public const string NhacNho = "TIEN_ICH.NHAC_NHO";
+    public const string DiCho = "TIEN_ICH.DI_CHO";
     public const string LichTrinh = "LICH_TRINH.LICH";
     public const string BanBe = "XA_HOI.BAN_BE";
     public const string TinNhan = "XA_HOI.TIN_NHAN";
@@ -27,6 +28,7 @@ public static class Perm
     public const string QuanTriGiaThiTruong = "QUAN_TRI.GIA_THI_TRUONG";
     public const string QuanTriPhatHanhApp = "QUAN_TRI.PHAT_HANH_APP";
     public const string QuanTriChuoiDangBai = "QUAN_TRI.CHUOI_DANG_BAI";
+    public const string QuanTriDiCho = "QUAN_TRI.DI_CHO";
 
     public const string RoleAdmin = "ADMIN";
     public const string RoleUser = "USER";

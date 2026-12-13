@@ -39,3 +39,8 @@ dist/
 server/src/LHT.Api/logs/
 # Bản phát APK Android trên máy chủ (dữ liệu, không phải mã nguồn)
 server/src/LHT.Api/releases/
+
+# Đi chợ: báo cáo probe / publish worker, chuỗi kết nối CSDL dev
+artifacts/
+server/.grocery-dev.env
+server/src/LHT.Grocery.Worker/logs/

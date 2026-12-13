@@ -1,0 +1,57 @@
+[
+  {
+    "key": "fixture-a",
+    "name": "Chợ mẫu A (fixture)",
+    "adapterKey": "css",
+    "fixture": true,
+    "config": {
+      "schema": 1,
+      "host": "fixture-a.lintin.test",
+      "paths": [ "/danh-muc/di-cho" ],
+      "stores": [
+        { "code": "q1", "name": "Chi nhánh Quận 1", "region": "HCM", "channel": "online", "query": { "branch": "q1" }, "branchVerified": true },
+        { "code": "q3", "name": "Chi nhánh Quận 3", "region": "HCM", "channel": "online", "query": { "branch": "q3" }, "branchVerified": true }
+      ],
+      "maxPages": 5,
+      "minDelaySeconds": 5,
+      "maxItemsPerPage": 50,
+      "scheduleTime": "05:30",
+      "css": {
+        "item": "li.product-card",
+        "sku": "@data-sku",
+        "name": ".product-name",
+        "price": ".price-now",
+        "listPrice": ".price-old",
+        "stock": ".stock",
+        "inStockText": "còn hàng",
+        "outOfStockText": "hết hàng",
+        "link": "a.product-link@href"
+      }
+    }
+  },
+  {
+    "key": "fixture-b",
+    "name": "Chợ mẫu B (fixture)",
+    "adapterKey": "css",
+    "fixture": true,
+    "config": {
+      "schema": 1,
+      "host": "fixture-b.lintin.test",
+      "paths": [ "/bang-gia.html" ],
+      "stores": [ { "code": "web-default", "name": "Chợ mẫu B (một cửa hàng)", "region": "HCM", "channel": "instore", "branchVerified": true } ],
+      "maxPages": 5,
+      "minDelaySeconds": 5,
+      "maxItemsPerPage": 50,
+      "scheduleTime": "05:30",
+      "css": {
+        "item": "#bang-gia tr[itemtype=product]",
+        "sku": "@data-code",
+        "name": "td.ten",
+        "price": "td.gia@data-vnd",
+        "stock": "td.tinh-trang",
+        "inStockText": "có sẵn",
+        "outOfStockText": "tạm hết"
+      }
+    }
+  }
+]
