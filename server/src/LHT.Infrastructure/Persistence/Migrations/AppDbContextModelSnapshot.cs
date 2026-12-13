@@ -2286,6 +2286,329 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.GroceryAuditEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)")
+                        .HasColumnName("HanhDong")
+                        .HasComment("source.create, version.activate, host.approve, host.revoke, job.cancel…");
+
+                    b.Property<Guid?>("ActorUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiThaoTacId");
+
+                    b.Property<int?>("ConfigVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("PhienBanCauHinh");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<string>("DetailJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ChiTietJson")
+                        .HasComment("Thay đổi chính (JSON ngắn)");
+
+                    b.Property<Guid?>("HostPolicyId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ChinhSachMienId");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThoiDiem");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("LyDo");
+
+                    b.Property<Guid?>("SourceId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguonId");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OccurredAt");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("SourceId", "OccurredAt")
+                        .IsDescending(false, true);
+
+                    b.ToTable("DiChoNhatKyQuanTri", null, t =>
+                        {
+                            t.HasComment("Đi chợ: nhật ký thao tác quản trị");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.GroceryCrawlTarget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<int>("ConfigVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("PhienBanCauHinh");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<int>("ErrorCount")
+                        .HasColumnType("int")
+                        .HasColumnName("SoLanLoi");
+
+                    b.Property<string>("Etag")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)")
+                        .HasColumnName("Etag");
+
+                    b.Property<DateTimeOffset>("FirstSeenAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThayLanDauLuc");
+
+                    b.Property<bool>("IsTest")
+                        .HasColumnType("bit")
+                        .HasColumnName("LaDuLieuThu");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThuLanCuoiLuc");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)")
+                        .HasColumnName("MaLoiGanNhat");
+
+                    b.Property<string>("LastModifiedHeader")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("LastModified");
+
+                    b.Property<DateTimeOffset>("LastSeenAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThayLanCuoiLuc");
+
+                    b.Property<DateTimeOffset?>("LastSuccessAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("ThanhCongLanCuoiLuc");
+
+                    b.Property<DateTimeOffset>("NextDueAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("DenHanLuc")
+                        .HasComment("Đến hạn cập nhật lúc (UTC)");
+
+                    b.Property<string>("ScopeKey")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("PhamVi");
+
+                    b.Property<string>("Sku")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)")
+                        .HasColumnName("MaSku")
+                        .HasComment("Mã sản phẩm đọc được (để hợp nhất URL trùng)");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguonId");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("nvarchar(12)")
+                        .HasColumnName("TrangThai")
+                        .HasComment("active, duplicate, error");
+
+                    b.Property<string>("TargetKind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("LoaiMucTieu")
+                        .HasComment("product (trang chi tiết) hoặc page (trang danh sách đọc nhiều mặt hàng)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("DuongDan")
+                        .HasComment("URL chuẩn hoá (https, bỏ tham số theo dõi, giữ biến thể / chi nhánh)");
+
+                    b.Property<string>("UrlHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("MaBamUrl")
+                        .HasComment("SHA-256 của URL chuẩn hoá");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("SourceId", "ScopeKey", "ConfigVersion", "UrlHash")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("SourceId", "ScopeKey", "ConfigVersion", "Status", "NextDueAt");
+
+                    b.ToTable("DiChoMucTieu", null, t =>
+                        {
+                            t.HasComment("Đi chợ: mục tiêu thu thập (URL đã khám phá, lịch đến hạn)");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.GroceryHostPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("Basis")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("CanCu")
+                        .HasComment("Căn cứ duyệt (robots, điều khoản, mục đích)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<string>("CreatedFrom")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("nvarchar(12)")
+                        .HasColumnName("TaoTu")
+                        .HasComment("admin hoặc appsettings (chuyển một lần từ Grocery:ApprovedHosts)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<string>("Host")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("nvarchar(253)")
+                        .HasColumnName("TenMien")
+                        .HasComment("Tên miền chính xác (chữ thường, không cổng)");
+
+                    b.Property<int>("MaxRequestsPerDay")
+                        .HasColumnType("int")
+                        .HasColumnName("SoYeuCauToiDaNgay")
+                        .HasComment("Ngân sách yêu cầu mỗi ngày (giờ VN) cho toàn miền, gồm chạy thử, phân trang và thử lại");
+
+                    b.Property<int>("MinDelaySeconds")
+                        .HasColumnType("int")
+                        .HasColumnName("GianCachGiay")
+                        .HasComment("Giãn cách tối thiểu giữa hai yêu cầu tới miền (giây, mọi worker)");
+
+                    b.Property<DateTimeOffset?>("NextFetchAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("LuotTaiKeTiepLuc")
+                        .HasComment("Thời điểm sớm nhất được gửi yêu cầu kế tiếp tới miền (UTC)");
+
+                    b.Property<string>("PathPrefixes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("PhamViDuongDan")
+                        .HasComment("Tiền tố đường dẫn được phép, phân tách dấu phẩy (NULL = toàn miền)");
+
+                    b.Property<Guid?>("RequestedBy")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiYeuCauId");
+
+                    b.Property<string>("ReviewNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("GhiChuDuyet")
+                        .HasComment("Lý do duyệt / thu hồi gần nhất");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("DuyetLuc");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDuyetId");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("TrangThai")
+                        .HasComment("pending, approved, revoked");
+
+                    b.Property<string>("TermsUrl")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("DuongDanDieuKhoan")
+                        .HasComment("URL điều kiện sử dụng đã đọc");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<int>("UsageCount")
+                        .HasColumnType("int")
+                        .HasColumnName("SoYeuCauTrongNgay")
+                        .HasComment("Số yêu cầu đã cấp trong ngày");
+
+                    b.Property<string>("UsageDay")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("NgayDem")
+                        .HasComment("Ngày đếm (yyyy-MM-dd giờ VN)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Host")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.ToTable("DiChoChinhSachMien", null, t =>
+                        {
+                            t.HasComment("Đi chợ: chính sách tên miền được phép thu thập (duyệt / thu hồi, giới hạn tốc độ)");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.GroceryIssue", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2362,6 +2685,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("int")
                         .HasColumnName("SoLanThu");
 
+                    b.Property<DateTimeOffset?>("CancelRequestedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("YeuCauHuyLuc")
+                        .HasComment("Quản trị yêu cầu dừng: worker dừng trước yêu cầu mạng kế tiếp");
+
                     b.Property<int>("Checkpoint")
                         .HasColumnType("int")
                         .HasColumnName("DiemDung")
@@ -2398,6 +2726,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("HeartbeatAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NhipSongLuc");
+
+                    b.Property<string>("InputJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("DauVaoJson")
+                        .HasComment("Tham số lượt (URL mẫu khảo sát, số mẫu xem thử…) — không chứa bí mật");
 
                     b.Property<bool>("IsTest")
                         .HasColumnType("bit")
@@ -2926,6 +3259,81 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.GroceryRunItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int")
+                        .HasColumnName("SoLanThu");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)")
+                        .HasColumnName("MaLoi");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("KetThucLuc");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("LuotThuThapId");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int")
+                        .HasColumnName("ViTri");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("TrangThai")
+                        .HasComment("pending, ok, failed, skipped");
+
+                    b.Property<Guid?>("TargetId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("MucTieuId");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("DuongDan");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("JobId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("DiChoMucLuot", null, t =>
+                        {
+                            t.HasComment("Đi chợ: mục cố định của một lượt cập nhật / khám phá");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.GrocerySource", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3024,6 +3432,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("ThanhCongLanCuoiLuc")
                         .HasComment("Lần chạy thành công gần nhất");
+
+                    b.Property<int?>("MaxPriceAgeHours")
+                        .HasColumnType("int")
+                        .HasColumnName("HanGiaGio")
+                        .HasComment("Giá cũ hơn số giờ này không dùng cho giỏ (theo cấu hình đang chạy, NULL = mặc định hệ thống)");
 
                     b.Property<int>("MinDelaySeconds")
                         .HasColumnType("int")
@@ -3291,6 +3704,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("Id")
                         .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("CapabilitiesJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("KhaNangJson")
+                        .HasComment("Khả năng của worker (schema, bộ đọc, kiểu tìm trang) — API dùng để báo thiếu bộ đọc");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset")
@@ -7634,6 +8052,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.GroceryCrawlTarget", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.GrocerySource", null)
+                        .WithMany()
+                        .HasForeignKey("SourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.GroceryJob", b =>
                 {
                     b.HasOne("LHT.Domain.Entities.GrocerySource", null)
@@ -7677,6 +8104,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasOne("LHT.Domain.Entities.GroceryOffer", null)
                         .WithMany()
                         .HasForeignKey("OfferId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.GroceryRunItem", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.GroceryJob", null)
+                        .WithMany()
+                        .HasForeignKey("JobId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

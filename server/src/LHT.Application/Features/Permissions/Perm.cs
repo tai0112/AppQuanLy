@@ -29,6 +29,12 @@ public static class Perm
     public const string QuanTriPhatHanhApp = "QUAN_TRI.PHAT_HANH_APP";
     public const string QuanTriChuoiDangBai = "QUAN_TRI.CHUOI_DANG_BAI";
     public const string QuanTriDiCho = "QUAN_TRI.DI_CHO";
+    /// <summary>Đi chợ V3 — duyệt / thu hồi miền website (chính sách miền dùng chung).</summary>
+    public const string QuanTriDiChoDuyetMien = "QUAN_TRI.DI_CHO_DUYET_MIEN";
+    /// <summary>Đi chợ V3 — vận hành: chạy ngay, tạm dừng, huỷ lượt, bật / tắt thu thập.</summary>
+    public const string QuanTriDiChoVanHanh = "QUAN_TRI.DI_CHO_VAN_HANH";
+    /// <summary>Đi chợ V3 — công bố: kích hoạt / quay lại phiên bản, bật hiển thị giá, duyệt giá, nhập CSV.</summary>
+    public const string QuanTriDiChoCongBo = "QUAN_TRI.DI_CHO_CONG_BO";
 
     public const string RoleAdmin = "ADMIN";
     public const string RoleUser = "USER";

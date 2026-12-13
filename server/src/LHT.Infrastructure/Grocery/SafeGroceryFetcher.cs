@@ -16,6 +16,10 @@ public sealed class GroceryFetchOptions
     public string UserAgent { get; set; } = "LinTin-Grocery/1.0 (+personal price notebook; non-commercial)";
     public int MaxRedirects { get; set; } = 3;
     public bool RespectRobots { get; set; } = true;
+    /// <summary>Danh sách cấm cấp máy chủ: luôn thắng mọi chính sách.</summary>
+    public List<string> BlockedHosts { get; set; } = [];
+    /// <summary>Chế độ SQL (worker): miền được cổng chính sách miền (GroceryHostGate) mở sau khi kiểm SQL. null → dùng ApprovedHosts (probe độc lập).</summary>
+    public GroceryHostAllowList? AllowList { get; set; }
 }
 
 /// <summary>
@@ -78,7 +82,9 @@ public sealed class SafeGroceryFetcher(HttpClient http, GroceryFetchOptions opti
         return false;
     }
 
-    public bool HostAllowed(Uri url) => url.Scheme == "https" && url.IsDefaultPort && options.ApprovedHosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase);
+    public bool HostAllowed(Uri url) => url.Scheme == "https" && url.IsDefaultPort
+        && !options.BlockedHosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase)
+        && (options.AllowList is { } al ? al.Contains(url.Host) : options.ApprovedHosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase));
 
     public async Task<FetchResult> FetchAsync(Uri url, string? etag, string? lastModified, CancellationToken ct)
     {

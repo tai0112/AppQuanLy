@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace LHT.Application.Features.Grocery;
 
 /// <summary>Hằng số dùng chung giữa API, worker và test.</summary>
@@ -19,6 +21,9 @@ public static class GroceryConst
         public const string Promo = "promo";
         public const string Member = "member";
         public const string Combo = "combo";
+
+        /// <summary>Giá có điều kiện (mua kèm, số lượng, khung giờ…) chưa chứng minh được người mua thoả — không dùng cho giỏ.</summary>
+        public const string Condition = "condition";
     }
 
     public static class Units
@@ -112,7 +117,16 @@ public sealed record ParsedListing(
     PackInfo Pack,
     string? CategoryHint,
     string? StoreCodeEcho,
-    string Evidence);
+    string Evidence,
+    string? PriceIssue = null,
+    IReadOnlyDictionary<string, string?>? Raw = null,
+    DateTimeOffset? ValidUntil = null,
+    string? Conditions = null,
+    string? DetailUrl = null)
+{
+    /// <summary>Có giá mua hợp lệ (&gt; 0, không thiếu / "Liên hệ"). false = chỉ lưu danh mục, không sinh giá.</summary>
+    public bool HasPrice => PriceIssue is null && PriceVnd > 0;
+}
 
 /// <summary>Lỗi của một mặt hàng trong trang danh sách (bộ đọc CSS).</summary>
 public sealed record ItemError(int Index, string Code, string? Detail);
@@ -185,7 +199,22 @@ public sealed class CssRulesDoc
 public sealed class SourceConfigDoc
 {
     public const int CurrentSchema = 1;
+    public const int Schema2 = 2;
     public int Schema { get; set; } = CurrentSchema;
+
+    // ── Schema 2 (V3) — bỏ qua khi null để cấu hình schema 1 đã lưu giữ nguyên mã băm ──
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Mode { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DiscoveryDoc? Discovery { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ExtractDoc? Extract { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public NormalizeDoc? Normalize { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LimitsDoc? Limits { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScheduleDoc? Schedule { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public QualityDoc? Quality { get; set; }
+
+    [JsonIgnore] public bool IsV2 => Schema == Schema2;
+    [JsonIgnore] public bool CatalogOnly => Mode == GroceryV3.Modes.CatalogOnly;
+    [JsonIgnore] public int EffectiveDelaySeconds => IsV2 ? Limits?.MinDelaySeconds ?? 5 : MinDelaySeconds;
+    [JsonIgnore] public int EffectiveItemsPerPage => IsV2 ? Limits?.MaxItemsPerPage ?? 60 : MaxItemsPerPage;
 
     /// <summary>Hostname — phải nằm trong danh sách vận hành đã duyệt (Grocery:ApprovedHosts).</summary>
     public string Host { get; set; } = "";
@@ -232,6 +261,9 @@ public sealed class GroceryOptions
 
     /// <summary>Danh sách hostname vận hành đã duyệt — miền mới phải được thêm ở máy chủ trước khi admin chọn được.</summary>
     public List<string> ApprovedHosts { get; set; } = [];
+
+    /// <summary>Danh sách CẤM cấp máy chủ — luôn thắng chính sách miền trong SQL (quản trị app không mở được).</summary>
+    public List<string> BlockedHosts { get; set; } = [];
 }
 
 /// <summary>Mẫu bữa ăn đã công bố khẩu phần (người dùng xem và sửa được).</summary>

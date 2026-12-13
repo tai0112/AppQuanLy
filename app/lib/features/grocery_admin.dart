@@ -16,6 +16,7 @@ import '../data/grocery.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'grocery.dart' show vnd;
+import 'grocery_admin_wizard.dart';
 
 String _t(Object? v) => v is String ? (DateTime.tryParse(v)?.toLocal()).let((d) => d == null ? '—' : Fmt.dateTime(d)) : '—';
 
@@ -36,6 +37,15 @@ const _statusLabel = {
   'partial': 'Một phần',
   'deferred': 'Hoãn',
   'canceled': 'Đã huỷ',
+};
+
+const _kindLabel = {
+  'crawl': 'Thu thập',
+  'preview': 'Chạy thử',
+  'inspect': 'Khảo sát',
+  'discover': 'Tìm liên kết',
+  'dpreview': 'Xem thử liên kết',
+  'refresh': 'Cập nhật giá',
 };
 
 Color _statusColor(String s, ColorScheme c) => switch (s) {
@@ -108,6 +118,11 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
   }
 
   Future<void> _create() async {
+    await context.push('/admin/grocery/new');
+    await _load();
+  }
+
+  Future<void> _createJson() async {
     final adapters = [for (final a in (_ov?['adapters'] as List? ?? const [])) a as String];
     final r = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -130,14 +145,21 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
     }
     final scheme = Theme.of(context).colorScheme;
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Nguồn giá Đi chợ'),
+          actions: [
+            PopupMenuButton<String>(
+              onSelected: (v) => v == 'json' ? unawaited(_createJson()) : null,
+              itemBuilder: (_) => [const PopupMenuItem(value: 'json', child: Text('Tạo nguồn bằng JSON (schema 1, nâng cao)'))],
+            ),
+          ],
           bottom: const TabBar(
             isScrollable: true,
             tabs: [
               Tab(text: 'Nguồn'),
+              Tab(text: 'Miền'),
               Tab(text: 'Ghép sản phẩm'),
               Tab(text: 'Chờ duyệt'),
               Tab(text: 'Nhập CSV'),
@@ -148,6 +170,7 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
         body: TabBarView(
           children: [
             _sourcesTab(scheme),
+            _HostsTab(api: _api),
             _ListingsTab(api: _api),
             _PendingTab(api: _api),
             _CsvTab(api: _api),
@@ -209,6 +232,9 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
                       children: [
                         if (s['needsConfig'] == true) _chip('Cần cấu hình', scheme.error),
                         _chip('${s['adapterKey']} v${s['activeConfigVersion'] ?? '—'}', scheme.primary),
+                        if (s['schema'] == 2) _chip(s['mode'] == 'catalog-only' ? 'Chỉ danh mục' : 'Danh mục + giá', scheme.tertiary),
+                        if (s['hostStatus'] != null && s['hostStatus'] != 'approved') _chip('Miền: ${s['hostStatus']}', scheme.error),
+                        if ((s['warnings'] as List? ?? const []).isNotEmpty) _chip('${(s['warnings'] as List).length} cảnh báo', AppColors.warning),
                         _chip(
                           s['collectEnabled'] == true ? 'Thu thập: bật' : 'Thu thập: tắt',
                           s['collectEnabled'] == true ? AppColors.income : scheme.onSurfaceVariant,
@@ -233,7 +259,7 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
                 onTap: () => context.push('/admin/grocery/source/${s['id']}').then((_) => _load()),
               ),
             ),
-          Text('Máy chủ được phép: ${_hosts.join(', ')}', style: muted),
+          Text('Miền đã duyệt: ${_hosts.join(', ')}', style: muted),
         ],
       ),
     );
@@ -303,7 +329,10 @@ class _ConfigEditorState extends State<_ConfigEditor> {
       } else {
         await widget.api.patch(widget.source!['id'] as String, {
           if (_expandWinMart && _adapter == 'winmart-next') 'expandWinMart': true,
-          'adapterKey': _adapter, 'config': cfg, 'changeNote': _note.text.trim()});
+          'adapterKey': _adapter,
+          'config': cfg,
+          'changeNote': _note.text.trim(),
+        });
       }
       if (mounted) Navigator.pop(context, true);
     } on ApiException catch (e) {
@@ -393,7 +422,7 @@ class GrocerySourceAdminPage extends ConsumerStatefulWidget {
 class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage> {
   late final GroceryAdminApi _api = GroceryAdminApi(ref.read(apiProvider));
   Map<String, dynamic>? _s;
-  List<Map<String, dynamic>> _jobs = [], _issues = [];
+  List<Map<String, dynamic>> _jobs = [], _issues = [], _audit = [];
   Map<String, dynamic>? _ov;
   bool _busy = false;
   Timer? _poll;
@@ -417,6 +446,7 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
         _api.jobs(sourceId: widget.id, take: 15),
         _api.issues(sourceId: widget.id, take: 30),
         _api.overview(),
+        _api.audit(sourceId: widget.id, take: 20),
       ]);
       if (!mounted) return;
       setState(() {
@@ -424,6 +454,7 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
         _jobs = r[1] as List<Map<String, dynamic>>;
         _issues = r[2] as List<Map<String, dynamic>>;
         _ov = r[3] as Map<String, dynamic>;
+        _audit = r[4] as List<Map<String, dynamic>>;
       });
       // Còn lượt chờ / đang chạy → tự làm mới nhẹ mỗi 4 giây (dừng khi xong hoặc rời màn)
       final active = _jobs.any((j) => j['status'] == 'queued' || j['status'] == 'running');
@@ -488,6 +519,35 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
     name.dispose();
   }
 
+  Future<void> _pause() async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Tạm dừng nguồn'),
+        content: TextField(
+          controller: reason,
+          decoration: const InputDecoration(labelText: 'Lý do'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tạm dừng')),
+        ],
+      ),
+    );
+    if (ok == true) await _do(() => _api.patch(widget.id, {'pause': true, 'reason': reason.text.trim()}), ok: 'Đã tạm dừng — lượt chờ đã huỷ');
+    reason.dispose();
+  }
+
+  Future<void> _showTargets() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => _TargetsSheet(api: _api, sourceId: widget.id),
+    );
+  }
+
   Future<void> _scheduleTime() async {
     final cur = (_s!['scheduleTime'] as String? ?? '05:30').split(':');
     final t = await showTimePicker(
@@ -515,11 +575,21 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                 if (v == 'clone') unawaited(_clone());
                 if (v == 'rollback') unawaited(_do(() => _api.rollback(widget.id), ok: 'Đã quay lại cấu hình trước'));
                 if (v == 'resume') unawaited(_do(() => _api.patch(widget.id, {'resume': true}), ok: 'Đã bỏ tạm dừng'));
+                if (v == 'pause') unawaited(_pause());
+                if (v == 'targets') unawaited(_showTargets());
+                if (v == 'discover') unawaited(_do(() => _api.runNow(widget.id, kind: 'discover')));
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'clone', child: Text('Nhân bản')),
                 const PopupMenuItem(value: 'rollback', child: Text('Quay lại cấu hình trước')),
-                if (s['pausedUntil'] != null) const PopupMenuItem(value: 'resume', child: Text('Bỏ tạm dừng')),
+                if (s['pausedUntil'] != null)
+                  const PopupMenuItem(value: 'resume', child: Text('Bỏ tạm dừng'))
+                else
+                  const PopupMenuItem(value: 'pause', child: Text('Tạm dừng')),
+                if (s['schema'] == 2) ...[
+                  const PopupMenuItem(value: 'targets', child: Text('Danh sách URL mục tiêu')),
+                  const PopupMenuItem(value: 'discover', child: Text('Tìm liên kết mới ngay')),
+                ],
               ],
             ),
         ],
@@ -535,6 +605,24 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                     Text(
                       'Nguồn chưa có cấu hình hợp lệ — tạo phiên bản nháp, chạy thử rồi kích hoạt.',
                       style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+                    ),
+                  for (final w in (s['warnings'] as List? ?? const []))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text('$w', style: const TextStyle(fontSize: 13))),
+                        ],
+                      ),
+                    ),
+                  if (s['schema'] == 2)
+                    Text(
+                      'Schema 2 · miền ${s['host']} (${s['hostStatus']}) · ${s['targets']} URL mục tiêu · giá hết hạn sau ${s['maxPriceAgeHours'] ?? '—'} giờ',
+                      style: muted,
                     ),
                   Text(s['evidenceNote'] as String? ?? '', style: muted),
                   const SizedBox(height: 8),
@@ -579,6 +667,11 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                           onPressed: _busy
                               ? null
                               : () async {
+                                  if (s['schema'] == 2 || s['needsConfig'] == true && s['adapterKey'] == 'generic') {
+                                    await context.push('/admin/grocery/source/${widget.id}/wizard');
+                                    await _load();
+                                    return;
+                                  }
                                   final adapters = [for (final a in (_ov?['adapters'] as List? ?? const [])) a as String];
                                   final hosts = [for (final h in (_ov?['approvedHosts'] as List? ?? const [])) h as String];
                                   final r = await Navigator.of(context).push<bool>(
@@ -604,12 +697,24 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(j['kind'] == 'preview' ? Icons.science_rounded : Icons.sync_rounded, color: _statusColor(j['status'] as String, scheme)),
                       title: Text(
-                        '${j['kind'] == 'preview' ? 'Chạy thử' : 'Thu thập'} v${j['configVersion']} · ${j['scopeKey']} · ${_statusLabel[j['status']] ?? j['status']}',
+                        '${_kindLabel[j['kind']] ?? j['kind']} v${j['configVersion'] ?? '—'} · ${j['scopeKey']} · ${_statusLabel[j['status']] ?? j['status']}'
+                        '${j['cancelRequestedAt'] != null && j['status'] == 'running' ? ' · đang dừng' : ''}',
                       ),
+                      trailing: j['status'] == 'queued' || j['status'] == 'running'
+                          ? IconButton(
+                              tooltip: 'Huỷ lượt',
+                              icon: const Icon(Icons.stop_circle_outlined),
+                              onPressed: _busy || j['cancelRequestedAt'] != null
+                                  ? null
+                                  : () => _do(() => _api.cancelJob(j['id'] as String, reason: 'Huỷ từ màn quản trị'), ok: 'Đã yêu cầu huỷ'),
+                            )
+                          : null,
                       subtitle: Text(
                         '${_t(j['createdAt'])} · ${j['okCount']}/${j['readCount']} trang đạt${j['errorCode'] == null ? '' : ' · ${j['errorCode']}'}',
                       ),
-                      onTap: j['kind'] == 'preview' ? () => _showReport(j['id'] as String) : null,
+                      onTap: j['kind'] == 'preview' || j['kind'] == 'dpreview' || j['kind'] == 'inspect' || j['kind'] == 'discover'
+                          ? () => _showReport(j['id'] as String)
+                          : null,
                     ),
                   const SectionTitle('Lỗi gần đây'),
                   if (_issues.isEmpty) Text('Không có', style: muted),
@@ -619,6 +724,13 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                       style: muted,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                    ),
+                  const SectionTitle('Nhật ký quản trị'),
+                  if (_audit.isEmpty) Text('Chưa có', style: muted),
+                  for (final a in _audit)
+                    Text(
+                      '${_t(a['occurredAt'])} · ${a['action']}${a['configVersion'] == null ? '' : ' v${a['configVersion']}'}${a['reason'] == null ? '' : ' · ${a['reason']}'}',
+                      style: muted,
                     ),
                 ],
               ),
@@ -668,18 +780,27 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                     onPressed: _busy
                         ? null
                         : () async {
+                            final prices = (v['config'] as Map?)?['schema'] == 2 && (v['config'] as Map?)?['mode'] != 'catalog-only';
                             if (!await confirm(
                               context,
                               'Kích hoạt v$n?',
-                              message: 'Lượt đang chờ của phiên bản cũ sẽ bị huỷ. Giá cũ được giữ nguyên.',
-                              ok: 'Kích hoạt',
+                              message:
+                                  'Lượt đang chờ của phiên bản cũ sẽ bị huỷ. Giá cũ được giữ nguyên.'
+                                  '${prices ? '\n\nXác nhận bạn ĐÃ đối chiếu giá mẫu trong báo cáo chạy thử với website.' : ''}',
+                              ok: prices ? 'Đã đối chiếu, kích hoạt' : 'Kích hoạt',
                             )) {
                               return;
                             }
-                            await _do(() => _api.activate(widget.id, n), ok: 'Đã kích hoạt v$n');
+                            await _do(() => _api.activate(widget.id, n, confirmPrices: prices), ok: 'Đã kích hoạt v$n');
                           },
                     icon: const Icon(Icons.rocket_launch_rounded),
                     label: const Text('Kích hoạt'),
+                  ),
+                if (st == 'retired' && v['activatedAt'] != null && s['activeConfigVersion'] != n)
+                  TextButton.icon(
+                    onPressed: _busy ? null : () => _do(() => _api.rollback(widget.id, toVersion: n), ok: 'Đã quay lại v$n'),
+                    icon: const Icon(Icons.history_rounded),
+                    label: const Text('Quay lại bản này'),
                   ),
               ],
             ),
@@ -714,7 +835,11 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
             Text('Báo cáo chạy thử · ${_statusLabel[job['status']] ?? job['status']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             if (rep == null)
               const Padding(padding: EdgeInsets.only(top: 12), child: Text('Chưa có báo cáo — worker chưa chạy lượt này.'))
-            else ...[
+            else if (rep['items'] == null) ...[
+              for (final e in rep.entries.where((e) => e.value is! List && e.value is! Map)) Text('${e.key}: ${e.value}'),
+              for (final e in rep.entries.where((e) => e.value is List))
+                for (final x in (e.value as List).take(15)) Text('${e.key}: ${x is Map ? (x['url'] ?? x) : x}', maxLines: 2, overflow: TextOverflow.ellipsis),
+            ] else ...[
               Text(
                 '${rep['validItems']} mặt hàng đạt · ${rep['itemErrors']} lỗi · ${rep['pages']} trang · ${rep['outcome']}${rep['stopCode'] == null ? '' : ' (${rep['stopCode']})'}',
               ),
@@ -1001,6 +1126,249 @@ class _CsvTabState extends State<_CsvTab> with AutomaticKeepAliveClientMixin {
             ),
         ],
       ],
+    );
+  }
+}
+
+class _TargetsSheet extends StatefulWidget {
+  const _TargetsSheet({required this.api, required this.sourceId});
+  final GroceryAdminApi api;
+  final String sourceId;
+
+  @override
+  State<_TargetsSheet> createState() => _TargetsSheetState();
+}
+
+class _TargetsSheetState extends State<_TargetsSheet> {
+  Map<String, dynamic>? _page;
+  int _n = 1;
+  String? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  void _go(int n) {
+    setState(() => _n = n);
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await widget.api.targets(widget.sourceId, status: _status, page: _n);
+      if (mounted) setState(() => _page = r);
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message, error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final p = _page;
+    final total = p?['totalCount'] as int? ?? 0;
+    final size = p?['pageSize'] as int? ?? 50;
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: .85,
+      builder: (c, ctl) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('$total URL mục tiêu', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                ),
+                DropdownButton<String?>(
+                  value: _status,
+                  items: const [
+                    DropdownMenuItem(value: null, child: Text('Tất cả')),
+                    DropdownMenuItem(value: 'active', child: Text('Đang theo dõi')),
+                    DropdownMenuItem(value: 'duplicate', child: Text('Trùng mã')),
+                    DropdownMenuItem(value: 'error', child: Text('Lỗi')),
+                  ],
+                  onChanged: (v) {
+                    setState(() => (_status = v, _n = 1, _page = null));
+                    unawaited(_load());
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: p == null
+                ? const SkeletonList()
+                : ListView(
+                    controller: ctl,
+                    children: [
+                      for (final t in (p['items'] as List).cast<Map>())
+                        ListTile(
+                          dense: true,
+                          title: Text('${t['url']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            '${t['scopeKey']} · ${t['status']}${t['sku'] == null ? '' : ' · ${t['sku']}'} · thành công ${_t(t['lastSuccessAt'])} · đến hạn ${_t(t['nextDueAt'])}'
+                            '${t['lastErrorCode'] == null ? '' : ' · lỗi ${t['lastErrorCode']} ×${t['errorCount']}'}',
+                            style: TextStyle(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton(onPressed: _n > 1 ? () => _go(_n - 1) : null, icon: const Icon(Icons.chevron_left_rounded)),
+                          Text('Trang $_n / ${(total / size).ceil().clamp(1, 1 << 30)}'),
+                          IconButton(onPressed: _n * size < total ? () => _go(_n + 1) : null, icon: const Icon(Icons.chevron_right_rounded)),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Chính sách miền dùng chung: gửi duyệt, duyệt (quyền riêng), thu hồi (huỷ lượt chờ, dừng lượt đang chạy). Miền bị máy chủ cấm luôn bị chặn.
+class _HostsTab extends ConsumerStatefulWidget {
+  const _HostsTab({required this.api});
+  final GroceryAdminApi api;
+
+  @override
+  ConsumerState<_HostsTab> createState() => _HostsTabState();
+}
+
+class _HostsTabState extends ConsumerState<_HostsTab> with AutomaticKeepAliveClientMixin {
+  List<Map<String, dynamic>>? _items;
+  final _host = TextEditingController();
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _host.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await widget.api.hostPolicies();
+      if (mounted) setState(() => _items = r);
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _request() async {
+    try {
+      await widget.api.requestHost({'host': _host.text.trim().toLowerCase()});
+      _host.clear();
+      await _load();
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.fieldErrors.values.firstOrNull ?? e.message, error: true);
+    }
+  }
+
+  Future<void> _revoke(Map<String, dynamic> p) async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Thu hồi ${p['host']}?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Lượt đang chờ bị huỷ, lượt đang chạy dừng trước yêu cầu kế tiếp. Khởi động lại máy chủ KHÔNG tự duyệt lại.'),
+            TextField(
+              controller: reason,
+              decoration: const InputDecoration(labelText: 'Lý do *'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Thu hồi')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await widget.api.revokeHost(p['id'] as String, reason.text.trim());
+        await _load();
+      } on ApiException catch (e) {
+        if (mounted) showToast(context, e.fieldErrors.values.firstOrNull ?? e.message, error: true);
+      }
+    }
+    reason.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final scheme = Theme.of(context).colorScheme;
+    final canApprove = ref.watch(sessionProvider).can(Perm.qtDiChoDuyetMien);
+    final items = _items;
+    if (items == null) return const SkeletonList();
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _host,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(labelText: 'Gửi duyệt miền mới'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: _request, child: const Text('Gửi')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final p in items)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Text('${p['host']}'),
+                subtitle: Text(
+                  [
+                    groceryHostStatusLabel(p),
+                    'giãn cách ${p['minDelaySeconds']}s',
+                    '${p['usedToday']}/${p['maxRequestsPerDay']} yêu cầu hôm nay',
+                    if ((p['sources'] as List? ?? const []).isNotEmpty) 'nguồn: ${(p['sources'] as List).join(', ')}',
+                    if (p['basis'] != null) 'căn cứ: ${p['basis']}',
+                    if (p['reviewNote'] != null) '${p['reviewNote']}',
+                  ].join(' · '),
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+                trailing: !canApprove
+                    ? null
+                    : p['status'] == 'approved'
+                    ? TextButton(onPressed: () => _revoke(p), child: const Text('Thu hồi'))
+                    : TextButton(
+                        onPressed: p['blockedByServer'] == true
+                            ? null
+                            : () async {
+                                if (await groceryApproveHostDialog(context, widget.api, p)) await _load();
+                              },
+                        child: const Text('Duyệt'),
+                      ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

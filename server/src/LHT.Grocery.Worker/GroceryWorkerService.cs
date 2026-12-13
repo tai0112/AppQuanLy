@@ -82,17 +82,23 @@ public sealed class GroceryWorkerService(IServiceScopeFactory scopes, IOptions<W
         _lastBeat = now;
     }
 
+    /// <summary>Khả năng của bản worker này (bộ đọc đã đăng ký, schema, kiểu khám phá...) — API dùng để cảnh báo "worker thiếu bộ đọc".</summary>
+    public static string CapabilitiesJson { get; set; } = System.Text.Json.JsonSerializer.Serialize(
+        GroceryV3.Capabilities(LHT.Infrastructure.Grocery.GroceryRegistration.Adapters.Select(a => a.AdapterKey)), SourceConfigValidator.Json);
+
     public static async Task WriteHeartbeatAsync(IAppDbContext db, string mode, DateTimeOffset now, CancellationToken ct)
     {
+        var caps = CapabilitiesJson;
         var n = await db.Set<GroceryWorker>().Where(w => w.InstanceId == InstanceId)
-            .ExecuteUpdateAsync(s => s.SetProperty(w => w.HeartbeatAt, now).SetProperty(w => w.Mode, mode).SetProperty(w => w.UpdatedAt, now), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.HeartbeatAt, now).SetProperty(w => w.Mode, mode).SetProperty(w => w.UpdatedAt, now)
+                .SetProperty(w => w.CapabilitiesJson, caps), ct);
         if (n > 0) return;
         db.Set<GroceryWorker>().Add(new GroceryWorker
         {
             Id = Guid.CreateVersion7(), InstanceId = InstanceId, HostName = Environment.MachineName.Length > 120 ? Environment.MachineName[..120] : Environment.MachineName,
             Version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion is { } v ? v[..Math.Min(60, v.Length)] : null,
             Os = System.Runtime.InteropServices.RuntimeInformation.OSDescription is { } os ? os[..Math.Min(60, os.Length)] : null,
-            Mode = mode, StartedAt = now, HeartbeatAt = now,
+            Mode = mode, StartedAt = now, HeartbeatAt = now, CapabilitiesJson = caps,
         });
         await db.SaveChangesAsync(ct);
     }

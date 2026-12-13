@@ -190,3 +190,62 @@ public class ShoppingItemConfig : IEntityTypeConfiguration<ShoppingItem>
         b.HasIndex(x => new { x.PlanId, x.SortOrder });
     }
 }
+
+public class GroceryHostPolicyConfig : IEntityTypeConfiguration<GroceryHostPolicy>
+{
+    public void Configure(EntityTypeBuilder<GroceryHostPolicy> b)
+    {
+        b.Property(x => x.Host).HasMaxLength(253).IsRequired();
+        b.Property(x => x.Status).HasMaxLength(10).IsRequired();
+        b.Property(x => x.PathPrefixes).HasMaxLength(500);
+        b.Property(x => x.TermsUrl).HasMaxLength(300);
+        b.Property(x => x.Basis).HasMaxLength(1000);
+        b.Property(x => x.ReviewNote).HasMaxLength(300);
+        b.Property(x => x.CreatedFrom).HasMaxLength(12).IsRequired();
+        b.Property(x => x.UsageDay).HasMaxLength(10);
+        b.HasIndex(x => x.Host).IsUnique().HasFilter(Cfg.NotDeleted);
+    }
+}
+
+public class GroceryCrawlTargetConfig : IEntityTypeConfiguration<GroceryCrawlTarget>
+{
+    public void Configure(EntityTypeBuilder<GroceryCrawlTarget> b)
+    {
+        b.Property(x => x.ScopeKey).HasMaxLength(60).IsRequired();
+        b.Property(x => x.TargetKind).HasMaxLength(10).IsRequired();
+        b.Property(x => x.Url).HasMaxLength(1000).IsRequired();
+        b.Property(x => x.UrlHash).HasMaxLength(64).IsRequired();
+        b.Property(x => x.Sku).HasMaxLength(60);
+        b.Property(x => x.Status).HasMaxLength(12).IsRequired();
+        b.Property(x => x.LastErrorCode).HasMaxLength(40);
+        b.Property(x => x.Etag).HasMaxLength(120);
+        b.Property(x => x.LastModifiedHeader).HasMaxLength(60);
+        b.HasOne<GrocerySource>().WithMany().HasForeignKey(x => x.SourceId);
+        b.HasIndex(x => new { x.SourceId, x.ScopeKey, x.ConfigVersion, x.UrlHash }).IsUnique().HasFilter(Cfg.NotDeleted);
+        b.HasIndex(x => new { x.SourceId, x.ScopeKey, x.ConfigVersion, x.Status, x.NextDueAt });
+    }
+}
+
+public class GroceryRunItemConfig : IEntityTypeConfiguration<GroceryRunItem>
+{
+    public void Configure(EntityTypeBuilder<GroceryRunItem> b)
+    {
+        b.Property(x => x.Url).HasMaxLength(1000).IsRequired();
+        b.Property(x => x.Status).HasMaxLength(10).IsRequired();
+        b.Property(x => x.ErrorCode).HasMaxLength(40);
+        b.HasOne<GroceryJob>().WithMany().HasForeignKey(x => x.JobId);
+        b.HasIndex(x => new { x.JobId, x.Position }).IsUnique();
+        b.HasIndex(x => x.CreatedAt);
+    }
+}
+
+public class GroceryAuditEventConfig : IEntityTypeConfiguration<GroceryAuditEvent>
+{
+    public void Configure(EntityTypeBuilder<GroceryAuditEvent> b)
+    {
+        b.Property(x => x.Action).HasMaxLength(40).IsRequired();
+        b.Property(x => x.Reason).HasMaxLength(300);
+        b.HasIndex(x => new { x.SourceId, x.OccurredAt }).IsDescending(false, true);
+        b.HasIndex(x => x.OccurredAt);
+    }
+}

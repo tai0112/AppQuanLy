@@ -103,6 +103,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<GroceryJob> GroceryJobs => Set<GroceryJob>();
     public DbSet<GroceryIssue> GroceryIssues => Set<GroceryIssue>();
     public DbSet<GroceryWorker> GroceryWorkers => Set<GroceryWorker>();
+    public DbSet<GroceryHostPolicy> GroceryHostPolicies => Set<GroceryHostPolicy>();
+    public DbSet<GroceryCrawlTarget> GroceryCrawlTargets => Set<GroceryCrawlTarget>();
+    public DbSet<GroceryRunItem> GroceryRunItems => Set<GroceryRunItem>();
+    public DbSet<GroceryAuditEvent> GroceryAuditEvents => Set<GroceryAuditEvent>();
     public DbSet<ShoppingPlan> ShoppingPlans => Set<ShoppingPlan>();
     public DbSet<ShoppingItem> ShoppingItems => Set<ShoppingItem>();
 

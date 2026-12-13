@@ -1,7 +1,175 @@
-# Đi chợ theo ngân sách (V2.2)
+# Đi chợ theo ngân sách (V3)
 
 Người dùng nhập ngân sách và khu vực. App gợi ý giỏ hàng mua được ở từng cửa hàng, và mỗi giá đều kèm nguồn cùng thời điểm thu thập để tự kiểm tra lại.
 Phạm vi: dùng cá nhân và bạn bè. Không có liên kết tiếp thị, không thu phí, không phụ thuộc AI khi chạy.
+
+## V3 — Quản trị nguồn dữ liệu qua giao diện
+
+Một website mới dùng kỹ thuật đã hỗ trợ (HTML tĩnh đọc bằng CSS, JSON-LD Product/Offer, JSON công khai nhúng trong HTML; tìm sản phẩm bằng URL cố định, sitemap XML hoặc trang danh mục có phân trang) được thêm **hoàn toàn trong app**. Không cần sửa code, sửa `appsettings`, viết JSON hay khởi động lại. Luồng chung không có nhánh `if/switch` theo tên siêu thị. WinMart và FujiMart chỉ là cấu hình mẫu.
+
+### Thêm website mới (chỉ qua giao diện)
+
+Vào **Cài đặt → Quản trị → Nguồn giá Đi chợ → Thêm nguồn** (route `/admin/grocery/new`), rồi làm 6 bước:
+
+1. **Miền.** Nhập mã và tên nguồn, rồi chọn một miền đã duyệt. Nếu miền chưa có, chọn *Gửi duyệt*; người có quyền duyệt miền bấm *Duyệt* và ghi căn cứ (robots, điều khoản, mục đích cá nhân). Có thể giới hạn tiền tố đường dẫn, khoảng giãn cách và số yêu cầu mỗi ngày. Có thể chọn một *mẫu cấu hình* (sitemap + JSON-LD, danh mục + JSON-LD, danh mục CSS, Next.js, chỉ danh mục).
+2. **Khảo sát.** Dán 1–3 URL mẫu, rồi chọn *Lưu nháp & khảo sát*. Worker tải trang, sau đó đề xuất vùng lặp, các trường đọc được (kèm giá trị mẫu và giá trị đã chuẩn hoá), JSON-LD, JSON nhúng, nhóm liên kết và phân trang. App chỉ hiển thị chữ đã làm sạch: không render HTML của website và không chạy script. Chọn *Dùng* trên gợi ý phù hợp.
+3. **Tìm sản phẩm.** Chọn một trong ba cách: URL cố định, sitemap, hoặc danh mục (liên kết sản phẩm + phân trang "trang sau" hoặc `?page=` có giới hạn). Tại đây khai báo phạm vi / chi nhánh. Chọn *Xem thử tìm liên kết* để đọc tối đa 5 trang. Bước này không ghi mục tiêu; kết quả liệt kê link tìm thấy, link trùng và link bị loại kèm lý do.
+4. **Ánh xạ trường.** Chọn giá trị mẫu cho từng trường: SKU, tên, giá, giá niêm yết, quy cách, đơn vị, tồn kho, link, thương hiệu, mã vạch, hạn khuyến mãi, điều kiện. *Chế độ nâng cao* cho sửa selector CSS hoặc đường dẫn JSON. Công tắc *Chỉ lấy danh mục* dành cho website không có giá.
+5. **Chạy thử.** Chọn *Lưu phiên bản & chạy thử*. Worker lấy tối đa 10 mặt hàng rải từ nhiều trang. Báo cáo có giá trị gốc và giá trị chuẩn hoá, URL, SKU, quy cách, phạm vi, trạng thái, lý do loại, cùng khác biệt so với bản đang chạy. Chạy thử chỉ ghi báo cáo tạm.
+6. **Lịch & kích hoạt.** Đặt giờ cập nhật giá, số lượt mỗi ngày, giờ tìm URL mới, số trang mỗi lượt, khoảng giãn cách, ngân sách và hạn tuổi giá. Màn hình ước tính thời gian làm mới toàn bộ và cảnh báo nếu không kịp trước khi giá hết hạn. Ở chế độ có giá, phải tick *Đã đối chiếu giá mẫu* rồi mới *Kích hoạt*. Sau đó bật *Thu thập theo lịch*. Bật hiển thị cho người dùng nằm riêng ở trang nguồn.
+
+Mỗi lần lưu tạo một **phiên bản nháp mới** và không đụng bản đang chạy. Sửa quy tắc hoặc lịch thì phải chạy thử lại; nếu hash cấu hình khác bản đã chạy thử thì không kích hoạt được. Khi hai người cùng sửa từ một phiên bản, người lưu sau nhận lỗi 409.
+
+### Thêm chi nhánh
+
+Ở trang nguồn, chọn **Sửa cấu hình** để mở lại quy trình. Tại bước 3 → *Thêm chi nhánh*, khai báo mã, tên, tham số chi nhánh (ví dụ `store=123`) và đánh dấu *đã xác minh* nếu đã tự đối chiếu. Cùng một SKU ở hai chi nhánh được lưu thành hai giá riêng. Phạm vi chưa xác minh chỉ cho giá web tham khảo; hệ thống không bao giờ gán giá web mặc định cho một chi nhánh.
+
+### Vận hành tại trang nguồn
+
+Trang nguồn có các thao tác sau:
+- *Chạy ngay*: cập nhật giá theo lô; nếu nguồn chưa có mục tiêu thì tìm liên kết trước.
+- *Tìm liên kết mới ngay*.
+- *Tạm dừng* hoặc *Bỏ tạm dừng*. Tạm dừng huỷ các lượt đang chờ.
+- *Huỷ lượt*. Lượt đang chạy dừng trước yêu cầu mạng kế tiếp.
+- *Danh sách URL mục tiêu*: phân trang, lọc theo đang theo dõi / trùng mã / lỗi.
+- *Quay lại bản này* trên một phiên bản cũ từng chạy tốt.
+- *Nhân bản*. Bản sao là nháp, tắt thu thập và hiển thị, không chép lịch sử hay quyền công bố.
+- *Nhật ký quản trị*: ai, lúc nào, phiên bản nào, lý do.
+
+Cảnh báo hiển thị rõ khi worker không chạy, worker thiếu bộ đọc, miền chưa duyệt hoặc đã thu hồi, nguồn bị tạm dừng, hoặc lịch không kịp làm mới giá.
+
+Tab **Miền** cho phép gửi duyệt, duyệt và thu hồi miền. Thu hồi bắt buộc ghi lý do, huỷ lượt đang chờ và dừng lượt đang chạy của mọi nguồn dùng miền đó. Khởi động lại máy chủ **không** duyệt lại miền đã thu hồi. Danh sách cấm cấp máy chủ `Grocery:BlockedHosts` luôn được ưu tiên.
+
+### Quyền (API kiểm tra từng thao tác)
+
+| Mã | Cho phép |
+|---|---|
+| `QUAN_TRI.DI_CHO` | Xem và cấu hình: tạo nháp, khảo sát, xem thử, chạy thử, nhân bản, gửi duyệt miền |
+| `QUAN_TRI.DI_CHO_DUYET_MIEN` | Duyệt / thu hồi miền |
+| `QUAN_TRI.DI_CHO_VAN_HANH` | Chạy ngay, tạm dừng, huỷ lượt, bật / tắt thu thập và lịch |
+| `QUAN_TRI.DI_CHO_CONG_BO` | Kích hoạt / quay lại phiên bản, bật hiển thị, trạng thái pháp lý, duyệt giá, nhập CSV |
+
+Vai trò ADMIN tự có đủ 4 quyền (PermissionSeeder thêm chức năng mới khi khởi động). Một quản trị cá nhân có thể giữ cả 4.
+
+### Cấu hình schema 2 (mẫu, do giao diện sinh ra, không cần gõ tay)
+
+```json
+{
+  "schema": 2,
+  "host": "cho-vi-du.vn",
+  "mode": "catalog-and-prices",
+  "stores": [
+    { "code": "q1", "name": "Chi nhánh Q1", "region": "HCM", "channel": "online", "query": { "branch": "q1" }, "branchVerified": true }
+  ],
+  "discovery": {
+    "type": "category", "seeds": ["/danh-muc/thit"], "productLink": null,
+    "includePathPrefixes": [], "dropParams": [],
+    "pagination": { "type": "page-param", "param": "page", "start": 2, "max": 20 },
+    "maxIndexPagesPerRun": 30, "maxTargets": 20000
+  },
+  "extract": {
+    "from": "list", "type": "css", "item": ".card",
+    "fields": { "sku": "@data-sku", "name": ".title", "price": ".now", "listPrice": ".old", "link": "a.go@href" }
+  },
+  "normalize": { "currency": "VND", "locale": "vi-VN", "missingPrice": "catalog-only", "skuFallback": "none" },
+  "limits": { "minDelaySeconds": 5, "maxDetailPagesPerRun": 200, "maxRequestsPerDay": 600, "maxItemsPerPage": 60 },
+  "schedule": { "timeZone": "Asia/Ho_Chi_Minh", "discoverAt": "02:00", "refreshAt": "05:30", "refreshRunsPerDay": 1, "discoverEveryDays": 1 },
+  "quality": { "maxPriceAgeHours": 36, "onMissingRequiredField": "quarantine", "minValidRatio": 0.5 }
+}
+```
+
+Schema 1 (`paths`, `css`, adapter `winmart-next` / `css` / `jsonld`) vẫn đọc và chạy như cũ, hash cấu hình cũ không đổi. Hai loại không được trộn: schema 1 có trường của schema 2 thì bị báo lỗi.
+
+### Pipeline và an toàn
+
+Các bước chạy theo thứ tự: tìm URL → tải → đọc → chuẩn hoá → kiểm chất lượng → ghi SQL.
+
+**Mục tiêu.** URL tìm được lưu ở bảng `DiChoMucTieu`, tách khỏi ConfigJson. Khoá là nguồn + phạm vi + phiên bản + hash URL đã chuẩn hoá: chỉ chấp nhận https, cùng miền, bỏ `utm_*` / `fbclid` / `gclid`, sắp xếp tham số, nhưng giữ tham số biến thể và chi nhánh. Không có trần 500 URL như schema 1 (trần mặc định 20.000, tối đa 200.000).
+
+**Lô cập nhật.**
+- Mỗi lượt lấy các mục đến hạn, sắp theo `DenHanLuc`, rồi đóng băng danh sách đó vào `DiChoMucLuot`.
+- Lượt dùng lease, heartbeat và checkpoint. Kết quả trang và checkpoint ghi trong cùng một transaction.
+- Worker chết giữa chừng thì lượt chạy tiếp từ checkpoint, không làm lại từ đầu.
+- Ví dụ: 1.200 URL với 200 URL mỗi lượt được phủ hết sau 6 lượt.
+
+**Kiểm tra trước mỗi yêu cầu mạng** (cổng `GroceryHostGate`, áp dụng cả cho khảo sát, xem thử, chạy thử và thử lại):
+- lượt chưa bị huỷ;
+- nguồn còn bật, đúng phiên bản và không tạm dừng;
+- miền đang được duyệt, không nằm trong danh sách cấm, đường dẫn nằm trong phạm vi;
+- miền còn ngân sách ngày. Ngân sách và khoảng giãn cách được giữ chỗ nguyên tử trong SQL, dùng chung cho mọi worker.
+
+Trước khi ghi, hệ thống kiểm tra lại nguồn, phiên bản và miền.
+
+**Tải trang.** `SafeGroceryFetcher` chỉ tải https và chỉ tới địa chỉ công cộng. Nó kiểm DNS và đích kết nối thật, chặn loopback, mạng nội bộ, link-local và metadata, và chặn chuyển hướng sang miền khác. Bộ tải tôn trọng robots.txt, timeout, giới hạn dung lượng và `Retry-After`. Gặp 429, 403 hoặc CAPTCHA thì dừng. Sitemap cấm DTD và chỉ đọc sâu tối đa 8 tầng.
+
+**Giá.**
+- Các giá sau không bao giờ thành giá mua: rỗng, 0, "Liên hệ", chỉ có giá gạch ngang, giá bán cao hơn giá niêm yết, giá có điều kiện. Mặt hàng như vậy vẫn được lưu vào danh mục.
+- Tải lỗi không làm mới thời điểm xác nhận của giá cũ; mục tiêu bị lùi hạn chứ không bị xoá. Hệ thống không xoá hàng loạt khi gặp lỗi mạng.
+- Giỏ hàng chỉ dùng giá đang hiển thị, chưa quá `maxPriceAgeHours`, có quy cách, đúng phạm vi và còn hàng.
+
+**Chưa hỗ trợ.** Trình duyệt cô lập và OCR (V3.2) chưa được làm, vì chưa có nguồn mẫu phù hợp. Năng lực worker báo `browser=false` và `ocr=false`. Trang chỉ có khung JavaScript nhận mã `JS_REQUIRED` cùng thông báo rõ.
+
+### API mới / đổi (`/api/v1/admin/grocery`)
+
+| Phương thức | Đường dẫn | Ghi chú |
+|---|---|---|
+| GET | `host-policies` · `templates` · `audit?sourceId=` · `capabilities` | |
+| POST | `host-policies` (gửi duyệt) · `host-policies/{id}/approve` · `host-policies/{id}/revoke` | |
+| POST | `sources/{id}/inspect` `{urls}` | |
+| POST | `sources/{id}/versions/{v}/discover-preview` `{scope}` | |
+| POST | `sources/{id}/versions/{v}/preview` `{scope, sample, requestKey}` | |
+| POST | `sources/{id}/versions/{v}/activate` `{confirmPrices, reason}` | |
+| POST | `sources/{id}/rollback` `{toVersion, reason}` | |
+| POST | `sources/{id}/runs` `{kind: refresh\|discover, requestKey}` | |
+| GET | `sources/{id}/targets?scope=&status=&page=&pageSize=` | |
+| POST | `jobs/{id}/cancel` `{reason}` | |
+| PATCH | `sources/{id}` | Nhận thêm `baseVersion` (409 khi xung đột), `pause`, `resume`, `reason` |
+
+Mọi thao tác mạng chỉ xếp job và trả 202 kèm `jobId`; worker mới là bên tải trang. Body cũ (rỗng) vẫn được nhận.
+
+### Migration `20261213164032_DiChoQuanTriNguonV3` (chỉ thêm)
+
+Bảng mới: `DiChoChinhSachMien`, `DiChoMucTieu`, `DiChoMucLuot`, `DiChoNhatKyQuanTri`. Cột mới:
+- `DiChoNguon.HanGiaGio`
+- `DiChoLuot.InputJson`, `DiChoLuot.YeuCauHuyLuc`
+- `DiChoWorker.KhaNangJson`
+
+Migration không xoá hay sửa dữ liệu. `Grocery:ApprovedHosts` được chuyển một lần sang `DiChoChinhSachMien` khi API khởi động. Việc này idempotent: miền đã có dòng, kể cả đã thu hồi, thì bỏ qua. Trên Linux dev, migration áp bằng `bash scripts/grocery.sh setup-dev-db`, chỉ vào `LinTin_Grocery_Dev`.
+
+### Thứ tự nâng cấp
+
+1. Sao lưu DB.
+2. **Worker:** chạy `bash scripts/publish-grocery-win.sh` để tạo `artifacts/grocery/LinTinGrocery-win-x64-<commit>.zip`, rồi cài bằng `BuildGroceryWorker.bat` trên máy chủ. Có thể cài worker trước API: worker cũ không biết schema 2 nên lượt schema 2 báo `SCHEMA_UNSUPPORTED` rõ ràng, còn nguồn khác vẫn chạy.
+3. **API (BuildBE):** khi khởi động, API áp migration, thêm 3 quyền mới và chuyển ApprovedHosts sang SQL.
+4. **Flutter (BuildFE / web):** cập nhật giao diện 6 bước.
+
+Từ V3, worker chạy với SQL chỉ tải miền mà cổng SQL đã mở. `Grocery:ApprovedHosts` chỉ còn dùng cho lần chuyển đầu tiên và cho `probe` độc lập không SQL.
+
+### Rollback
+
+- **Cấu hình:** tại trang nguồn, chọn *Quay lại cấu hình trước* hoặc *Quay lại bản này*. Khôi phục vẫn kiểm tra miền: miền đã thu hồi thì không khôi phục được.
+- **Ứng dụng:** cài lại gói worker cũ (`BuildGroceryWorker.bat` tự rollback khi cài lỗi), sau đó API và web cũ. Migration V3 chỉ thêm bảng và cột nên code cũ vẫn chạy với DB mới; các bảng mới bị bỏ qua.
+- **Gỡ migration** (chỉ khi thật cần, trên bản sao trước): `dotnet ef database update DiChoTheoNganSach --project src/LHT.Infrastructure --startup-project src/LHT.Api`. Lệnh này xoá 4 bảng mới và dữ liệu mục tiêu / nhật ký trong đó.
+
+### Kết quả kiểm thử V3 (14/12/2026)
+
+**Fixture** (tất định, miền `*.lintin.test` giả lập trong bộ nhớ, **không phải dữ liệu thật**). `GroceryV3Tests` gồm 14 test tích hợp và đơn vị, `GroceryV3PermissionTests` gồm 1 test. Các test đều đạt và bao gồm:
+- ba website khác cấu trúc (danh mục CSS + `?page=` với 2 chi nhánh; danh mục → chi nhánh CSS với link "trang sau" và vòng lặp; sitemap + JSON-LD) thêm chỉ qua dịch vụ quản trị;
+- trang kiểu FujiMart có SKU nhưng giá rỗng;
+- 1.200 URL chạy 6 lượt, có ngắt và tiếp tục;
+- thu hồi miền giữa lượt, huỷ lượt, 429;
+- selector sai, worker thiếu bộ đọc;
+- chạy lại không trùng lịch sử, lỗi tải không gia hạn giá;
+- quyền tách;
+- seed idempotent, schema 1;
+- chuyển hướng ra ngoài miền;
+- XXE và sitemap quá sâu.
+
+Toàn bộ backend: 336/336 test đạt. Flutter: `grocery_admin_v3_test` 2/2 (390dp chữ 1.0 sáng và 320dp chữ 2.0 tối) và `grocery_test` 18/18.
+
+**Dev DB `LinTin_Grocery_Dev`:** đã áp migration V3. `sync-dev --fixture` qua cổng SQL đạt (304, lịch sử +0). `probe --fixture` WinMart (schema 1, không SQL) đạt 3/3.
+
+**Live:** **chưa chạy** nguồn schema 2 nào với website thật. Số URL tìm được không được tính là giá đã xác minh.
 
 ## V2.2 — Mở rộng danh sách WinMart
 
@@ -172,9 +340,10 @@ Trên máy chủ:
    ```json
    {
      "ConnectionStrings": { "Default": "Server=.\\SQLEXPRESS;Database=QuanLy;User Id=lintin_grocery;Password=<mật khẩu riêng>;TrustServerCertificate=True" },
-     "Grocery": { "ApprovedHosts": ["winmart.vn"] }
+     "Grocery": { "ApprovedHosts": ["winmart.vn"], "BlockedHosts": [] }
    }
    ```
+   Từ V3: `ApprovedHosts` chỉ dùng để chuyển một lần sang chính sách miền SQL (API làm lúc khởi động) và cho `probe` độc lập. Duyệt / thu hồi miền làm trong app. `BlockedHosts` là danh sách cấm cấp máy chủ, luôn được ưu tiên.
 5. Khởi động service, rồi theo dõi bằng `Status-LinTinGrocery.ps1` và log ở `D:\LinTinGrocery\logs\grocery-yyyyMMdd.log` (giữ 14 ngày).
 6. Lần sau chỉ cần chạy `BuildGroceryWorker.bat`. Lệnh này cập nhật, kiểm tra SHA-256 và tự rollback nếu cài lỗi.
    Ngoài ra có `Stop-` và `Uninstall-LinTinGrocery.ps1`.

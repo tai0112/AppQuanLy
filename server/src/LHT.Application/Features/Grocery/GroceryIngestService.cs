@@ -5,7 +5,7 @@ using static LHT.Application.Features.Grocery.GroceryConst;
 
 namespace LHT.Application.Features.Grocery;
 
-public sealed record IngestOutcome(string Action, Guid? OfferId, string? IssueCode); // created | changed | confirmed | pending | not_modified | skipped
+public sealed record IngestOutcome(string Action, Guid? OfferId, string? IssueCode, Guid? ListingId = null); // created | changed | confirmed | pending | not_modified | skipped | catalog
 
 /// <summary>
 /// Ghi một sản phẩm đọc được vào SQL. Giá hiện hành (GroceryOffer) tách khỏi lịch sử (GroceryPriceHistory):
@@ -19,7 +19,8 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
 {
     public double MaxChangePercent { get; set; } = 50;
 
-    public async Task<IngestOutcome> ApplyAsync(GrocerySource source, GroceryStore store, PageResult page, string runKey, bool isTest, string origin, CancellationToken ct)
+    public async Task<IngestOutcome> ApplyAsync(GrocerySource source, GroceryStore store, PageResult page, string runKey, bool isTest, string origin, CancellationToken ct,
+        bool catalogOnly = false)
     {
         var now = clock.GetUtcNow();
         if (page.Status == "not_modified")
@@ -35,17 +36,21 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
         IngestOutcome last = new("skipped", null, null);
         foreach (var item in page.Listings)
         {
-            last = await ApplyListingAsync(source, store, item, string.IsNullOrEmpty(page.Url) ? null : page.Url, page.At, page.Etag, page.LastModified, runKey, isTest, origin, now, ct);
+            last = await ApplyListingAsync(source, store, item, item.DetailUrl ?? (string.IsNullOrEmpty(page.Url) ? null : page.Url), page.At, page.Etag, page.LastModified,
+                runKey, isTest, origin, now, ct, catalogOnly);
             Count(last.Action);
         }
         return last;
     }
 
-    public int Created, Changed, Confirmed, Pending;
-    private void Count(string a) { switch (a) { case "created": Created++; break; case "changed": Changed++; break; case "confirmed": Confirmed++; break; case "pending": Pending++; break; } }
+    public int Created, Changed, Confirmed, Pending, CatalogOnly;
+    private void Count(string a)
+    {
+        switch (a) { case "created": Created++; break; case "changed": Changed++; break; case "confirmed": Confirmed++; break; case "pending": Pending++; break; case "catalog": CatalogOnly++; break; }
+    }
 
     public async Task<IngestOutcome> ApplyListingAsync(GrocerySource source, GroceryStore store, ParsedListing p, string? url, DateTimeOffset at, string? etag, string? lastModified,
-        string runKey, bool isTest, string origin, DateTimeOffset now, CancellationToken ct)
+        string runKey, bool isTest, string origin, DateTimeOffset now, CancellationToken ct, bool catalogOnly = false)
     {
         var listing = await db.Set<GroceryListing>().FirstOrDefaultAsync(l => l.SourceId == source.Id && l.SourceSku == p.Sku && l.Variant == p.Variant, ct);
         var products = await db.Set<GroceryProduct>().AsNoTracking().ToListAsync(ct);
@@ -76,29 +81,40 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
         listing.PackQuantity = qty; // lượng tịnh của MỘT đơn vị bán (đã nhân số gói)
         listing.PackUnit = unit;
 
-        var offer = await db.Set<GroceryOffer>().FirstOrDefaultAsync(o => o.ListingId == listing.Id && o.StoreId == store.Id && o.Channel == store.Channel && o.PriceType == PriceTypes.Regular, ct);
-        var conditions = p.ListPriceVnd is { } lp && lp > p.PriceVnd ? "Giá bán web thấp hơn giá niêm yết, không rõ hạn ưu đãi" : null;
+        // Chỉ lưu danh mục: thiếu giá / "Liên hệ" / giá 0 / chế độ chỉ danh mục → KHÔNG tạo giá, KHÔNG làm mới thời điểm xác minh của giá cũ
+        if (catalogOnly || !p.HasPrice)
+        {
+            await db.SaveChangesAsync(ct);
+            return new IngestOutcome("catalog", null, p.PriceIssue, listing.Id);
+        }
+
+        // Tách loại giá: có điều kiện (mua kèm / số lượng / hội viên…) → không phải giá mua lẻ; có hạn → khuyến mại có thời hạn; còn lại → giá thường
+        var priceType = p.Conditions is { Length: > 0 } ? PriceTypes.Condition : p.ValidUntil is not null ? PriceTypes.Promo : PriceTypes.Regular;
+        var offer = await db.Set<GroceryOffer>().FirstOrDefaultAsync(o => o.ListingId == listing.Id && o.StoreId == store.Id && o.Channel == store.Channel && o.PriceType == priceType, ct);
+        var conditions = p.Conditions is { Length: > 0 } c0 ? Trunc(c0, 300)
+            : p.ListPriceVnd is { } lp && lp > p.PriceVnd ? (p.ValidUntil is null ? "Giá bán web thấp hơn giá niêm yết, không rõ hạn ưu đãi" : "Khuyến mại có thời hạn") : null;
         if (offer is null)
         {
             offer = new GroceryOffer
             {
-                Id = Guid.CreateVersion7(), ListingId = listing.Id, StoreId = store.Id, Channel = store.Channel, PriceType = PriceTypes.Regular,
+                Id = Guid.CreateVersion7(), ListingId = listing.Id, StoreId = store.Id, Channel = store.Channel, PriceType = priceType, ValidUntil = p.ValidUntil,
                 PriceVnd = p.PriceVnd, ListPriceVnd = p.ListPriceVnd, Availability = p.Availability, Conditions = conditions,
                 ObservedAt = at, ConfirmedAt = at, Origin = origin, EvidenceUrl = Trunc(url, 500), IsTest = isTest,
             };
             db.Set<GroceryOffer>().Add(offer);
             AddHistory(offer, runKey);
             await db.SaveChangesAsync(ct);
-            return new IngestOutcome("created", offer.Id, null);
+            return new IngestOutcome("created", offer.Id, null, listing.Id);
         }
 
-        var changed = offer.PriceVnd != p.PriceVnd || offer.ListPriceVnd != p.ListPriceVnd || offer.Availability != p.Availability || offer.Conditions != conditions;
+        var changed = offer.PriceVnd != p.PriceVnd || offer.ListPriceVnd != p.ListPriceVnd || offer.Availability != p.Availability || offer.Conditions != conditions
+            || offer.ValidUntil != p.ValidUntil;
         if (!changed)
         {
             offer.ConfirmedAt = at;
             offer.PendingPriceVnd = null; offer.PendingReason = null; offer.PendingAt = null;
             await db.SaveChangesAsync(ct);
-            return new IngestOutcome("confirmed", offer.Id, null);
+            return new IngestOutcome("confirmed", offer.Id, null, listing.Id);
         }
 
         if (IsAnomaly(offer.PriceVnd, p.PriceVnd, MaxChangePercent))
@@ -112,20 +128,21 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
                 Detail = $"{offer.PriceVnd} → {p.PriceVnd}", OccurredAt = now,
             });
             await db.SaveChangesAsync(ct);
-            return new IngestOutcome("pending", offer.Id, Err.PriceAnomaly);
+            return new IngestOutcome("pending", offer.Id, Err.PriceAnomaly, listing.Id);
         }
 
         offer.PriceVnd = p.PriceVnd;
         offer.ListPriceVnd = p.ListPriceVnd;
         offer.Availability = p.Availability;
         offer.Conditions = conditions;
+        offer.ValidUntil = p.ValidUntil;
         offer.ObservedAt = at;
         offer.ConfirmedAt = at;
         offer.Origin = origin;
         offer.PendingPriceVnd = null; offer.PendingReason = null; offer.PendingAt = null;
         if (!await db.Set<GroceryPriceHistory>().AnyAsync(h => h.OfferId == offer.Id && h.RunKey == runKey, ct)) AddHistory(offer, runKey);
         await db.SaveChangesAsync(ct);
-        return new IngestOutcome("changed", offer.Id, null);
+        return new IngestOutcome("changed", offer.Id, null, listing.Id);
     }
 
     private void AddHistory(GroceryOffer o, string runKey) => db.Set<GroceryPriceHistory>().Add(new GroceryPriceHistory

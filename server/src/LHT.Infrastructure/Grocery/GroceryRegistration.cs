@@ -9,7 +9,7 @@ namespace LHT.Infrastructure.Grocery;
 public static class GroceryRegistration
 {
     /// <summary>Bộ đọc đã đăng ký trong code — tra theo adapterKey. Thêm website khác cơ chế = thêm lớp ở đây + test, rồi publish worker.</summary>
-    public static IReadOnlyList<IGrocerySourceAdapter> Adapters { get; } = [new WinMartNextAdapter(), new JsonLdAdapter(), new CssSelectorAdapter()];
+    public static IReadOnlyList<IGrocerySourceAdapter> Adapters { get; } = [new WinMartNextAdapter(), new JsonLdAdapter(), new CssSelectorAdapter(), new GenericRulesAdapter()];
 
     public static IServiceCollection AddGroceryCore(this IServiceCollection services, IConfiguration config)
     {
@@ -24,6 +24,7 @@ public static class GroceryRegistration
         services.AddScoped<GroceryQueryService>();
         services.AddScoped<ShoppingPlanService>();
         services.AddScoped<GroceryAdminService>();
+        services.AddScoped<GroceryHostPolicyService>();
         services.AddScoped<GroceryCsvImportService>();
         return services;
     }

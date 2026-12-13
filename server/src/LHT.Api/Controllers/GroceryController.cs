@@ -56,12 +56,16 @@ public class GroceryController(GroceryQueryService query, ShoppingPlanService pl
 }
 
 /// <summary>
-/// Quản trị Đi chợ (quyền QUAN_TRI.DI_CHO). Luồng nguồn: POST sources (nháp) → POST sources/{id}/versions/{v}/preview (job, 202) → GET jobs/{jobId}
-/// (báo cáo tạm) → POST sources/{id}/versions/{v}/activate. "Chạy ngay" chỉ xếp job (202 + jobId), không tải trang trong request.
+/// Quản trị Đi chợ. Quyền tách (một quản trị cá nhân có thể giữ cả bốn):
+///  • QUAN_TRI.DI_CHO — xem + cấu hình (nháp, khảo sát, chạy thử, nhân bản);
+///  • QUAN_TRI.DI_CHO_DUYET_MIEN — duyệt / thu hồi miền website;
+///  • QUAN_TRI.DI_CHO_VAN_HANH — chạy ngay, tạm dừng, huỷ lượt, bật / tắt thu thập;
+///  • QUAN_TRI.DI_CHO_CONG_BO — kích hoạt / quay lại phiên bản, bật hiển thị, duyệt giá, nhập CSV.
+/// Mọi thao tác mạng chỉ xếp job (202 + jobId); worker tải trang. Nhật ký quản trị ghi ai / lúc nào / phiên bản / lý do.
 /// </summary>
 [Route("api/v1/admin/grocery")]
 [HasPermission(Perm.QuanTriDiCho)]
-public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportService csv) : BaseApiController
+public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportService csv, GroceryHostPolicyService hosts, IPermissionService perms) : BaseApiController
 {
     [HttpGet("sources")]
     public async Task<ActionResult<ApiResponse<AdminOverviewDto>>> Sources(CancellationToken ct) => OkResponse(await admin.OverviewAsync(ct));
@@ -69,28 +73,100 @@ public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportS
     [HttpGet("sources/{id:guid}")]
     public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Source(Guid id, CancellationToken ct) => OkResponse(await admin.GetAsync(id, ct));
 
+    /// <summary>Tạo nguồn: luôn là nháp, tắt thu thập + hiển thị (không cần quyền công bố).</summary>
     [HttpPost("sources")]
     public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Create([FromBody] CreateSourceRequest req, CancellationToken ct) => OkResponse(await admin.CreateAsync(CurrentUserId, req, ct));
 
+    /// <summary>Sửa nguồn: quyền kiểm theo từng trường — cấu hình (QUAN_TRI.DI_CHO), vận hành (thu thập / lịch / tạm dừng), công bố (hiển thị / trạng thái pháp lý).</summary>
     [HttpPatch("sources/{id:guid}")]
-    public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Patch(Guid id, [FromBody] PatchSourceRequest req, CancellationToken ct) => OkResponse(await admin.PatchAsync(id, CurrentUserId, req, ct));
+    public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Patch(Guid id, [FromBody] PatchSourceRequest req, CancellationToken ct)
+    {
+        if (req.CollectEnabled is not null || req.ScheduleEnabled is not null || req.ScheduleTime is not null || req.Pause || req.Resume)
+            await Require(Perm.QuanTriDiChoVanHanh, ct);
+        if (req.DisplayEnabled is not null || req.DisplayStatus is not null || req.CollectStatus is not null)
+            await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse(await admin.PatchAsync(id, CurrentUserId, req, ct));
+    }
 
+    /// <summary>Nhân bản: chỉ chép cấu hình thành nháp mới; không chép lịch sử giá, không chép quyền công bố, thu thập / hiển thị tắt.</summary>
     [HttpPost("sources/{id:guid}/clone")]
     public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Clone(Guid id, [FromBody] CloneSourceRequest req, CancellationToken ct) => OkResponse(await admin.CloneAsync(id, CurrentUserId, req, ct));
 
     [HttpPost("sources/{id:guid}/versions/{version:int}/preview")]
-    public async Task<ActionResult<ApiResponse<RunAcceptedDto>>> Preview(Guid id, int version, CancellationToken ct)
-        => Accepted(ApiResponse<RunAcceptedDto>.Ok(await admin.PreviewAsync(id, version, CurrentUserId, ct)));
+    public async Task<ActionResult<ApiResponse<RunAcceptedDto>>> Preview(Guid id, int version, [FromBody] PreviewRequest? req, CancellationToken ct)
+        => Accepted(ApiResponse<RunAcceptedDto>.Ok(await admin.PreviewAsync(id, version, CurrentUserId, ct, req)));
+
+    [HttpPost("sources/{id:guid}/versions/{version:int}/discover-preview")]
+    public async Task<ActionResult<ApiResponse<RunAcceptedDto>>> DiscoverPreview(Guid id, int version, [FromBody] PreviewRequest? req, CancellationToken ct)
+        => Accepted(ApiResponse<RunAcceptedDto>.Ok(await admin.DiscoverPreviewAsync(id, version, CurrentUserId, req, ct)));
 
     [HttpPost("sources/{id:guid}/versions/{version:int}/activate")]
-    public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Activate(Guid id, int version, CancellationToken ct) => OkResponse(await admin.ActivateAsync(id, version, CurrentUserId, ct));
+    public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Activate(Guid id, int version, [FromBody] ActivateRequest? req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse(await admin.ActivateAsync(id, version, CurrentUserId, ct, req));
+    }
+
+    public sealed record RollbackRequest(int? ToVersion, string? Reason);
 
     [HttpPost("sources/{id:guid}/rollback")]
-    public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Rollback(Guid id, CancellationToken ct) => OkResponse(await admin.RollbackAsync(id, CurrentUserId, ct));
+    public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Rollback(Guid id, [FromBody] RollbackRequest? req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse(await admin.RollbackAsync(id, CurrentUserId, ct, req?.ToVersion));
+    }
 
     [HttpPost("sources/{id:guid}/runs")]
-    public async Task<ActionResult<ApiResponse<RunAcceptedDto>>> Run(Guid id, CancellationToken ct)
-        => Accepted(ApiResponse<RunAcceptedDto>.Ok(await admin.RunNowAsync(id, CurrentUserId, ct)));
+    public async Task<ActionResult<ApiResponse<RunAcceptedDto>>> Run(Guid id, [FromBody] RunRequestDto? req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoVanHanh, ct);
+        return Accepted(ApiResponse<RunAcceptedDto>.Ok(await admin.RunNowAsync(id, CurrentUserId, ct, req)));
+    }
+
+    /// <summary>Khảo sát 1–3 URL mẫu trên miền đã duyệt của nguồn: xếp job inspect, worker tải + phân tích (HTML đã làm sạch, không hiển thị HTML gốc).</summary>
+    [HttpPost("sources/{id:guid}/inspect")]
+    public async Task<ActionResult<ApiResponse<RunAcceptedDto>>> Inspect(Guid id, [FromBody] GroceryAdminService.InspectRequest req, CancellationToken ct)
+        => Accepted(ApiResponse<RunAcceptedDto>.Ok(await admin.InspectAsync(id, CurrentUserId, req, ct)));
+
+    [HttpGet("sources/{id:guid}/targets")]
+    public async Task<ActionResult<ApiResponse<PagedResult<GroceryAdminService.TargetDto>>>> Targets(Guid id, [FromQuery] string? scope, [FromQuery] string? status,
+        [FromQuery] int? version, [FromQuery] int page = 1, [FromQuery] int pageSize = 50, CancellationToken ct = default)
+        => OkResponse(await admin.TargetsAsync(id, scope, status, version, page, pageSize, ct));
+
+    [HttpGet("capabilities")]
+    public async Task<ActionResult<ApiResponse<AdminOverviewDto>>> Capabilities(CancellationToken ct) => OkResponse(await admin.OverviewAsync(ct));
+
+    [HttpGet("templates")]
+    public ActionResult<ApiResponse<IReadOnlyList<SourceTemplateDto>>> Templates() => OkResponse(GroceryTemplates.All());
+
+    [HttpGet("audit")]
+    public async Task<ActionResult<ApiResponse<List<AuditDto>>>> Audit([FromQuery] Guid? sourceId, [FromQuery] int take = 100, CancellationToken ct = default)
+        => OkResponse(await hosts.AuditAsync(sourceId, take, ct));
+
+    // ── Chính sách miền ──
+    [HttpGet("host-policies")]
+    public async Task<ActionResult<ApiResponse<List<HostPolicyDto>>>> HostPolicies(CancellationToken ct) => OkResponse(await hosts.ListAsync(ct));
+
+    /// <summary>Gửi yêu cầu duyệt miền (trạng thái chờ duyệt) — người cấu hình được gửi; duyệt cần quyền riêng.</summary>
+    [HttpPost("host-policies")]
+    public async Task<ActionResult<ApiResponse<HostPolicyDto>>> RequestHost([FromBody] HostPolicyRequest req, CancellationToken ct)
+        => OkResponse(await hosts.RequestAsync(CurrentUserId, req, ct));
+
+    [HttpPost("host-policies/{id:guid}/approve")]
+    public async Task<ActionResult<ApiResponse<HostPolicyDto>>> ApproveHost(Guid id, [FromBody] HostPolicyRequest req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoDuyetMien, ct);
+        return OkResponse(await hosts.ApproveAsync(id, CurrentUserId, req, ct));
+    }
+
+    public sealed record ReasonRequest(string? Reason);
+
+    [HttpPost("host-policies/{id:guid}/revoke")]
+    public async Task<ActionResult<ApiResponse<HostPolicyDto>>> RevokeHost(Guid id, [FromBody] ReasonRequest req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoDuyetMien, ct);
+        return OkResponse(await hosts.RevokeAsync(id, CurrentUserId, req.Reason, ct));
+    }
 
     [HttpGet("jobs")]
     public async Task<ActionResult<ApiResponse<List<JobDto>>>> Jobs([FromQuery] Guid? sourceId, [FromQuery] int take = 50, CancellationToken ct = default)
@@ -98,6 +174,14 @@ public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportS
 
     [HttpGet("jobs/{id:guid}")]
     public async Task<ActionResult<ApiResponse<JobDto>>> Job(Guid id, CancellationToken ct) => OkResponse(await admin.JobAsync(id, ct));
+
+    /// <summary>Huỷ lượt: đang chờ → huỷ ngay; đang chạy → yêu cầu dừng, worker dừng trước yêu cầu mạng kế tiếp.</summary>
+    [HttpPost("jobs/{id:guid}/cancel")]
+    public async Task<ActionResult<ApiResponse<JobDto>>> CancelJob(Guid id, [FromBody] ReasonRequest? req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoVanHanh, ct);
+        return OkResponse(await admin.CancelJobAsync(id, CurrentUserId, req?.Reason, ct));
+    }
 
     [HttpGet("issues")]
     public async Task<ActionResult<ApiResponse<List<IssueDto>>>> Issues([FromQuery] Guid? sourceId, [FromQuery] Guid? jobId, [FromQuery] int take = 100, CancellationToken ct = default)
@@ -121,11 +205,21 @@ public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportS
     [HttpPost("offers/{id:guid}/review")]
     public async Task<ActionResult<ApiResponse<object>>> Review(Guid id, [FromBody] ReviewRequest req, CancellationToken ct)
     {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
         await admin.ReviewOfferAsync(id, req.Approve, CurrentUserId, ct);
         return OkResponse<object>(new { id, req.Approve });
     }
 
     [HttpPost("import")]
     [RequestSizeLimit(1_200_000)]
-    public async Task<ActionResult<ApiResponse<CsvImportResult>>> Import([FromBody] CsvImportRequest req, CancellationToken ct) => OkResponse(await csv.ImportAsync(req, ct));
+    public async Task<ActionResult<ApiResponse<CsvImportResult>>> Import([FromBody] CsvImportRequest req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse(await csv.ImportAsync(req, ct));
+    }
+
+    private async Task Require(string code, CancellationToken ct)
+    {
+        if (!await perms.HasAsync(CurrentUserId, code, ct)) throw AppException.Forbidden($"Cần quyền {code}");
+    }
 }

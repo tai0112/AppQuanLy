@@ -161,6 +161,8 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
 
         var rows = await Joined(includeHidden)
             .Where(x => req.StoreIds == null || req.StoreIds.Count == 0 || req.StoreIds.Contains(x.Store.Id))
+            // Giá quá thời hạn của nguồn (quality.maxPriceAgeHours) không vào giỏ — lỗi tải không gia hạn giá cũ
+            .Where(x => x.Source.MaxPriceAgeHours == null || x.Offer.ConfirmedAt >= now.AddHours(-(double)x.Source.MaxPriceAgeHours.Value))
             .Where(x => req.Region == null || x.Store.Region == req.Region || x.Store.Region == "VN")
             .Where(x => req.Channel == null || x.Offer.Channel == req.Channel)
             .ToListAsync(ct);

@@ -21,7 +21,7 @@ public sealed class GroceryJobQueue(IAppDbContext db, TimeProvider clock)
     public const int MaxAttempts = 5;
 
     public async Task<EnqueueResult> EnqueueAsync(Guid sourceId, string scope, string runKey, string trigger, Guid? requestedBy, int? limit, bool isTest, CancellationToken ct,
-        string kind = "crawl", int? configVersion = null)
+        string kind = "crawl", int? configVersion = null, string? inputJson = null)
     {
         var active = await ActiveFor(sourceId, scope, kind).FirstOrDefaultAsync(ct);
         if (active is not null) return new EnqueueResult(active.Id, false, active.Status);
@@ -31,7 +31,7 @@ public sealed class GroceryJobQueue(IAppDbContext db, TimeProvider clock)
         var job = new GroceryJob
         {
             Id = Guid.CreateVersion7(), SourceId = sourceId, ScopeKey = scope, RunKey = runKey, Trigger = trigger, Status = JobStatus.Queued,
-            RequestedBy = requestedBy, Limit = limit, IsTest = isTest, Kind = kind, ConfigVersion = configVersion,
+            RequestedBy = requestedBy, Limit = limit, IsTest = isTest, Kind = kind, ConfigVersion = configVersion, InputJson = inputJson,
         };
         db.Set<GroceryJob>().Add(job);
         try
@@ -140,12 +140,53 @@ public sealed class GroceryJobQueue(IAppDbContext db, TimeProvider clock)
         {
             var v = await db.Set<GrocerySourceVersion>().AsNoTracking().FirstOrDefaultAsync(x => x.SourceId == s.Id && x.Version == s.ActiveConfigVersion, ct);
             if (v is null || v.AdapterKey == "csv-manual" || SourceConfigValidator.Parse(v.ConfigJson) is not { } cfg) continue;
+            if (cfg.IsV2) { created += await EnqueueDueV2Async(s, v.Version, cfg, now, ct); continue; }
             if (!TimeOnly.TryParseExact(s.ScheduleTime, "HH:mm", out var at) || TimeOnly.FromTimeSpan(local.TimeOfDay) < at) continue;
             foreach (var st in cfg.Stores)
             {
                 var r = await EnqueueAsync(s.Id, st.Code, $"sched:{local:yyyy-MM-dd}", "schedule", null, null, false, ct, "crawl", v.Version);
                 if (r.Created) created++;
             }
+        }
+        return created;
+    }
+
+    /// <summary>
+    /// Schema 2: tìm sản phẩm (discoverAt, mỗi N ngày; hoặc ngay khi phiên bản chưa có mục tiêu) và cập nhật giá (refreshAt + rải đều RefreshRunsPerDay lượt / ngày)
+    /// là HAI lịch riêng theo giờ VN. Chỉ xếp lượt gần nhất đã tới giờ (bỏ lượt lỡ, không dồn). Kỳ chạy theo ngày + số lượt → gọi lại không tạo trùng.
+    /// </summary>
+    private async Task<int> EnqueueDueV2Async(GrocerySource s, int version, SourceConfigDoc cfg, DateTimeOffset now, CancellationToken ct)
+    {
+        var local = now.ToOffset(VietnamOffset);
+        var minutes = (int)local.TimeOfDay.TotalMinutes;
+        var sch = cfg.Schedule ?? new ScheduleDoc();
+        var created = 0;
+        var listOnly = cfg.Discovery?.Type is null or GroceryV3.Discovery.List;
+        foreach (var st in cfg.Stores)
+        {
+            var hasTargets = await db.Set<GroceryCrawlTarget>().AnyAsync(t => t.SourceId == s.Id && t.ScopeKey == st.Code && t.ConfigVersion == version, ct);
+            if (!listOnly && TimeOnly.TryParseExact(sch.DiscoverAt, "HH:mm", out var da))
+            {
+                var dayNo = DateOnly.FromDateTime(local.DateTime).DayNumber;
+                var dueToday = dayNo % Math.Max(1, sch.DiscoverEveryDays) == 0 && minutes >= da.Hour * 60 + da.Minute;
+                if (dueToday || !hasTargets)
+                {
+                    var key = dueToday ? $"disc:{local:yyyy-MM-dd}" : $"disc:first:v{version}";
+                    if ((await EnqueueAsync(s.Id, st.Code, key, "schedule", null, null, false, ct, GroceryV3.Kinds.Discover, version)).Created) created++;
+                }
+            }
+            if (!hasTargets || !TimeOnly.TryParseExact(sch.RefreshAt, "HH:mm", out var ra)) continue;
+            var runs = Math.Clamp(sch.RefreshRunsPerDay, 1, 24);
+            var step = 1440 / runs;
+            var start = ra.Hour * 60 + ra.Minute;
+            int? latest = null;
+            for (var n = 0; n < runs; n++)
+            {
+                var slot = (start + n * step) % 1440;
+                if (slot <= minutes && (latest is null || slot > (start + latest.Value * step) % 1440)) latest = n;
+            }
+            if (latest is { } ln && (await EnqueueAsync(s.Id, st.Code, $"refresh:{local:yyyy-MM-dd}:{ln}", "schedule", null, null, false, ct, GroceryV3.Kinds.Refresh, version)).Created)
+                created++;
         }
         return created;
     }

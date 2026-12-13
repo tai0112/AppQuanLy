@@ -75,6 +75,9 @@ public class GrocerySource : BaseEntity
 
     [Description("Phiên bản parser")]
     public string? ParserVersion { get; set; }
+
+    [Description("Giá cũ hơn số giờ này không dùng cho giỏ (theo cấu hình đang chạy, NULL = mặc định hệ thống)")]
+    public int? MaxPriceAgeHours { get; set; }
 }
 
 /// <summary>Phạm vi bán: chi nhánh đã xác minh, hoặc phạm vi web mặc định (không xác minh được chi nhánh → giá tham khảo).</summary>
@@ -304,6 +307,12 @@ public class GroceryJob : BaseEntity
 
     [Description("Báo cáo tạm của lượt chạy thử (tối đa 10 mặt hàng, không phải bảng giá)")]
     public string? ReportJson { get; set; }
+
+    [Description("Tham số lượt (URL mẫu khảo sát, số mẫu xem thử…) — không chứa bí mật")]
+    public string? InputJson { get; set; }
+
+    [Description("Quản trị yêu cầu dừng: worker dừng trước yêu cầu mạng kế tiếp")]
+    public DateTimeOffset? CancelRequestedAt { get; set; }
 }
 
 /// <summary>
@@ -361,6 +370,9 @@ public class GroceryWorker : BaseEntity
     public string Mode { get; set; } = "loop";
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset HeartbeatAt { get; set; }
+
+    [Description("Khả năng của worker (schema, bộ đọc, kiểu tìm trang) — API dùng để báo thiếu bộ đọc")]
+    public string? CapabilitiesJson { get; set; }
 }
 
 /// <summary>Kế hoạch đi chợ của một người: đầu vào, snapshot giá, trạng thái mua, giao dịch đã tạo.</summary>
@@ -401,4 +413,130 @@ public class ShoppingItem : OwnedEntity
     public bool IsBought { get; set; }
     public bool IsEstimate { get; set; }
     public int SortOrder { get; set; }
+}
+
+/// <summary>
+/// Chính sách tên miền dùng chung cho API và worker: chỉ miền <c>approved</c> mới được tải. Thu hồi có hiệu lực trước yêu cầu mạng kế tiếp.
+/// Danh sách cấm cấp máy chủ (Grocery:BlockedHosts) luôn thắng. Bộ đếm theo ngày + lượt tải kế tiếp = giới hạn chung cho mọi worker.
+/// </summary>
+[Description("Đi chợ: chính sách tên miền được phép thu thập (duyệt / thu hồi, giới hạn tốc độ)")]
+public class GroceryHostPolicy : BaseEntity
+{
+    [Description("Tên miền chính xác (chữ thường, không cổng)")]
+    public string Host { get; set; } = null!;
+
+    [Description("pending, approved, revoked")]
+    public string Status { get; set; } = "pending";
+
+    [Description("Tiền tố đường dẫn được phép, phân tách dấu phẩy (NULL = toàn miền)")]
+    public string? PathPrefixes { get; set; }
+
+    [Description("Giãn cách tối thiểu giữa hai yêu cầu tới miền (giây, mọi worker)")]
+    public int MinDelaySeconds { get; set; } = 5;
+
+    [Description("Ngân sách yêu cầu mỗi ngày (giờ VN) cho toàn miền, gồm chạy thử, phân trang và thử lại")]
+    public int MaxRequestsPerDay { get; set; } = 1000;
+
+    [Description("URL điều kiện sử dụng đã đọc")]
+    public string? TermsUrl { get; set; }
+
+    [Description("Căn cứ duyệt (robots, điều khoản, mục đích)")]
+    public string? Basis { get; set; }
+
+    public Guid? RequestedBy { get; set; }
+    public Guid? ReviewedBy { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+
+    [Description("Lý do duyệt / thu hồi gần nhất")]
+    public string? ReviewNote { get; set; }
+
+    [Description("admin hoặc appsettings (chuyển một lần từ Grocery:ApprovedHosts)")]
+    public string CreatedFrom { get; set; } = "admin";
+
+    [Description("Ngày đếm (yyyy-MM-dd giờ VN)")]
+    public string? UsageDay { get; set; }
+
+    [Description("Số yêu cầu đã cấp trong ngày")]
+    public int UsageCount { get; set; }
+
+    [Description("Thời điểm sớm nhất được gửi yêu cầu kế tiếp tới miền (UTC)")]
+    public DateTimeOffset? NextFetchAt { get; set; }
+}
+
+/// <summary>
+/// Mục tiêu thu thập (URL sản phẩm hoặc trang danh sách) tìm được bởi bước khám phá — tách khỏi ConfigJson, không giới hạn 500 đường dẫn.
+/// Khoá: nguồn + phạm vi + phiên bản + băm URL. Lượt cập nhật giá lấy mục đến hạn theo lô, đẩy hạn sau khi xử lý → luân phiên, không quay lại lô đầu.
+/// </summary>
+[Description("Đi chợ: mục tiêu thu thập (URL đã khám phá, lịch đến hạn)")]
+public class GroceryCrawlTarget : BaseEntity
+{
+    public Guid SourceId { get; set; }
+    public string ScopeKey { get; set; } = "web-default";
+    public int ConfigVersion { get; set; }
+
+    [Description("product (trang chi tiết) hoặc page (trang danh sách đọc nhiều mặt hàng)")]
+    public string TargetKind { get; set; } = "product";
+
+    [Description("URL chuẩn hoá (https, bỏ tham số theo dõi, giữ biến thể / chi nhánh)")]
+    public string Url { get; set; } = null!;
+
+    [Description("SHA-256 của URL chuẩn hoá")]
+    public string UrlHash { get; set; } = null!;
+
+    [Description("Mã sản phẩm đọc được (để hợp nhất URL trùng)")]
+    public string? Sku { get; set; }
+
+    [Description("active, duplicate, error")]
+    public string Status { get; set; } = "active";
+
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+    public DateTimeOffset? LastAttemptAt { get; set; }
+    public DateTimeOffset? LastSuccessAt { get; set; }
+
+    [Description("Đến hạn cập nhật lúc (UTC)")]
+    public DateTimeOffset NextDueAt { get; set; }
+
+    public int ErrorCount { get; set; }
+    public string? LastErrorCode { get; set; }
+    public string? Etag { get; set; }
+    public string? LastModifiedHeader { get; set; }
+    public bool IsTest { get; set; }
+}
+
+/// <summary>Danh sách mục của một lượt, cố định trước khi chạy (thêm liên kết giữa chừng không làm lệch checkpoint).</summary>
+[Description("Đi chợ: mục cố định của một lượt cập nhật / khám phá")]
+public class GroceryRunItem : BaseEntity
+{
+    public Guid JobId { get; set; }
+    public int Position { get; set; }
+    public Guid? TargetId { get; set; }
+    public string Url { get; set; } = null!;
+
+    [Description("pending, ok, failed, skipped")]
+    public string Status { get; set; } = "pending";
+
+    public int Attempts { get; set; }
+    public string? ErrorCode { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+}
+
+/// <summary>Nhật ký quản trị Đi chợ: ai, làm gì, phiên bản nào, khi nào, vì sao. Không lưu cookie, mật khẩu hay HTML thô.</summary>
+[Description("Đi chợ: nhật ký thao tác quản trị")]
+public class GroceryAuditEvent : BaseEntity
+{
+    public Guid? ActorUserId { get; set; }
+
+    [Description("source.create, version.activate, host.approve, host.revoke, job.cancel…")]
+    public string Action { get; set; } = null!;
+
+    public Guid? SourceId { get; set; }
+    public Guid? HostPolicyId { get; set; }
+    public int? ConfigVersion { get; set; }
+    public string? Reason { get; set; }
+
+    [Description("Thay đổi chính (JSON ngắn)")]
+    public string? DetailJson { get; set; }
+
+    public DateTimeOffset OccurredAt { get; set; }
 }

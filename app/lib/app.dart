@@ -34,6 +34,7 @@ import 'features/market.dart';
 import 'features/market_admin.dart';
 import 'features/grocery.dart';
 import 'features/grocery_admin.dart';
+import 'features/grocery_admin_wizard.dart';
 import 'features/recurring.dart';
 import 'features/reminders.dart';
 import 'features/important_dates.dart';
@@ -270,6 +271,11 @@ final router = GoRouter(
     GoRoute(path: '/admin', pageBuilder: (c, s) => _page(s, const AdminPage())),
     GoRoute(path: '/admin/market', pageBuilder: (c, s) => _page(s, const MarketAdminPage())),
     GoRoute(path: '/admin/grocery', pageBuilder: (c, s) => _page(s, const GroceryAdminPage())),
+    GoRoute(path: '/admin/grocery/new', pageBuilder: (c, s) => _page(s, const GroceryWizardPage())),
+    GoRoute(
+      path: '/admin/grocery/source/:id/wizard',
+      pageBuilder: (c, s) => _page(s, GroceryWizardPage(sourceId: s.pathParameters['id']!)),
+    ),
     GoRoute(
       path: '/admin/grocery/source/:id',
       pageBuilder: (c, s) => _page(s, GrocerySourceAdminPage(id: s.pathParameters['id']!)),

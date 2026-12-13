@@ -142,6 +142,7 @@ public static class BasketOptimizer
         if (o.PriceVnd <= 0) return "Chưa có giá";
         if (o.Availability == GroceryConst.Avail.OutOfStock) return "Hết hàng";
         if (o.PriceType is GroceryConst.PriceTypes.Combo or GroceryConst.PriceTypes.Member) return "Giá combo / hội viên không áp cho hàng lẻ";
+        if (o.PriceType == GroceryConst.PriceTypes.Condition) return "Giá có điều kiện chưa xác minh được — không dùng làm giá mua";
         if (o.ValidUntil is { } vu && vu <= now) return "Ưu đãi đã hết hạn";
         if (o.PackQuantity is not { } q || q <= 0 || o.PackUnit is null) return "Thiếu quy cách";
         if (o.PackUnit != unit) return "Khác đơn vị";

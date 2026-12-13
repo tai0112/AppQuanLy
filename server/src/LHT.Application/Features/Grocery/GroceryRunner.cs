@@ -13,7 +13,8 @@ public sealed record RunRequest(
     string Label, // live | fixture
     string RunKey,
     int MaxRetries = 2,
-    int ParserBrokenThreshold = 5);
+    int ParserBrokenThreshold = 5,
+    Func<Uri, CancellationToken, Task<string?>>? Gate = null);
 
 public sealed record PageResult(
     int Index,
@@ -120,7 +121,7 @@ public sealed class GroceryRunner(IGroceryFetcher fetcher, IEnumerable<IGroceryS
             else
             {
                 var (etag, lastMod) = sink.Validators(url);
-                var fr = await FetchWithRetryAsync(url, etag, lastMod, req.MaxRetries, ct);
+                var fr = await FetchWithRetryAsync(url, etag, lastMod, req.MaxRetries, ct, req.Gate);
                 counters.Read++;
                 var at = clock.GetUtcNow();
                 switch (fr.Status)
@@ -166,6 +167,12 @@ public sealed class GroceryRunner(IGroceryFetcher fetcher, IEnumerable<IGroceryS
                         counters.Failed++;
                         outcome = "blocked"; stop = fr.ErrorCode ?? Err.Blocked; pause = at + BlockedPause; stopAfter = true;
                         break;
+                    case FetchStatus.Failed when GateStop(fr.ErrorCode) is { } gs:
+                        // Cổng chặn TRƯỚC khi gửi yêu cầu: trang chưa xử lý, dừng đúng lý do (không tạm dừng nguồn, không đổi giá)
+                        page = new PageResult(i, url.ToString(), "error", fr.ErrorCode, null, [], 0, at, null, null);
+                        counters.Read--;
+                        outcome = gs; stop = fr.ErrorCode; stopAfter = true;
+                        break;
                     case FetchStatus.Failed when fr.ErrorCode is Err.RobotsUnavailable or Err.RobotsDisallow:
                         page = new PageResult(i, url.ToString(), "error", fr.ErrorCode, null, [], fr.HttpStatus, at, null, null);
                         counters.Failed++;
@@ -182,8 +189,9 @@ public sealed class GroceryRunner(IGroceryFetcher fetcher, IEnumerable<IGroceryS
             }
 
             pages.Add(page);
-            // Trang dừng nguồn (429 / 403 / CAPTCHA) chưa được xử lý xong → lần sau chạy lại từ trang này
-            next = stopAfter && outcome is "deferred" or "blocked" ? i : i + 1;
+            // Trang dừng nguồn (429 / 403 / CAPTCHA / cổng chặn) chưa được xử lý xong → lần sau chạy lại từ trang này
+            next = stopAfter && outcome is "deferred" or "blocked" or "stopped" or "canceled" or "blocked_policy" ? i : i + 1;
+            if (stopAfter && outcome is "stopped" or "canceled" or "blocked_policy") break; // không ghi trang chưa tải
             if (!await sink.OnPageAsync(page, next, counters, ct))
             {
                 outcome = "lease_lost"; stop = Err.LeaseLost;
@@ -200,10 +208,23 @@ public sealed class GroceryRunner(IGroceryFetcher fetcher, IEnumerable<IGroceryS
         return new RunReport(req.SourceKey, req.Label, req.RunKey, adapter.ParserVersion, started, clock.GetUtcNow(), pages, outcome, stop, pause, next);
     }
 
-    private async Task<FetchResult> FetchWithRetryAsync(Uri url, string? etag, string? lastMod, int maxRetries, CancellationToken ct)
+    /// <summary>Mã lỗi do cổng trả về → kết quả lượt (null = không phải lỗi cổng).</summary>
+    public static string? GateStop(string? code) => code switch
+    {
+        GroceryV3.Err.Canceled => "canceled",
+        GroceryV3.Err.HostRevoked or GroceryV3.Err.HostPending or GroceryV3.Err.HostBlocked or GroceryV3.Err.PathOutOfScope => "blocked_policy",
+        GroceryV3.Err.DailyBudget => "deferred",
+        Err.SourceDisabled or Err.ConfigChanged or GroceryV3.Err.SourcePaused => "stopped",
+        _ => null,
+    };
+
+    private async Task<FetchResult> FetchWithRetryAsync(Uri url, string? etag, string? lastMod, int maxRetries, CancellationToken ct,
+        Func<Uri, CancellationToken, Task<string?>>? gate = null)
     {
         for (var attempt = 0; ; attempt++)
         {
+            // Mọi lần tải (kể cả thử lại) đi qua cổng chính sách miền / ngân sách / huỷ
+            if (gate is not null && await gate(url, ct) is { } stop) return FetchResult.Error(FetchStatus.Failed, stop);
             var r = await fetcher.FetchAsync(url, etag, lastMod, ct);
             if (r.Status != FetchStatus.Transient || attempt >= maxRetries) return r;
             await _delay(TimeSpan.FromSeconds(2 * Math.Pow(2, attempt)), ct);

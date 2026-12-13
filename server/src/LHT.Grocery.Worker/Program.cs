@@ -50,6 +50,13 @@ var config = builder.Configuration;
 builder.Services.Configure<WorkerOptions>(config.GetSection("Grocery:Worker"));
 var fetchOpt = config.GetSection("Grocery:Fetch").Get<GroceryFetchOptions>() ?? new GroceryFetchOptions();
 fetchOpt.ApprovedHosts = config.GetSection("Grocery:ApprovedHosts").Get<List<string>>() ?? [];
+fetchOpt.BlockedHosts = config.GetSection("Grocery:BlockedHosts").Get<List<string>>() ?? [];
+var needsDb = !(cli.DryRun || cli.Offline);
+// Có SQL: miền chỉ được tải sau khi cổng chính sách miền (SQL, dùng chung mọi worker) cho phép. Probe / offline: danh sách cục bộ.
+var hostAllow = new GroceryHostAllowList();
+if (needsDb) fetchOpt.AllowList = hostAllow;
+builder.Services.AddSingleton(hostAllow);
+builder.Services.AddSingleton<IGroceryHtml, AngleSharpGroceryHtml>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddGroceryAdapters();
 builder.Services.AddHttpClient("grocery", c => c.Timeout = Timeout.InfiniteTimeSpan).ConfigurePrimaryHttpMessageHandler(SafeGroceryFetcher.CreateHandler);
@@ -59,7 +66,6 @@ builder.Services.AddSingleton<IGroceryFetcher>(sp => cli.Fixture is { } fx
 builder.Services.AddSingleton(sp => new GroceryRunner(sp.GetRequiredService<IGroceryFetcher>(), sp.GetServices<IGrocerySourceAdapter>(), sp.GetRequiredService<TimeProvider>(),
     cli.Fixture is not null ? (_, _) => Task.CompletedTask : null));
 
-var needsDb = !(cli.DryRun || cli.Offline);
 var cs = config.GetConnectionString("Default");
 if (needsDb)
 {
@@ -68,11 +74,18 @@ if (needsDb)
     if (cli.RequireDevDb && DevDbGuard.Check(cs, allowed) is { } why) { Console.Error.WriteLine($"Từ chối: {why}. Lệnh *-dev chỉ ghi vào CSDL dev đã cấu hình."); return 2; }
     builder.Services.AddInfrastructure(config);
     builder.Services.AddGroceryCore(config);
+    builder.Services.AddScoped(sp => new GroceryHostGate(sp.GetRequiredService<IAppDbContext>(), sp.GetRequiredService<IOptionsMonitor<GroceryOptions>>(),
+        sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<GroceryHostAllowList>(), cli.Fixture is not null ? (_, _) => Task.CompletedTask : null));
+    builder.Services.AddScoped(sp => new GroceryV3Executor(sp.GetRequiredService<IAppDbContext>(), sp.GetRequiredService<GroceryJobQueue>(),
+        sp.GetRequiredService<GroceryIngestService>(), sp.GetRequiredService<GroceryRunner>(), sp.GetRequiredService<IGroceryFetcher>(),
+        sp.GetRequiredService<GroceryHostGate>(), sp.GetRequiredService<IGroceryHtml>(), sp.GetRequiredService<TimeProvider>()));
     builder.Services.AddScoped(sp => new GroceryJobExecutor(sp.GetRequiredService<IAppDbContext>(), sp.GetRequiredService<GroceryJobQueue>(),
         sp.GetRequiredService<GroceryIngestService>(), sp.GetRequiredService<GroceryRunner>(), sp.GetRequiredService<TimeProvider>())
     {
         DelayOverride = cli.Fixture is not null ? _ => TimeSpan.Zero : null,
         FixtureMode = cli.Fixture is not null,
+        V3 = sp.GetRequiredService<GroceryV3Executor>(),
+        HostGate = sp.GetRequiredService<GroceryHostGate>(),
     });
     if (cli.Loop) builder.Services.AddHostedService<GroceryWorkerService>();
 }
@@ -258,7 +271,13 @@ internal static class Commands
         var sp = scope.ServiceProvider;
         var db = sp.GetRequiredService<IAppDbContext>();
         if (!await db.Database.CanConnectAsync(ct)) { Console.Error.WriteLine("Không kết nối được CSDL"); return 5; }
-        if (cli.RequireDevDb) await sp.GetRequiredService<GrocerySeeder>().SeedAsync(ct);
+        if (cli.RequireDevDb)
+        {
+            await sp.GetRequiredService<GrocerySeeder>().SeedAsync(ct);
+            // Dev: miền trong cấu hình cục bộ → chính sách SQL (idempotent; miền đã thu hồi KHÔNG được duyệt lại)
+            var seedHosts = sp.GetRequiredService<IConfiguration>().GetSection("Grocery:ApprovedHosts").Get<List<string>>() ?? [];
+            await sp.GetRequiredService<GroceryHostPolicyService>().SeedFromSettingsAsync(seedHosts, ct);
+        }
         var source = await db.Set<GrocerySource>().AsNoTracking().FirstOrDefaultAsync(s => s.Key == cli.Source, ct);
         if (source is null && cli.BootstrapDev && cli.RequireDevDb && LocalSources.Load(AppContext.BaseDirectory).FirstOrDefault(s => s.Key == cli.Source) is { } loc)
         {

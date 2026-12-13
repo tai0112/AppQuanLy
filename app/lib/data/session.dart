@@ -38,6 +38,9 @@ class Perm {
   static const qtGiaThiTruong = 'QUAN_TRI.GIA_THI_TRUONG';
   static const qtChuoiDangBai = 'QUAN_TRI.CHUOI_DANG_BAI';
   static const qtDiCho = 'QUAN_TRI.DI_CHO';
+  static const qtDiChoDuyetMien = 'QUAN_TRI.DI_CHO_DUYET_MIEN';
+  static const qtDiChoVanHanh = 'QUAN_TRI.DI_CHO_VAN_HANH';
+  static const qtDiChoCongBo = 'QUAN_TRI.DI_CHO_CONG_BO';
 
   /// Chức năng cá nhân dùng được khi chưa đăng nhập (offline).
   static const offline = {giaoDich, taiKhoan, thongKe, danhMuc, dinhMuc, huTietKiem, congNo, taiSanRong, tienDien, ngayYeu, chuKy, nhacNho, lichTrinh};

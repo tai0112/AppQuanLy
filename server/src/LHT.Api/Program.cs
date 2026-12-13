@@ -167,6 +167,9 @@ var app = builder.Build();
             await db.Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<PermissionSeeder>().SeedAsync();
             await scope.ServiceProvider.GetRequiredService<LHT.Application.Features.Grocery.GrocerySeeder>().SeedAsync();
+            // V3: Grocery:ApprovedHosts → chính sách miền SQL (một lần, idempotent; miền đã thu hồi không được duyệt lại khi khởi động)
+            await scope.ServiceProvider.GetRequiredService<LHT.Application.Features.Grocery.GroceryHostPolicyService>()
+                .SeedFromSettingsAsync(config.GetSection("Grocery:ApprovedHosts").Get<List<string>>() ?? [], CancellationToken.None);
             break;
         }
         catch (Exception ex) when (DateTime.UtcNow < waitUntil && ex is Microsoft.Data.SqlClient.SqlException or TimeoutException or InvalidOperationException)

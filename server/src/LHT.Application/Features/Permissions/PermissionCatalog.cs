@@ -48,6 +48,9 @@ public static class PermissionCatalog
             new(Perm.QuanTriPhatHanhApp, "Phát hành bản cập nhật Android", "/admin/app-releases", "system_update", false),
             new(Perm.QuanTriChuoiDangBai, "Chuỗi đăng bài", "/admin/streaks", "local_fire_department", false),
             new(Perm.QuanTriDiCho, "Nguồn giá Đi chợ", "/admin/grocery", "storefront", false),
+            new(Perm.QuanTriDiChoDuyetMien, "Đi chợ: duyệt miền website", "/admin/grocery", "verified_user", false),
+            new(Perm.QuanTriDiChoVanHanh, "Đi chợ: vận hành lượt thu thập", "/admin/grocery", "play_circle", false),
+            new(Perm.QuanTriDiChoCongBo, "Đi chợ: kích hoạt & công bố giá", "/admin/grocery", "publish", false),
         ]),
     ];
 }

@@ -268,10 +268,26 @@ class GroceryAdminApi {
   Future<Map<String, dynamic>> create(Map<String, dynamic> body) => api.post<Map<String, dynamic>>('$_b/sources', body);
   Future<Map<String, dynamic>> patch(String id, Map<String, dynamic> body) => api.patch<Map<String, dynamic>>('$_b/sources/$id', body);
   Future<Map<String, dynamic>> clone(String id, String key, String name) => api.post<Map<String, dynamic>>('$_b/sources/$id/clone', {'key': key, 'name': name});
-  Future<Map<String, dynamic>> preview(String id, int version) => api.post<Map<String, dynamic>>('$_b/sources/$id/versions/$version/preview');
-  Future<Map<String, dynamic>> activate(String id, int version) => api.post<Map<String, dynamic>>('$_b/sources/$id/versions/$version/activate');
-  Future<Map<String, dynamic>> rollback(String id) => api.post<Map<String, dynamic>>('$_b/sources/$id/rollback');
-  Future<Map<String, dynamic>> runNow(String id) => api.post<Map<String, dynamic>>('$_b/sources/$id/runs');
+  Future<Map<String, dynamic>> preview(String id, int version, {String? scope}) =>
+      api.post<Map<String, dynamic>>('$_b/sources/$id/versions/$version/preview', scope == null ? null : {'scope': scope});
+  Future<Map<String, dynamic>> discoverPreview(String id, int version, {String? scope}) =>
+      api.post<Map<String, dynamic>>('$_b/sources/$id/versions/$version/discover-preview', {'scope': ?scope});
+  Future<Map<String, dynamic>> activate(String id, int version, {bool confirmPrices = false, String? reason}) =>
+      api.post<Map<String, dynamic>>('$_b/sources/$id/versions/$version/activate', {'confirmPrices': confirmPrices, 'reason': ?reason});
+  Future<Map<String, dynamic>> rollback(String id, {int? toVersion, String? reason}) =>
+      api.post<Map<String, dynamic>>('$_b/sources/$id/rollback', {'toVersion': ?toVersion, 'reason': ?reason});
+  Future<Map<String, dynamic>> runNow(String id, {String? kind}) => api.post<Map<String, dynamic>>('$_b/sources/$id/runs', {'kind': ?kind});
+  Future<Map<String, dynamic>> inspect(String id, List<String> urls) => api.post<Map<String, dynamic>>('$_b/sources/$id/inspect', {'urls': urls});
+  Future<Map<String, dynamic>> targets(String id, {String? scope, String? status, int page = 1, int pageSize = 50}) =>
+      api.get<Map<String, dynamic>>('$_b/sources/$id/targets', query: {'scope': ?scope, 'status': ?status, 'page': page, 'pageSize': pageSize});
+  Future<Map<String, dynamic>> cancelJob(String jobId, {String? reason}) => api.post<Map<String, dynamic>>('$_b/jobs/$jobId/cancel', {'reason': ?reason});
+  Future<List<Map<String, dynamic>>> templates() async => _list(await api.get<List<dynamic>>('$_b/templates'));
+  Future<List<Map<String, dynamic>>> audit({String? sourceId, int take = 100}) async =>
+      _list(await api.get<List<dynamic>>('$_b/audit', query: {'sourceId': ?sourceId, 'take': take}));
+  Future<List<Map<String, dynamic>>> hostPolicies() async => _list(await api.get<List<dynamic>>('$_b/host-policies'));
+  Future<Map<String, dynamic>> requestHost(Map<String, dynamic> body) => api.post<Map<String, dynamic>>('$_b/host-policies', body);
+  Future<Map<String, dynamic>> approveHost(String id, Map<String, dynamic> body) => api.post<Map<String, dynamic>>('$_b/host-policies/$id/approve', body);
+  Future<Map<String, dynamic>> revokeHost(String id, String reason) => api.post<Map<String, dynamic>>('$_b/host-policies/$id/revoke', {'reason': reason});
   Future<List<Map<String, dynamic>>> jobs({String? sourceId, int take = 30}) async =>
       _list(await api.get<List<dynamic>>('$_b/jobs', query: {'sourceId': ?sourceId, 'take': take}));
   Future<Map<String, dynamic>> job(String id) => api.get<Map<String, dynamic>>('$_b/jobs/$id');

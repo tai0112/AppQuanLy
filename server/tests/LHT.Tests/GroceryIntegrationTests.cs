@@ -55,6 +55,8 @@ public sealed class GroceryIntegrationTests : IAsyncLifetime
         await using var db = CreateDb();
         await db.Database.MigrateAsync();
         await new GrocerySeeder(db).SeedAsync(default);
+        // V3: miền đã duyệt nằm trong chính sách miền SQL (chuyển một lần từ Grocery:ApprovedHosts)
+        await new GroceryHostPolicyService(db, new Monitor(Options), _clock).SeedFromSettingsAsync(GroceryFixtures.Hosts, default);
     }
 
     public async Task DisposeAsync()
@@ -517,6 +519,12 @@ public sealed class GroceryIntegrationTests : IAsyncLifetime
         Assert.True(await perms.HasAsync(u, Perm.DiCho));
         Assert.False(await perms.HasAsync(u, Perm.QuanTriDiCho));
         Assert.True(await perms.HasAsync(ad, Perm.QuanTriDiCho));
+        // V3: bốn quyền tách — người dùng thường không có quyền nào; quản trị cá nhân (ADMIN) có đủ cả bốn
+        foreach (var code in new[] { Perm.QuanTriDiChoDuyetMien, Perm.QuanTriDiChoVanHanh, Perm.QuanTriDiChoCongBo })
+        {
+            Assert.False(await perms.HasAsync(u, code));
+            Assert.True(await perms.HasAsync(ad, code));
+        }
     }
     [Fact]
     public async Task GI13_All_read_endpoints_translate_to_sql()

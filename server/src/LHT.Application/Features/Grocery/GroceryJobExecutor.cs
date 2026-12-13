@@ -7,7 +7,8 @@ using static LHT.Application.Features.Grocery.GroceryConst;
 namespace LHT.Application.Features.Grocery;
 
 public sealed record PreviewItem(string Status, string? Sku, string? Variant, string? Name, long? PriceVnd, long? ListPriceVnd, string? Availability,
-    decimal? PackQuantity, string? PackUnit, bool IsWeighed, string? ProductKey, string StoreCode, string StoreName, bool BranchVerified, string Url, string? Reason, string? StoreEcho);
+    decimal? PackQuantity, string? PackUnit, bool IsWeighed, string? ProductKey, string StoreCode, string StoreName, bool BranchVerified, string Url, string? Reason, string? StoreEcho,
+    IReadOnlyDictionary<string, string?>? Raw = null, string? PriceIssue = null, DateTimeOffset? ValidUntil = null, string? Conditions = null);
 
 public sealed record PreviewReport(string SourceKey, int ConfigVersion, string AdapterKey, string Outcome, string? StopCode, int Pages, int ValidItems, int ItemErrors,
     IReadOnlyList<PreviewItem> Items, DateTimeOffset StartedAt, DateTimeOffset FinishedAt, string Note);
@@ -51,16 +52,28 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
 
     private bool IsTest(GroceryJob job) => job.IsTest || FixtureMode;
 
+    /// <summary>Lượt V3 (khảo sát, khám phá, cập nhật theo mục tiêu, chạy thử schema 2). null = worker cũ chưa hỗ trợ → lỗi riêng nguồn đó.</summary>
+    public GroceryV3Executor? V3 { get; set; }
+
+    /// <summary>Cổng chính sách miền / ngân sách / huỷ cho MỌI yêu cầu mạng (cả lượt schema 1). null = không SQL chính sách (test cũ).</summary>
+    public GroceryHostGate? HostGate { get; set; }
+
+    private static readonly string[] ActiveKinds = [GroceryV3.Kinds.Crawl, GroceryV3.Kinds.Refresh, GroceryV3.Kinds.Discover];
+
     public async Task<JobExecution> ExecuteAsync(GroceryJob job, string owner, CancellationToken ct)
     {
         var source = await db.Set<GrocerySource>().AsNoTracking().FirstOrDefaultAsync(s => s.Id == job.SourceId, ct);
         if (source is null) return await FinishAsync(job, owner, JobStatus.Failed, "SOURCE_MISSING", null, ct);
+        if (job.CancelRequestedAt is not null) return await FinishAsync(job, owner, JobStatus.Canceled, GroceryV3.Err.Canceled, null, ct);
+        if (job.Kind == GroceryV3.Kinds.Inspect)
+            return V3 is null ? await FailSourceAsync(job, owner, source, GroceryV3.Err.SchemaUnsupported, "Worker chưa hỗ trợ khảo sát (cập nhật worker)", ct)
+                : await V3.InspectAsync(job, source, owner, ct);
         var version = job.ConfigVersion is { } cv
             ? await db.Set<GrocerySourceVersion>().AsNoTracking().FirstOrDefaultAsync(v => v.SourceId == source.Id && v.Version == cv, ct)
             : null;
         if (version is null) return await FailSourceAsync(job, owner, source, Err.ConfigMissing, "Nguồn chưa có cấu hình đang chạy — cần tạo nháp, chạy thử, kích hoạt", ct);
         var preview = job.Kind == "preview";
-        if (!preview && (!source.CollectEnabled || source.ActiveConfigVersion != version.Version))
+        if (ActiveKinds.Contains(job.Kind) && (!source.CollectEnabled || source.ActiveConfigVersion != version.Version))
             return await FinishAsync(job, owner, JobStatus.Canceled, source.CollectEnabled ? Err.ConfigChanged : Err.SourceDisabled, null, ct);
         var cfg = SourceConfigValidator.Parse(version.ConfigJson);
         if (cfg is null) return await FailSourceAsync(job, owner, source, Err.ConfigInvalid, "Cấu hình không đọc được", ct, version);
@@ -68,12 +81,29 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
         if (adapter is null)
             return await FailSourceAsync(job, owner, source, Err.AdapterMissing, $"Chưa có bộ đọc '{version.AdapterKey}' trong worker — cần adapter riêng / cập nhật worker", ct, version);
 
+        if (cfg.IsV2 || job.Kind is GroceryV3.Kinds.Discover or GroceryV3.Kinds.DiscoverPreview or GroceryV3.Kinds.Refresh)
+        {
+            if (V3 is null || !cfg.IsV2)
+                return await FailSourceAsync(job, owner, source, GroceryV3.Err.SchemaUnsupported,
+                    cfg.IsV2 ? "Worker chưa hỗ trợ schema 2 — cập nhật worker" : "Kiểu lượt này cần cấu hình schema 2", ct, version);
+            return job.Kind switch
+            {
+                GroceryV3.Kinds.Preview => await V3.PreviewAsync(job, source, version, cfg, adapter, owner, ct),
+                GroceryV3.Kinds.DiscoverPreview => await V3.DiscoverPreviewAsync(job, source, version, cfg, adapter, owner, ct),
+                GroceryV3.Kinds.Discover => await V3.DiscoverAsync(job, source, version, cfg, adapter, owner, ct),
+                _ => await V3.RefreshAsync(job, source, version, cfg, adapter, owner, ct), // crawl / refresh của schema 2 = cập nhật theo mục tiêu
+            };
+        }
+
         var scope = cfg.StoreOrDefault(job.ScopeKey);
         var paths = cfg.Paths.Take(Math.Max(1, cfg.MaxPages)).ToList();
         if (preview) paths = paths.Take(PreviewMaxItems).ToList();
         var urls = paths.Select(p => cfg.UrlFor(p, scope)).ToList();
         var delay = DelayOverride?.Invoke(cfg) ?? TimeSpan.FromSeconds(Math.Max(5, cfg.MinDelaySeconds));
-        var req = new RunRequest(source.Key, version.AdapterKey, cfg, urls, preview ? 0 : job.Checkpoint, job.Limit, delay, IsTest(job) ? "fixture" : "live", job.RunKey);
+        Func<Uri, CancellationToken, Task<string?>>? gate = HostGate is null ? null
+            : (u, c) => HostGate.AcquireAsync(u, new GroceryHostGate.Context(job.Id, source.Id, version.Version, !preview, cfg.MinDelaySeconds), c);
+        var req = new RunRequest(source.Key, version.AdapterKey, cfg, urls, preview ? 0 : job.Checkpoint, job.Limit, delay, IsTest(job) ? "fixture" : "live", job.RunKey,
+            Gate: gate);
 
         if (preview) return await PreviewAsync(job, owner, source, version, cfg, scope, req, adapter.ParserVersion, ct);
 
@@ -82,15 +112,7 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
         var report = await runner.RunAsync(req, sink, ct);
         if (report.Outcome == "lease_lost" && sink.StopReason is Err.LeaseLost) return new JobExecution(job.Id, "lease_lost", Err.LeaseLost, report);
 
-        var (status, code) = report.Outcome switch
-        {
-            "lease_lost" => (JobStatus.Canceled, sink.StopReason),
-            "succeeded" => (JobStatus.Succeeded, (string?)null),
-            "partial" => (JobStatus.Partial, null),
-            "deferred" => (JobStatus.Deferred, report.StopCode),
-            "canceled" => (JobStatus.Canceled, "CANCELED"),
-            _ => (JobStatus.Failed, report.StopCode),
-        };
+        var (status, code) = GroceryV3Executor.MapOutcome(report, sink.StopReason);
         var now = clock.GetUtcNow();
         await db.Set<GrocerySource>().Where(s => s.Id == source.Id).ExecuteUpdateAsync(u => u
             .SetProperty(s => s.LastRunAt, now)
