@@ -574,7 +574,7 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
               onSelected: (v) {
                 if (v == 'clone') unawaited(_clone());
                 if (v == 'rollback') unawaited(_do(() => _api.rollback(widget.id), ok: 'Đã quay lại cấu hình trước'));
-                if (v == 'resume') unawaited(_do(() => _api.patch(widget.id, {'resume': true}), ok: 'Đã bỏ tạm dừng'));
+                if (v == 'resume') unawaited(_do(() => _api.patch(widget.id, {'resume': true}), ok: 'Đã bỏ tạm dừng — bấm Chạy ngay để chạy luôn'));
                 if (v == 'pause') unawaited(_pause());
                 if (v == 'targets') unawaited(_showTargets());
                 if (v == 'discover') unawaited(_do(() => _api.runNow(widget.id, kind: 'discover')));
@@ -650,6 +650,10 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                       leading: const Icon(Icons.pause_circle_rounded, color: AppColors.warning),
                       title: Text('Tạm dừng tới ${_t(s['pausedUntil'])}'),
                       subtitle: Text('${s['pauseReason']}'),
+                      trailing: FilledButton.tonal(
+                        onPressed: _busy ? null : () => _do(() => _api.patch(widget.id, {'resume': true}), ok: 'Đã bỏ tạm dừng — bấm Chạy ngay để chạy luôn'),
+                        child: const Text('Bỏ tạm dừng'),
+                      ),
                     ),
                   const SizedBox(height: 8),
                   Row(
