@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:lht_money/data/api.dart';
@@ -30,7 +31,7 @@ class _Api extends ApiClient {
   Future<({Uint8List bytes, String mime})?> download(String fileId) async => null;
 
   @override
-  Future<T> get<T>(String path, {Map<String, dynamic>? query}) async =>
+  Future<T> get<T>(String path, {Map<String, dynamic>? query, CancelToken? cancelToken}) async =>
       {'changes': <String, dynamic>{}, 'serverTime': DateTime.now().toUtc().toIso8601String()} as T;
 
   @override
