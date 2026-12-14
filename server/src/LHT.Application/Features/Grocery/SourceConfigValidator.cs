@@ -60,7 +60,7 @@ public static partial class SourceConfigValidator
         {
             if (string.IsNullOrWhiteSpace(doc.Host)) e["host"] = "Chọn miền đã duyệt";
             else if (!approvedHosts.Contains(doc.Host, StringComparer.OrdinalIgnoreCase))
-                e["host"] = "Miền chưa có trong danh sách vận hành đã duyệt — cập nhật Grocery:ApprovedHosts ở máy chủ trước";
+                e["host"] = "Miền chưa được duyệt — gửi duyệt ở tab Miền trước";
             if (doc.Paths.Count == 0) e["paths"] = "Cần ít nhất 1 đường dẫn";
             if (doc.Paths.Count > MaxPaths) e["paths"] = $"Tối đa {MaxPaths} đường dẫn";
             for (var i = 0; i < Math.Min(doc.Paths.Count, MaxPaths); i++)

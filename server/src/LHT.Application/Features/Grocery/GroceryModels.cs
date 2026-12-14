@@ -216,7 +216,7 @@ public sealed class SourceConfigDoc
     [JsonIgnore] public int EffectiveDelaySeconds => IsV2 ? Limits?.MinDelaySeconds ?? 5 : MinDelaySeconds;
     [JsonIgnore] public int EffectiveItemsPerPage => IsV2 ? Limits?.MaxItemsPerPage ?? 60 : MaxItemsPerPage;
 
-    /// <summary>Hostname — phải nằm trong danh sách vận hành đã duyệt (Grocery:ApprovedHosts).</summary>
+    /// <summary>Hostname — phải là miền đã duyệt trong chính sách miền (SQL, tab Miền).</summary>
     public string Host { get; set; } = "";
 
     /// <summary>Đường dẫn tương đối bắt đầu bằng "/" (trang sản phẩm hoặc trang danh sách tĩnh).</summary>
