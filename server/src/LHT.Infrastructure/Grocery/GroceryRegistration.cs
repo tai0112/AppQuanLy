@@ -9,7 +9,9 @@ namespace LHT.Infrastructure.Grocery;
 public static class GroceryRegistration
 {
     /// <summary>Bộ đọc đã đăng ký trong code — tra theo adapterKey. Thêm website khác cơ chế = thêm lớp ở đây + test, rồi publish worker.</summary>
-    public static IReadOnlyList<IGrocerySourceAdapter> Adapters { get; } = [new WinMartNextAdapter(), new JsonLdAdapter(), new CssSelectorAdapter(), new GenericRulesAdapter()];
+    /// Mọi bộ đọc được bọc <see cref="ImageFieldAdapter"/> để đọc URL ảnh theo mục "Hình ảnh" của cấu hình (không đổi bộ đọc).
+    public static IReadOnlyList<IGrocerySourceAdapter> Adapters { get; } =
+        [.. new IGrocerySourceAdapter[] { new WinMartNextAdapter(), new JsonLdAdapter(), new CssSelectorAdapter(), new GenericRulesAdapter() }.Select(a => new ImageFieldAdapter(a))];
 
     public static IServiceCollection AddGroceryCore(this IServiceCollection services, IConfiguration config)
     {
@@ -28,6 +30,8 @@ public static class GroceryRegistration
         services.AddScoped<GroceryAdminService>();
         services.AddScoped<GroceryHostPolicyService>();
         services.AddScoped<GroceryCsvImportService>();
+        services.AddSingleton<IGroceryImageProcessor, SkiaImageProcessor>();
+        services.AddScoped<GroceryImageService>();
         return services;
     }
 

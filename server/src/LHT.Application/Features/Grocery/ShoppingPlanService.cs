@@ -46,7 +46,7 @@ public sealed class PatchPlanRequest
 }
 
 public sealed record PlanItemDto(Guid Id, string ProductKey, string Name, Guid? ListingId, Guid? OfferId, int Packs, string? PackLabel, long? UnitPriceVnd,
-    long? EstimatedVnd, long? ActualVnd, bool IsBought, bool IsEstimate, int SortOrder);
+    long? EstimatedVnd, long? ActualVnd, bool IsBought, bool IsEstimate, int SortOrder, string? ImageUrl = null);
 
 public sealed record PlanDto(Guid Id, string Name, long BudgetVnd, int ReservePercent, Guid? StoreId, string? StoreName, string Status, Guid? TransactionId, int Revision,
     DateTimeOffset PriceSnapshotAt, DateTimeOffset CreatedAt, long PlannedVnd, long SpentVnd, long BoughtPlannedVnd, bool OverBudget, IReadOnlyList<PlanItemDto> Items,
@@ -119,9 +119,11 @@ public sealed class ShoppingPlanService(IAppDbContext db, TimeProvider clock)
         var boughtPlanned = items.Where(i => i.IsBought).Sum(i => i.EstimatedVnd ?? 0);
         var remainingPlanned = items.Where(i => !i.IsBought).Sum(i => i.EstimatedVnd ?? 0);
         var limit = p.BudgetVnd;
+        var images = await GroceryImageService.UrlsAsync(db, [.. items.Where(i => i.ListingId != null).Select(i => i.ListingId!.Value)], ct);
         return new PlanDto(p.Id, p.Name, p.BudgetVnd, p.ReservePercent, p.StoreId, store, p.Status, p.TransactionId, p.Revision, p.PriceSnapshotAt, p.CreatedAt,
             planned, spent, boughtPlanned, spent + remainingPlanned > limit,
-            items.Select(i => new PlanItemDto(i.Id, i.ProductKey, i.Name, i.ListingId, i.OfferId, i.Packs, i.PackLabel, i.UnitPriceVnd, i.EstimatedVnd, i.ActualVnd, i.IsBought, i.IsEstimate, i.SortOrder)).ToList(),
+            items.Select(i => new PlanItemDto(i.Id, i.ProductKey, i.Name, i.ListingId, i.OfferId, i.Packs, i.PackLabel, i.UnitPriceVnd, i.EstimatedVnd, i.ActualVnd, i.IsBought, i.IsEstimate, i.SortOrder,
+                i.ListingId is { } lid ? images.GetValueOrDefault(lid) : null)).ToList(),
             withJson ? Parse(p.InputJson) : null, withJson ? Parse(p.ResultJson) : null);
     }
 

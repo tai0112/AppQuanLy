@@ -66,8 +66,63 @@ public class GroceryController(GroceryQueryService query, ShoppingPlanService pl
 [Route("api/v1/admin/grocery")]
 [HasPermission(Perm.QuanTriDiCho)]
 public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportService csv, GroceryHostPolicyService hosts, IPermissionService perms,
-    GrocerySettingsService settings) : BaseApiController
+    GrocerySettingsService settings, GroceryImageService images) : BaseApiController
 {
+    // ───── Hình ảnh (V3.4): xem — QUAN_TRI.DI_CHO; xếp lượt tải — VAN_HANH; duyệt / ẩn / tải lên / thu hồi — CONG_BO ─────
+
+    [HttpGet("sources/{id:guid}/images")]
+    public async Task<ActionResult<ApiResponse<ImagesPageDto>>> Images(Guid id, [FromQuery] string? status, [FromQuery] int take = 100, CancellationToken ct = default)
+        => OkResponse(await images.ListAsync(id, status, take, ct));
+
+    [HttpPost("sources/{id:guid}/images/collect")]
+    public async Task<ActionResult<ApiResponse<EnqueueResult>>> CollectImages(Guid id, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoVanHanh, ct);
+        return Accepted(ApiResponse<EnqueueResult>.Ok(await images.EnqueueAsync(id, "manual", CurrentUserId, ct)));
+    }
+
+    [HttpPost("sources/{id:guid}/images/approve-all")]
+    public async Task<ActionResult<ApiResponse<object>>> ApproveAllImages(Guid id, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse<object>(new { approved = await images.ApproveAllAsync(id, CurrentUserId, ct) });
+    }
+
+    public sealed record RevokeImagesRequest(string? Reason);
+
+    [HttpPost("sources/{id:guid}/images/revoke")]
+    public async Task<ActionResult<ApiResponse<object>>> RevokeImages(Guid id, [FromBody] RevokeImagesRequest? req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse<object>(new { revoked = await images.RevokeSourceAsync(id, CurrentUserId, req?.Reason, ct) });
+    }
+
+    [HttpGet("images/{id:guid}/preview")]
+    public async Task<ActionResult<ApiResponse<ImagePreviewDto>>> PreviewImage(Guid id, CancellationToken ct) => OkResponse(await images.PreviewAsync(id, ct));
+
+    public sealed record ImageActionRequest(string Action);
+
+    [HttpPost("images/{id:guid}/review")]
+    public async Task<ActionResult<ApiResponse<ImageItemDto>>> ReviewImage(Guid id, [FromBody] ImageActionRequest req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        return OkResponse(await images.ReviewAsync(id, req.Action, CurrentUserId, ct));
+    }
+
+    public sealed record UploadImageRequest(string DataBase64);
+
+    /// <summary>Quản trị tải ảnh của mình lên cho đúng một mặt hàng nguồn (≤ 3 MB, base64) — qua cùng bộ xử lý, duyệt luôn.</summary>
+    [HttpPost("listings/{id:guid}/image")]
+    [RequestSizeLimit(4_500_000)]
+    public async Task<ActionResult<ApiResponse<ImageItemDto>>> UploadImage(Guid id, [FromBody] UploadImageRequest req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoCongBo, ct);
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(req.DataBase64 ?? ""); }
+        catch (FormatException) { throw new AppException(ErrorCodes.Validation, "Dữ liệu ảnh không phải base64"); }
+        return OkResponse(await images.UploadAsync(id, bytes, CurrentUserId, ct));
+    }
+
     /// <summary>Cài đặt chung (giờ coi giá là cũ, ngưỡng lệch giá chờ duyệt). Xem: QUAN_TRI.DI_CHO; sửa: QUAN_TRI.DI_CHO_VAN_HANH.</summary>
     [HttpGet("settings")]
     public async Task<ActionResult<ApiResponse<GrocerySettingsDto>>> Settings(CancellationToken ct) => OkResponse(await settings.GetAsync(ct));
@@ -93,9 +148,9 @@ public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportS
     [HttpPatch("sources/{id:guid}")]
     public async Task<ActionResult<ApiResponse<SourceAdminDto>>> Patch(Guid id, [FromBody] PatchSourceRequest req, CancellationToken ct)
     {
-        if (req.CollectEnabled is not null || req.ScheduleEnabled is not null || req.ScheduleTime is not null || req.Pause || req.Resume)
+        if (req.CollectEnabled is not null || req.ScheduleEnabled is not null || req.ScheduleTime is not null || req.Pause || req.Resume || req.ImagesCollect is not null)
             await Require(Perm.QuanTriDiChoVanHanh, ct);
-        if (req.DisplayEnabled is not null || req.DisplayStatus is not null || req.CollectStatus is not null)
+        if (req.DisplayEnabled is not null || req.DisplayStatus is not null || req.CollectStatus is not null || req.ImagesDisplay is not null)
             await Require(Perm.QuanTriDiChoCongBo, ct);
         return OkResponse(await admin.PatchAsync(id, CurrentUserId, req, ct));
     }
@@ -233,5 +288,28 @@ public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportS
     private async Task Require(string code, CancellationToken ct)
     {
         if (!await perms.HasAsync(CurrentUserId, code, ct)) throw AppException.Forbidden($"Cần quyền {code}");
+    }
+}
+
+/// <summary>
+/// Ảnh sản phẩm đã duyệt (WebP ~192 px). Ẩn danh để thẻ ảnh / Image.network tải được, nhưng chỉ phục vụ ảnh ĐÃ DUYỆT của nguồn đang bật
+/// hiện ảnh + hiện giá, đúng phiên bản trong URL (thu hồi / ẩn / thay ảnh → 404 ngay). URL có phiên bản → cho phép lưu đệm lâu.
+/// </summary>
+[Route("api/v1/grocery/images")]
+[AllowAnonymous]
+public class GroceryImagesController(GroceryImageService images) : ControllerBase
+{
+    [HttpGet("{id:guid}/{version:int}.webp")]
+    public async Task<IActionResult> Get(Guid id, int version, CancellationToken ct)
+    {
+        var img = await images.GetPublicAsync(id, version, ct);
+        if (img is null) return NotFound();
+        var etag = $"\"{img.Value.Hash[..32]}\"";
+        Response.Headers.CacheControl = "public, max-age=604800, immutable";
+        Response.Headers.ETag = etag;
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "default-src 'none'";
+        if (Request.Headers.IfNoneMatch == etag) return StatusCode(304);
+        return File(img.Value.Bytes, img.Value.ContentType);
     }
 }

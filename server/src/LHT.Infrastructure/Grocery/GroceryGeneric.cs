@@ -134,6 +134,7 @@ public sealed partial class GenericRulesAdapter : IGrocerySourceAdapter
             ["sku"] = HtmlBits.Str(p, "sku") ?? HtmlBits.Str(p, "productID"),
             ["gtin"] = HtmlBits.Str(p, "gtin13") ?? HtmlBits.Str(p, "gtin") ?? HtmlBits.Str(p, "gtin8"),
             ["brand"] = p.TryGetProperty("brand", out var b) ? b.ValueKind == JsonValueKind.Object ? HtmlBits.Str(b, "name") : b.ValueKind == JsonValueKind.String ? b.GetString() : null : null,
+            ["image"] = PageImage.JsonLdImage(p),
         };
         var offers = p.TryGetProperty("offers", out var o) ? (o.ValueKind == JsonValueKind.Array ? o.EnumerateArray().ToList() : [o]) : [];
         if (offers.FirstOrDefault() is { ValueKind: JsonValueKind.Object } of)
@@ -196,7 +197,9 @@ public sealed partial class GenericRulesAdapter : IGrocerySourceAdapter
         if (variant.Length > 30) variant = variant[..30];
         return (new ParsedListing(sku, variant, name.Length > 300 ? name[..300] : name, Val("brand"), Val("gtin") is { Length: <= 20 } g ? g : null,
             priceIssue is null ? price!.Value : 0, priceIssue is null && listPrice is { } lp && lp > price ? lp : null, avail, pack, null, null,
-            $"generic:{x.Type}/{x.From}", priceIssue, shown, validUntil, conditions, detail), null);
+            $"generic:{x.Type}/{x.From}", priceIssue, shown, validUntil, conditions, detail,
+            // Ảnh theo TỪNG mặt hàng (trường "image" của chính mục này) — URL tương đối tính theo trang
+            GroceryImages.NormalizeUrl(Val("image"), page)), null);
     }
 
     private static string Availability(string? raw, ExtractDoc x)

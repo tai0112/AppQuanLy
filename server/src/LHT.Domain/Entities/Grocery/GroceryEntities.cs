@@ -78,6 +78,14 @@ public class GrocerySource : BaseEntity
 
     [Description("Giá cũ hơn số giờ này không dùng cho giỏ (theo cấu hình đang chạy, NULL = mặc định hệ thống)")]
     public int? MaxPriceAgeHours { get; set; }
+
+    /// <summary>Quyền VẬN HÀNH: worker được tải ảnh sản phẩm của nguồn này (mặc định tắt; không tự bật hàng loạt).</summary>
+    [Description("Cho phép worker tải ảnh sản phẩm của nguồn (mặc định tắt)")]
+    public bool ImagesCollect { get; set; }
+
+    /// <summary>Quyền CÔNG BỐ: app được hiện ảnh đã duyệt của nguồn (tách riêng với hiện giá DisplayEnabled).</summary>
+    [Description("Cho phép app hiện ảnh đã duyệt của nguồn (tách riêng với hiện giá)")]
+    public bool ImagesDisplay { get; set; }
 }
 
 /// <summary>Phạm vi bán: chi nhánh đã xác minh, hoặc phạm vi web mặc định (không xác minh được chi nhánh → giá tham khảo).</summary>
@@ -186,6 +194,10 @@ public class GroceryListing : BaseEntity
 
     [Description("Dữ liệu thử (fixture) — không hiển thị ở production")]
     public bool IsTest { get; set; }
+
+    /// <summary>URL ảnh đọc từ CHÍNH trang / mục của mặt hàng này (đúng nguồn + SKU + biến thể). Chỉ ghi khi nguồn bật tải ảnh.</summary>
+    [Description("URL ảnh gốc đọc từ đúng mặt hàng (chỉ ghi khi nguồn bật tải ảnh)")]
+    public string? ImageSourceUrl { get; set; }
 }
 
 /// <summary>Giá HIỆN HÀNH của một SKU tại một phạm vi + kênh + loại giá. Lịch sử thay đổi nằm ở <see cref="GroceryPriceHistory"/>.</summary>
@@ -550,4 +562,53 @@ public class GrocerySettings : BaseEntity
 
     [Description("Giá mới lệch quá % này so với giá đã xác minh → chờ duyệt, giữ giá cũ")]
     public double MaxChangePercent { get; set; } = 50;
+}
+
+/// <summary>
+/// Ảnh thu nhỏ của MỘT mặt hàng nguồn (đúng nguồn + SKU + biến thể qua ListingId — không bao giờ mượn ảnh SKU gần giống).
+/// SQL giữ tham chiếu (mã băm tệp), nguồn gốc, phiên bản, trạng thái duyệt; nội dung WebP nằm trong kho tệp ảnh (DiChoAnhTep).
+/// </summary>
+[Description("Đi chợ: ảnh sản phẩm (tham chiếu tệp, nguồn, phiên bản, trạng thái duyệt)")]
+public class GroceryImage : BaseEntity
+{
+    public Guid ListingId { get; set; }
+    public Guid SourceId { get; set; }
+
+    [Description("crawl = worker tải từ trang nguồn, upload = quản trị tải lên")]
+    public string Origin { get; set; } = "crawl";
+
+    [Description("URL ảnh gốc đã tải (crawl)")]
+    public string? SourceUrl { get; set; }
+
+    [Description("queued, pending (chờ duyệt), approved, hidden, failed, revoked")]
+    public string Status { get; set; } = "queued";
+
+    [Description("Tăng mỗi lần đổi nội dung → URL ảnh mới, bộ nhớ đệm cũ tự hết dùng")]
+    public int Version { get; set; }
+
+    [Description("SHA-256 của tệp WebP (khoá tới DiChoAnhTep)")]
+    public string? Hash { get; set; }
+
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public int SizeBytes { get; set; }
+    public string? ErrorCode { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? FetchedAt { get; set; }
+    public DateTimeOffset? NextAttemptAt { get; set; }
+    public Guid? ReviewedBy { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+}
+
+/// <summary>Kho tệp ảnh thu nhỏ của LinTin (WebP ~192 px, 15–40 KB), khử trùng theo mã băm. Lưu trong SQL để API và worker
+/// (hai tài khoản dịch vụ khác nhau trên Windows) cùng đọc / ghi mà không cần thư mục dùng chung.</summary>
+[Description("Đi chợ: tệp ảnh thu nhỏ WebP (khử trùng theo mã băm)")]
+public class GroceryImageBlob : BaseEntity
+{
+    public string Hash { get; set; } = null!;
+    public string ContentType { get; set; } = "image/webp";
+    public byte[] Bytes { get; set; } = [];
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public int SizeBytes { get; set; }
 }

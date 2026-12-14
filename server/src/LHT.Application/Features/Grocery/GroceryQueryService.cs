@@ -188,7 +188,13 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
 
         var result = BasketOptimizer.Suggest(For(req.Meals), stores, candidates);
         var byStore = candidates.GroupBy(c => c.StoreId).ToDictionary(g => g.Key, g => (IReadOnlyList<OfferCandidate>)g.ToList());
-        var list = result.Stores.Select(b => new StoreSuggestionDto(b,
+        // Ảnh thật đã duyệt (nguồn bật hiện ảnh + hiện giá): gắn vào đúng mặt hàng; không có → app dùng hình minh họa
+        var listingIds = result.Stores.SelectMany(b => b.Lines).SelectMany(l => l.Picks.Concat(l.Alternatives)).Select(p => p.ListingId).ToHashSet();
+        var images = await GroceryImageService.UrlsAsync(db, listingIds, ct);
+        PackPick Img(PackPick p) => images.TryGetValue(p.ListingId, out var u) ? p with { ImageUrl = u } : p;
+        var baskets = images.Count == 0 ? result.Stores
+            : result.Stores.Select(b => b with { Lines = [.. b.Lines.Select(l => l with { Picks = [.. l.Picks.Select(Img)], Alternatives = [.. l.Alternatives.Select(Img)] })] }).ToList();
+        var list = baskets.Select(b => new StoreSuggestionDto(b,
             b.Complete ? BasketOptimizer.MaxMealsAffordable(For, b.Store, byStore.GetValueOrDefault(b.Store.StoreId) ?? []) : 0)).ToList();
         return new SuggestResponse(req.BudgetVnd, reservePct, result.ReserveVnd, req.People, req.Meals, template.Key, req.Items is { Count: > 0 } ? null : template.Note,
             needs, [.. pantry.Order()], list, result.MinShortfallVnd, result.Verdict, now, includeHidden);

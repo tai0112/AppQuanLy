@@ -58,6 +58,12 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
     /// <summary>Cổng chính sách miền / ngân sách / huỷ cho MỌI yêu cầu mạng (cả lượt schema 1). null = không SQL chính sách (test cũ).</summary>
     public GroceryHostGate? HostGate { get; set; }
 
+    /// <summary>Ảnh sản phẩm (V3.4). null = worker không tải ảnh (test cũ) — lượt "images" lỗi riêng, giá không ảnh hưởng.</summary>
+    public GroceryImageService? Images { get; set; }
+
+    /// <summary>Bộ tải an toàn cho lượt ảnh.</summary>
+    public IGroceryFetcher? Fetcher { get; set; }
+
     private static readonly string[] ActiveKinds = [GroceryV3.Kinds.Crawl, GroceryV3.Kinds.Refresh, GroceryV3.Kinds.Discover];
 
     public async Task<JobExecution> ExecuteAsync(GroceryJob job, string owner, CancellationToken ct)
@@ -65,6 +71,13 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
         var source = await db.Set<GrocerySource>().AsNoTracking().FirstOrDefaultAsync(s => s.Id == job.SourceId, ct);
         if (source is null) return await FinishAsync(job, owner, JobStatus.Failed, "SOURCE_MISSING", null, ct);
         if (job.CancelRequestedAt is not null) return await FinishAsync(job, owner, JobStatus.Canceled, GroceryV3.Err.Canceled, null, ct);
+        if (job.Kind == GroceryV3.Kinds.Images)
+        {
+            if (Images is null || Fetcher is null || HostGate is null)
+                return await FailSourceAsync(job, owner, source, GroceryV3.Err.SchemaUnsupported, "Worker chưa hỗ trợ tải ảnh (cập nhật worker)", ct);
+            return await Images.CollectAsync(job, owner,
+                (u, c) => HostGate.AcquireAsync(u, new GroceryHostGate.Context(job.Id, source.Id, null, false, Math.Max(5, source.MinDelaySeconds)), c), Fetcher, ct);
+        }
         if (job.Kind == GroceryV3.Kinds.Inspect)
             return V3 is null ? await FailSourceAsync(job, owner, source, GroceryV3.Err.SchemaUnsupported, "Worker chưa hỗ trợ khảo sát (cập nhật worker)", ct)
                 : await V3.InspectAsync(job, source, owner, ct);
@@ -91,7 +104,7 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
                 GroceryV3.Kinds.Preview => await V3.PreviewAsync(job, source, version, cfg, adapter, owner, ct),
                 GroceryV3.Kinds.DiscoverPreview => await V3.DiscoverPreviewAsync(job, source, version, cfg, adapter, owner, ct),
                 GroceryV3.Kinds.Discover => await V3.DiscoverAsync(job, source, version, cfg, adapter, owner, ct),
-                _ => await V3.RefreshAsync(job, source, version, cfg, adapter, owner, ct), // crawl / refresh của schema 2 = cập nhật theo mục tiêu
+                _ => await AfterPriceAsync(source, await V3.RefreshAsync(job, source, version, cfg, adapter, owner, ct), ct), // crawl / refresh = cập nhật theo mục tiêu
             };
         }
 
@@ -122,7 +135,16 @@ public sealed class GroceryJobExecutor(IAppDbContext db, GroceryJobQueue queue, 
             .SetProperty(s => s.PausedUntil, s => report.PauseUntil ?? s.PausedUntil)
             .SetProperty(s => s.PauseReason, s => report.PauseUntil != null ? report.StopCode : s.PauseReason)
             .SetProperty(s => s.UpdatedAt, now), ct);
-        return await FinishAsync(job, owner, status, code, report, ct, report.NextCheckpoint);
+        return await AfterPriceAsync(source, await FinishAsync(job, owner, status, code, report, ct, report.NextCheckpoint), ct);
+    }
+
+    /// <summary>Bước giá xong (đạt / một phần) → xếp lượt ảnh nếu nguồn bật tải ảnh. Mọi lỗi ở đây bị nuốt: ảnh không bao giờ làm lỗi lượt giá.</summary>
+    private async Task<JobExecution> AfterPriceAsync(GrocerySource source, JobExecution price, CancellationToken ct)
+    {
+        if (Images is null || price.Status is not (JobStatus.Succeeded or JobStatus.Partial)) return price;
+        try { await Images.EnqueueAfterPriceAsync(source.Id, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { db.ChangeTracker.Clear(); }
+        return price;
     }
 
     private async Task<JobExecution> PreviewAsync(GroceryJob job, string owner, GrocerySource source, GrocerySourceVersion version, SourceConfigDoc cfg, StoreScopeDoc scope,

@@ -16,6 +16,7 @@ import '../data/grocery.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'grocery.dart' show vnd;
+import 'grocery_admin_images.dart';
 import 'grocery_admin_wizard.dart';
 
 String _t(Object? v) => v is String ? (DateTime.tryParse(v)?.toLocal()).let((d) => d == null ? '—' : Fmt.dateTime(d)) : '—';
@@ -46,6 +47,7 @@ const _kindLabel = {
   'discover': 'Tìm liên kết',
   'dpreview': 'Xem thử liên kết',
   'refresh': 'Cập nhật giá',
+  'images': 'Tải ảnh',
 };
 
 Color _statusColor(String s, ColorScheme c) => switch (s) {
@@ -735,6 +737,34 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                     value: s['displayEnabled'] == true,
                     onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'displayEnabled': v})),
                   ),
+                  if (s['adapterKey'] != 'csv-manual') ...[
+                    SwitchListTile(
+                      title: const Text('Tải ảnh sản phẩm'),
+                      subtitle: Text('Worker tải sau bước giá, qua miền đã duyệt · mặc định tắt', style: muted),
+                      value: s['imagesCollect'] == true,
+                      onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'imagesCollect': v})),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Hiện ảnh cho người dùng'),
+                      subtitle: Text('Chỉ ảnh đã duyệt · tắt là về hình minh họa ngay', style: muted),
+                      value: s['imagesDisplay'] == true,
+                      onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'imagesDisplay': v})),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.photo_library_rounded),
+                      title: const Text('Quản lý ảnh'),
+                      subtitle: Text('Trường ảnh, xem trước, duyệt, ẩn, tải lên, thu hồi', style: muted),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => GroceryImagesAdminPage(api: _api, source: s),
+                          ),
+                        );
+                        await _load();
+                      },
+                    ),
+                  ],
                   if (s['adapterKey'] != 'csv-manual')
                     SwitchListTile(
                       title: Text('Chạy theo lịch lúc ${s['scheduleTime']} (giờ VN)'),

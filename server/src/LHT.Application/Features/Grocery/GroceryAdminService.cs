@@ -16,7 +16,8 @@ public sealed record SourceAdminDto(Guid Id, string Key, string Name, string Ada
     string ScheduleTime, DateTimeOffset? NextRunUtc, DateTimeOffset? PausedUntil, string? PauseReason, DateTimeOffset? LastRunAt, DateTimeOffset? LastSuccessAt,
     string? LastErrorCode, string? ParserVersion, int Listings, int MatchedListings, int UsableOffers, int PendingOffers, int StoreCount, int IssuesLast7d,
     SourceVersionDto? Latest, IReadOnlyList<SourceVersionDto>? Versions, int Schema = 1, string? Mode = null, string? Host = null, string? HostStatus = null,
-    int Targets = 0, SourceEstimateDto? Estimate = null, IReadOnlyList<string>? Warnings = null, int? MaxPriceAgeHours = null);
+    int Targets = 0, SourceEstimateDto? Estimate = null, IReadOnlyList<string>? Warnings = null, int? MaxPriceAgeHours = null, bool ImagesCollect = false,
+    bool ImagesDisplay = false);
 
 /// <summary>Ước tính vận hành (schema 2): đủ làm mới toàn bộ mục tiêu trước khi giá hết hạn không, ngân sách ngày có đủ không.</summary>
 public sealed record SourceEstimateDto(int Stores, int Targets, int DueNow, int PerRun, int RunsPerDay, int PagesPerDay, int RequestBudget, double DaysToRefreshAll,
@@ -87,6 +88,12 @@ public sealed class PatchSourceRequest
     public string? AdapterKey { get; set; }
     public SourceConfigDoc? Config { get; set; }
     public string? ChangeNote { get; set; }
+
+    /// <summary>Quyền vận hành: cho worker tải ảnh (mặc định tắt).</summary>
+    public bool? ImagesCollect { get; set; }
+
+    /// <summary>Quyền công bố: cho app hiện ảnh đã duyệt (tách riêng hiện giá).</summary>
+    public bool? ImagesDisplay { get; set; }
 }
 
 public sealed class CloneSourceRequest
@@ -160,7 +167,7 @@ public sealed class GroceryAdminService(IAppDbContext db, GroceryJobQueue queue,
             await usable.CountAsync(ct), await offers.CountAsync(o => o.PendingPriceVnd != null, ct), await stores.CountAsync(ct),
             await db.Set<GroceryIssue>().CountAsync(i => i.SourceId == s.Id && i.OccurredAt >= since, ct),
             versions.Select(ToDto).FirstOrDefault(), withVersions ? versions.Select(ToDto).ToList() : null, latestCfg?.Schema ?? 1, latestCfg?.Mode, host, hostStatus, targets,
-            estimate, warnings, s.MaxPriceAgeHours);
+            estimate, warnings, s.MaxPriceAgeHours, s.ImagesCollect, s.ImagesDisplay);
     }
 
     /// <summary>Ước tính: số trang mỗi ngày, số ngày để làm mới toàn bộ mục tiêu, so với thời hạn giá và ngân sách miền → cảnh báo.</summary>
@@ -330,6 +337,17 @@ public sealed class GroceryAdminService(IAppDbContext db, GroceryJobQueue queue,
             if (de && s.DisplayStatus != "approved") errors["displayEnabled"] = "Chỉ bật hiển thị khi đã xác minh quyền hiển thị (trạng thái hiển thị = approved)";
             else { s.DisplayEnabled = de; changes["displayEnabled"] = de; }
         }
+        if (req.ImagesCollect is { } ic)
+        {
+            if (ic && s.AdapterKey == "csv-manual") errors["imagesCollect"] = "Nguồn nhập tay không tải ảnh tự động (dùng Tải ảnh lên)";
+            else if (ic && s.CollectStatus is "blocked") errors["imagesCollect"] = "Nguồn đang bị chặn thu thập";
+            else { s.ImagesCollect = ic; changes["imagesCollect"] = ic; }
+        }
+        if (req.ImagesDisplay is { } idp)
+        {
+            if (idp && s.DisplayStatus != "approved") errors["imagesDisplay"] = "Chỉ hiện ảnh khi đã xác minh quyền hiển thị của nguồn (trạng thái hiển thị = approved)";
+            else { s.ImagesDisplay = idp; changes["imagesDisplay"] = idp; }
+        }
         if (req.Name is not null) changes["name"] = s.Name;
         if (req.CollectStatus is not null) changes["collectStatus"] = s.CollectStatus;
         if (req.DisplayStatus is not null) changes["displayStatus"] = s.DisplayStatus;
@@ -345,6 +363,10 @@ public sealed class GroceryAdminService(IAppDbContext db, GroceryJobQueue queue,
                 .ExecuteUpdateAsync(u => u.SetProperty(j => j.Status, JobStatus.Canceled).SetProperty(j => j.ErrorCode, code)
                     .SetProperty(j => j.FinishedAt, at).SetProperty(j => j.UpdatedAt, at), ct);
         }
+        if (!s.ImagesCollect)
+            await db.Set<GroceryJob>().Where(j => j.SourceId == s.Id && j.Kind == GroceryV3.Kinds.Images && j.Status == JobStatus.Queued)
+                .ExecuteUpdateAsync(u => u.SetProperty(j => j.Status, JobStatus.Canceled).SetProperty(j => j.ErrorCode, Err.SourceDisabled)
+                    .SetProperty(j => j.FinishedAt, at).SetProperty(j => j.UpdatedAt, at), ct);
         await db.SaveChangesAsync(ct);
         return await GetAsync(id, ct);
     }

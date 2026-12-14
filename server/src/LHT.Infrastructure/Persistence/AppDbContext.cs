@@ -108,6 +108,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<GroceryRunItem> GroceryRunItems => Set<GroceryRunItem>();
     public DbSet<GroceryAuditEvent> GroceryAuditEvents => Set<GroceryAuditEvent>();
     public DbSet<GrocerySettings> GrocerySettings => Set<GrocerySettings>();
+    public DbSet<GroceryImage> GroceryImages => Set<GroceryImage>();
+    public DbSet<GroceryImageBlob> GroceryImageBlobs => Set<GroceryImageBlob>();
     public DbSet<ShoppingPlan> ShoppingPlans => Set<ShoppingPlan>();
     public DbSet<ShoppingItem> ShoppingItems => Set<ShoppingItem>();
 

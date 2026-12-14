@@ -56,7 +56,7 @@ public static class GroceryV3
     }
 
     /// <summary>Trường dữ liệu được ánh xạ (khoá trong extract.fields).</summary>
-    public static readonly string[] Fields = ["sku", "name", "brand", "gtin", "pack", "unit", "price", "listPrice", "stock", "link", "validUntil", "conditions"];
+    public static readonly string[] Fields = ["sku", "name", "brand", "gtin", "pack", "unit", "price", "listPrice", "stock", "link", "validUntil", "conditions", "image"];
 
     /// <summary>Kiểu lượt mới (độ dài ≤ 10 theo cột KieuLuot).</summary>
     public static class Kinds
@@ -67,7 +67,9 @@ public static class GroceryV3
         public const string Discover = "discover";
         public const string DiscoverPreview = "dpreview";
         public const string Refresh = "refresh";
-        public static readonly string[] Network = [Crawl, Preview, Inspect, Discover, DiscoverPreview, Refresh];
+        /// <summary>Tải ảnh sản phẩm (sau bước giá; lỗi không ảnh hưởng giá).</summary>
+        public const string Images = "images";
+        public static readonly string[] Network = [Crawl, Preview, Inspect, Discover, DiscoverPreview, Refresh, Images];
     }
 
     /// <summary>Khả năng của bản code này (worker ghi vào nhịp sống; API đối chiếu để báo thiếu bộ đọc / worker cũ).</summary>

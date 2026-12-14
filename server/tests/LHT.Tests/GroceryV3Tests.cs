@@ -861,7 +861,7 @@ public sealed class GroceryV3PermissionTests
     {
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
         services.AddSingleton<LHT.Application.Abstractions.ICurrentUser>(new User(Guid.CreateVersion7()));
-        var ctl = new LHT.Api.Controllers.GroceryAdminController(null!, null!, null!, new FakePerms(codes), null!);
+        var ctl = new LHT.Api.Controllers.GroceryAdminController(null!, null!, null!, new FakePerms(codes), null!, null!);
         ctl.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
         {
             HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services) },

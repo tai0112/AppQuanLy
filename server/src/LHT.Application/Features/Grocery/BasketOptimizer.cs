@@ -27,7 +27,9 @@ public sealed record StoreInfo(Guid StoreId, string StoreName, string SourceKey,
 
 public sealed record BasketRequest(long BudgetVnd, int ReservePercent, IReadOnlyList<NeedLine> Needs, DateTimeOffset Now, TimeSpan StaleAfter, ISet<Guid>? ExcludedListings = null);
 
-public sealed record PackPick(Guid OfferId, Guid ListingId, string ListingName, int Packs, decimal PackQuantity, string Unit, long UnitPriceVnd, long CostVnd, string? Url);
+/// <param name="ImageUrl">Ảnh thật đã duyệt (đường dẫn tương đối của API) — tuỳ chọn, app cũ bỏ qua; null → app dùng hình minh họa.</param>
+public sealed record PackPick(Guid OfferId, Guid ListingId, string ListingName, int Packs, decimal PackQuantity, string Unit, long UnitPriceVnd, long CostVnd, string? Url,
+    string? ImageUrl = null);
 
 public sealed record BasketLine(
     string ProductKey,

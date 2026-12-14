@@ -92,6 +92,8 @@ if (needsDb)
         FixtureMode = cli.Fixture is not null,
         V3 = sp.GetRequiredService<GroceryV3Executor>(),
         HostGate = sp.GetRequiredService<GroceryHostGate>(),
+        Images = sp.GetRequiredService<GroceryImageService>(),
+        Fetcher = sp.GetRequiredService<IGroceryFetcher>(),
     });
     if (cli.Loop) builder.Services.AddHostedService<GroceryWorkerService>();
 }

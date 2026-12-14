@@ -122,7 +122,8 @@ public sealed record ParsedListing(
     IReadOnlyDictionary<string, string?>? Raw = null,
     DateTimeOffset? ValidUntil = null,
     string? Conditions = null,
-    string? DetailUrl = null)
+    string? DetailUrl = null,
+    string? ImageUrl = null)
 {
     /// <summary>Có giá mua hợp lệ (&gt; 0, không thiếu / "Liên hệ"). false = chỉ lưu danh mục, không sinh giá.</summary>
     public bool HasPrice => PriceIssue is null && PriceVnd > 0;
@@ -167,6 +168,15 @@ public sealed record FetchResult(FetchStatus Status, int HttpStatus, string? Bod
 public interface IGroceryFetcher
 {
     Task<FetchResult> FetchAsync(Uri url, string? etag, string? lastModified, CancellationToken ct);
+
+    /// <summary>Tải MỘT ảnh công khai với cùng kiểm soát (https, miền đã duyệt, robots, chặn địa chỉ nội bộ, chuyển hướng chỉ sang miền đã duyệt,
+    /// giới hạn dung lượng). Bộ tải không hỗ trợ (test cũ) → lỗi, không ảnh hưởng lượt giá.</summary>
+    Task<ImageFetchResult> FetchImageAsync(Uri url, int maxBytes, CancellationToken ct) => Task.FromResult(ImageFetchResult.Error(FetchStatus.Failed, GroceryImages.Err.Unsupported));
+}
+
+public sealed record ImageFetchResult(FetchStatus Status, byte[]? Bytes, string? ContentType, string? ErrorCode)
+{
+    public static ImageFetchResult Error(FetchStatus s, string code) => new(s, null, null, code);
 }
 
 /// <summary>Một phạm vi bán (chi nhánh / web) trong cấu hình nguồn. Query = tham số thêm vào URL để chọn chi nhánh (chỉ chữ/số).</summary>
@@ -210,6 +220,9 @@ public sealed class SourceConfigDoc
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LimitsDoc? Limits { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScheduleDoc? Schedule { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public QualityDoc? Quality { get; set; }
+
+    /// <summary>Mục "Hình ảnh" (mọi schema): quy tắc lấy URL ảnh. null = không đọc ảnh (cấu hình cũ giữ nguyên mã băm).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ImagesDoc? Images { get; set; }
 
     [JsonIgnore] public bool IsV2 => Schema == Schema2;
     [JsonIgnore] public bool CatalogOnly => Mode == GroceryV3.Modes.CatalogOnly;

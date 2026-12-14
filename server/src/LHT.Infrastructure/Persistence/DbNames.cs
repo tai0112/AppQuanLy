@@ -97,6 +97,8 @@ internal static class DbNames
         ["GroceryRunItem"] = "DiChoMucLuot",
         ["GroceryAuditEvent"] = "DiChoNhatKyQuanTri",
         ["GrocerySettings"] = "DiChoCaiDat",
+        ["GroceryImage"] = "DiChoAnh",
+        ["GroceryImageBlob"] = "DiChoAnhTep",
     };
 
     /// <summary>Tên cột riêng cho từng bảng (ưu tiên hơn <see cref="Columns"/>).</summary>
@@ -639,6 +641,18 @@ internal static class DbNames
         ["DetailJson"] = "ChiTietJson",
         ["StaleHours"] = "SoGioGiaCu",
         ["MaxChangePercent"] = "PhanTramLechToiDa",
+        ["ImagesCollect"] = "BatTaiAnh",
+        ["ImagesDisplay"] = "BatHienAnh",
+        ["ImageSourceUrl"] = "DuongDanAnhNguon",
+        ["SourceUrl"] = "DuongDanNguon",
+        ["Hash"] = "MaBam",
+        ["Width"] = "Rong",
+        ["Height"] = "Cao",
+        ["SizeBytes"] = "DungLuong",
+        ["FetchedAt"] = "TaiLuc",
+        ["NextAttemptAt"] = "ThuLaiLuc",
+        ["ContentType"] = "KieuNoiDung",
+        ["Bytes"] = "NoiDung",
     };
 
     public static string Table(Type clr)

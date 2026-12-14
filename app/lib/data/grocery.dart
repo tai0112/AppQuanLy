@@ -107,7 +107,7 @@ class PackPick {
       unitPrice = _i(j['unitPriceVnd']),
       cost = _i(j['costVnd']),
       url = j['url'] as String?,
-      imageUrl = j['imageUrl'] as String?;
+      imageUrl = groceryImageUrl(j['imageUrl'] as String?);
   final String offerId, listingId, name, unit;
   final int packs, unitPrice, cost;
   final double packQuantity;
@@ -204,7 +204,7 @@ class PlanItem {
       actual = (j['actualVnd'] as num?)?.toInt(),
       bought = j['isBought'] == true,
       isEstimate = j['isEstimate'] == true,
-      imageUrl = j['imageUrl'] as String?;
+      imageUrl = groceryImageUrl(j['imageUrl'] as String?);
   final String id, productKey, name;
   final int packs;
   final String? packLabel, imageUrl;
@@ -238,9 +238,22 @@ class ShoppingPlan {
   bool get done => status == 'done';
 }
 
+/// Gốc máy chủ để ghép đường dẫn ảnh tương đối (`/api/v1/grocery/images/…`) — GroceryApi gán khi tạo.
+String Function()? groceryImageBase;
+
+/// Ảnh do LinTin cấp: máy chủ trả đường dẫn tương đối → ghép gốc API; URL tuyệt đối giữ nguyên, rỗng → null (dùng minh họa).
+String? groceryImageUrl(String? u) {
+  if (u == null || u.isEmpty) return null;
+  if (u.startsWith('http://') || u.startsWith('https://')) return u;
+  final base = groceryImageBase?.call();
+  return base == null ? u : '${base.replaceAll(RegExp(r'/+$'), '')}$u';
+}
+
 /// Lời gọi API Đi chợ (người dùng).
 class GroceryApi {
-  GroceryApi(this.api);
+  GroceryApi(this.api) {
+    groceryImageBase = () => api.baseUrl;
+  }
   final ApiClient api;
 
   Future<GroceryConfig> config() async => GroceryConfig(await api.get<Map<String, dynamic>>('/grocery/config'));
@@ -308,4 +321,16 @@ class GroceryAdminApi {
   Future<List<Map<String, dynamic>>> pending() async => _list(await api.get<List<dynamic>>('$_b/pending'));
   Future<void> review(String offerId, bool approve) => api.post<Object?>('$_b/offers/$offerId/review', {'approve': approve});
   Future<Map<String, dynamic>> importCsv(String csv, {required bool confirm}) => api.post<Map<String, dynamic>>('$_b/import', {'csv': csv, 'confirm': confirm});
+
+  // ── Ảnh sản phẩm (V3.4) ──
+  Future<Map<String, dynamic>> images(String sourceId, {String? status, int take = 100}) =>
+      api.get<Map<String, dynamic>>('$_b/sources/$sourceId/images', query: {'status': ?status, 'take': take});
+  Future<Map<String, dynamic>> collectImages(String sourceId) => api.post<Map<String, dynamic>>('$_b/sources/$sourceId/images/collect', null);
+  Future<Map<String, dynamic>> approveAllImages(String sourceId) => api.post<Map<String, dynamic>>('$_b/sources/$sourceId/images/approve-all', null);
+  Future<Map<String, dynamic>> revokeImages(String sourceId, String reason) =>
+      api.post<Map<String, dynamic>>('$_b/sources/$sourceId/images/revoke', {'reason': reason});
+  Future<Map<String, dynamic>> previewImage(String imageId) => api.get<Map<String, dynamic>>('$_b/images/$imageId/preview');
+  Future<Map<String, dynamic>> reviewImage(String imageId, String action) => api.post<Map<String, dynamic>>('$_b/images/$imageId/review', {'action': action});
+  Future<Map<String, dynamic>> uploadImage(String listingId, String dataBase64) =>
+      api.post<Map<String, dynamic>>('$_b/listings/$listingId/image', {'dataBase64': dataBase64});
 }

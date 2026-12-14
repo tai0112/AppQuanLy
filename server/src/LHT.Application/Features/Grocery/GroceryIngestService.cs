@@ -78,6 +78,8 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
         listing.LastModifiedHeader = Trunc(lastModified, 60);
         listing.IsWeighed = p.Pack.IsWeighed;
         listing.PackCount = p.Pack.PackCount;
+        // URL ảnh của CHÍNH mặt hàng này — chỉ ghi khi nguồn cho phép tải ảnh (tắt → không lưu gì về ảnh)
+        if (source.ImagesCollect && p.ImageUrl is { Length: > 0 and <= 1000 } img) listing.ImageSourceUrl = img;
         // Ghép nguyên liệu: giữ quyết định của quản trị (confirmed / rejected), còn lại ghép lại theo từ khoá
         if (listing.MatchStatus is not ("confirmed" or "rejected"))
         {

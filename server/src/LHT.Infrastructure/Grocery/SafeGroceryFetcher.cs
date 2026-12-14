@@ -139,6 +139,67 @@ public sealed class SafeGroceryFetcher(HttpClient http, GroceryFetchOptions opti
         return FetchResult.Error(FetchStatus.Failed, Err.RedirectOut);
     }
 
+    /// <summary>
+    /// Tải MỘT ảnh: cùng kiểm soát như trang (https, miền đã mở qua cổng chính sách, robots, chặn địa chỉ nội bộ, không cookie, timeout);
+    /// chuyển hướng chỉ sang miền cũng đã được phép; Content-Type phải là image/*; giới hạn dung lượng cả khai báo lẫn thực đọc.
+    /// Định dạng thật + kích thước giải mã do bộ xử lý ảnh kiểm tiếp.
+    /// </summary>
+    public async Task<ImageFetchResult> FetchImageAsync(Uri url, int maxBytes, CancellationToken ct)
+    {
+        if (!HostAllowed(url)) return ImageFetchResult.Error(FetchStatus.Failed, Err.HostNotAllowed);
+        var current = url;
+        for (var hop = 0; hop <= options.MaxRedirects; hop++)
+        {
+            if (options.RespectRobots && await RobotsErrorAsync(current, ct) is { } error) return ImageFetchResult.Error(FetchStatus.Failed, error);
+            using var req = new HttpRequestMessage(HttpMethod.Get, current);
+            req.Headers.UserAgent.ParseAdd(options.UserAgent);
+            req.Headers.Accept.ParseAdd("image/webp,image/png,image/jpeg,image/gif;q=0.8");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
+            HttpResponseMessage resp;
+            try { resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return ImageFetchResult.Error(FetchStatus.Transient, Err.Timeout); }
+            catch (HttpRequestException ex) when (ex.Message.Contains(Err.PrivateAddress) || ex.InnerException?.Message.Contains(Err.PrivateAddress) == true)
+            { return ImageFetchResult.Error(FetchStatus.Failed, Err.PrivateAddress); }
+            catch (HttpRequestException) { return ImageFetchResult.Error(FetchStatus.Transient, Err.Network); }
+            using (resp)
+            {
+                var code = (int)resp.StatusCode;
+                if (code is >= 300 and < 400)
+                {
+                    if (resp.Headers.Location is not { } loc) return ImageFetchResult.Error(FetchStatus.Failed, Err.Http);
+                    var next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
+                    if (!HostAllowed(next)) return ImageFetchResult.Error(FetchStatus.Failed, Err.RedirectOut);
+                    current = next;
+                    continue;
+                }
+                if (code == 429) return ImageFetchResult.Error(FetchStatus.RateLimited, Err.RateLimited);
+                if (code is 401 or 403) return ImageFetchResult.Error(FetchStatus.Blocked, Err.Blocked);
+                if (code is 404 or 410) return ImageFetchResult.Error(FetchStatus.NotFound, Err.NotFound);
+                if (code != 200) return ImageFetchResult.Error(code >= 500 ? FetchStatus.Transient : FetchStatus.Failed, Err.Http);
+                var type = resp.Content.Headers.ContentType?.MediaType;
+                if (type is not null && !type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return ImageFetchResult.Error(FetchStatus.Failed, GroceryImages.Err.NotImage);
+                if (type is "image/svg+xml") return ImageFetchResult.Error(FetchStatus.Failed, GroceryImages.Err.BadFormat); // SVG có thể chứa mã → không nhận
+                if (resp.Content.Headers.ContentLength is { } len && len > maxBytes) return ImageFetchResult.Error(FetchStatus.Failed, GroceryImages.Err.TooLarge);
+                try
+                {
+                    await using var st = await resp.Content.ReadAsStreamAsync(cts.Token);
+                    using var ms = new MemoryStream();
+                    var buf = new byte[81920];
+                    int n;
+                    while ((n = await st.ReadAsync(buf, cts.Token)) > 0)
+                    {
+                        if (ms.Length + n > maxBytes) return ImageFetchResult.Error(FetchStatus.Failed, GroceryImages.Err.TooLarge);
+                        ms.Write(buf, 0, n);
+                    }
+                    return new ImageFetchResult(FetchStatus.Ok, ms.ToArray(), type, null);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return ImageFetchResult.Error(FetchStatus.Transient, Err.Timeout); }
+            }
+        }
+        return ImageFetchResult.Error(FetchStatus.Failed, Err.RedirectOut);
+    }
+
     private TimeSpan? RetryAfter(HttpResponseMessage resp)
     {
         var ra = resp.Headers.RetryAfter;

@@ -45,6 +45,7 @@ public static partial class SourceConfigValidator
         var e = new Dictionary<string, string>();
         if (adapterKey is null || !AllAdapters.Contains(adapterKey)) e["adapterKey"] = $"Bộ đọc phải là một trong: {string.Join(", ", AllAdapters)}";
         if (doc is null) { e["config"] = "Thiếu cấu hình hoặc JSON không hợp lệ"; return e; }
+        if (doc.Images is { } img && GroceryImages.FieldError(img.Field, css) is { } ie) e["images.field"] = ie;
         if (doc.Schema == SourceConfigDoc.Schema2)
         {
             if (adapterKey != GroceryV3.GenericAdapter) e["adapterKey"] = $"Schema 2 dùng bộ đọc '{GroceryV3.GenericAdapter}'";
@@ -253,6 +254,8 @@ public static partial class SourceConfigValidator
         for (var i = 0; i < list.Count; i++)
             if (PathError(list[i]) is { } pe) e[$"{field}[{i}]"] = pe;
     }
+
+    internal static void SelPublic(Dictionary<string, string> e, string field, string? sel, ICssSelectorChecker? checker) => Sel(e, field, sel, true, checker);
 
     private static void Sel(Dictionary<string, string> e, string field, string? sel, bool required, ICssSelectorChecker? checker, bool allowAttr = true)
     {

@@ -88,6 +88,7 @@ public class GroceryListingConfig : IEntityTypeConfiguration<GroceryListing>
         b.Property(x => x.MatchStatus).HasMaxLength(12).IsRequired();
         b.Property(x => x.Etag).HasMaxLength(120);
         b.Property(x => x.LastModifiedHeader).HasMaxLength(60);
+        b.Property(x => x.ImageSourceUrl).HasMaxLength(1000);
         b.HasOne<GrocerySource>().WithMany().HasForeignKey(x => x.SourceId);
         b.HasOne<GroceryProduct>().WithMany().HasForeignKey(x => x.ProductId);
         b.HasIndex(x => new { x.SourceId, x.SourceSku, x.Variant }).IsUnique().HasFilter(Cfg.NotDeleted);
@@ -247,5 +248,32 @@ public class GroceryAuditEventConfig : IEntityTypeConfiguration<GroceryAuditEven
         b.Property(x => x.Reason).HasMaxLength(300);
         b.HasIndex(x => new { x.SourceId, x.OccurredAt }).IsDescending(false, true);
         b.HasIndex(x => x.OccurredAt);
+    }
+}
+
+public class GroceryImageConfig : IEntityTypeConfiguration<GroceryImage>
+{
+    public void Configure(EntityTypeBuilder<GroceryImage> b)
+    {
+        b.Property(x => x.Origin).HasMaxLength(10).IsRequired();
+        b.Property(x => x.SourceUrl).HasMaxLength(1000);
+        b.Property(x => x.Status).HasMaxLength(12).IsRequired();
+        b.Property(x => x.Hash).HasMaxLength(64);
+        b.Property(x => x.ErrorCode).HasMaxLength(40);
+        b.HasOne<GroceryListing>().WithMany().HasForeignKey(x => x.ListingId);
+        b.HasIndex(x => x.ListingId).IsUnique().HasFilter(Cfg.NotDeleted); // một mặt hàng nguồn = một ảnh
+        b.HasIndex(x => new { x.SourceId, x.Status });
+        b.HasIndex(x => x.Hash);
+    }
+}
+
+public class GroceryImageBlobConfig : IEntityTypeConfiguration<GroceryImageBlob>
+{
+    public void Configure(EntityTypeBuilder<GroceryImageBlob> b)
+    {
+        b.Property(x => x.Hash).HasMaxLength(64).IsRequired();
+        b.Property(x => x.ContentType).HasMaxLength(30).IsRequired();
+        b.Property(x => x.Bytes).IsRequired();
+        b.HasIndex(x => x.Hash).IsUnique().HasFilter(Cfg.NotDeleted);
     }
 }
