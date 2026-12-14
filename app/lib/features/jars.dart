@@ -911,7 +911,18 @@ Future<void> editJar(BuildContext context, WidgetRef ref, Jar? j, {String? categ
             },
           ),
           children: [
-            Text(j == null ? 'Tạo hũ tiết kiệm' : 'Sửa hũ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(j == null ? 'Tạo hũ tiết kiệm' : 'Sửa hũ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                ),
+                IconButton(
+                  tooltip: 'Đóng biểu mẫu hũ',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.of(ctx).maybePop(),
+                ),
+              ],
+            ),
             const SizedBox(height: 4),
             Text(
               'Tạo / sửa hũ không chuyển tiền. Chỉ nạp, rút hoặc thực hiện mục tiêu mới làm thay đổi số dư.',
