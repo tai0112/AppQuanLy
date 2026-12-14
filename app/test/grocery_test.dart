@@ -385,7 +385,7 @@ void main() {
       await t.drag(find.byType(Scrollable).first, const Offset(0, 3000));
       await settle(t, 10);
       expect(find.textContaining('Đã chi 39.000 đ'), findsOneWidget);
-      await t.scrollUntilVisible(find.byType(Checkbox).last, 200, scrollable: find.byType(Scrollable).first);
+      await t.scrollUntilVisible(find.text('Cải ngọt bó 500g'), 200, scrollable: find.byType(Scrollable).first);
       await settle(t, 5);
 
       api.conflicts = 1;
@@ -408,6 +408,7 @@ void main() {
       );
       await settle(t);
       expect(find.text('Đã chi + phần còn lại sẽ vượt ngân sách'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Đã tạo giao dịch chi'), 200, scrollable: find.byType(Scrollable).first);
       expect(find.text('Đã tạo giao dịch chi'), findsOneWidget);
       expect(find.textContaining('Tạo giao dịch chi '), findsNothing);
       expect(t.takeException(), isNull);

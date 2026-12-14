@@ -1,7 +1,12 @@
 // Đi chợ theo ngân sách: nhập tiền + khu vực → gợi ý giỏ theo TỪNG cửa hàng (không ghép chi nhánh), giá tham khảo kèm nguồn + thời điểm.
-// Sửa mẫu nhu cầu, món bắt buộc / bỏ qua / đã có ở nhà, dự phòng; đổi / khoá món; lưu kế hoạch → đánh dấu đã mua, sửa giá thật →
-// tạo đúng MỘT giao dịch chi qua form giao dịch sẵn có.
+// Màn chính gọn: tiền đi chợ (to, chạm sửa) + chọn nhanh, "Có thể chi · Để dành" (dự phòng làm tròn LÊN như máy chủ), xem trước món
+// (chạm mở trình sửa: món, người, bữa, khu vực, dự phòng, bắt buộc, đồ có sẵn), nút Gợi ý dính đáy.
+// Mọi thay đổi đầu vào làm kết quả cũ mất hiệu lực (không lưu được giỏ cũ); phản hồi đến muộn của lượt cũ bị bỏ qua.
+// Giỏ thu gọn được; mặc định mở giỏ đầu tiên đủ món + vừa ngân sách (theo thứ tự máy chủ). Giỏ thiếu món chỉ hiện "tổng đã biết" —
+// phần còn lại là tạm tính, không bao giờ được gắn "rẻ nhất". Đổi sản phẩm qua bảng dưới có chênh lệch giá rồi tính lại.
+// Kế hoạch: chạm hàng = đã mua / chưa; nút giá riêng (không đổi trạng thái mua); tạo đúng MỘT giao dịch chi qua form giao dịch sẵn có.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,8 +21,16 @@ import '../data/grocery.dart';
 import '../data/models.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'grocery_art.dart';
 
 String vnd(num v) => Fmt.money(v, symbol: 'đ');
+
+/// Dự phòng = làm tròn LÊN budget × % / 100 — đúng quy tắc BasketOptimizer.ReserveOf ở máy chủ.
+int groceryReserve(int budget, int percent) => budget <= 0 || percent <= 0 ? 0 : (budget * percent + 99) ~/ 100;
+
+/// "10 quả/cái" → "10 quả" cho trứng / trái cây, "10 cái" cho món khác.
+String groceryAmount(double v, String unit, String? group) =>
+    GroceryUnits.amount(v, unit).replaceAll('quả/cái', group == 'egg' || group == 'fruit' ? 'quả' : 'cái');
 
 String _ago(DateTime? t) {
   if (t == null) return 'chưa rõ thời điểm';
@@ -37,6 +50,7 @@ class GroceryPage extends ConsumerStatefulWidget {
 class _GroceryPageState extends ConsumerState<GroceryPage> {
   late final GroceryApi _api = GroceryApi(ref.read(apiProvider));
   final _budget = TextEditingController(text: amountText(150000));
+  int _lastBudget = 150000;
   GroceryConfig? _config;
   List<GroceryStore> _stores = [];
   List<ShoppingPlan> _plans = [];
@@ -48,21 +62,54 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
   final Set<String> _required = {};
   final Map<String, String> _locked = {};
   final Set<String> _excludedListings = {};
-  bool _options = false, _loading = true, _suggesting = false;
+  final Set<String> _expanded = {};
+  bool _loading = true, _suggesting = false;
   String? _error;
   SuggestResult? _result;
   int _gen = 0;
 
+  /// Tăng mỗi lần đầu vào đổi → trình sửa (bảng dưới) vẽ lại theo.
+  final _rev = ValueNotifier<int>(0);
+  final _resultsKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
+    _budget.addListener(_onBudget);
     unawaited(_load());
   }
 
   @override
   void dispose() {
     _budget.dispose();
+    _rev.dispose();
     super.dispose();
+  }
+
+  int get _budgetVnd => parseAmount(_budget.text).round();
+
+  void _onBudget() {
+    final v = _budgetVnd;
+    if (v == _lastBudget) return;
+    _lastBudget = v;
+    setState(_invalidate); // vẽ lại: bề rộng số, "Có thể chi", chip đang chọn
+  }
+
+  /// Kết quả cũ hết hiệu lực: ẩn giỏ, lượt gợi ý đang chạy (nếu có) bị bỏ qua khi về.
+  void _invalidate() {
+    if (_result == null && !_suggesting) return;
+    _result = null;
+    _suggesting = false;
+    _gen++;
+  }
+
+  /// Đổi một đầu vào (người, bữa, món, khu vực, dự phòng…) → vẽ lại + kết quả cũ mất hiệu lực.
+  void _change(VoidCallback fn) {
+    setState(() {
+      fn();
+      _invalidate();
+    });
+    _rev.value++;
   }
 
   Future<void> _load() async {
@@ -101,11 +148,15 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
 
   List<String> get _regions => {for (final s in _stores) s.region}.where((r) => r != 'VN').toList()..sort();
 
-  Future<void> _suggest() async {
+  /// Món thật sự cần mua: lượng > 0 và không có sẵn ở nhà.
+  List<TemplateItem> get _activeItems => _items.where((i) => !_pantry.contains(i.productKey) && i.perPersonMeal > 0).toList();
+
+  /// [keep] = tính lại sau khi đổi / khoá / bỏ sản phẩm: giữ giỏ đang xem (mờ, không bấm được) tới khi có kết quả mới.
+  Future<void> _suggest({bool keep = false}) async {
     FocusScope.of(context).unfocus();
-    final budget = parseAmount(_budget.text).round();
+    final budget = _budgetVnd;
     if (budget < 1000) return showToast(context, 'Nhập số tiền định đi chợ', error: true);
-    final items = _items.where((i) => !_pantry.contains(i.productKey) && i.perPersonMeal > 0).toList();
+    final items = _activeItems;
     if (items.isEmpty) return showToast(context, 'Mẫu nhu cầu đang trống — thêm ít nhất một món', error: true);
     final gen = ++_gen;
     setState(() => _suggesting = true);
@@ -125,30 +176,52 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
           for (final i in items) {...i.toJson(), 'optional': i.optional && !_required.contains(i.productKey)},
         ],
       });
-      if (!mounted || gen != _gen) return;
+      if (!mounted || gen != _gen) return; // đầu vào đã đổi trong lúc chờ → bỏ phản hồi cũ
       Haptic.lightImpact();
       setState(() {
         _result = r;
         _suggesting = false;
+        if (!keep) {
+          _expanded
+            ..clear()
+            ..addAll(r.stores.where((b) => b.complete && b.withinBudget).take(1).map((b) => b.storeId));
+        }
       });
     } on ApiException catch (e) {
       if (!mounted || gen != _gen) return;
-      setState(() => _suggesting = false);
+      setState(() {
+        _suggesting = false;
+        if (keep) _result = null; // giỏ đang xem đã cũ (vừa đổi / khoá món) → không để lưu nhầm
+      });
       showToast(context, e.fieldErrors.values.firstOrNull ?? e.message, error: true);
     }
+  }
+
+  Future<void> _suggestAndReveal() async {
+    await _suggest();
+    if (!mounted || _result == null) return;
+    // Có kết quả → cuộn mượt tới giỏ đầu tiên (không bắt người dùng tự tìm)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _resultsKey.currentContext;
+      if (ctx != null) {
+        unawaited(Scrollable.ensureVisible(ctx, duration: Motion.d(context, const Duration(milliseconds: 420)), curve: Curves.easeOutCubic));
+      }
+    });
   }
 
   Future<void> _swap(StoreBasket b, BasketLine line) async {
     final alts = line.alternatives;
     if (alts.isEmpty) return showToast(context, 'Không có lựa chọn khác ở cửa hàng này');
-    final pick = await pickFromList<PackPick>(
-      context,
-      title: 'Đổi ${line.name}',
-      items: [for (final a in alts) (a, '${a.packs}× ${a.name} · ${vnd(a.cost)}', Icons.swap_horiz_rounded)],
+    final pick = await showModalBottomSheet<PackPick>(
+      context: context,
+      sheetAnimationStyle: kSheetAnim,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (c) => _SwapSheet(line: line, group: _config?.product(line.productKey)?.group),
     );
     if (pick == null || !mounted) return;
     setState(() => _locked[line.productKey] = pick.listingId);
-    await _suggest();
+    await _suggest(keep: true);
   }
 
   Future<void> _toggleLock(BasketLine line) async {
@@ -160,10 +233,13 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
         _locked[line.productKey] = cur.listingId;
       }
     });
-    await _suggest();
+    await _suggest(keep: true);
   }
 
   Future<void> _save(StoreBasket b) async {
+    final r = _result;
+    // Chặn lưu giỏ cũ: đang tính lại, hoặc số tiền trên màn đã khác số tiền của kết quả
+    if (r == null || _suggesting || r.budget != _budgetVnd) return showToast(context, 'Kết quả đã cũ — bấm Gợi ý để tính lại', error: true);
     final items = <Map<String, dynamic>>[];
     for (final l in b.lines) {
       if (l.missing) continue;
@@ -180,15 +256,15 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
       }
     }
     if (items.isEmpty) return showToast(context, 'Giỏ trống', error: true);
-    final idx = _result!.stores.indexOf(b);
+    final idx = r.stores.indexOf(b);
     try {
       final plan = await _api.createPlan({
         'name': 'Đi chợ ${b.storeName}',
-        'budgetVnd': _result!.budget,
+        'budgetVnd': r.budget,
         'reservePercent': _reserve,
         'storeId': b.storeId,
         'input': {'people': _people, 'meals': _meals, 'templateKey': _templateKey, 'region': _region},
-        'result': (_result!.raw['stores'] as List)[idx],
+        'result': (r.raw['stores'] as List)[idx],
         'items': items,
       });
       if (!mounted) return;
@@ -213,42 +289,19 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
     final have = {for (final i in _items) i.productKey};
     final p = await pickFromList<GroceryProduct>(
       context,
-      title: 'Thêm món vào mẫu',
+      title: 'Thêm món',
       items: [for (final p in cfg.products.where((p) => !have.contains(p.key))) (p, p.name, Icons.add_shopping_cart_rounded)],
     );
     if (p == null) return;
-    setState(() => _items.add(TemplateItem(productKey: p.key, perPersonMeal: p.baseUnit == GroceryUnits.piece ? 1 : 100, unit: p.baseUnit)));
+    _change(() => _items.add(TemplateItem(productKey: p.key, perPersonMeal: p.baseUnit == GroceryUnits.piece ? 1 : 100, unit: p.baseUnit)));
   }
+
+  String _amount(double v, String unit, String key) => groceryAmount(v, unit, _config?.product(key)?.group ?? groceryGroupOf(key));
 
   /// Bước tăng / giảm lượng theo đơn vị: cái / bó 1, gam / ml 50.
   static double _step(String unit) => unit == GroceryUnits.gram || unit == GroceryUnits.ml ? 50 : 1;
 
-  static (IconData, Color) _groupStyle(String? group) => switch (group) {
-    'egg' => (Icons.egg_alt_rounded, const Color(0xFFE8A33D)),
-    'tofu' => (Icons.crop_square_rounded, const Color(0xFFB59B6D)),
-    'veg' => (Icons.eco_rounded, const Color(0xFF2E9E5B)),
-    'meat' => (Icons.kebab_dining_rounded, const Color(0xFFD9534F)),
-    'fish' => (Icons.set_meal_rounded, const Color(0xFF2F80C8)),
-    'fruit' => (Icons.spa_rounded, const Color(0xFFE0688A)),
-    'dairy' => (Icons.local_drink_rounded, const Color(0xFF5B8DEF)),
-    'rice' => (Icons.rice_bowl_rounded, const Color(0xFF9C7C4B)),
-    'pantry' => (Icons.kitchen_rounded, const Color(0xFF8E7CC3)),
-    _ => (Icons.shopping_basket_rounded, const Color(0xFF12A594)),
-  };
-
-  final _resultsKey = GlobalKey();
-
-  Future<void> _suggestAndReveal() async {
-    await _suggest();
-    if (!mounted || _result == null) return;
-    // Có kết quả → cuộn mượt tới giỏ đầu tiên (không bắt người dùng tự tìm)
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = _resultsKey.currentContext;
-      if (ctx != null) {
-        unawaited(Scrollable.ensureVisible(ctx, duration: Motion.d(context, const Duration(milliseconds: 420)), curve: Curves.easeOutCubic));
-      }
-    });
-  }
+  bool get _bigText => MediaQuery.textScalerOf(context).scale(14) > 18;
 
   @override
   Widget build(BuildContext context) {
@@ -282,9 +335,7 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
               ),
             _budgetCard(scheme),
             const SizedBox(height: 12),
-            _itemsCard(scheme),
-            const SizedBox(height: 12),
-            _moreCard(scheme),
+            _previewCard(scheme),
             AnimatedSwitcher(
               duration: Motion.d(context, const Duration(milliseconds: 260)),
               switchInCurve: Curves.easeOutCubic,
@@ -298,113 +349,144 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Đi chợ')),
       body: body,
-      // Nút Gợi ý dính đáy: luôn trong tầm tay, ẩn khi đang gõ (bàn phím mở)
+      // Nút Gợi ý dính đáy: luôn trong tầm tay, chừa vùng an toàn, ẩn khi đang gõ (bàn phím mở)
       bottomNavigationBar: ready ? KeyboardHideable(child: _suggestBar(scheme)) : null,
     );
   }
 
-  Widget _suggestBar(ColorScheme scheme) {
-    final active = _items.where((i) => !_pantry.contains(i.productKey)).length;
-    return Material(
-      color: scheme.surface,
-      elevation: 0,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '$_people người · $_meals bữa · $active món cần mua',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 6),
-              SizedBox(
-                height: 52,
-                child: FilledButton.icon(
-                  onPressed: _suggesting ? null : _suggestAndReveal,
-                  icon: AnimatedSwitcher(
-                    duration: Motion.d(context, const Duration(milliseconds: 180)),
-                    child: _suggesting
-                        ? const SizedBox.square(key: ValueKey('busy'), dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.auto_awesome_rounded, key: ValueKey('idle')),
-                  ),
-                  label: const Text('Gợi ý'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ---- 1. Ngân sách + số người / bữa + khu vực ----
-  Widget _budgetCard(ColorScheme scheme) {
-    final current = parseAmount(_budget.text).round();
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AmountField(controller: _budget, label: 'Số tiền định đi chợ', suffix: 'đ'),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 34,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final v in const [100000, 150000, 200000, 300000, 500000])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: _quickChip(scheme, Fmt.compact(v.toDouble()), current == v, () => setState(() => _budget.text = amountText(v))),
-                  ),
-              ],
+  Widget _suggestBar(ColorScheme scheme) => Material(
+    color: scheme.surface,
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '$_people người · $_meals bữa · ${_activeItems.length} món cần mua',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
             ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _pillStepper(
-                  scheme,
-                  Icons.groups_rounded,
-                  '$_people người',
-                  _people > 1 ? () => setState(() => _people--) : null,
-                  _people < 20 ? () => setState(() => _people++) : null,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _pillStepper(
-                  scheme,
-                  Icons.restaurant_rounded,
-                  '$_meals bữa',
-                  _meals > 1 ? () => setState(() => _meals--) : null,
-                  _meals < 21 ? () => setState(() => _meals++) : null,
-                ),
-              ),
-            ],
-          ),
-          if (_regions.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
             SizedBox(
-              height: 34,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: _quickChip(scheme, 'Mọi khu vực', _region == null, () => setState(() => _region = null), icon: Icons.place_rounded),
-                  ),
-                  for (final r in _regions)
-                    Padding(padding: const EdgeInsets.only(right: 6), child: _quickChip(scheme, r, _region == r, () => setState(() => _region = r))),
-                ],
+              height: 52,
+              child: FilledButton.icon(
+                onPressed: _suggesting ? null : _suggestAndReveal,
+                icon: AnimatedSwitcher(
+                  duration: Motion.d(context, const Duration(milliseconds: 180)),
+                  child: _suggesting
+                      ? const SizedBox.square(key: ValueKey('busy'), dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.auto_awesome_rounded, key: ValueKey('idle')),
+                ),
+                label: const Text('Gợi ý'),
               ),
             ),
           ],
+        ),
+      ),
+    ),
+  );
+
+  /// Bề rộng vừa khít số đang nhập (để "đ" đứng ngay sau số); Flexible chặn không vượt khung.
+  double _fieldWidth(TextStyle style) {
+    final tp = TextPainter(
+      text: TextSpan(text: _budget.text.isEmpty ? '0' : _budget.text, style: Theme.of(context).textTheme.bodyLarge!.merge(style)),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final w = tp.width + 8; // chừa con trỏ
+    tp.dispose();
+    return w;
+  }
+
+  // ---- 1. Tiền đi chợ: số to (chạm để sửa), chọn nhanh, Có thể chi · Để dành ----
+  Widget _budgetCard(ColorScheme scheme) {
+    final budget = _budgetVnd;
+    final reserve = groceryReserve(budget, _reserve);
+    final showArt = !_bigText && MediaQuery.sizeOf(context).width >= 340;
+    final muted = TextStyle(fontSize: 13, color: scheme.onSurfaceVariant);
+    // Chữ phóng to: số tiền vẫn to nhưng tối đa ~56 px hiệu dụng để 9 chữ số còn vừa màn 320 dp
+    final amountStyle = TextStyle(
+      fontSize: math.min(34, 56 / MediaQuery.textScalerOf(context).scale(1)),
+      fontWeight: FontWeight.w800,
+      color: scheme.onSurface,
+      height: 1.2,
+    );
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Tiền đi chợ', style: muted.copyWith(fontWeight: FontWeight.w700)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Số tiền to, "đ" đứng sát ngay sau số; chạm vào số để sửa
+              Flexible(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: SizedBox(
+                        width: _fieldWidth(amountStyle),
+                        child: TextField(
+                          controller: _budget,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          inputFormatters: const [ThousandsInputFormatter()],
+                          style: amountStyle,
+                          decoration: const InputDecoration(
+                            hintText: '0',
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(vertical: 6),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'đ',
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              if (showArt) ...[const SizedBox(width: 8), const ExcludeSemantics(child: GroceryArt(size: 60))],
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final v in const [100000, 150000, 200000, 300000])
+                _quickChip(scheme, Fmt.compact(v.toDouble()), budget == v, () => _budget.text = amountText(v)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          AnimatedSwitcher(
+            duration: Motion.d(context, const Duration(milliseconds: 180)),
+            child: Text.rich(
+              key: ValueKey('$budget/$_reserve'),
+              TextSpan(
+                style: muted,
+                children: [
+                  const TextSpan(text: 'Có thể chi '),
+                  TextSpan(
+                    text: vnd(budget - reserve),
+                    style: TextStyle(fontWeight: FontWeight.w800, color: scheme.onSurface),
+                  ),
+                  TextSpan(text: ' · Để dành ${vnd(reserve)}'),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -415,21 +497,243 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
     child: AnimatedContainer(
       duration: Motion.d(context, const Duration(milliseconds: 200)),
       curve: Curves.easeOutCubic,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       constraints: const BoxConstraints(minHeight: 34),
       decoration: BoxDecoration(color: selected ? scheme.primary : scheme.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(999)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[Icon(icon, size: 15, color: selected ? scheme.onPrimary : scheme.primary), const SizedBox(width: 4)],
-          Text(
-            label,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: selected ? scheme.onPrimary : scheme.primary),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: selected ? scheme.onPrimary : scheme.primary),
+            ),
           ),
         ],
       ),
     ),
   );
+
+  // ---- 2. Xem trước món: 3 món đầu + "+N"; chạm → trình sửa ----
+  Widget _previewCard(ColorScheme scheme) {
+    final cfg = _config!;
+    final active = _activeItems;
+    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+    final extra = active.length - 3;
+    final pantryNames = _pantry.map((k) => cfg.product(k)?.name ?? k).toList();
+    final summary = [
+      '$_people người · $_meals bữa',
+      _region ?? 'Mọi khu vực',
+      'dự phòng $_reserve%',
+      if (pantryNames.isNotEmpty) 'đã có: ${pantryNames.join(', ')}',
+    ].join(' · ');
+    return AppCard(
+      onTap: _openEditor,
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text('Món cần mua', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              ),
+              Text(
+                'Sửa',
+                style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w700),
+              ),
+              Icon(Icons.chevron_right_rounded, color: scheme.primary),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (active.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text('Chưa có món nào — chạm để thêm', style: muted),
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final it in active.take(3))
+                  Expanded(
+                    child: Column(
+                      children: [
+                        GroceryThumb(productKey: it.productKey, group: cfg.product(it.productKey)?.group, size: 48, label: cfg.product(it.productKey)?.name),
+                        const SizedBox(height: 4),
+                        Text(
+                          cfg.product(it.productKey)?.name ?? it.productKey,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (extra > 0)
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(12.5)),
+                          child: Text(
+                            '+$extra',
+                            style: TextStyle(fontWeight: FontWeight.w800, color: scheme.primary),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text('món khác', maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 10),
+          Text(summary, style: muted),
+        ],
+      ),
+    );
+  }
+
+  // ---- Trình sửa nhu cầu (bảng dưới): người, bữa, khu vực, mẫu, món, bắt buộc, dự phòng, đồ có sẵn ----
+  Future<void> _openEditor() async {
+    final cfg = _config;
+    if (cfg == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      sheetAnimationStyle: kSheetAnim,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (c) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        minChildSize: 0.4,
+        maxChildSize: 0.95,
+        builder: (c, scroll) => ValueListenableBuilder<int>(valueListenable: _rev, builder: (c, _, _) => _editorBody(c, cfg, scroll)),
+      ),
+    );
+  }
+
+  Widget _editorBody(BuildContext sheet, GroceryConfig cfg, ScrollController scroll) {
+    final scheme = Theme.of(sheet).colorScheme;
+    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+    final label = TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: scheme.onSurfaceVariant);
+    final note = cfg.templates.where((t) => t.key == _templateKey).firstOrNull?.note;
+    final listed = {for (final i in _items) i.productKey};
+    final narrow = _bigText || MediaQuery.sizeOf(sheet).width < 360;
+    final people = _pillStepper(
+      scheme,
+      Icons.groups_rounded,
+      '$_people người',
+      _people > 1 ? () => _change(() => _people--) : null,
+      _people < 20 ? () => _change(() => _people++) : null,
+    );
+    final meals = _pillStepper(
+      scheme,
+      Icons.restaurant_rounded,
+      '$_meals bữa',
+      _meals > 1 ? () => _change(() => _meals--) : null,
+      _meals < 21 ? () => _change(() => _meals++) : null,
+    );
+    return ListView(
+      controller: scroll,
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 24 + MediaQuery.viewInsetsOf(sheet).bottom),
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Sửa nhu cầu', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
+            FilledButton.tonal(onPressed: () => Navigator.pop(sheet), child: const Text('Xong')),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (narrow) ...[
+          people,
+          const SizedBox(height: 8),
+          meals,
+        ] else
+          Row(
+            children: [
+              Expanded(child: people),
+              const SizedBox(width: 10),
+              Expanded(child: meals),
+            ],
+          ),
+        if (_regions.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Khu vực', style: label),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _quickChip(scheme, 'Mọi khu vực', _region == null, () => _change(() => _region = null), icon: Icons.place_rounded),
+              for (final r in _regions) _quickChip(scheme, r, _region == r, () => _change(() => _region = r)),
+            ],
+          ),
+        ],
+        if (cfg.templates.length > 1) ...[
+          const SizedBox(height: 16),
+          Text('Mẫu bữa ăn', style: label),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [for (final t in cfg.templates) _quickChip(scheme, t.name, _templateKey == t.key, () => _change(() => _useTemplate(t)))],
+          ),
+        ],
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('Món cần mua', style: label),
+            Text('mỗi người · mỗi bữa', style: muted),
+          ],
+        ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(note, style: muted),
+          ),
+        const SizedBox(height: 4),
+        if (_items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text('Chưa có món nào — bấm "Thêm món"', style: muted),
+          ),
+        for (final (i, it) in _items.indexed) _itemRow(cfg, i, it, scheme),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(onPressed: _addItem, icon: const Icon(Icons.add_rounded), label: const Text('Thêm món')),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(child: Text('Dự phòng', style: label)),
+            Text('$_reserve% · ${vnd(groceryReserve(_budgetVnd, _reserve))}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+        Slider(value: _reserve.toDouble(), max: 30, divisions: 30, label: '$_reserve%', onChanged: (v) => _change(() => _reserve = v.round())),
+        Text('Đã có ở nhà (không mua)', style: label),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final p in cfg.products.where((p) => !listed.contains(p.key)))
+              _quickChip(scheme, p.name, _pantry.contains(p.key), () => _change(() => _pantry.contains(p.key) ? _pantry.remove(p.key) : _pantry.add(p.key))),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _roundButton(ColorScheme scheme, IconData icon, VoidCallback? onTap, String tooltip) => Tooltip(
     message: tooltip,
@@ -449,7 +753,7 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
   );
 
   Widget _pillStepper(ColorScheme scheme, IconData icon, String text, VoidCallback? dec, VoidCallback? inc) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+    padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(999)),
     child: Row(
       children: [
@@ -461,15 +765,11 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
               Icon(icon, size: 16, color: scheme.primary),
               const SizedBox(width: 4),
               Flexible(
-                child: AnimatedSwitcher(
-                  duration: Motion.d(context, const Duration(milliseconds: 160)),
-                  child: Text(
-                    text,
-                    key: ValueKey(text),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
             ],
@@ -479,71 +779,6 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
       ],
     ),
   );
-
-  // ---- 2. Món cần mua ----
-  Widget _itemsCard(ColorScheme scheme) {
-    final cfg = _config!;
-    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
-    final note = cfg.templates.where((t) => t.key == _templateKey).firstOrNull?.note;
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              const Text('Món cần mua', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              Text('mỗi người · mỗi bữa', style: muted),
-            ],
-          ),
-          if (cfg.templates.length > 1) ...[
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 34,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final t in cfg.templates)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _quickChip(scheme, t.name, _templateKey == t.key, () => setState(() => _useTemplate(t))),
-                    ),
-                ],
-              ),
-            ),
-          ],
-          if (note != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(note, style: muted),
-            ),
-          const SizedBox(height: 6),
-          AnimatedSize(
-            duration: Motion.d(context, const Duration(milliseconds: 240)),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: Column(
-              children: [
-                if (_items.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text('Chưa có món nào — bấm "Thêm món"', style: muted),
-                  ),
-                for (final (i, it) in _items.indexed) _itemRow(cfg, i, it, scheme, muted),
-              ],
-            ),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(onPressed: _addItem, icon: const Icon(Icons.add_rounded), label: const Text('Thêm món')),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _tag(ColorScheme scheme, String text, bool on, Color color, VoidCallback? onTap) => Pressable(
     onTap: onTap,
@@ -562,31 +797,30 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
     ),
   );
 
-  Widget _itemRow(GroceryConfig cfg, int index, TemplateItem it, ColorScheme scheme, TextStyle muted) {
+  Widget _itemRow(GroceryConfig cfg, int index, TemplateItem it, ColorScheme scheme) {
     final p = cfg.product(it.productKey);
     final req = !it.optional || _required.contains(it.productKey);
     final have = _pantry.contains(it.productKey);
-    final (icon, color) = _groupStyle(p?.group);
     final step = _step(it.unit);
     // Chữ lớn / màn hẹp → ô chỉnh lượng xuống dòng riêng (không ép tên món)
-    final stacked = MediaQuery.textScalerOf(context).scale(14) > 18 || MediaQuery.sizeOf(context).width < 360;
+    final stacked = _bigText || MediaQuery.sizeOf(context).width < 360;
     final qty = Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(999)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _roundButton(scheme, Icons.remove_rounded, it.perPersonMeal > step ? () => setState(() => it.perPersonMeal -= step) : null, 'Giảm'),
+          _roundButton(scheme, Icons.remove_rounded, it.perPersonMeal > step ? () => _change(() => it.perPersonMeal -= step) : null, 'Giảm'),
           ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 58),
             child: Text(
-              GroceryUnits.amount(it.perPersonMeal, it.unit).replaceAll('quả/cái', p?.group == 'egg' ? 'quả' : 'cái'),
+              _amount(it.perPersonMeal, it.unit, it.productKey),
               textAlign: TextAlign.center,
               maxLines: 1,
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
             ),
           ),
-          _roundButton(scheme, Icons.add_rounded, () => setState(() => it.perPersonMeal += step), 'Tăng'),
+          _roundButton(scheme, Icons.add_rounded, () => _change(() => it.perPersonMeal += step), 'Tăng'),
         ],
       ),
     );
@@ -601,12 +835,7 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
-                  child: Icon(icon, color: color, size: 22),
-                ),
+                GroceryThumb(productKey: it.productKey, group: p?.group, size: 44, label: p?.name),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -629,14 +858,14 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
                             req,
                             AppColors.warning,
                             // Món mặc định bắt buộc thì luôn bắt buộc; món tuỳ chọn chạm để chuyển
-                            it.optional ? () => setState(() => req ? _required.remove(it.productKey) : _required.add(it.productKey)) : null,
+                            it.optional ? () => _change(() => req ? _required.remove(it.productKey) : _required.add(it.productKey)) : null,
                           ),
                           _tag(
                             scheme,
                             have ? 'Đã có ở nhà' : 'Có ở nhà?',
                             have,
                             AppColors.income,
-                            () => setState(() => have ? _pantry.remove(it.productKey) : _pantry.add(it.productKey)),
+                            () => _change(() => have ? _pantry.remove(it.productKey) : _pantry.add(it.productKey)),
                           ),
                         ],
                       ),
@@ -648,7 +877,7 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
                 IconButton(
                   tooltip: 'Bỏ món',
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() {
+                  onPressed: () => _change(() {
                     _items.removeAt(index);
                     _required.remove(it.productKey);
                     _locked.remove(it.productKey);
@@ -664,89 +893,7 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
     );
   }
 
-  // ---- 3. Tuỳ chọn thêm: dự phòng + đồ đã có ở nhà (ngoài danh sách món) ----
-  Widget _moreCard(ColorScheme scheme) {
-    final cfg = _config!;
-    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
-    final listed = {for (final i in _items) i.productKey};
-    final extraPantry = _pantry.where((k) => !listed.contains(k)).map((k) => cfg.product(k)?.name ?? k).toList();
-    return AppCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => setState(() => _options = !_options),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                children: [
-                  Icon(Icons.tune_rounded, size: 20, color: scheme.primary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Tuỳ chọn thêm', style: TextStyle(fontWeight: FontWeight.w700)),
-                        Text(
-                          'Dự phòng $_reserve%${extraPantry.isEmpty ? '' : ' · đã có: ${extraPantry.join(', ')}'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: muted,
-                        ),
-                      ],
-                    ),
-                  ),
-                  AnimatedRotation(
-                    turns: _options ? .5 : 0,
-                    duration: Motion.d(context, const Duration(milliseconds: 220)),
-                    child: const Icon(Icons.expand_more_rounded),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          AnimatedSize(
-            duration: Motion.d(context, const Duration(milliseconds: 240)),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: !_options
-                ? const SizedBox(width: double.infinity)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          const Expanded(child: Text('Dự phòng')),
-                          Text('$_reserve% · ${vnd(parseAmount(_budget.text) * _reserve / 100)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                      Slider(value: _reserve.toDouble(), max: 30, divisions: 30, label: '$_reserve%', onChanged: (v) => setState(() => _reserve = v.round())),
-                      Text('Đã có ở nhà (không mua)', style: muted.copyWith(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final p in cfg.products)
-                            _quickChip(
-                              scheme,
-                              p.name,
-                              _pantry.contains(p.key),
-                              () => setState(() => _pantry.contains(p.key) ? _pantry.remove(p.key) : _pantry.add(p.key)),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
+  // ---- 3. Kết quả theo cửa hàng ----
   Widget _results(SuggestResult r, ColorScheme scheme) {
     final muted = TextStyle(fontSize: 13, color: scheme.onSurfaceVariant);
     final verdict = switch (r.verdict) {
@@ -757,31 +904,41 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
         r.stores.isEmpty ? 'Chưa có cửa hàng nào có giá cho khu vực này.' : 'Không cửa hàng nào đủ mọi món bắt buộc — các giỏ thiếu món chỉ để tham khảo.',
       _ => null,
     };
-    return Column(
+    // "Rẻ nhất" chỉ dành cho giỏ ĐỦ món (giỏ thiếu món rẻ vì thiếu, không so được)
+    final complete = r.stores.where((b) => b.complete).toList();
+    final cheapest = complete.length > 1 ? complete.reduce((a, b) => b.estimateTotal < a.estimateTotal ? b : a).storeId : null;
+    return AnimatedOpacity(
       key: ValueKey(r.computedAt),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 16),
-        Text(
-          'Dự phòng ${vnd(r.reserve)} · ${r.people} người × ${r.meals} bữa'
-          '${r.pantry.isEmpty ? '' : ' · đã có: ${r.pantry.map((k) => _config?.product(k)?.name ?? k).join(', ')}'}',
-          style: muted,
-        ),
-        if (r.includesHidden)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text('Có dữ liệu nguồn CHƯA bật hiển thị (chỉ quản trị thấy).', style: muted.copyWith(color: AppColors.warning)),
-          ),
-        if (verdict != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              verdict,
-              style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+      duration: Motion.d(context, const Duration(milliseconds: 180)),
+      opacity: _suggesting ? 0.5 : 1,
+      child: IgnorePointer(
+        ignoring: _suggesting,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 16),
+            Text(
+              'Giới hạn chi ${vnd(r.budget - r.reserve)} (để dành ${vnd(r.reserve)}) · ${r.people} người × ${r.meals} bữa'
+              '${r.pantry.isEmpty ? '' : ' · đã có: ${r.pantry.map((k) => _config?.product(k)?.name ?? k).join(', ')}'}',
+              style: muted,
             ),
-          ),
-        for (final b in r.stores) Padding(padding: const EdgeInsets.only(top: 12), child: _storeCard(b, scheme, muted)),
-      ],
+            if (r.includesHidden)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Có dữ liệu nguồn CHƯA bật hiển thị (chỉ quản trị thấy).', style: muted.copyWith(color: AppColors.warning)),
+              ),
+            if (verdict != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  verdict,
+                  style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+                ),
+              ),
+            for (final b in r.stores) Padding(padding: const EdgeInsets.only(top: 12), child: _storeCard(r, b, b.storeId == cheapest, scheme, muted)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -794,93 +951,179 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
     ),
   );
 
-  Widget _storeCard(StoreBasket b, ColorScheme scheme, TextStyle muted) {
+  Widget _storeCard(SuggestResult r, StoreBasket b, bool cheapest, ColorScheme scheme, TextStyle muted) {
+    final open = _expanded.contains(b.storeId);
+    final limit = r.budget - r.reserve;
     final over = b.remaining < 0;
+    final priced = b.lines.where((l) => !l.missing).length;
+    final missingNames = b.lines.where((l) => l.missing && l.required).map((l) => l.name).toList();
+    // Giỏ thiếu món: số "còn" chỉ là tạm tính (chưa gồm món thiếu) → màu trung tính, không xanh "còn dư"
+    final headline = b.complete
+        ? Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: vnd(b.estimateTotal),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                TextSpan(
+                  text: over ? ' · vượt ${vnd(-b.remaining)}' : ' · còn ${vnd(b.remaining)}',
+                  style: TextStyle(fontWeight: FontWeight.w700, color: over ? scheme.error : AppColors.income),
+                ),
+              ],
+            ),
+          )
+        : Text.rich(
+            TextSpan(
+              children: [
+                const TextSpan(text: 'Tổng đã biết '),
+                TextSpan(
+                  text: vnd(b.estimateTotal),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+          );
     return AppCard(
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-                child: Icon(Icons.storefront_rounded, color: scheme.primary, size: 22),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(b.storeName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                    Text(b.sourceName, style: muted),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              b.complete ? _badge('Đủ món', AppColors.income) : _badge('Thiếu ${b.requiredMissing} món', scheme.error),
-              if (b.isReference) _badge('Giá tham khảo', AppColors.warning),
-              if (!b.branchVerified) _badge('Chưa xác minh chi nhánh', AppColors.warning),
-              if (b.maxMeals > 0) _badge('Đủ tối đa ${b.maxMeals} bữa', scheme.primary),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // Wrap: chữ lớn / màn hẹp thì "Còn …" xuống dòng thay vì tràn
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 12,
-            runSpacing: 2,
-            children: [
-              Text.rich(
-                TextSpan(
-                  children: [
-                    const TextSpan(text: 'Dự chi '),
-                    TextSpan(
-                      text: vnd(b.estimateTotal),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    if (b.certainTotal != b.estimateTotal) TextSpan(text: ' (chắc chắn ${vnd(b.certainTotal)})', style: muted),
-                  ],
-                ),
-              ),
-              Text(
-                over ? 'Vượt ${vnd(-b.remaining)}' : 'Còn ${vnd(b.remaining)}',
-                style: TextStyle(fontWeight: FontWeight.w700, color: over ? scheme.error : AppColors.income),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // Thanh dùng ngân sách: chạy một lần khi giỏ hiện (không lặp lại khi cuộn)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: (_result == null || _result!.budget <= 0 ? 0 : b.estimateTotal / _result!.budget).clamp(0, 1).toDouble()),
-              duration: Motion.d(context, const Duration(milliseconds: 600)),
-              curve: Curves.easeOutCubic,
-              builder: (_, v, _) => LinearProgressIndicator(
-                value: v,
-                minHeight: 8,
-                backgroundColor: scheme.primary.withValues(alpha: 0.10),
-                color: over ? scheme.error : (v > 0.9 ? AppColors.warning : AppColors.income),
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => setState(() => open ? _expanded.remove(b.storeId) : _expanded.add(b.storeId)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(color: scheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                        child: Icon(Icons.storefront_rounded, color: scheme.primary, size: 22),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(b.storeName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 2),
+                            headline,
+                          ],
+                        ),
+                      ),
+                      AnimatedRotation(
+                        turns: open ? .5 : 0,
+                        duration: Motion.d(context, const Duration(milliseconds: 220)),
+                        child: Icon(Icons.expand_more_rounded, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      b.complete ? _badge('Đủ món', AppColors.income) : _badge('Thiếu ${b.requiredMissing} món', scheme.error),
+                      if (cheapest) _badge('Rẻ nhất', scheme.primary),
+                      if (b.isReference) _badge('Giá tham khảo', AppColors.warning),
+                      if (!b.branchVerified) _badge('Chưa xác minh chi nhánh', AppColors.warning),
+                      if (b.maxMeals > 0) _badge('Đủ tối đa ${b.maxMeals} bữa', scheme.primary),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text('Nguồn: ${b.sourceName} · giá cập nhật ${_ago(b.oldestPriceAt)}', style: muted),
-          for (final reason in b.referenceReasons) Text('• $reason', style: muted),
-          const Divider(height: 20),
-          for (final l in b.lines) _lineRow(b, l, scheme, muted),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.tonalIcon(onPressed: () => _save(b), icon: const Icon(Icons.playlist_add_check_rounded), label: const Text('Lưu kế hoạch')),
+          AnimatedSize(
+            duration: Motion.d(context, const Duration(milliseconds: 260)),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: !open
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '${b.branchVerified ? 'Giá tại chi nhánh này' : 'Giá chung của nguồn, chưa xác minh tại chi nhánh'} · $priced/${b.lines.length} món có giá',
+                          style: muted,
+                        ),
+                        const SizedBox(height: 10),
+                        if (b.complete)
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 12,
+                            runSpacing: 2,
+                            children: [
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    const TextSpan(text: 'Dự chi '),
+                                    TextSpan(
+                                      text: vnd(b.estimateTotal),
+                                      style: const TextStyle(fontWeight: FontWeight.w800),
+                                    ),
+                                    if (b.certainTotal != b.estimateTotal) TextSpan(text: ' (chắc chắn ${vnd(b.certainTotal)})', style: muted),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                over ? 'Vượt ${vnd(-b.remaining)}' : 'Còn ${vnd(b.remaining)}',
+                                style: TextStyle(fontWeight: FontWeight.w700, color: over ? scheme.error : AppColors.income),
+                              ),
+                            ],
+                          )
+                        else ...[
+                          Text(
+                            'Thiếu giá: ${missingNames.join(', ')}',
+                            style: TextStyle(color: scheme.error, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text('Còn tạm tính ${vnd(b.remaining)} — chưa gồm món thiếu, chưa phải tiền dư thật.', style: muted),
+                        ],
+                        const SizedBox(height: 8),
+                        // Thanh so với GIỚI HẠN CHI (ngân sách − dự phòng); chạy một lần khi mở giỏ
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(begin: 0, end: (limit <= 0 ? 1 : b.estimateTotal / limit).clamp(0, 1).toDouble()),
+                            duration: Motion.d(context, const Duration(milliseconds: 600)),
+                            curve: Curves.easeOutCubic,
+                            builder: (_, v, _) => LinearProgressIndicator(
+                              value: v,
+                              minHeight: 8,
+                              backgroundColor: scheme.primary.withValues(alpha: 0.10),
+                              color: !b.complete
+                                  ? scheme.outline
+                                  : over
+                                  ? scheme.error
+                                  : (v > 0.9 ? AppColors.warning : AppColors.income),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text('Nguồn: ${b.sourceName} · giá cập nhật ${_ago(b.oldestPriceAt)}', style: muted),
+                        for (final reason in b.referenceReasons) Text('• $reason', style: muted),
+                        const Divider(height: 20),
+                        for (final l in b.lines) _lineRow(b, l, scheme, muted),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton.tonalIcon(
+                            onPressed: _suggesting ? null : () => _save(b),
+                            icon: const Icon(Icons.playlist_add_check_rounded),
+                            label: const Text('Lưu kế hoạch'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
         ],
       ),
@@ -890,31 +1133,39 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
   Widget _lineRow(StoreBasket b, BasketLine l, ColorScheme scheme, TextStyle muted) {
     final locked = _locked.containsKey(l.productKey);
     final picks = l.picks.map((p) => '${p.packs}× ${p.name}').join(' + ');
-    // Chữ phóng to → giá xuống dưới tên món (không ép cột tên còn vài ký tự)
-    final stacked = MediaQuery.textScalerOf(context).scale(14) > 20;
-    final cost = Text(vnd(l.cost), style: const TextStyle(fontWeight: FontWeight.w700));
+    // Chữ phóng to / màn hẹp → giá xuống dưới tên món (không ép cột tên còn vài ký tự)
+    final stacked = MediaQuery.textScalerOf(context).scale(14) > 20 || MediaQuery.sizeOf(context).width < 340;
+    final cost = Text(vnd(l.cost), style: const TextStyle(fontWeight: FontWeight.w800));
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          GroceryThumb(
+            productKey: l.productKey,
+            group: _config?.product(l.productKey)?.group,
+            imageUrl: l.picks.length == 1 ? l.picks.first.imageUrl : null, // dòng gộp nhiều gói → minh họa chung
+            size: stacked ? 48 : 52,
+            label: l.name,
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${l.name} · cần ${GroceryUnits.amount(l.need, l.unit)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text('${l.name} · cần ${_amount(l.need, l.unit, l.productKey)}', style: const TextStyle(fontWeight: FontWeight.w700)),
                 if (l.missing)
-                  Text(l.required ? 'Không có giá phù hợp — chưa tính' : 'Không có — bỏ qua (không bắt buộc)', style: muted.copyWith(color: scheme.error))
+                  Text(l.required ? 'Thiếu giá phù hợp — chưa tính' : 'Không có — bỏ qua (không bắt buộc)', style: muted.copyWith(color: scheme.error))
                 else
                   Text(picks, style: muted),
                 if (l.estimate) Text('Hàng cân ký — tạm tính, giá thật theo cân', style: muted.copyWith(color: AppColors.warning)),
                 for (final n in l.notes.take(2)) Text(n, style: muted),
-                if (stacked && !l.missing) cost,
+                if (stacked && !l.missing) Padding(padding: const EdgeInsets.only(top: 2), child: cost),
               ],
             ),
           ),
           if (!l.missing) ...[
-            if (!stacked) cost,
+            if (!stacked) Padding(padding: const EdgeInsets.only(top: 2), child: cost),
             PopupMenuButton<String>(
               tooltip: 'Tuỳ chọn món',
               icon: Icon(locked ? Icons.lock_rounded : Icons.more_vert_rounded, size: 20),
@@ -923,7 +1174,7 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
                 if (v == 'lock') unawaited(_toggleLock(l));
                 if (v == 'skip') {
                   setState(() => _excludedListings.addAll(l.picks.map((p) => p.listingId)));
-                  unawaited(_suggest());
+                  unawaited(_suggest(keep: true));
                 }
               },
               itemBuilder: (_) => [
@@ -950,7 +1201,65 @@ class _GroceryPageState extends ConsumerState<GroceryPage> {
   );
 }
 
-/// Một kế hoạch đã lưu: đánh dấu đã mua, sửa giá thật, cảnh báo vượt ngân sách, tạo MỘT giao dịch chi.
+/// Bảng đổi sản phẩm: món đang chọn + các lựa chọn khác ở CÙNG cửa hàng, kèm chênh lệch so với hiện tại.
+class _SwapSheet extends StatelessWidget {
+  const _SwapSheet({required this.line, this.group});
+  final BasketLine line;
+  final String? group;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
+    final current = line.picks.map((p) => '${p.packs}× ${p.name}').join(' + ');
+    Widget row(PackPick? p, {required bool selected}) {
+      final diff = p == null ? 0 : p.cost - line.cost;
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        leading: GroceryThumb(productKey: line.productKey, group: group, imageUrl: p?.imageUrl, size: 48, label: p?.name ?? line.name),
+        title: Text(p == null ? current : '${p.packs}× ${p.name}', maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+          p == null
+              ? 'Đang chọn · ${vnd(line.cost)}'
+              : '${groceryAmount(p.packQuantity * p.packs, p.unit, group ?? groceryGroupOf(line.productKey))} · ${vnd(p.cost)}',
+          style: muted,
+        ),
+        trailing: selected
+            ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+            : Text(
+                diff == 0 ? 'Bằng giá' : '${diff > 0 ? '+' : '−'}${vnd(diff.abs())}',
+                style: TextStyle(fontWeight: FontWeight.w800, color: diff > 0 ? scheme.error : AppColors.income),
+              ),
+        onTap: p == null ? () => Navigator.pop(context) : () => Navigator.pop(context, p),
+      );
+    }
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Text('Đổi ${line.name}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Cùng cửa hàng · chọn xong sẽ tính lại cả giỏ', style: muted),
+            ),
+            row(null, selected: true),
+            const Divider(height: 1),
+            for (final a in line.alternatives) row(a, selected: false),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Một kế hoạch đã lưu: chạm hàng = đã mua / chưa, nút giá riêng để nhập giá thật, cảnh báo vượt ngân sách, tạo MỘT giao dịch chi.
 class GroceryPlanPage extends ConsumerStatefulWidget {
   const GroceryPlanPage({super.key, required this.id});
   final String id;
@@ -995,6 +1304,15 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
     }
   }
 
+  Future<void> _toggle(PlanItem it, bool bought) {
+    Haptic.selectionClick();
+    return _patch({
+      'items': [
+        {'id': it.id, 'isBought': bought},
+      ],
+    });
+  }
+
   Future<void> _editActual(PlanItem it) async {
     final c = TextEditingController(text: it.actual == null ? '' : amountText(it.actual!));
     final v = await showDialog<int?>(
@@ -1026,6 +1344,136 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
     if (id is! String || !mounted) return; // người dùng huỷ form → không gắn gì
     await _patch({'transactionId': id});
     if (mounted) showToast(context, 'Đã tạo giao dịch chi ${vnd(amount)}');
+  }
+
+  Widget _header(ShoppingPlan p, ColorScheme scheme, TextStyle muted) {
+    final bought = p.items.where((i) => i.bought).length;
+    // Còn dự chi = giá dự kiến của các món CHƯA mua
+    final left = p.items.where((i) => !i.bought).fold<int>(0, (s, i) => s + (i.actual ?? i.estimated ?? 0));
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              Text('Đã mua $bought/${p.items.length} món', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              Text('Ngân sách ${vnd(p.budget)}', style: muted),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: p.budget == 0 ? 0 : (p.spent / p.budget).clamp(0, 1).toDouble()),
+              duration: Motion.d(context, const Duration(milliseconds: 350)),
+              curve: Curves.easeOutCubic,
+              builder: (_, v, _) => LinearProgressIndicator(
+                value: v,
+                minHeight: 8,
+                backgroundColor: scheme.primary.withValues(alpha: 0.10),
+                color: p.overBudget ? scheme.error : AppColors.income,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              Text('Đã chi ${vnd(p.spent)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+              Text('Còn dự chi ${vnd(left)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Dự chi cả giỏ ${vnd(p.planned)}${p.storeName == null ? '' : ' · ${p.storeName}'}'
+            '${p.priceSnapshotAt == null ? '' : ' · giá tham khảo lúc ${Fmt.dateTime(p.priceSnapshotAt!)}'}',
+            style: muted,
+          ),
+          if (p.overBudget)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_rounded, size: 18, color: scheme.error),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Đã chi + phần còn lại sẽ vượt ngân sách',
+                      style: TextStyle(color: scheme.error, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _itemRow(ShoppingPlan p, PlanItem it, ColorScheme scheme, TextStyle muted) {
+    final enabled = !_busy && !p.done;
+    final stacked = MediaQuery.textScalerOf(context).scale(14) > 20 || MediaQuery.sizeOf(context).width < 360;
+    final price = TextButton.icon(
+      onPressed: p.done ? null : () => _editActual(it), // chỉ sửa giá, KHÔNG đổi trạng thái đã mua
+      icon: const Icon(Icons.edit_rounded, size: 16),
+      label: Text(
+        it.actual != null ? vnd(it.actual!) : (it.estimated == null ? 'Nhập giá' : vnd(it.estimated!)),
+        style: TextStyle(fontWeight: it.actual != null ? FontWeight.w800 : FontWeight.w500),
+      ),
+    );
+    return Material(
+      key: ValueKey(it.id),
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: enabled ? () => _toggle(it, !it.bought) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              Checkbox(value: it.bought, onChanged: enabled ? (v) => _toggle(it, v == true) : null),
+              AnimatedOpacity(
+                duration: Motion.d(context, const Duration(milliseconds: 200)),
+                opacity: it.bought ? 0.75 : 1,
+                child: GroceryThumb(productKey: it.productKey, imageUrl: it.imageUrl, size: 48, label: it.name),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AnimatedOpacity(
+                  duration: Motion.d(context, const Duration(milliseconds: 200)),
+                  opacity: it.bought ? 0.6 : 1,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        it.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          decoration: it.bought ? TextDecoration.lineThrough : null,
+                          decorationColor: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      Text([?it.packLabel, if (it.isEstimate) 'tạm tính, giá thật theo cân'].join(' · '), style: muted),
+                      if (stacked) Align(alignment: Alignment.centerLeft, child: price),
+                    ],
+                  ),
+                ),
+              ),
+              if (!stacked) price,
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -1065,68 +1513,11 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
-                AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: 12,
-                        children: [
-                          Text('Ngân sách ${vnd(p.budget)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          Text('Đã chi ${vnd(p.spent)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(99),
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween(end: p.budget == 0 ? 0 : (p.spent / p.budget).clamp(0, 1).toDouble()),
-                          duration: Motion.d(context, const Duration(milliseconds: 350)),
-                          curve: Curves.easeOutCubic,
-                          builder: (_, v, _) => LinearProgressIndicator(value: v, minHeight: 8, color: p.overBudget ? scheme.error : AppColors.income),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Dự chi ${vnd(p.planned)}${p.storeName == null ? '' : ' · ${p.storeName}'}'
-                        '${p.priceSnapshotAt == null ? '' : ' · giá tham khảo lúc ${Fmt.dateTime(p.priceSnapshotAt!)}'}',
-                        style: muted,
-                      ),
-                      if (p.overBudget)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            'Đã chi + phần còn lại sẽ vượt ngân sách',
-                            style: TextStyle(color: scheme.error, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                _header(p, scheme, muted),
                 const SectionTitle('Danh sách mua'),
-                for (final it in p.items)
-                  CheckboxListTile(
-                    key: ValueKey(it.id),
-                    value: it.bought,
-                    onChanged: _busy || p.done
-                        ? null
-                        : (v) => _patch({
-                            'items': [
-                              {'id': it.id, 'isBought': v == true},
-                            ],
-                          }),
-                    title: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-                    subtitle: Text([?it.packLabel, if (it.isEstimate) 'tạm tính'].join(' · '), style: muted),
-                    secondary: TextButton(
-                      onPressed: p.done ? null : () => _editActual(it),
-                      child: Text(
-                        it.actual != null ? vnd(it.actual!) : (it.estimated == null ? 'Nhập giá' : vnd(it.estimated!)),
-                        style: TextStyle(fontWeight: it.actual != null ? FontWeight.w800 : FontWeight.w500),
-                      ),
-                    ),
-                    controlAffinity: ListTileControlAffinity.leading,
-                  ),
+                Text('Chạm một món để đánh dấu đã mua · bấm giá để nhập giá thật', style: muted),
+                const SizedBox(height: 4),
+                for (final it in p.items) _itemRow(p, it, scheme, muted),
                 const SizedBox(height: 16),
                 if (p.transactionId != null)
                   ListTile(

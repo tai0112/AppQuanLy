@@ -106,11 +106,15 @@ class PackPick {
       unit = j['unit'] as String? ?? '',
       unitPrice = _i(j['unitPriceVnd']),
       cost = _i(j['costVnd']),
-      url = j['url'] as String?;
+      url = j['url'] as String?,
+      imageUrl = j['imageUrl'] as String?;
   final String offerId, listingId, name, unit;
   final int packs, unitPrice, cost;
   final double packQuantity;
   final String? url;
+
+  /// Ảnh thật đã duyệt do LinTin cấp (null → dùng hình minh họa). Trường tuỳ chọn: máy chủ cũ không gửi.
+  final String? imageUrl;
 }
 
 class BasketLine {
@@ -199,10 +203,11 @@ class PlanItem {
       estimated = (j['estimatedVnd'] as num?)?.toInt(),
       actual = (j['actualVnd'] as num?)?.toInt(),
       bought = j['isBought'] == true,
-      isEstimate = j['isEstimate'] == true;
+      isEstimate = j['isEstimate'] == true,
+      imageUrl = j['imageUrl'] as String?;
   final String id, productKey, name;
   final int packs;
-  final String? packLabel;
+  final String? packLabel, imageUrl;
   final int? unitPrice, estimated, actual;
   final bool bought, isEstimate;
 }
