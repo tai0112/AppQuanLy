@@ -716,25 +716,33 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                     ),
                   Text(s['evidenceNote'] as String? ?? '', style: muted),
                   const SizedBox(height: 8),
-                  SwitchListTile(
-                    title: const Text('Thu thập (worker chạy)'),
-                    subtitle: Text('Trạng thái: ${s['collectStatus']}', style: muted),
-                    value: s['collectEnabled'] == true,
-                    onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'collectEnabled': v})),
-                  ),
+                  if (s['adapterKey'] == 'csv-manual')
+                    ListTile(
+                      leading: const Icon(Icons.edit_note_rounded),
+                      title: const Text('Nguồn nhập tay — không thu thập tự động'),
+                      subtitle: Text('Nhập giá ở tab "Nhập CSV" của màn Nguồn giá Đi chợ.', style: muted),
+                    )
+                  else
+                    SwitchListTile(
+                      title: const Text('Thu thập (worker chạy)'),
+                      subtitle: Text('Trạng thái: ${s['collectStatus']}', style: muted),
+                      value: s['collectEnabled'] == true,
+                      onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'collectEnabled': v})),
+                    ),
                   SwitchListTile(
                     title: const Text('Hiển thị cho người dùng'),
                     subtitle: Text('Quyền hiển thị: ${s['displayStatus']}', style: muted),
                     value: s['displayEnabled'] == true,
                     onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'displayEnabled': v})),
                   ),
-                  SwitchListTile(
-                    title: Text('Chạy theo lịch lúc ${s['scheduleTime']} (giờ VN)'),
-                    subtitle: Text('Lần kế tiếp: ${_t(s['nextRunUtc'])} · chạm giờ để đổi', style: muted),
-                    value: s['scheduleEnabled'] == true,
-                    onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'scheduleEnabled': v})),
-                    secondary: IconButton(onPressed: _busy ? null : _scheduleTime, icon: const Icon(Icons.schedule_rounded)),
-                  ),
+                  if (s['adapterKey'] != 'csv-manual')
+                    SwitchListTile(
+                      title: Text('Chạy theo lịch lúc ${s['scheduleTime']} (giờ VN)'),
+                      subtitle: Text('Lần kế tiếp: ${_t(s['nextRunUtc'])} · chạm giờ để đổi', style: muted),
+                      value: s['scheduleEnabled'] == true,
+                      onChanged: _busy ? null : (v) => _do(() => _api.patch(widget.id, {'scheduleEnabled': v})),
+                      secondary: IconButton(onPressed: _busy ? null : _scheduleTime, icon: const Icon(Icons.schedule_rounded)),
+                    ),
                   if (s['pausedUntil'] != null)
                     ListTile(
                       leading: const Icon(Icons.pause_circle_rounded, color: AppColors.warning),
@@ -748,14 +756,19 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _busy || s['activeConfigVersion'] == null ? null : () => _do(() => _api.runNow(widget.id)),
-                          icon: const Icon(Icons.play_arrow_rounded),
-                          label: const Text('Chạy ngay'),
+                      if (s['adapterKey'] != 'csv-manual') ...[
+                        Expanded(
+                          child: FilledButton.icon(
+                            // Tắt thu thập / chưa kích hoạt cấu hình → không bấm được (máy chủ cũng từ chối)
+                            onPressed: _busy || s['activeConfigVersion'] == null || s['collectEnabled'] != true
+                                ? null
+                                : () => _do(() => _api.runNow(widget.id)),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: const Text('Chạy ngay'),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
+                        const SizedBox(width: 8),
+                      ],
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: _busy
@@ -781,6 +794,14 @@ class _GrocerySourceAdminPageState extends ConsumerState<GrocerySourceAdminPage>
                       ),
                     ],
                   ),
+                  if (s['adapterKey'] != 'csv-manual' && s['collectEnabled'] != true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        s['activeConfigVersion'] == null ? 'Kích hoạt một phiên bản cấu hình rồi bật "Thu thập" để chạy.' : 'Bật "Thu thập" để chạy ngay.',
+                        style: muted,
+                      ),
+                    ),
                   const SectionTitle('Phiên bản cấu hình'),
                   for (final v in (s['versions'] as List? ?? const []).cast<Map>()) _versionTile(Map<String, dynamic>.from(v), s, scheme, muted),
                   const SectionTitle('Lượt chạy gần đây'),
