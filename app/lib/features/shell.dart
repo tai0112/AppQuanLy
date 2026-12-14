@@ -11,6 +11,7 @@ import '../core/ui.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/local_store.dart';
+import '../data/app_update.dart' show AppUpdater;
 import '../providers.dart';
 import 'accounts.dart';
 import 'admin.dart';
@@ -66,6 +67,23 @@ class _AppShellState extends ConsumerState<AppShell> {
   int index = 0;
   bool? _wasLoggedIn;
   final _pages = <String, Widget>{};
+  AppLifecycleListener? _life;
+
+  @override
+  void initState() {
+    super.initState();
+    // Android phân phối trực tiếp: kiểm tra bản mới ngầm (≤ 1 lần / 6 giờ) khi mở và khi quay lại app → thanh báo ở Tổng quan
+    if (AppUpdater.supported) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(appUpdaterProvider).checkInBackground());
+      _life = AppLifecycleListener(onResume: () => ref.read(appUpdaterProvider).checkInBackground());
+    }
+  }
+
+  @override
+  void dispose() {
+    _life?.dispose();
+    super.dispose();
+  }
 
   /// Huy hiệu trên thanh điều hướng: tab của chính chức năng, hoặc tab "Menu" gom số của các chức năng không nằm trên thanh.
   int _navCount(WidgetRef ref, Feature f, List<Feature> all) {

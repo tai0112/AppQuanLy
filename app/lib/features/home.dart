@@ -14,6 +14,7 @@ import '../data/models.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import '../data/home_style.dart';
+import 'app_update_banner.dart';
 import 'budgets.dart';
 import '../core/app_style.dart';
 import 'style_backdrop.dart';
@@ -81,7 +82,11 @@ class HomePage extends ConsumerWidget {
     final homeLayout = previewLayout ?? HomeLayout.of(store);
     // Màu banner toàn ứng dụng (một nguồn cho mọi thẻ tổng quan)
     final banner = bannerTokensOf(ref, context);
-    final gap = homeLayout.compact ? 6.0 : homeLayout.detailed ? 20.0 : 14.0;
+    final gap = homeLayout.compact
+        ? 6.0
+        : homeLayout.detailed
+        ? 20.0
+        : 14.0;
     String money(double value) => homeLayout.hideMoney ? '••••••' : f.money(value);
     final recent = f.transactions.take(homeLayout.recentCount).toList();
     final love = store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
@@ -92,297 +97,300 @@ class HomePage extends ConsumerWidget {
     final name = session.user?['displayName'] as String?;
 
     final blocks = <String, List<Widget>>{
-    'balance': <Widget>[
-// Thẻ số dư
-                    AppCard(
-                      onTap: () => context.push('/accounts'),
-                      padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
-                      gradient: banner.gradient,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Tổng số dư', style: TextStyle(color: banner.mutedForeground)),
-                          const SizedBox(height: 4),
-                          AnimatedAmount(
-                            value: f.totalBalance,
-                            format: (v) => money(v),
-                            style: TextStyle(color: banner.foreground, fontSize: 30, fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 16),
-                          Row(
-                            children: [
-                              _MiniStat(label: 'Thu tháng này', value: month.income, format: money, icon: Icons.south_west_rounded, color: banner.foreground, surface: banner.insetSurface),
-                              const SizedBox(width: 12),
-                              _MiniStat(label: 'Chi tháng này', value: month.expense, format: money, icon: Icons.north_east_rounded, color: banner.foreground, surface: banner.insetSurface),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ).fx().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
-                    
-
-                    
-    ],
-    'quick': <Widget>[
-// Thao tác nhanh: luôn hiện, không phụ thuộc cấu hình menu
-                    if (quickActions.isNotEmpty) ...[
-                        Row(
-                        children: [
-                          for (final (i, a) in quickActions.indexed) ...[
-                            if (i > 0) const SizedBox(width: 8),
-                            Expanded(child: _QuickAction(action: a).stagger(i)),
-                          ],
-                        ],
-                      ),
-                    ],
-
-                    
-    ],
-    'utilities': <Widget>[
-SectionTitle(
-                      'Tiện ích',
-                      trailing: TextButton.icon(
-                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                        onPressed: () => context.push('/settings/menu'),
-                        icon: const Icon(Icons.tune_rounded, size: 18),
-                        label: const Text('Tuỳ chỉnh'),
-                      ),
-                    ),
-                    GridView.count(
-                      crossAxisCount: 4,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 4,
-                      childAspectRatio: 1.04,
-                      children: [
-                        for (final (i, ft) in grid.indexed) FeatureTile(feature: ft, onTap: () => context.push(ft.route)).stagger(i),
-                        if (hasMore)
-                          FeatureTile(
-                            feature: const Feature('all', 'Tất cả', Icons.apps_rounded, '', color: Color(0xFF8D8D86)),
-                            badge: allowed.length - grid.length,
-                            onTap: () => showAllFeatures(context, allowed),
-                          ).stagger(grid.length),
-                      ],
-                    ),
-
-                    
-    ],
-    'important': <Widget>[
-      if (session.can(Perm.lichTrinh)) const ImportantHomeBlock(),
-    ],
-    'networth': <Widget>[
-      if (session.can(Perm.taiKhoan)) ...[
-        SectionTitle('Tài sản ròng', trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/net-worth'), child: const Text('Chi tiết'))),
-        NetWorthHomeCard(f: f, hide: homeLayout.hideMoney, withHistory: session.can(Perm.taiSanRong), onTap: previewLayout != null ? null : () => context.push('/net-worth')),
-      ],
-    ],
-    'rates': <Widget>[
-      SectionTitle(
-        'Tỷ giá',
-        trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/currencies'), child: const Text('Chi tiết')),
-      ),
-      _RatesCard(f: f, max: homeLayout.detailed ? 8 : 4, onTap: previewLayout != null ? null : () => context.push('/currencies')),
-    ],
-    // Thời tiết (mặc định tắt): chỉ khi đăng nhập; xem trước bố cục / giao diện dùng mẫu tĩnh, không GPS, không mạng.
-    'weather': <Widget>[
-      if (session.isLoggedIn || previewLayout != null || previewing) WeatherHomeBlock(preview: previewLayout != null || previewing),
-    ],
-    'love': <Widget>[
-if (love != null) ...[
-                      const SizedBox(height: 12),
-                      AppCard(
-                        onTap: () => context.push('/love'),
-                        gradient: LinearGradient(colors: [AppColors.love.withValues(alpha: 0.18), AppColors.love.withValues(alpha: 0.06)]),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.favorite_rounded, color: AppColors.love, size: 32)
-                                .animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true))
-                                .scale(begin: const Offset(0.9, 0.9), end: const Offset(1.1, 1.1), duration: 900.ms)
-                                .isolated(),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Bên ${love.partnerName}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                                  Text(
-                                    '${Love.days(love.startDate)} ngày',
-                                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.love),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (Love.milestones(love.startDate, count: 1).firstOrNull case final m?)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(m.label, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                  Text('còn ${m.daysLeft} ngày', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-
-                    
-    ],
-    'today': <Widget>[
-if (todayEvents.isNotEmpty) ...[
-                      SectionTitle(
-                        'Hôm nay',
-                        trailing: TextButton(onPressed: () => context.push('/schedule'), child: const Text('Lịch trình')),
-                      ),
-                      for (final (i, (o, e)) in todayEvents.take(homeLayout.detailed ? 6 : 3).indexed)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: OpenCard(
-                            page: EventDetailPage(id: e.id, occurrence: o),
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 4,
-                                  height: 36,
-                                  decoration: BoxDecoration(color: hexColor(e.color, scheme.primary), borderRadius: BorderRadius.circular(2)),
-                                ),
-                                const SizedBox(width: 12),
-                                Text(e.isAllDay ? 'Cả ngày' : Fmt.time(o), style: const TextStyle(fontWeight: FontWeight.w700)),
-                                const SizedBox(width: 12),
-                                Expanded(child: Text(e.title, overflow: TextOverflow.ellipsis)),
-                              ],
-                            ),
-                          ).stagger(i),
-                        ),
-                    ],
-
-                    
-    ],
-    'budgets': <Widget>[
-if (budgets.isNotEmpty) ...[
-                      SectionTitle(
-                        'Định mức',
-                        trailing: TextButton(onPressed: () => context.push('/budgets'), child: const Text('Xem tất cả')),
-                      ),
-                      for (final (i, b) in budgets.indexed)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: homeLayout.hideMoney ? AppCard(child: Text(b.name)) : BudgetCard(budget: b).stagger(i),
-                        ),
-                    ],
-
-                    
-    ],
-    'chart': <Widget>[
-      SectionTitle('Biến động thu chi'), // mở Thống kê bằng mũi tên trên thẻ biểu đồ
-      if (!homeLayout.hidden.contains('chart'))
-        AppCard(onTap: () => context.push('/stats'), child: homeLayout.hideMoney
-          ? const Center(child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('Số tiền đang được ẩn')))
-          : _HomeCashFlow(finance: f, compact: homeLayout.compact)),
-    ],
-    'jars': <Widget>[
-      JarsHomeBlock(hide: homeLayout.hideMoney, limit: homeLayout.detailed ? 6 : 3, interactive: previewLayout == null),
-    ],
-    'rental': <Widget>[
-      if (session.can(Perm.tienDien)) RentalHomeBlock(hide: homeLayout.hideMoney, interactive: previewLayout == null, compact: homeLayout.compact, detailed: homeLayout.detailed),
-    ],
-    'debts': <Widget>[
-      if (session.can(Perm.congNo)) ...[
-        SectionTitle(
-          'Công nợ',
-          trailing: TextButton(
-            onPressed: previewLayout != null ? null : () => context.push('/debts'),
-            child: const Text('Chi tiết'),
-          ),
-        ),
-        Builder(
-          builder: (_) {
-            final ds = f.debtSummaryInBase();
-            return AppCard(
-              onTap: previewLayout != null ? null : () => context.push('/debts'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      'balance': <Widget>[
+        // Thẻ số dư
+        AppCard(
+          onTap: () => context.push('/accounts'),
+          padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
+          gradient: banner.gradient,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Tổng số dư', style: TextStyle(color: banner.mutedForeground)),
+              const SizedBox(height: 4),
+              AnimatedAmount(
+                value: f.totalBalance,
+                format: (v) => money(v),
+                style: TextStyle(color: banner.foreground, fontSize: 30, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 16),
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Phải thu', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                            const SizedBox(height: 2),
-                            Text(
-                              money(ds.receivable),
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.income),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Phải trả', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                            const SizedBox(height: 2),
-                            Text(
-                              money(ds.payable),
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.expense),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  _MiniStat(
+                    label: 'Thu tháng này',
+                    value: month.income,
+                    format: money,
+                    icon: Icons.south_west_rounded,
+                    color: banner.foreground,
+                    surface: banner.insetSurface,
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Text(
-                        '${ds.openCount} khoản đang mở',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
-                      if (ds.overdueCount > 0) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: AppColors.expense.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '${ds.overdueCount} quá hạn',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.expense),
-                          ),
-                        ),
-                      ],
-                    ],
+                  const SizedBox(width: 12),
+                  _MiniStat(
+                    label: 'Chi tháng này',
+                    value: month.expense,
+                    format: money,
+                    icon: Icons.north_east_rounded,
+                    color: banner.foreground,
+                    surface: banner.insetSurface,
                   ),
                 ],
               ),
-            );
-          },
+            ],
+          ),
+        ).fx().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
+      ],
+      'quick': <Widget>[
+        // Thao tác nhanh: luôn hiện, không phụ thuộc cấu hình menu
+        if (quickActions.isNotEmpty) ...[
+          Row(
+            children: [
+              for (final (i, a) in quickActions.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: _QuickAction(action: a).stagger(i))],
+            ],
+          ),
+        ],
+      ],
+      'utilities': <Widget>[
+        SectionTitle(
+          'Tiện ích',
+          trailing: TextButton.icon(
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            onPressed: () => context.push('/settings/menu'),
+            icon: const Icon(Icons.tune_rounded, size: 18),
+            label: const Text('Tuỳ chỉnh'),
+          ),
+        ),
+        GridView.count(
+          crossAxisCount: 4,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 6,
+          crossAxisSpacing: 4,
+          childAspectRatio: 1.04,
+          children: [
+            for (final (i, ft) in grid.indexed) FeatureTile(feature: ft, onTap: () => context.push(ft.route)).stagger(i),
+            if (hasMore)
+              FeatureTile(
+                feature: const Feature('all', 'Tất cả', Icons.apps_rounded, '', color: Color(0xFF8D8D86)),
+                badge: allowed.length - grid.length,
+                onTap: () => showAllFeatures(context, allowed),
+              ).stagger(grid.length),
+          ],
         ),
       ],
-    ],
-    'recent': <Widget>[
-SectionTitle(
-                      'Gần đây',
-                      trailing: TextButton(onPressed: () => context.push('/transactions'), child: const Text('Xem tất cả')),
-                    ),
-                    if (recent.isEmpty)
-                      const EmptyState(icon: Icons.receipt_long_rounded, title: 'Chưa có giao dịch', subtitle: 'Bấm nút + để ghi khoản chi/thu đầu tiên')
-                    else
-                      AppCard(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Column(children: [for (final (i, t) in recent.indexed) homeLayout.hideMoney ? ListTile(title: Text(t.categoryName ?? 'Giao dịch'), trailing: const Text('••••••')) : TxTile(txn: t).stagger(i)]),
+      'important': <Widget>[if (session.can(Perm.lichTrinh)) const ImportantHomeBlock()],
+      'networth': <Widget>[
+        if (session.can(Perm.taiKhoan)) ...[
+          SectionTitle(
+            'Tài sản ròng',
+            trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/net-worth'), child: const Text('Chi tiết')),
+          ),
+          NetWorthHomeCard(
+            f: f,
+            hide: homeLayout.hideMoney,
+            withHistory: session.can(Perm.taiSanRong),
+            onTap: previewLayout != null ? null : () => context.push('/net-worth'),
+          ),
+        ],
+      ],
+      'rates': <Widget>[
+        SectionTitle(
+          'Tỷ giá',
+          trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/currencies'), child: const Text('Chi tiết')),
+        ),
+        _RatesCard(f: f, max: homeLayout.detailed ? 8 : 4, onTap: previewLayout != null ? null : () => context.push('/currencies')),
+      ],
+      // Thời tiết (mặc định tắt): chỉ khi đăng nhập; xem trước bố cục / giao diện dùng mẫu tĩnh, không GPS, không mạng.
+      'weather': <Widget>[if (session.isLoggedIn || previewLayout != null || previewing) WeatherHomeBlock(preview: previewLayout != null || previewing)],
+      'love': <Widget>[
+        if (love != null) ...[
+          const SizedBox(height: 12),
+          AppCard(
+            onTap: () => context.push('/love'),
+            gradient: LinearGradient(colors: [AppColors.love.withValues(alpha: 0.18), AppColors.love.withValues(alpha: 0.06)]),
+            child: Row(
+              children: [
+                const Icon(Icons.favorite_rounded, color: AppColors.love, size: 32)
+                    .animate(onPlay: (c) => Motion.reduced ? null : c.repeat(reverse: true))
+                    .scale(begin: const Offset(0.9, 0.9), end: const Offset(1.1, 1.1), duration: 900.ms)
+                    .isolated(),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Bên ${love.partnerName}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text(
+                        '${Love.days(love.startDate)} ngày',
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.love),
                       ),
-
-    ],
+                    ],
+                  ),
+                ),
+                if (Love.milestones(love.startDate, count: 1).firstOrNull case final m?)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(m.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text('còn ${m.daysLeft} ngày', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+      'today': <Widget>[
+        if (todayEvents.isNotEmpty) ...[
+          SectionTitle(
+            'Hôm nay',
+            trailing: TextButton(onPressed: () => context.push('/schedule'), child: const Text('Lịch trình')),
+          ),
+          for (final (i, (o, e)) in todayEvents.take(homeLayout.detailed ? 6 : 3).indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: OpenCard(
+                page: EventDetailPage(id: e.id, occurrence: o),
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 4,
+                      height: 36,
+                      decoration: BoxDecoration(color: hexColor(e.color, scheme.primary), borderRadius: BorderRadius.circular(2)),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(e.isAllDay ? 'Cả ngày' : Fmt.time(o), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(e.title, overflow: TextOverflow.ellipsis)),
+                  ],
+                ),
+              ).stagger(i),
+            ),
+        ],
+      ],
+      'budgets': <Widget>[
+        if (budgets.isNotEmpty) ...[
+          SectionTitle(
+            'Định mức',
+            trailing: TextButton(onPressed: () => context.push('/budgets'), child: const Text('Xem tất cả')),
+          ),
+          for (final (i, b) in budgets.indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: homeLayout.hideMoney ? AppCard(child: Text(b.name)) : BudgetCard(budget: b).stagger(i),
+            ),
+        ],
+      ],
+      'chart': <Widget>[
+        SectionTitle('Biến động thu chi'), // mở Thống kê bằng mũi tên trên thẻ biểu đồ
+        if (!homeLayout.hidden.contains('chart'))
+          AppCard(
+            onTap: () => context.push('/stats'),
+            child: homeLayout.hideMoney
+                ? const Center(
+                    child: Padding(padding: EdgeInsets.symmetric(vertical: 20), child: Text('Số tiền đang được ẩn')),
+                  )
+                : _HomeCashFlow(finance: f, compact: homeLayout.compact),
+          ),
+      ],
+      'jars': <Widget>[JarsHomeBlock(hide: homeLayout.hideMoney, limit: homeLayout.detailed ? 6 : 3, interactive: previewLayout == null)],
+      'rental': <Widget>[
+        if (session.can(Perm.tienDien))
+          RentalHomeBlock(hide: homeLayout.hideMoney, interactive: previewLayout == null, compact: homeLayout.compact, detailed: homeLayout.detailed),
+      ],
+      'debts': <Widget>[
+        if (session.can(Perm.congNo)) ...[
+          SectionTitle(
+            'Công nợ',
+            trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/debts'), child: const Text('Chi tiết')),
+          ),
+          Builder(
+            builder: (_) {
+              final ds = f.debtSummaryInBase();
+              return AppCard(
+                onTap: previewLayout != null ? null : () => context.push('/debts'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Phải thu', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                              const SizedBox(height: 2),
+                              Text(
+                                money(ds.receivable),
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.income),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Phải trả', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                              const SizedBox(height: 2),
+                              Text(
+                                money(ds.payable),
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.expense),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Text('${ds.openCount} khoản đang mở', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                        if (ds.overdueCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(color: AppColors.expense.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
+                            child: Text(
+                              '${ds.overdueCount} quá hạn',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.expense),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+      'recent': <Widget>[
+        SectionTitle(
+          'Gần đây',
+          trailing: TextButton(onPressed: () => context.push('/transactions'), child: const Text('Xem tất cả')),
+        ),
+        if (recent.isEmpty)
+          const EmptyState(icon: Icons.receipt_long_rounded, title: 'Chưa có giao dịch', subtitle: 'Bấm nút + để ghi khoản chi/thu đầu tiên')
+        else
+          AppCard(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: [
+                for (final (i, t) in recent.indexed)
+                  homeLayout.hideMoney ? ListTile(title: Text(t.categoryName ?? 'Giao dịch'), trailing: const Text('••••••')) : TxTile(txn: t).stagger(i),
+              ],
+            ),
+          ),
+      ],
     };
     final page = Scaffold(
       backgroundColor: styled ? Colors.transparent : null,
       body: RefreshIndicator(
-        onRefresh: () async { if (previewLayout == null) await ref.read(syncProvider).sync(); },
+        onRefresh: () async {
+          if (previewLayout == null) await ref.read(syncProvider).sync();
+        },
         child: CustomScrollView(
           slivers: [
             SliverAppBar(
@@ -392,36 +400,39 @@ SectionTitle(
               flexibleSpace: styled ? const ScrolledGlass() : null,
               systemOverlayStyle: styled ? overlayStyleFor(theme.brightness) : null,
               automaticallyImplyLeading: previewLayout == null,
-              title: Row(children: [
-                if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
-                Expanded(child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              title: Row(
                 children: [
-                  HomeGreeting(name: name, timeOfDay: style.greeting),
-                  Text(
-                    showLunarHome
-                        ? '${Fmt.dayHeader(DateTime.now())} · ${LunarCalendar.fullLabel(DateTime.now())}'
-                        : Fmt.dayHeader(DateTime.now()),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: styled ? scheme.onSurface : scheme.onSurfaceVariant),
-                  ),
-                ],
-              )),]),
-              actions: [
-                if (previewLayout == null) ...[
-                IconButton(tooltip: 'Cấu hình trang chủ', onPressed: () => context.push('/settings/home'), icon: const Icon(Icons.tune_rounded)),
-                if (session.isLoggedIn)
-                  IconButton(
-                    tooltip: 'Thông báo',
-                    onPressed: () => context.push('/notifications'),
-                    icon: Badge(
-                      isLabelVisible: featureCount(ref, 'notifications') > 0,
-                      label: Text(featureCount(ref, 'notifications') > 99 ? '99+' : '${featureCount(ref, 'notifications')}'),
-                      child: Icon(featureCount(ref, 'notifications') > 0 ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
+                  if (session.user != null) ...[UserAvatar(session.user!, radius: 18), const SizedBox(width: 8)],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        HomeGreeting(name: name, timeOfDay: style.greeting),
+                        Text(
+                          showLunarHome ? '${Fmt.dayHeader(DateTime.now())} · ${LunarCalendar.fullLabel(DateTime.now())}' : Fmt.dayHeader(DateTime.now()),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, color: styled ? scheme.onSurface : scheme.onSurfaceVariant),
+                        ),
+                      ],
                     ),
                   ),
-                IconButton(tooltip: 'Cài đặt', onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
+                ],
+              ),
+              actions: [
+                if (previewLayout == null) ...[
+                  IconButton(tooltip: 'Cấu hình trang chủ', onPressed: () => context.push('/settings/home'), icon: const Icon(Icons.tune_rounded)),
+                  if (session.isLoggedIn)
+                    IconButton(
+                      tooltip: 'Thông báo',
+                      onPressed: () => context.push('/notifications'),
+                      icon: Badge(
+                        isLabelVisible: featureCount(ref, 'notifications') > 0,
+                        label: Text(featureCount(ref, 'notifications') > 99 ? '99+' : '${featureCount(ref, 'notifications')}'),
+                        child: Icon(featureCount(ref, 'notifications') > 0 ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
+                      ),
+                    ),
+                  IconButton(tooltip: 'Cài đặt', onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined)),
                 ],
               ],
             ),
@@ -432,14 +443,14 @@ SectionTitle(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (previewLayout == null) const AppUpdateBanner(),
                     if (previewLayout == null) const LiveSyncBanner(),
                     // Chỉ dựng khối có trong danh sách khối (HomeLayout.specs); khối ẩn → không tiêu đề, không khoảng trống.
                     for (final id in homeLayout.order)
                       if (!homeLayout.hidden.contains(id)) ...[
                         if (blocks[id]?.isNotEmpty ?? false) ...[
                           SizedBox(height: gap),
-                          for (final widget in blocks[id]!)
-                            IgnorePointer(ignoring: previewLayout != null, child: widget),
+                          for (final widget in blocks[id]!) IgnorePointer(ignoring: previewLayout != null, child: widget),
                         ],
                         // Giá thị trường của khối (Tỷ giá → ngoại tệ thị trường, Giá vàng, Giá xăng dầu). Máy chủ tắt → không hiện gì.
                         // Khối "Tỷ giá" tắt thì ngoại tệ thị trường cũng tắt (một công tắc duy nhất).
@@ -594,87 +605,89 @@ class FeatureTile extends ConsumerWidget {
           child: SizedBox(
             width: box.maxWidth.isFinite ? box.maxWidth : 80,
             child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Badge(
-            isLabelVisible: (badge != null && badge! > 0) || (count > 0 && !locked),
-            label: Text(count > 0 ? (count > 99 ? '99+' : '$count') : '+${badge ?? 0}'),
-            backgroundColor: count > 0 ? AppColors.expense : scheme.primary,
-            textColor: count > 0 ? Colors.white : scheme.onPrimary,
-            child: Stack(
-              clipBehavior: Clip.none,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                AnimatedOpacity(
-                  duration: const Duration(milliseconds: 250),
-                  opacity: locked ? 0.45 : 1,
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(19),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color.lerp(feature.color, Colors.white, 0.12)!, Color.lerp(feature.color, Colors.black, 0.22)!],
-                      ),
-                      boxShadow: locked || !glow ? null : [BoxShadow(color: feature.color.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 5))],
-                    ),
-                    child: Stack(
-                      children: [
-                        // Ánh sáng chéo phía trên cho cảm giác "bóng"
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: 0,
-                          height: 26,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.white.withValues(alpha: 0.22), Colors.white.withValues(alpha: 0)],
-                              ),
+                Badge(
+                  isLabelVisible: (badge != null && badge! > 0) || (count > 0 && !locked),
+                  label: Text(count > 0 ? (count > 99 ? '99+' : '$count') : '+${badge ?? 0}'),
+                  backgroundColor: count > 0 ? AppColors.expense : scheme.primary,
+                  textColor: count > 0 ? Colors.white : scheme.onPrimary,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 250),
+                        opacity: locked ? 0.45 : 1,
+                        child: Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(19),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color.lerp(feature.color, Colors.white, 0.12)!, Color.lerp(feature.color, Colors.black, 0.22)!],
                             ),
+                            boxShadow: locked || !glow
+                                ? null
+                                : [BoxShadow(color: feature.color.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 5))],
+                          ),
+                          child: Stack(
+                            children: [
+                              // Ánh sáng chéo phía trên cho cảm giác "bóng"
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: 0,
+                                height: 26,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [Colors.white.withValues(alpha: 0.22), Colors.white.withValues(alpha: 0)],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Center(child: Icon(feature.icon, color: Colors.white, size: 26)),
+                            ],
                           ),
                         ),
-                        Center(child: Icon(feature.icon, color: Colors.white, size: 26)),
-                      ],
-                    ),
+                      ),
+                      Positioned(
+                        right: -4,
+                        bottom: -4,
+                        child: AnimatedScale(
+                          scale: locked ? 1 : 0,
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOutBack,
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: scheme.surface, width: 2),
+                            ),
+                            child: Icon(Icons.lock_rounded, size: 12, color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Positioned(
-                  right: -4,
-                  bottom: -4,
-                  child: AnimatedScale(
-                    scale: locked ? 1 : 0,
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOutBack,
-                    child: Container(
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: scheme.surface, width: 2),
-                      ),
-                      child: Icon(Icons.lock_rounded, size: 12, color: scheme.onSurfaceVariant),
-                    ),
-                  ),
+                const SizedBox(height: 6),
+                Text(
+                  feature.title,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: locked ? scheme.onSurfaceVariant : null),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            feature.title,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: locked ? scheme.onSurfaceVariant : null),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
           ),
         ),
       ),
@@ -794,86 +807,158 @@ class _HomeCashFlow extends StatelessWidget {
     }
     final maxY = peak > 0 ? peak * 1.15 : 1.0;
     final current = data.last;
-    Widget legend(String label, Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
-      Container(width: 9, height: 9, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
-      const SizedBox(width: 6),
-      Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-    ]);
-    Widget total(String label, double value, Color color) => Expanded(child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    Widget legend(String label, Color color) => Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+        ),
+        const SizedBox(width: 6),
         Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-        const SizedBox(height: 4),
-        Text(finance.money(value), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15)),
       ],
-    ));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text('6 tháng gần đây', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12))),
-        Icon(Icons.chevron_right_rounded, size: 20, color: scheme.onSurfaceVariant),
-      ]),
-      const SizedBox(height: 10),
-      Wrap(spacing: 16, runSpacing: 6, children: [legend('Thu nhập', AppColors.income), legend('Chi tiêu', AppColors.expense)]),
-      const SizedBox(height: 16),
-      if (peak == 0)
-        SizedBox(height: compact ? 100 : 140, child: Center(child: Text('Chưa có thu chi trong 6 tháng gần đây', textAlign: TextAlign.center, style: TextStyle(color: scheme.onSurfaceVariant))))
-      else
-        SizedBox(height: compact ? 158 : 200, child: LayoutBuilder(builder: (context, constraints) {
-          final width = ((constraints.maxWidth - 48) / 19).clamp(4.0, 13.0).toDouble();
-          return BarChart(BarChartData(
-            minY: 0,
-            maxY: maxY,
-            alignment: BarChartAlignment.spaceAround,
-            borderData: FlBorderData(show: false),
-            gridData: FlGridData(show: true, drawVerticalLine: false, horizontalInterval: maxY / 4,
-              getDrawingHorizontalLine: (_) => FlLine(color: scheme.outlineVariant.withValues(alpha: .55), strokeWidth: 1, dashArray: [3, 3])),
-            titlesData: FlTitlesData(
-              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-              leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 40, interval: maxY / 4,
-                getTitlesWidget: (value, meta) => Text(Fmt.compact(value), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant)))),
-              bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 26, interval: 1,
-                getTitlesWidget: (value, meta) {
-                  final index = value.toInt();
-                  if (index < 0 || index >= data.length || value != index) return const SizedBox.shrink();
-                  return Padding(padding: const EdgeInsets.only(top: 8), child: Text('T${data[index].date.month}', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)));
-                })),
+    );
+    Widget total(String label, double value, Color color) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          const SizedBox(height: 4),
+          Text(
+            finance.money(value),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('6 tháng gần đây', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
             ),
-            barTouchData: BarTouchData(
-              enabled: true,
-              handleBuiltInTouches: false,
-              touchCallback: (event, response) {
-                if (event is! FlTapUpEvent) return;
-                final spot = response?.spot;
-                final index = spot?.touchedBarGroupIndex;
-                if (index == null || index < 0 || index >= data.length) {
-                  context.push('/stats');
-                  return;
-                }
-                context.push('/stats', extra: <String, dynamic>{
-                  'month': data[index].date,
-                  'type': spot!.touchedRodDataIndex == 0 ? TxType.income : TxType.expense,
-                });
+            Icon(Icons.chevron_right_rounded, size: 20, color: scheme.onSurfaceVariant),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(spacing: 16, runSpacing: 6, children: [legend('Thu nhập', AppColors.income), legend('Chi tiêu', AppColors.expense)]),
+        const SizedBox(height: 16),
+        if (peak == 0)
+          SizedBox(
+            height: compact ? 100 : 140,
+            child: Center(
+              child: Text(
+                'Chưa có thu chi trong 6 tháng gần đây',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+            ),
+          )
+        else
+          SizedBox(
+            height: compact ? 158 : 200,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = ((constraints.maxWidth - 48) / 19).clamp(4.0, 13.0).toDouble();
+                return BarChart(
+                  BarChartData(
+                    minY: 0,
+                    maxY: maxY,
+                    alignment: BarChartAlignment.spaceAround,
+                    borderData: FlBorderData(show: false),
+                    gridData: FlGridData(
+                      show: true,
+                      drawVerticalLine: false,
+                      horizontalInterval: maxY / 4,
+                      getDrawingHorizontalLine: (_) => FlLine(color: scheme.outlineVariant.withValues(alpha: .55), strokeWidth: 1, dashArray: [3, 3]),
+                    ),
+                    titlesData: FlTitlesData(
+                      topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      leftTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: 40,
+                          interval: maxY / 4,
+                          getTitlesWidget: (value, meta) => Text(Fmt.compact(value), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant)),
+                        ),
+                      ),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: 26,
+                          interval: 1,
+                          getTitlesWidget: (value, meta) {
+                            final index = value.toInt();
+                            if (index < 0 || index >= data.length || value != index) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text('T${data[index].date.month}', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    barTouchData: BarTouchData(
+                      enabled: true,
+                      handleBuiltInTouches: false,
+                      touchCallback: (event, response) {
+                        if (event is! FlTapUpEvent) return;
+                        final spot = response?.spot;
+                        final index = spot?.touchedBarGroupIndex;
+                        if (index == null || index < 0 || index >= data.length) {
+                          context.push('/stats');
+                          return;
+                        }
+                        context.push(
+                          '/stats',
+                          extra: <String, dynamic>{'month': data[index].date, 'type': spot!.touchedRodDataIndex == 0 ? TxType.income : TxType.expense},
+                        );
+                      },
+                    ),
+                    barGroups: [
+                      for (final (i, item) in data.indexed)
+                        BarChartGroupData(
+                          x: i,
+                          barsSpace: 4,
+                          barRods: [
+                            BarChartRodData(
+                              toY: item.income,
+                              width: width,
+                              color: AppColors.income,
+                              borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                            ),
+                            BarChartRodData(
+                              toY: item.expense,
+                              width: width,
+                              color: AppColors.expense,
+                              borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                );
               },
             ),
-            barGroups: [
-              for (final (i, item) in data.indexed)
-                BarChartGroupData(x: i, barsSpace: 4, barRods: [
-                  BarChartRodData(toY: item.income, width: width, color: AppColors.income, borderRadius: const BorderRadius.vertical(top: Radius.circular(4))),
-                  BarChartRodData(toY: item.expense, width: width, color: AppColors.expense, borderRadius: const BorderRadius.vertical(top: Radius.circular(4))),
-                ]),
-            ],
-          ));
-        })),
-      const SizedBox(height: 10),
-      const Divider(),
-      const SizedBox(height: 6),
-      Row(children: [
-        total('Thu tháng này', current.income, AppColors.income),
-        const SizedBox(width: 10),
-        total('Chi tháng này', current.expense, AppColors.expense),
-      ]),
-    ]);
+          ),
+        const SizedBox(height: 10),
+        const Divider(),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            total('Thu tháng này', current.income, AppColors.income),
+            const SizedBox(width: 10),
+            total('Chi tháng này', current.expense, AppColors.expense),
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -1003,7 +1088,11 @@ class HomeGreeting extends StatelessWidget {
     final full = name?.trim();
     final parts = full == null ? const <String>[] : full.split(RegExp(r'\s+'));
     final given = parts.length > 1 ? parts.last : null;
-    return [(22, _text(full)), (18, _text(full)), if (given != null) ...[(22, _text(given)), (18, _text(given))]];
+    return [
+      (22, _text(full)),
+      (18, _text(full)),
+      if (given != null) ...[(22, _text(given)), (18, _text(given))],
+    ];
   }
 
   @override
@@ -1015,7 +1104,10 @@ class HomeGreeting extends StatelessWidget {
       var pick = options.last;
       for (final o in options) {
         final tp = TextPainter(
-          text: TextSpan(text: o.$2, style: TextStyle(fontSize: o.$1, fontWeight: FontWeight.w800)),
+          text: TextSpan(
+            text: o.$2,
+            style: TextStyle(fontSize: o.$1, fontWeight: FontWeight.w800),
+          ),
           maxLines: 1,
           textDirection: dir,
           textScaler: scaler,

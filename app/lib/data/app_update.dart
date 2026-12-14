@@ -259,6 +259,38 @@ class AppUpdater extends ChangeNotifier {
     }
   }
 
+  static const _hiddenKey = 'appUpdate.hiddenVersion';
+  DateTime? _lastBackgroundCheck;
+
+  /// Kiểm tra ngầm khi mở / quay lại app (thanh báo ở Tổng quan): mỗi lần mở app một lần, đang mở thì tối đa một lần mỗi [every];
+  /// im lặng khi lỗi mạng. Chỉ một yêu cầu JSON nhỏ — không tải APK, không ghi đĩa.
+  Future<void> checkInBackground({Duration every = const Duration(hours: 6)}) async {
+    if (!supported || busy || phase != UpdatePhase.idle && phase != UpdatePhase.upToDate) return;
+    final now = DateTime.now();
+    final last = _lastBackgroundCheck;
+    if (last != null && now.difference(last) < every && !now.isBefore(last)) return;
+    _lastBackgroundCheck = now;
+    await check();
+    if (phase == UpdatePhase.error) _set(UpdatePhase.idle); // lỗi mạng khi chạy ngầm: không báo, lần sau thử lại
+  }
+
+  /// Có bản mới mà người dùng chưa ẩn thanh báo cho bản đó (đang tải / đã tải xong cũng tính).
+  bool get showBanner {
+    final r = release;
+    if (r == null) return false;
+    const shown = {UpdatePhase.available, UpdatePhase.downloading, UpdatePhase.verifying, UpdatePhase.ready};
+    if (!shown.contains(phase)) return false;
+    return _store.meta(_hiddenKey) != '${r.versionCode}' || phase != UpdatePhase.available;
+  }
+
+  /// Ẩn thanh báo cho bản này (bản mới hơn sẽ báo lại). Vẫn cập nhật được trong Cài đặt.
+  void hideBanner() {
+    final r = release;
+    if (r == null) return;
+    _store.setMeta(_hiddenKey, '${r.versionCode}');
+    notifyListeners();
+  }
+
   /// Bỏ qua lần này (không tải).
   void dismiss() {
     if (busy) return;
