@@ -159,22 +159,27 @@ class HomePage extends ConsumerWidget {
             label: const Text('Tuỳ chỉnh'),
           ),
         ),
-        GridView.count(
-          crossAxisCount: 4,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 6,
-          crossAxisSpacing: 4,
-          childAspectRatio: 1.04,
-          children: [
-            for (final (i, ft) in grid.indexed) FeatureTile(feature: ft, onTap: () => context.push(ft.route)).stagger(i),
-            if (hasMore)
-              FeatureTile(
-                feature: const Feature('all', 'Tất cả', Icons.apps_rounded, '', color: Color(0xFF8D8D86)),
-                badge: allowed.length - grid.length,
-                onTap: () => showAllFeatures(context, allowed),
-              ).stagger(grid.length),
-          ],
+        AppCard(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
+          child: GridView.count(
+            crossAxisCount: 4,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 4,
+            childAspectRatio: 1.12,
+            children: [
+              for (final (i, ft) in grid.indexed) FeatureTile(feature: ft, compact: true, glow: false, onTap: () => context.push(ft.route)).stagger(i),
+              if (hasMore)
+                FeatureTile(
+                  feature: const Feature('all', 'Tất cả', Icons.apps_rounded, '', color: Color(0xFF8D8D86)),
+                  badge: allowed.length - grid.length,
+                  compact: true,
+                  glow: false,
+                  onTap: () => showAllFeatures(context, allowed),
+                ).stagger(grid.length),
+            ],
+          ),
         ),
       ],
       'important': <Widget>[if (session.can(Perm.lichTrinh)) const ImportantHomeBlock()],
@@ -182,7 +187,7 @@ class HomePage extends ConsumerWidget {
         if (session.can(Perm.taiKhoan)) ...[
           SectionTitle(
             'Tài sản ròng',
-            trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/net-worth'), child: const Text('Chi tiết')),
+            onTap: previewLayout != null ? null : () => context.push('/net-worth'),
           ),
           NetWorthHomeCard(
             f: f,
@@ -195,7 +200,7 @@ class HomePage extends ConsumerWidget {
       'rates': <Widget>[
         SectionTitle(
           'Tỷ giá',
-          trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/currencies'), child: const Text('Chi tiết')),
+          onTap: previewLayout != null ? null : () => context.push('/currencies'),
         ),
         _RatesCard(f: f, max: homeLayout.detailed ? 8 : 4, onTap: previewLayout != null ? null : () => context.push('/currencies')),
       ],
@@ -302,7 +307,7 @@ class HomePage extends ConsumerWidget {
         if (session.can(Perm.congNo)) ...[
           SectionTitle(
             'Công nợ',
-            trailing: TextButton(onPressed: previewLayout != null ? null : () => context.push('/debts'), child: const Text('Chi tiết')),
+            onTap: previewLayout != null ? null : () => context.push('/debts'),
           ),
           Builder(
             builder: (_) {
@@ -577,13 +582,16 @@ class _QuickAction extends StatelessWidget {
 /// Ô chức năng (icon + tên) dùng ở lưới tiện ích trang chủ và bảng "Tất cả".
 /// Ô chức năng. Chức năng cần đăng nhập mà chưa đăng nhập: mờ đi + ổ khoá, bấm vào mở màn đăng nhập.
 class FeatureTile extends ConsumerWidget {
-  const FeatureTile({super.key, required this.feature, required this.onTap, this.badge, this.glow = true});
+  const FeatureTile({super.key, required this.feature, required this.onTap, this.badge, this.glow = true, this.compact = false});
   final Feature feature;
   final VoidCallback onTap;
   final int? badge;
 
   /// Bóng màu dưới icon — tắt trên nền tối kiểu Midnight cho dịu.
   final bool glow;
+
+  /// Thu gọn kích thước ô (dùng trong thẻ Tiện ích trên Tổng quan).
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -619,10 +627,10 @@ class FeatureTile extends ConsumerWidget {
                         duration: const Duration(milliseconds: 250),
                         opacity: locked ? 0.45 : 1,
                         child: Container(
-                          width: 56,
-                          height: 56,
+                          width: compact ? 46 : 56,
+                          height: compact ? 46 : 56,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(19),
+                            borderRadius: BorderRadius.circular(compact ? 15 : 19),
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
@@ -639,10 +647,10 @@ class FeatureTile extends ConsumerWidget {
                                 left: 0,
                                 right: 0,
                                 top: 0,
-                                height: 26,
+                                height: compact ? 22 : 26,
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
-                                    borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+                                    borderRadius: BorderRadius.vertical(top: Radius.circular(compact ? 15 : 19)),
                                     gradient: LinearGradient(
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
@@ -651,7 +659,7 @@ class FeatureTile extends ConsumerWidget {
                                   ),
                                 ),
                               ),
-                              Center(child: Icon(feature.icon, color: Colors.white, size: 26)),
+                              Center(child: Icon(feature.icon, color: Colors.white, size: compact ? 22 : 26)),
                             ],
                           ),
                         ),
@@ -1098,6 +1106,7 @@ class HomeGreeting extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
+      final baseStyle = DefaultTextStyle.of(context).style;
       final scaler = MediaQuery.textScalerOf(context);
       final dir = Directionality.of(context);
       final options = candidates;
@@ -1106,7 +1115,7 @@ class HomeGreeting extends StatelessWidget {
         final tp = TextPainter(
           text: TextSpan(
             text: o.$2,
-            style: TextStyle(fontSize: o.$1, fontWeight: FontWeight.w800),
+            style: baseStyle.copyWith(fontSize: o.$1, fontWeight: FontWeight.w800),
           ),
           maxLines: 1,
           textDirection: dir,
@@ -1121,8 +1130,12 @@ class HomeGreeting extends StatelessWidget {
       }
       return AnimatedDefaultTextStyle(
         duration: const Duration(milliseconds: 200),
-        style: DefaultTextStyle.of(context).style.copyWith(fontSize: pick.$1, fontWeight: FontWeight.w800),
-        child: Text(pick.$2, maxLines: 1, overflow: TextOverflow.ellipsis, semanticsLabel: _text(name?.trim())),
+        style: baseStyle.copyWith(fontSize: pick.$1, fontWeight: FontWeight.w800),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(pick.$2, maxLines: 1, semanticsLabel: _text(name?.trim())),
+        ),
       );
     },
   );

@@ -159,10 +159,21 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       });
     });
     scroll.addListener(_onScroll);
+    _focus.addListener(_syncKeyboardBar);
+  }
+
+  void _syncKeyboardBar() {
+    if (_focus.hasFocus) {
+      keyboardSuppressDoneForFocus.value = _focus;
+    } else if (keyboardSuppressDoneForFocus.value == _focus) {
+      keyboardSuppressDoneForFocus.value = null;
+    }
   }
 
   @override
   void dispose() {
+    _focus.removeListener(_syncKeyboardBar);
+    if (keyboardSuppressDoneForFocus.value == _focus) keyboardSuppressDoneForFocus.value = null;
     if (_notifier.activeConversation == id) _notifier.activeConversation = null;
     _rt.leaveConversation(id); // dùng tham chiếu giữ từ initState (không gọi ref sau khi màn bị huỷ)
     _sub?.cancel();
@@ -1188,7 +1199,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                               controller: scroll,
                               reverse: true,
                               center: _centerKey,
-                              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+                              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                               slivers: [
                                 // Trước sliver trung tâm = phía dưới (mọc xuống): đang nhập… (dưới cùng), rồi tin mới đến
                                 SliverPadding(

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:lht_money/core/theme.dart';
+import 'package:lht_money/core/ui.dart';
 import 'package:lht_money/data/local_store.dart';
 import 'package:lht_money/data/logic.dart';
 import 'package:lht_money/data/models.dart';
@@ -68,12 +69,11 @@ void main() {
     addTearDown(t.view.reset);
   }
 
-  Finder chip(String label) =>
-      find.descendant(of: find.byWidgetPredicate((w) => w is ListView && w.scrollDirection == Axis.horizontal), matching: find.text(label));
-  Finder card(String name) => find.descendant(of: find.byType(GridView), matching: find.text(name));
+  Finder chip(String label) => find.text(label);
+  Finder card(String name) => find.descendant(of: find.byType(OpenCard), matching: find.text(name));
 
   testWidgets('danh sách: lọc trạng thái, danh mục, chưa phân loại; bấm biểu đồ lọc đúng danh mục', (t) async {
-    phone(t, w: 600); // chip lọc nằm trong danh sách cuộn ngang — đủ rộng để bấm trực tiếp
+    phone(t, w: 600);
     await t.pumpWidget(wrap(const JarsPage()));
     await frames(t);
     expect(card('Laptop'), findsOneWidget);
@@ -82,12 +82,18 @@ void main() {
     expect(find.text('Theo danh mục'), findsOneWidget);
     expect(find.text('2 đang tích luỹ · 1 đã đạt · 0 hoàn thành'), findsOneWidget);
 
+    await t.tap(find.byKey(const ValueKey('jars-filter-btn')));
+    await frames(t);
     await t.tap(chip('Đã đạt'));
+    await t.tap(find.text('Áp dụng'));
     await frames(t);
     expect(card('Laptop'), findsOneWidget);
     expect(card('Đà Lạt'), findsNothing);
 
+    await t.tap(find.byKey(const ValueKey('jars-filter-btn')));
+    await frames(t);
     await t.tap(chip('Tất cả'));
+    await t.tap(find.text('Áp dụng'));
     await frames(t);
     await t.tap(find.descendant(of: find.byType(JarCategoryBreakdown), matching: find.text('Du lịch')));
     await frames(t);
@@ -101,7 +107,10 @@ void main() {
     expect(card('Đà Lạt'), findsNothing);
 
     await t.enterText(find.byType(TextField), 'lap');
+    await t.tap(find.byKey(const ValueKey('jars-filter-btn')));
+    await frames(t);
     await t.tap(chip('Mọi danh mục'));
+    await t.tap(find.text('Áp dụng'));
     await frames(t);
     expect(card('Laptop'), findsOneWidget);
     expect(card('Quỹ khác'), findsNothing);

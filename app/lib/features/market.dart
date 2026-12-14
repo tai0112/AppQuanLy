@@ -905,15 +905,12 @@ class _MarketHomeBlocksState extends ConsumerState<MarketHomeBlocks> {
       out.add(
         SectionTitle(
           b.kind == MarketKinds.fx ? 'Tỷ giá thị trường' : (b.kind == MarketKinds.gold ? 'Giá vàng' : 'Giá xăng dầu'),
-          trailing: TextButton(
-            onPressed: widget.interactive
-                ? () {
-                    _lastKind = b.kind;
-                    context.push('/market');
-                  }
-                : null,
-            child: const Text('Chi tiết'),
-          ),
+          onTap: widget.interactive
+              ? () {
+                  _lastKind = b.kind;
+                  context.push('/market');
+                }
+              : null,
         ),
       );
       out.add(

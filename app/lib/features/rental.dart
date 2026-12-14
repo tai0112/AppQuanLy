@@ -3356,7 +3356,7 @@ class RentalHomeBlock extends ConsumerWidget {
       children: [
         SectionTitle(
           'Nhà cho thuê',
-          trailing: TextButton(onPressed: interactive ? open : null, child: const Text('Chi tiết')),
+          onTap: interactive ? open : null,
         ),
         AppCard(
           onTap: interactive ? open : null,

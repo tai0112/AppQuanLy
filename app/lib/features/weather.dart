@@ -733,7 +733,7 @@ class _WeatherHomeBlockState extends ConsumerState<WeatherHomeBlock> {
   Widget build(BuildContext context) {
     final title = SectionTitle(
       'Thời tiết',
-      trailing: TextButton(onPressed: widget.preview ? null : () => context.push('/weather'), child: const Text('Chi tiết')),
+      onTap: widget.preview ? null : () => context.push('/weather'),
     );
     if (widget.preview) {
       return Column(

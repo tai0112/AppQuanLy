@@ -570,29 +570,42 @@ class EmptyState extends StatelessWidget {
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.title, {super.key, this.trailing});
+  const SectionTitle(this.title, {super.key, this.trailing, this.onTap});
   final String title;
   final Widget? trailing;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        ),
-        if (trailing != null)
-          if (BackdropSkin.decorated(context) && BackdropSkin.of(context) != null)
-            DecoratedBox(
-              decoration: ShapeDecoration(color: BackdropSkin.of(context)!.chipColor, shape: const StadiumBorder()),
-              child: trailing!,
-            )
-          else
-            trailing!,
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final row = Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          ),
+          if (trailing != null)
+            if (BackdropSkin.decorated(context) && BackdropSkin.of(context) != null)
+              DecoratedBox(
+                decoration: ShapeDecoration(color: BackdropSkin.of(context)!.chipColor, shape: const StadiumBorder()),
+                child: trailing!,
+              )
+            else
+              trailing!,
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return Semantics(
+      button: true,
+      label: title,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: row,
+      ),
+    );
+  }
 }
 
 /// Hiệu ứng xuất hiện so le cho phần tử danh sách.
@@ -1740,10 +1753,13 @@ class KeyboardCalcBar {
 /// Bộ điều khiển thanh máy tính trên bàn phím (gán từ màn hình đang focus ô số tiền).
 final keyboardCalcNotifier = ValueNotifier<KeyboardCalcBar?>(null);
 
+/// Ô soạn tin nhắn đang có focus → ẩn cả thanh phụ "Xong" lẫn 44dp cộng vào `viewInsets.bottom`.
+final keyboardSuppressDoneForFocus = ValueNotifier<FocusNode?>(null);
+
 /// Bọc toàn app để:
 /// 1. Chạm ra ngoài ô nhập liệu sẽ tự ẩn bàn phím.
 /// 2. Khi bàn phím mở trên điện thoại, hiển thị thanh nút tính toán (nếu có) + nút "Xong" ngay phía trên bàn phím
-///    và cộng thêm chiều cao thanh này vào `viewInsets.bottom` để không che nội dung / nút lưu.
+///    và cộng thêm chiều cao thanh này vào `viewInsets.bottom` để không che nội dung / nút lưu (trừ ô soạn chat).
 class KeyboardDismissShell extends StatelessWidget {
   const KeyboardDismissShell({super.key, required this.child});
   final Widget? child;
@@ -1762,14 +1778,18 @@ class KeyboardDismissShell extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: _dismiss,
-      child: Stack(
-        children: [
-          MediaQuery(
-            data: kb > 0 ? mq.copyWith(viewInsets: mq.viewInsets.copyWith(bottom: kb + _barHeight)) : mq,
-            child: content,
-          ),
-          if (kb > 0)
-            Positioned(
+      child: ValueListenableBuilder<FocusNode?>(
+        valueListenable: keyboardSuppressDoneForFocus,
+        builder: (context, suppressedNode, _) {
+          final showBar = kb > 0 && !(suppressedNode != null && suppressedNode.hasFocus);
+          return Stack(
+            children: [
+              MediaQuery(
+                data: showBar ? mq.copyWith(viewInsets: mq.viewInsets.copyWith(bottom: kb + _barHeight)) : mq,
+                child: content,
+              ),
+              if (showBar)
+                Positioned(
               left: 0,
               right: 0,
               bottom: kb,
@@ -1856,7 +1876,9 @@ class KeyboardDismissShell extends StatelessWidget {
                 ),
               ),
             ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

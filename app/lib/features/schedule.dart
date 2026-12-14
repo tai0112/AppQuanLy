@@ -586,17 +586,39 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                         ),
                       ),
                     ),
-                    UpcomingHolidayRow(
-                      prefs: holidayPrefs,
-                      today: DateTime.now(),
-                      onTapDay: (date) {
-                        _select(date);
-                        if (view == 1) _setView(0);
-                      },
-                    ),
+                    if (view != 2)
+                      UpcomingHolidayRow(
+                        prefs: holidayPrefs,
+                        today: DateTime.now(),
+                        onTapDay: (date) {
+                          _select(date);
+                          if (view == 1) _setView(0);
+                        },
+                      ),
                   ],
                 ),
               ),
+              if (view == 2 && holidayPrefs.showSchedule)
+                Builder(
+                  builder: (context) {
+                    final monthStart = DateTime(day.year, day.month);
+                    final monthHolidays = HolidayResolver.month(holidayPrefs.activeRules, monthStart);
+                    return Column(
+                      key: ValueKey('month-holidays-${day.year}-${day.month}'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SectionTitle('Ngày lễ tháng ${day.month}/${day.year}'),
+                        if (monthHolidays.sorted.isEmpty)
+                          AppCard(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            child: Text('Tháng này không có ngày lễ', style: TextStyle(color: scheme.onSurfaceVariant)),
+                          )
+                        else
+                          HolidayMonthList(range: monthHolidays, prefs: holidayPrefs, onTapDay: _select),
+                      ],
+                    );
+                  },
+                ),
               if (view != 1)
                 // Chuyển ngày: cả phần danh sách trượt theo hướng (ngày sau → từ phải, ngày trước → từ trái), từng thẻ hiện lần lượt
                 AnimatedSwitcher(
@@ -631,8 +653,9 @@ class _SchedulePageState extends ConsumerState<SchedulePage> {
                                 ),
                               ),
                       ),
-                      // Ngày lễ: lớp thông tin riêng, không phải lịch trình (không sửa / xoá ở timeline)
-                      if (_holidaysOn(store, day) case final hol when hol.isNotEmpty)
+                      // Ngày lễ: lớp thông tin riêng, không phải lịch trình (trong chế độ tháng đã hiện đủ ở trên)
+                      if (view != 2)
+                        if (_holidaysOn(store, day) case final hol when hol.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: AppCard(
