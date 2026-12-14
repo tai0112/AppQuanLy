@@ -21,6 +21,7 @@ import '../data/local_store.dart';
 import '../data/realtime.dart';
 import '../providers.dart';
 import 'chat_actions.dart';
+import 'chat_gestures.dart';
 import 'common.dart';
 import 'group_info.dart';
 import 'media_viewer.dart';
@@ -99,6 +100,15 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   int _seekLimit = 2;
   final _highlightKey = GlobalKey();
   Map<String, dynamic>? _replyTo;
+
+  /// Thanh cảm xúc đang mở (một thanh mỗi lần) và tin nó gắn vào.
+  ReactionBarSession? _bar;
+  String? _barFor;
+  final _barOpen = ValueNotifier<bool>(false);
+
+  /// Đồng bộ cảm xúc của mình theo từng tin (chỉ khi vừa thao tác) + hẹn giờ dọn sau khi đã khớp.
+  final Map<String, ReactionSync> _reactSync = {};
+  final Map<String, Timer> _reactGc = {};
   late Map<String, dynamic> _conv = widget.conversation;
   bool _atBottom = true;
   int _unseen = 0;
@@ -159,6 +169,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     _sentSub?.cancel();
     _failSub?.cancel();
     _typingTimer?.cancel();
+    _bar?.close(animate: false); // rời / đổi phòng → đóng ngay, lựa chọn cũ vô hiệu
+    _barOpen.dispose();
+    for (final t in _reactGc.values) {
+      t.cancel();
+    }
     if (_draftTimer?.isActive == true) ChatDrafts.write(_store, _me, id, text.text);
     _draftTimer?.cancel();
     text.dispose();
@@ -306,6 +321,10 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   /// Áp tin từ máy chủ: thay bản cùng Id (ack thay bản chờ), không thêm bản sao. Trả về true nếu là tin mới.
   bool _apply(Map<String, dynamic> m, {bool? follow}) {
     var isNew = false;
+    if (m['isRecalled'] == true) {
+      _closeBarFor(m['id'] as String?);
+      _reactSync.remove(m['id']);
+    }
     setState(() {
       if (!replaceMessage(_newer, m) && !replaceMessage(_older, m)) {
         _addNew(m, follow: follow ?? (_isAtBottom || m['senderId'] == me));
@@ -382,6 +401,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
 
   void _removeLocal(String? messageId) {
     if (messageId == null) return;
+    _closeBarFor(messageId);
+    _reactSync.remove(messageId);
     setState(() {
       _newer.removeWhere((m) => m['id'] == messageId);
       _older.removeWhere((m) => m['id'] == messageId);
@@ -391,15 +412,86 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   }
 
   void _applyReactions(Map<String, dynamic> d) {
+    final mid = d['messageId'] as String?;
+    final sync = mid == null ? null : _reactSync[mid];
+    if (sync != null) {
+      // Vừa thao tác trên tin này: sự kiện chỉ cập nhật phần đã xác nhận, lựa chọn mới nhất của mình vẫn giữ
+      final resend = sync.event(d['reactions'] as List?, mine: d['userId'] == me, k: (d['kind'] as num?)?.toInt());
+      _patch(mid!, {'reactions': sync.display, 'myReaction': sync.desired});
+      if (resend) _sendReaction(mid);
+      return;
+    }
     setState(() {
       for (final l in [_newer, _older]) {
-        final i = l.indexWhere((m) => m['id'] == d['messageId']);
+        final i = l.indexWhere((m) => m['id'] == mid);
         if (i < 0) continue;
         if (l[i]['isRecalled'] == true) continue;
         l[i] = {...l[i], 'reactions': d['reactions'], if (d['userId'] == me) 'myReaction': d['kind']};
       }
       _changed();
     });
+  }
+
+  /// Tin hiện tại theo Id (đúng phòng này) — kiểm tra lại ngay trước khi thực hiện thao tác.
+  Map<String, dynamic>? _byId(String? mid) {
+    if (mid == null) return null;
+    for (final l in [_newer, _older]) {
+      for (final m in l) {
+        if (m['id'] == mid) return m;
+      }
+    }
+    return null;
+  }
+
+  void _closeBarFor(String? mid) {
+    if (mid != null && _barFor == mid) {
+      _bar?.close();
+      _bar = null;
+      _barFor = null;
+    }
+  }
+
+  /// Bắt đầu trả lời — dùng chung cho vuốt, thanh cảm xúc, menu và trợ năng. Giữ nguyên nháp + vùng chọn, không cuộn.
+  void _startReply(String mid) {
+    final m = _byId(mid);
+    if (m == null || msgStateOf(m) != MsgState.sent || !mounted) return;
+    setState(() => _replyTo = m);
+    _focus.requestFocus();
+  }
+
+  /// Giữ trên bong bóng: tin đã gửi → thanh cảm xúc gắn sát tin; tin khác (đang gửi / lỗi / thu hồi) → menu hợp lệ.
+  ReactionBarSession? _hold(String mid, Rect anchor) {
+    final m = _byId(mid);
+    if (m == null) return null;
+    if (!canReact(msgStateOf(m))) {
+      _openMenu(m);
+      return null;
+    }
+    _bar?.close();
+    Haptic.mediumImpact();
+    final bar = showReactionBar(
+      context,
+      anchor: anchor,
+      mine: m['senderId'] == me,
+      myReaction: m['myReaction'] as int?,
+      onPick: (k) => _react(mid, k),
+      onReply: () => _startReply(mid),
+      onMore: () {
+        final cur = _byId(mid);
+        if (cur != null) _openMenu(cur, more: true);
+      },
+    );
+    _bar = bar;
+    _barFor = mid;
+    _barOpen.value = true;
+    bar.open.addListener(() {
+      if (!bar.open.value && _bar == bar && mounted) {
+        _bar = null;
+        _barFor = null;
+        _barOpen.value = false;
+      }
+    });
+    return bar;
   }
 
   // ───────────────────────────── Gửi
@@ -498,10 +590,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   }
 
   Future<void> _openGroupInfo() async {
-    final res = await Navigator.push<Map<String, dynamic>>(
-      context,
-      MaterialPageRoute(builder: (_) => GroupInfoPage(conversation: _conv)),
-    );
+    final res = await Navigator.push<Map<String, dynamic>>(context, MaterialPageRoute(builder: (_) => GroupInfoPage(conversation: _conv)));
     if (!mounted || res == null) return;
     if (res['removed'] == true) {
       Navigator.of(context).maybePop();
@@ -510,7 +599,10 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     }
   }
 
-  Future<void> _openMenu(Map<String, dynamic> m) async {
+  /// Menu đầy đủ (chuột phải / trợ năng / tin chưa gửi xong). [more] = mở từ nút "Thêm" của thanh cảm xúc → bỏ phần
+  /// cảm xúc và Trả lời đã có sẵn trên thanh.
+  Future<void> _openMenu(Map<String, dynamic> m, {bool more = false}) async {
+    final mid = m['id'] as String;
     final state = msgStateOf(m);
     final isImage = m['type'] == 2 && state != MsgState.recalled;
     final content = m['content'] as String? ?? '';
@@ -519,12 +611,31 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     Haptic.mediumImpact();
     final r = await showMessageActions(
       context,
-      actions: messageActionsFor(mine: mine, isImage: isImage, state: state, hasLinks: links.isNotEmpty),
-      reactions: canReact(state),
+      actions: [
+        for (final a in messageActionsFor(mine: mine, isImage: isImage, state: state, hasLinks: links.isNotEmpty))
+          if (!more || a != MsgAction.reply) a,
+      ],
+      reactions: !more && canReact(state),
       myReaction: m['myReaction'] as int?,
       preview: messagePreview(m),
     );
     if (r == null || !mounted) return;
+    // Trong lúc menu mở, tin có thể bị thu hồi / ẩn / gửi xong → kiểm tra lại theo Id và trạng thái hiện tại
+    final cur = _byId(mid);
+    if (cur == null) return;
+    final nowState = msgStateOf(cur);
+    final stillValid = r.action == MsgAction.react
+        ? canReact(nowState)
+        : messageActionsFor(
+            mine: mine,
+            isImage: cur['type'] == 2 && nowState != MsgState.recalled,
+            state: nowState,
+            hasLinks: links.isNotEmpty,
+          ).contains(r.action);
+    if (!stillValid) {
+      showToast(context, 'Tin nhắn vừa thay đổi · thao tác không còn áp dụng');
+      return;
+    }
     switch (r.action) {
       case MsgAction.copy:
         await copyToClipboard(context, content, done: 'Đã sao chép tin nhắn');
@@ -537,12 +648,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
         final href = await _pickLink(links, 'Sao chép liên kết');
         if (href != null && mounted) await copyToClipboard(context, href, done: 'Đã sao chép liên kết');
       case MsgAction.reply:
-        setState(() => _replyTo = m);
-        _focus.requestFocus();
+        _startReply(mid);
       case MsgAction.forward:
         await _forward(m);
       case MsgAction.react:
-        await _react(m, r.reaction == 0 ? null : r.reaction);
+        _react(mid, r.reaction == 0 ? null : r.reaction);
       case MsgAction.saveImage:
         await saveImageWithFeedback(context, ref, content);
       case MsgAction.retry:
@@ -636,37 +746,57 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     }
   }
 
-  /// Thả / đổi / bỏ cảm xúc: cập nhật ngay trên máy rồi đối soát theo máy chủ (lỗi → trả lại như cũ).
-  Future<void> _react(Map<String, dynamic> m, int? kind) async {
-    final mid = m['id'] as String;
-    final before = {'reactions': m['reactions'], 'myReaction': m['myReaction']};
-    final old = m['myReaction'] as int?;
-    final counts = <int, int>{
-      for (final r in (m['reactions'] as List? ?? const []))
-        if (r is Map) (r['kind'] as num).toInt(): (r['count'] as num).toInt(),
-    };
-    if (old != null) counts[old] = (counts[old] ?? 1) - 1;
-    if (kind != null) counts[kind] = (counts[kind] ?? 0) + 1;
-    final optimistic = [
-      for (final e in (counts.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
-        if (e.value > 0) {'kind': e.key, 'count': e.value},
-    ];
-    _patch(mid, {'reactions': optimistic, 'myReaction': kind});
+  /// Thả / đổi / bỏ cảm xúc: hiện ngay trên máy; mỗi tin một yêu cầu đang bay, đổi liên tiếp chỉ gửi ý định cuối
+  /// (xem [ReactionSync]). Lỗi → chỉ hoàn tác phần của mình về trạng thái đã xác nhận.
+  void _react(String mid, int? kind) {
+    final m = _byId(mid);
+    if (m == null || !canReact(msgStateOf(m))) return;
+    _reactGc.remove(mid)?.cancel();
+    final sync = _reactSync[mid] ??= ReactionSync(reactions: m['reactions'] as List?, kind: m['myReaction'] as int?);
+    final send = sync.choose(kind);
+    _patch(mid, {'reactions': sync.display, 'myReaction': sync.desired});
+    if (send) _sendReaction(mid);
+  }
+
+  Future<void> _sendReaction(String mid) async {
+    final sync = _reactSync[mid];
+    if (sync == null || !sync.needsSend) return;
+    sync.inFlight = true;
+    final kind = sync.desired;
     try {
       final r = await ref.read(apiProvider).put<Map<String, dynamic>>('/conversations/$id/messages/$mid/reaction', {'kind': kind});
-      if (mounted) _patch(mid, {'reactions': r['reactions'], 'myReaction': r['myReaction']});
+      if (!mounted || _reactSync[mid] != sync) return;
+      final again = sync.confirmed(r['reactions'] as List?, (r['myReaction'] as num?)?.toInt());
+      _patch(mid, {'reactions': sync.display, 'myReaction': sync.desired});
+      if (again) {
+        unawaited(_sendReaction(mid));
+      } else {
+        _scheduleReactGc(mid);
+      }
     } on ApiException catch (e) {
-      if (!mounted) return;
-      _patch(mid, before);
+      if (!mounted || _reactSync[mid] != sync) return;
+      sync.failed();
+      _patch(mid, {'reactions': sync.display, 'myReaction': sync.desired});
+      _scheduleReactGc(mid);
       showToast(context, e.offline ? 'Cần kết nối mạng để thả cảm xúc' : e.message, error: true);
     }
+  }
+
+  /// Giữ bộ đồng bộ thêm ít giây sau khi khớp để sự kiện của chính mình đến muộn không đè lựa chọn mới.
+  void _scheduleReactGc(String mid) {
+    _reactGc.remove(mid)?.cancel();
+    _reactGc[mid] = Timer(const Duration(seconds: 4), () {
+      _reactGc.remove(mid);
+      final sync = _reactSync[mid];
+      if (sync != null && sync.settled) _reactSync.remove(mid);
+    });
   }
 
   void _patch(String mid, Map<String, dynamic> fields) {
     setState(() {
       for (final l in [_newer, _older]) {
         final i = l.indexWhere((x) => x['id'] == mid);
-        if (i >= 0) l[i] = {...l[i], ...fields};
+        if (i >= 0 && l[i]['isRecalled'] != true) l[i] = {...l[i], ...fields}; // tin đã thu hồi không nhận cảm xúc
       }
       _changed();
     });
@@ -784,7 +914,12 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       lastOfGroup: lastOfGroup,
       state: state,
       nameOf: _nameOf,
-      onMenu: () => _openMenu(m),
+      onMenu: () {
+        final cur = _byId(mid);
+        if (cur != null) _openMenu(cur);
+      },
+      onReply: () => _startReply(mid),
+      onHold: (rect) => _hold(mid, rect),
       onOpenImage: () => openGallery(context, [m['content'] as String], 0, canDownload: state == MsgState.sent),
       onTapQuote: (rid) => _jumpTo(rid),
     );
@@ -898,226 +1033,232 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final online = others.any((o) => ref.watch(realtimeProvider).online.contains(o['id']) || o['isOnline'] == true);
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: InkWell(
-          // Nhóm → thông tin nhóm (như cũ); chat riêng → hồ sơ người kia
-          onTap: isGroup ? _openGroupInfo : (others.isNotEmpty && others.first['id'] != null ? () => openProfile(context, others.first) : null),
-          borderRadius: BorderRadius.circular(10),
-          child: Row(
-            children: [
-              if (!isGroup && others.isNotEmpty)
-                UserAvatar(others.first, radius: 19)
-              else if (groupAvatarId != null)
-                ClipOval(child: SizedBox.square(dimension: 38, child: FileImage2(groupAvatarId, radius: 19)))
-              else
-                CircleAvatar(
-                  radius: 19,
-                  backgroundColor: whiteReadable(avatarColor(title)),
-                  child: const Icon(Icons.groups_rounded, color: Colors.white, size: 20),
-                ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    StreakName(
-                      userId: isGroup ? null : others.firstOrNull?['id'] as String?,
-                      name: title,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: Text(
-                        typing.isNotEmpty
-                            ? '${typing.map(_nameOf).join(', ')} đang nhập...'
-                            : (isGroup
-                                  ? '${members.length} thành viên'
-                                  : (online ? 'Đang hoạt động' : _lastSeenLabel(others.firstOrNull?['lastSeenAt'] as String?))),
-                        key: ValueKey('${typing.length}$online'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: typing.isNotEmpty ? scheme.primary : (online ? AppColors.income : scheme.onSurfaceVariant),
-                          fontWeight: FontWeight.normal,
+    // Thanh cảm xúc đang mở → Back chỉ đóng thanh, không rời phòng
+    return ValueListenableBuilder<bool>(
+      valueListenable: _barOpen,
+      builder: (context, barOpen, child) => PopScope(
+        canPop: !barOpen,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _bar?.close();
+        },
+        child: child!,
+      ),
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: InkWell(
+            // Nhóm → thông tin nhóm (như cũ); chat riêng → hồ sơ người kia
+            onTap: isGroup ? _openGroupInfo : (others.isNotEmpty && others.first['id'] != null ? () => openProfile(context, others.first) : null),
+            borderRadius: BorderRadius.circular(10),
+            child: Row(
+              children: [
+                if (!isGroup && others.isNotEmpty)
+                  UserAvatar(others.first, radius: 19)
+                else if (groupAvatarId != null)
+                  ClipOval(child: SizedBox.square(dimension: 38, child: FileImage2(groupAvatarId, radius: 19)))
+                else
+                  CircleAvatar(
+                    radius: 19,
+                    backgroundColor: whiteReadable(avatarColor(title)),
+                    child: const Icon(Icons.groups_rounded, color: Colors.white, size: 20),
+                  ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      StreakName(
+                        userId: isGroup ? null : others.firstOrNull?['id'] as String?,
+                        name: title,
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: Text(
+                          typing.isNotEmpty
+                              ? '${typing.map(_nameOf).join(', ')} đang nhập...'
+                              : (isGroup
+                                    ? '${members.length} thành viên'
+                                    : (online ? 'Đang hoạt động' : _lastSeenLabel(others.firstOrNull?['lastSeenAt'] as String?))),
+                          key: ValueKey('${typing.length}$online'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: typing.isNotEmpty ? scheme.primary : (online ? AppColors.income : scheme.onSurfaceVariant),
+                            fontWeight: FontWeight.normal,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          if (isGroup)
-            IconButton(
-              tooltip: 'Thông tin nhóm',
-              onPressed: _openGroupInfo,
-              icon: const Icon(Icons.info_outline_rounded),
-            ),
-          if (!isGroup && others.isNotEmpty)
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert_rounded),
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'report',
-                  child: Row(
-                    children: [
-                      Icon(Icons.flag_rounded, size: 20, color: AppColors.warning),
-                      SizedBox(width: 10),
-                      Text('Báo cáo người dùng'),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'block',
-                  child: Row(
-                    children: [
-                      Icon(Icons.block_rounded, size: 20, color: AppColors.expense),
-                      SizedBox(width: 10),
-                      Text('Chặn'),
                     ],
                   ),
                 ),
               ],
-              onSelected: (v) async {
-                final o = others.first;
-                if (v == 'report') {
-                  await reportContent(context, type: ReportTarget.user, id: o['id'] as String, userName: o['displayName'] as String);
-                } else if (await blockUser(context, ref, userId: o['id'] as String, name: o['displayName'] as String) && context.mounted) {
-                  context.pop();
-                }
-              },
             ),
-        ],
-      ),
-      body: Container(
-        // Nền trang trí toàn app phía sau → không phủ gradient đục lên trên
-        decoration: BoxDecoration(
-          gradient: BackdropSkin.decorated(context)
-              ? null
-              : LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [scheme.surface, Color.lerp(scheme.surface, scheme.primary, 0.05)!],
-                ),
-        ),
-        child: Column(
-          children: [
-            Expanded(
-              child: messages.isEmpty
-                  ? Center(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!isGroup && others.isNotEmpty)
-                              Semantics(
-                                button: others.first['id'] != null,
-                                label: 'Xem trang cá nhân của ${others.first['displayName'] ?? ''}',
-                                child: Pressable(
-                                  key: const ValueKey('emptyChatAvatar'),
-                                  onTap: () => openProfile(context, others.first),
-                                  child: UserAvatar(others.first, radius: 40),
-                                ),
-                              ),
-                            const SizedBox(height: 12),
-                            Text(
-                              title,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                            ),
-                            const SizedBox(height: 4),
-                            Text('Gửi lời chào để bắt đầu 👋', style: TextStyle(color: scheme.onSurfaceVariant)),
-                          ],
-                        ),
-                      ).fx().fadeIn(duration: 300.ms).scale(begin: const Offset(0.9, 0.9)),
-                    )
-                  : Stack(
+          ),
+          actions: [
+            if (isGroup) IconButton(tooltip: 'Thông tin nhóm', onPressed: _openGroupInfo, icon: const Icon(Icons.info_outline_rounded)),
+            if (!isGroup && others.isNotEmpty)
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_rounded),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'report',
+                    child: Row(
                       children: [
-                        NotificationListener<ScrollEndNotification>(
-                          // Người dùng tự cuộn về đáy → gộp tin mới (không gộp giữa lúc đang kéo để không ngắt thao tác)
-                          onNotification: (_) {
-                            if (_newer.isNotEmpty && _isAtBottom) setState(_fold);
-                            return false;
-                          },
-                          child: CustomScrollView(
-                            controller: scroll,
-                            reverse: true,
-                            center: _centerKey,
-                            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
-                            slivers: [
-                              // Trước sliver trung tâm = phía dưới (mọc xuống): đang nhập… (dưới cùng), rồi tin mới đến
-                              SliverPadding(
-                                padding: const EdgeInsets.fromLTRB(10, 0, 12, 8),
-                                sliver: SliverToBoxAdapter(child: typing.isNotEmpty ? const _TypingBubble() : const SizedBox.shrink()),
-                              ),
-                              SliverPadding(
-                                padding: const EdgeInsets.symmetric(horizontal: 10).copyWith(right: 12),
-                                sliver: SliverList(
-                                  delegate: SliverChildBuilderDelegate(
-                                    (c, k) => _item(c, _newer.length - 1 - k),
-                                    childCount: _newer.length,
-                                    findChildIndexCallback: (key) {
-                                      final k = _newer.indexWhere((m) => ValueKey(m['id']) == key);
-                                      return k < 0 ? null : k;
-                                    },
-                                  ),
-                                ),
-                              ),
-                              SliverPadding(
-                                key: _centerKey,
-                                padding: const EdgeInsets.fromLTRB(10, 12, 12, 0),
-                                sliver: SliverList(
-                                  delegate: SliverChildBuilderDelegate(
-                                    (c, j) => _item(c, _newer.length + j),
-                                    childCount: _older.length,
-                                    findChildIndexCallback: (key) {
-                                      final j = _older.indexWhere((m) => ValueKey(m['id']) == key);
-                                      return j < 0 ? null : j;
-                                    },
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Nút về tin mới nhất (khi đang đọc tin cũ)
-                        Positioned(
-                          right: 14,
-                          bottom: 12,
-                          child: IgnorePointer(
-                            ignoring: _atBottom,
-                            child: AnimatedScale(
-                              scale: _atBottom ? 0.6 : 1,
-                              duration: Motion.d(context, const Duration(milliseconds: 200)),
-                              curve: Curves.easeOutBack,
-                              child: AnimatedOpacity(
-                                opacity: _atBottom ? 0 : 1,
-                                duration: Motion.d(context, const Duration(milliseconds: 180)),
-                                child: _unseen > 0
-                                    ? FilledButton.icon(
-                                        onPressed: _scrollToBottom,
-                                        icon: const Icon(Icons.arrow_downward_rounded, size: 18),
-                                        label: Text(_unseen == 1 ? 'Tin mới' : '$_unseen tin mới'),
-                                      )
-                                    : IconButton.filledTonal(
-                                        tooltip: 'Về tin mới nhất',
-                                        onPressed: _scrollToBottom,
-                                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
+                        Icon(Icons.flag_rounded, size: 20, color: AppColors.warning),
+                        SizedBox(width: 10),
+                        Text('Báo cáo người dùng'),
                       ],
                     ),
-            ),
-            _composer(scheme),
+                  ),
+                  PopupMenuItem(
+                    value: 'block',
+                    child: Row(
+                      children: [
+                        Icon(Icons.block_rounded, size: 20, color: AppColors.expense),
+                        SizedBox(width: 10),
+                        Text('Chặn'),
+                      ],
+                    ),
+                  ),
+                ],
+                onSelected: (v) async {
+                  final o = others.first;
+                  if (v == 'report') {
+                    await reportContent(context, type: ReportTarget.user, id: o['id'] as String, userName: o['displayName'] as String);
+                  } else if (await blockUser(context, ref, userId: o['id'] as String, name: o['displayName'] as String) && context.mounted) {
+                    context.pop();
+                  }
+                },
+              ),
           ],
+        ),
+        body: Container(
+          // Nền trang trí toàn app phía sau → không phủ gradient đục lên trên
+          decoration: BoxDecoration(
+            gradient: BackdropSkin.decorated(context)
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [scheme.surface, Color.lerp(scheme.surface, scheme.primary, 0.05)!],
+                  ),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: messages.isEmpty
+                    ? Center(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!isGroup && others.isNotEmpty)
+                                Semantics(
+                                  button: others.first['id'] != null,
+                                  label: 'Xem trang cá nhân của ${others.first['displayName'] ?? ''}',
+                                  child: Pressable(
+                                    key: const ValueKey('emptyChatAvatar'),
+                                    onTap: () => openProfile(context, others.first),
+                                    child: UserAvatar(others.first, radius: 40),
+                                  ),
+                                ),
+                              const SizedBox(height: 12),
+                              Text(
+                                title,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 4),
+                              Text('Gửi lời chào để bắt đầu 👋', style: TextStyle(color: scheme.onSurfaceVariant)),
+                            ],
+                          ),
+                        ).fx().fadeIn(duration: 300.ms).scale(begin: const Offset(0.9, 0.9)),
+                      )
+                    : Stack(
+                        children: [
+                          NotificationListener<ScrollEndNotification>(
+                            // Người dùng tự cuộn về đáy → gộp tin mới (không gộp giữa lúc đang kéo để không ngắt thao tác)
+                            onNotification: (_) {
+                              if (_newer.isNotEmpty && _isAtBottom) setState(_fold);
+                              return false;
+                            },
+                            child: CustomScrollView(
+                              controller: scroll,
+                              reverse: true,
+                              center: _centerKey,
+                              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+                              slivers: [
+                                // Trước sliver trung tâm = phía dưới (mọc xuống): đang nhập… (dưới cùng), rồi tin mới đến
+                                SliverPadding(
+                                  padding: const EdgeInsets.fromLTRB(10, 0, 12, 8),
+                                  sliver: SliverToBoxAdapter(child: typing.isNotEmpty ? const _TypingBubble() : const SizedBox.shrink()),
+                                ),
+                                SliverPadding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10).copyWith(right: 12),
+                                  sliver: SliverList(
+                                    delegate: SliverChildBuilderDelegate(
+                                      (c, k) => _item(c, _newer.length - 1 - k),
+                                      childCount: _newer.length,
+                                      findChildIndexCallback: (key) {
+                                        final k = _newer.indexWhere((m) => ValueKey(m['id']) == key);
+                                        return k < 0 ? null : k;
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                SliverPadding(
+                                  key: _centerKey,
+                                  padding: const EdgeInsets.fromLTRB(10, 12, 12, 0),
+                                  sliver: SliverList(
+                                    delegate: SliverChildBuilderDelegate(
+                                      (c, j) => _item(c, _newer.length + j),
+                                      childCount: _older.length,
+                                      findChildIndexCallback: (key) {
+                                        final j = _older.indexWhere((m) => ValueKey(m['id']) == key);
+                                        return j < 0 ? null : j;
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          // Nút về tin mới nhất (khi đang đọc tin cũ)
+                          Positioned(
+                            right: 14,
+                            bottom: 12,
+                            child: IgnorePointer(
+                              ignoring: _atBottom,
+                              child: AnimatedScale(
+                                scale: _atBottom ? 0.6 : 1,
+                                duration: Motion.d(context, const Duration(milliseconds: 200)),
+                                curve: Curves.easeOutBack,
+                                child: AnimatedOpacity(
+                                  opacity: _atBottom ? 0 : 1,
+                                  duration: Motion.d(context, const Duration(milliseconds: 180)),
+                                  child: _unseen > 0
+                                      ? FilledButton.icon(
+                                          onPressed: _scrollToBottom,
+                                          icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                                          label: Text(_unseen == 1 ? 'Tin mới' : '$_unseen tin mới'),
+                                        )
+                                      : IconButton.filledTonal(
+                                          tooltip: 'Về tin mới nhất',
+                                          onPressed: _scrollToBottom,
+                                          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+              _composer(scheme),
+            ],
+          ),
         ),
       ),
     );
@@ -1289,6 +1430,8 @@ class _Bubble extends StatelessWidget {
     required this.state,
     required this.nameOf,
     required this.onMenu,
+    required this.onReply,
+    required this.onHold,
     required this.onOpenImage,
     required this.onTapQuote,
   });
@@ -1296,7 +1439,8 @@ class _Bubble extends StatelessWidget {
   final bool mine, first, lastOfGroup;
   final MsgState state;
   final String Function(String uid) nameOf;
-  final VoidCallback onMenu, onOpenImage;
+  final VoidCallback onMenu, onReply, onOpenImage;
+  final ReactionBarSession? Function(Rect anchor) onHold;
   final void Function(String id) onTapQuote;
 
   @override
@@ -1436,24 +1580,28 @@ class _Bubble extends StatelessWidget {
                   button: true,
                   label: 'Cảm xúc: ${reactions.map((r) => '${reactionEmojiOf((r['kind'] as num).toInt())} ${r['count']}').join(', ')}',
                   excludeSemantics: true,
-                  child: GestureDetector(
-                    onTap: onMenu,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: myReaction != null ? scheme.primary : scheme.outlineVariant.withValues(alpha: 0.5)),
-                      ),
-                      child: Wrap(
-                        spacing: 4,
-                        children: [
-                          for (final r in reactions)
-                            Text(
-                              '${reactionEmojiOf((r['kind'] as num).toInt())}${(r['count'] as num) > 1 ? ' ${r['count']}' : ''}',
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                        ],
+                  child: Builder(
+                    // Chạm cụm cảm xúc → mở ngay thanh chọn, không cần giữ
+                    builder: (c) => GestureDetector(
+                      onTap: () => c.findAncestorStateOfType<MessageGesturesState>()?.openBar(),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 24),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: myReaction != null ? scheme.primary : scheme.outlineVariant.withValues(alpha: 0.5)),
+                        ),
+                        child: Wrap(
+                          spacing: 4,
+                          children: [
+                            for (final r in reactions)
+                              Text(
+                                '${reactionEmojiOf((r['kind'] as num).toInt())}${(r['count'] as num) > 1 ? ' ${r['count']}' : ''}',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1462,13 +1610,14 @@ class _Bubble extends StatelessWidget {
             ],
           );
 
+    final canReply = state == MsgState.sent;
     return Semantics(
-      customSemanticsActions: {const CustomSemanticsAction(label: 'Thao tác tin nhắn'): onMenu},
-      child: GestureDetector(
-        onLongPress: onMenu,
-        onSecondaryTap: onMenu, // chuột phải trên web / desktop
-        child: withReactions,
-      ),
+      // Lối thay thế không cần vuốt / giữ (TalkBack, VoiceOver, bàn phím)
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Thao tác tin nhắn'): onMenu,
+        if (canReply) const CustomSemanticsAction(label: 'Trả lời'): onReply,
+      },
+      child: MessageGestures(canReply: canReply, mine: mine, onReply: onReply, onMenu: onMenu, onHold: onHold, child: withReactions),
     );
   }
 }

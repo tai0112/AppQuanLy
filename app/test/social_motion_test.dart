@@ -640,8 +640,10 @@ void main() {
       await t.pageBack();
       await settle(t);
       expect(find.byType(ProfilePage), findsNothing);
-      // Nhấn giữ bong bóng vẫn ra menu tin (avatar không giành cử chỉ)
+      // Nhấn giữ bong bóng vẫn ra thanh thao tác tin (avatar không giành cử chỉ) → Thêm → menu đầy đủ
       await t.longPress(find.text('từ A'));
+      await settle(t);
+      await t.tap(find.text('Thêm'));
       await settle(t);
       expect(find.text('Sao chép'), findsOneWidget);
       await t.pumpWidget(const SizedBox());

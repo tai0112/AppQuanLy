@@ -418,13 +418,22 @@ void main() {
       await open(t, 'c1');
       expect(find.text('Tin nhắn đã được thu hồi'), findsOneWidget);
 
+      // Giữ → thanh cảm xúc sát tin (Trả lời / Thêm); "Thêm" mở các lệnh hợp lệ còn lại theo quyền
       await t.longPress(find.byType(LinkifiedText));
       await t.pumpAndSettle();
-      for (final l in ['Sao chép', 'Trả lời', 'Chuyển tiếp', 'Xóa phía tôi', 'Thu hồi', 'Mở liên kết', 'Sao chép liên kết']) {
+      expect(find.text('Trả lời'), findsOneWidget);
+      await t.tap(find.text('Thêm'));
+      await t.pumpAndSettle();
+      for (final l in ['Sao chép', 'Chuyển tiếp', 'Xóa phía tôi', 'Thu hồi', 'Mở liên kết', 'Sao chép liên kết']) {
         expect(find.text(l), findsOneWidget, reason: l);
       }
       expect(find.text('Báo cáo / chặn'), findsNothing);
-      // Chọn "Trả lời" → khung trích dẫn trên ô soạn
+      expect(find.text('Trả lời'), findsNothing, reason: 'đã có sẵn trên thanh');
+      await t.tapAt(const Offset(10, 10)); // đóng bảng
+      await t.pumpAndSettle();
+      // Chọn "Trả lời" trên thanh → khung trích dẫn trên ô soạn
+      await t.longPress(find.byType(LinkifiedText));
+      await t.pumpAndSettle();
       await t.tap(find.text('Trả lời'));
       await t.pumpAndSettle();
       expect(find.text('Trả lời Bạn'), findsOneWidget);

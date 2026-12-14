@@ -96,6 +96,70 @@ const messageReactions = <(int, String, String)>[
 
 String reactionEmojiOf(int kind) => messageReactions.firstWhere((r) => r.$1 == kind, orElse: () => messageReactions.first).$2;
 
+/// Số đếm cảm xúc sau khi đổi lựa chọn của mình từ [from] sang [to] (null = chưa / bỏ) — không âm, sắp theo kind.
+List<Map<String, dynamic>> shiftMyReaction(List<dynamic>? reactions, int? from, int? to) {
+  final counts = <int, int>{
+    for (final r in reactions ?? const [])
+      if (r is Map) (r['kind'] as num).toInt(): (r['count'] as num).toInt(),
+  };
+  if (from != to) {
+    if (from != null) counts[from] = (counts[from] ?? 0) - 1;
+    if (to != null) counts[to] = (counts[to] ?? 0) + 1;
+  }
+  return [
+    for (final e in (counts.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
+      if (e.value > 0) {'kind': e.key, 'count': e.value},
+  ];
+}
+
+/// Đồng bộ cảm xúc CỦA MÌNH cho một tin: giữ trạng thái máy chủ đã xác nhận ([reactions], [kind]) tách khỏi ý định
+/// mới nhất ([desired]). Giao diện luôn hiện = đã xác nhận + phần chênh của mình → không cộng lặp khi sự kiện của chính
+/// mình về, phản hồi cũ không đè lựa chọn mới, lỗi chỉ hoàn tác phần của mình (giữ cảm xúc người khác vừa thả).
+/// Mỗi tin chỉ một yêu cầu đang bay; đổi liên tiếp chỉ gửi ý định cuối.
+class ReactionSync {
+  ReactionSync({required List<dynamic>? reactions, required this.kind}) : reactions = reactions ?? const [], desired = kind;
+
+  /// Trạng thái máy chủ mới nhất đã biết.
+  List<dynamic> reactions;
+  int? kind;
+
+  /// Lựa chọn người dùng muốn.
+  int? desired;
+  bool inFlight = false;
+
+  List<Map<String, dynamic>> get display => shiftMyReaction(reactions, kind, desired);
+  bool get needsSend => !inFlight && desired != kind;
+  bool get settled => !inFlight && desired == kind;
+
+  /// Người dùng chọn / bỏ. Trả về true nếu cần gửi ngay (chưa có yêu cầu nào đang bay).
+  bool choose(int? k) {
+    desired = k;
+    return needsSend;
+  }
+
+  /// Máy chủ trả lời yêu cầu vừa gửi (trạng thái sau khi áp). Trả về true nếu ý định đã đổi tiếp → gửi lượt sau.
+  bool confirmed(List<dynamic>? r, int? mine) {
+    inFlight = false;
+    reactions = r ?? const [];
+    kind = mine;
+    return needsSend;
+  }
+
+  /// Sự kiện thời gian thực: cập nhật số đếm; của chính mình thì cập nhật lựa chọn đã xác nhận.
+  /// Trả về true nếu sự kiện (cũ, đến muộn) làm lệch khỏi ý định → gửi lại ý định (PUT là idempotent).
+  bool event(List<dynamic>? r, {required bool mine, int? k}) {
+    reactions = r ?? const [];
+    if (mine) kind = k;
+    return needsSend;
+  }
+
+  /// Gửi lỗi: bỏ ý định của mình, quay về trạng thái đã xác nhận.
+  void failed() {
+    inFlight = false;
+    desired = kind;
+  }
+}
+
 /// Kết quả menu: một thao tác, hoặc chọn cảm xúc ([reaction] = 0 nghĩa là bỏ cảm xúc).
 typedef MsgMenuResult = ({MsgAction action, int? reaction});
 
