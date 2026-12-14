@@ -294,7 +294,7 @@ void main() {
   }
 
   group('Đi chợ — gợi ý', () {
-    for (final w in [320.0, 390.0]) {
+    for (final w in [320.0, 390.0, 430.0]) {
       for (final s in [1.0, 2.0]) {
         for (final (name, b, style) in [
           ('sáng', Brightness.light, null),

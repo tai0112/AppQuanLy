@@ -3,6 +3,127 @@
 Người dùng nhập ngân sách và khu vực. App gợi ý giỏ hàng mua được ở từng cửa hàng, và mỗi giá đều kèm nguồn cùng thời điểm thu thập để tự kiểm tra lại.
 Phạm vi: dùng cá nhân và bạn bè. Không có liên kết tiếp thị, không thu phí, không phụ thuộc AI khi chạy.
 
+## V3.3–V3.5 — Giao diện mới, hình minh họa và ảnh sản phẩm thật
+
+### Giao diện (V3.3)
+
+- **Trang Đi chợ:** thẻ *Tiền đi chợ* có số tiền lớn, nút nhanh 100k/150k/200k/300k và dòng *Có thể chi X · Để dành Y*. Dự phòng làm tròn lên: `ceil(ngân sách × % / 100)`. Thẻ *Món cần mua* mở bảng *Sửa nhu cầu* (người, bữa, khu vực, mẫu bữa, món, dự phòng, đồ có sẵn).
+- **Đổi ngân sách hoặc bất kỳ đầu vào nào** sẽ xoá kết quả cũ ngay, nên không thể lưu kế hoạch từ giỏ đã cũ. Máy chủ cũng từ chối khi ngân sách không khớp.
+- **Kết quả theo cửa hàng** gập/mở được:
+  - Giỏ **đủ món** hiện *tổng · còn/vượt*.
+  - Giỏ **thiếu món** chỉ hiện *Tổng đã biết* và *Còn tạm tính … chưa phải tiền dư thật*, không bao giờ gắn *Rẻ nhất*.
+  - Nhãn *Rẻ nhất* chỉ xuất hiện khi có từ 2 giỏ đủ món trở lên.
+- **Đổi sản phẩm:** bảng có chênh lệch giá (+9.000 đ / −… / Bằng giá). Chọn xong thì khoá đúng listing và tính lại. Có thêm *Khoá lựa chọn này* và *Không mua sản phẩm này*.
+- **Kế hoạch:**
+  - Chạm cả hàng để đánh dấu đã mua.
+  - Bấm vào giá để mở hộp *Giá thật đã trả*. Thao tác này không tự đánh dấu; chỉ khi bấm *Lưu* thì giá được ghi và món được đánh dấu.
+  - Có cảnh báo khi đã chi cộng phần còn lại vượt ngân sách.
+  - Chỉ tạo **một** giao dịch chi.
+- **Hình minh họa** (`app/lib/features/grocery_art.dart`):
+  - Vẽ bằng `CustomPainter`, 0 byte tài nguyên, bản quyền thuộc dự án, chạy ngoại tuyến.
+  - Chọn hình theo mã sản phẩm; không có thì theo nhóm; cuối cùng là giỏ hàng.
+  - `GroceryThumb` có kích thước cố định, nên ảnh tải chậm hoặc lỗi không làm hàng nhảy.
+  - Semantics ghi rõ *Hình minh họa …* hoặc *Ảnh sản phẩm …*.
+
+### Ảnh sản phẩm thật (V3.4) — mặc định TẮT
+
+**Quyền** (tách riêng với hiện giá):
+
+| Thao tác | Quyền |
+|---|---|
+| Xem danh sách, xem trước | `QUAN_TRI.DI_CHO` |
+| Bật/tắt **Tải ảnh**, *Tải ảnh ngay* | `QUAN_TRI.DI_CHO_VAN_HANH` |
+| Bật/tắt **Hiện ảnh**, duyệt, ẩn, tải lại, tải lên, thu hồi | `QUAN_TRI.DI_CHO_CONG_BO` |
+
+**Bật ảnh cho một nguồn:**
+
+1. **Duyệt miền CDN ảnh.** Thêm chính sách miền, ví dụ `cdn.example.vn`, như với miền trang. Worker chỉ tải ảnh qua cổng miền đã duyệt, với cùng giãn cách, robots, chặn IP nội bộ và chuyển hướng chỉ trong miền cho phép.
+2. **Đặt trường ảnh (tuỳ chọn).** Vào *Trang nguồn → Quản lý ảnh → Trường ảnh*. Lưu sẽ tạo **phiên bản cấu hình nháp**, cần chạy thử rồi kích hoạt như mọi thay đổi khác.
+   - Quy tắc cấp trang chỉ áp dụng khi trang ra **đúng một** mặt hàng:
+     - `jsonld` (trường `image` của Product);
+     - `meta:og:image`;
+     - `css:img.main@src`;
+     - `json:props.pageProps.product.image` (trong `__NEXT_DATA__`).
+   - Ở trang danh mục, ảnh đọc theo từng mục: trường `image` trong *Ánh xạ trường* hoặc JSON-LD của mục.
+   - Ảnh luôn gắn **đúng nguồn + SKU + biến thể**. Hai sản phẩm cùng tên nhưng khác SKU không dùng chung ảnh.
+3. **Bật Tải ảnh.** Từ lượt giá kế tiếp, URL ảnh được ghi vào mặt hàng.
+   - Sau mỗi lượt giá đạt hoặc đạt một phần, API xếp một lượt `images` riêng. Lượt này tải tối đa 40 ảnh, chạy **sau** bước giá, và lỗi ảnh không làm hỏng lượt giá.
+   - API chỉ xếp lượt; worker mới là bên tải.
+   - Không có tải hàng loạt tự động khi vừa bật. Muốn tải ngay thì bấm *Tải ảnh ngay*.
+4. **Duyệt ảnh.** Ảnh mới ở trạng thái *Chờ duyệt*. Xem trước (base64, chưa có URL công khai), rồi chọn *Duyệt*, *Ẩn*, *Tải lại*, *Thay bằng ảnh tải lên* hoặc *Duyệt tất cả*.
+   - Ảnh tải lên được duyệt luôn, và worker không ghi đè.
+   - Ảnh đã ẩn hoặc thu hồi cũng không bị worker ghi đè.
+   - Khi URL nguồn đổi, ảnh lên phiên bản mới và quay về *Chờ duyệt*.
+   - Lọc *Chưa có ảnh* liệt kê cả mặt hàng chưa có URL, để tải ảnh lên thủ công.
+5. **Bật Hiện ảnh.** Chỉ bật được khi nguồn đã được duyệt hiển thị. Người dùng chỉ thấy ảnh khi: ảnh đã duyệt, nguồn bật *Hiện ảnh* và nguồn đang hiển thị giá.
+
+**Xử lý ảnh** (`SkiaImageProcessor`, SkiaSharp 2.88.8, giấy phép MIT):
+- Chỉ nhận `image/*`, không nhận SVG, tối đa 3 MB.
+- Định dạng nhận theo byte đầu tệp.
+- Từ chối trước khi giải mã nếu cạnh lớn hơn 6000 px hoặc ảnh lớn hơn 25 MP.
+- Thu về WebP vừa khung 192 px, chất lượng 80→40 cho đến khi ≤ 40 KB; trên 64 KB thì từ chối.
+- Lỗi được ghi mã `IMAGE_*` và thử lại theo backoff 6 giờ × 2ⁿ, tối đa 7 ngày.
+
+**Lưu trữ — khác với kế hoạch ban đầu:**
+- Tệp ảnh nằm trong SQL, bảng `DiChoAnhTep`, khử trùng theo SHA-256. Tham chiếu, phiên bản và trạng thái duyệt nằm trong `DiChoAnh`.
+- Lý do: API (IIS) và worker (`NT SERVICE\LinTinGrocery`) chạy dưới hai tài khoản khác nhau, nên một thư mục dùng chung sẽ cần cấp quyền NTFS riêng. Ảnh ~15–40 KB × vài nghìn mặt hàng chỉ vài chục MB.
+- Tệp không còn ai tham chiếu được dọn khi thu hồi.
+
+**Phục vụ ảnh:**
+- Đường dẫn: `GET /api/v1/grocery/images/{id}/{version}.webp`, không cần đăng nhập.
+- Header: `Cache-Control: public, max-age=604800, immutable`, kèm ETag, `nosniff` và CSP.
+- Khi ảnh bị ẩn, thay, thu hồi hoặc nguồn tắt hiện ảnh, API trả 404 **ngay** và gợi ý/kế hoạch không còn trả `imageUrl`. App không còn tham chiếu URL cũ nên tự về hình minh họa.
+- URL có phiên bản, nên ảnh thay mới không bao giờ trùng bộ đệm cũ.
+
+**API:** trường `imageUrl` (tuỳ chọn, đường dẫn tương đối) có trong `picks[]`/`alternatives[]` của gợi ý và `items[]` của kế hoạch. App cũ bỏ qua trường này.
+
+**Flutter:**
+- Ghép `imageUrl` với gốc API.
+- `Image.network` chỉ tải khi ô hiển thị, giải mã đúng cỡ (`cacheWidth = cỡ × dpr`) và dùng bộ đệm ảnh có giới hạn sẵn của Flutter.
+- Trong lúc chờ hoặc khi lỗi thì hiện hình minh họa.
+
+**Thu hồi** (*Quản lý ảnh → Thu hồi*, cần ghi lý do):
+- tắt *Tải ảnh* và *Hiện ảnh*;
+- đặt mọi ảnh của nguồn sang `revoked`;
+- huỷ lượt `images` đang chờ;
+- xoá tệp không còn dùng;
+- ghi nhật ký `image.revoke`.
+
+### Thứ tự cập nhật V3.4
+
+1. Sao lưu DB.
+2. **API (BuildBE)** trước. Khi khởi động, API áp migration `20261214050019_DiChoAnh`. Migration này chỉ thêm: 3 cột (`BatTaiAnh`, `BatHienAnh` của nguồn; `DuongDanAnhNguon` của mặt hàng) và 2 bảng (`DiChoAnh`, `DiChoAnhTep`). Ảnh vẫn tắt nên không có gì thay đổi với người dùng.
+3. **Worker:** chạy `bash scripts/publish-grocery-win.sh` rồi cài bằng `BuildGroceryWorker.bat`. Gói win-x64 tự chứa đã kèm `libSkiaSharp.dll`. Worker mới cần DB đã có migration, nên phải cài **sau** API.
+4. **Web/app (BuildFE):** cập nhật giao diện quản trị ảnh. Bản app cũ vẫn chạy và chỉ hiện hình minh họa.
+5. Chỉ bật *Tải ảnh* cho từng nguồn **sau khi** cả ba bước trên xong.
+
+### Quay về hình minh họa (rollback)
+
+- **Tức thì, theo nguồn:** tắt *Hiện ảnh*. URL trả 404, gợi ý và kế hoạch bỏ `imageUrl`, app về hình minh họa. Ảnh đã duyệt vẫn được giữ để bật lại.
+- **Xoá hẳn:** dùng *Thu hồi*, như mô tả ở trên.
+- **Code:** cài lại API, worker và web cũ. Migration chỉ thêm nên code cũ vẫn chạy với DB mới.
+- **Gỡ migration** (chỉ khi thật cần, làm trên bản sao trước): `dotnet ef database update DiChoCaiDat --project src/LHT.Infrastructure --startup-project src/LHT.Api`. Lệnh này xoá 2 bảng ảnh và 3 cột.
+
+### Kiểm thử V3.3–V3.5 (14/12/2026)
+
+- **.NET:** 344/344 test đạt. `GroceryImageTests` IM01–IM06 kiểm tra:
+  - bộ xử lý: WebP ≤ 40 KB, từ chối SVG / ảnh quá lớn / dữ liệu không phải ảnh;
+  - quy tắc URL và trường ảnh;
+  - ảnh theo đúng mặt hàng: cùng tên khác SKU, quy tắc trang không áp cho trang nhiều mục;
+  - vòng đời đầy đủ: cổng miền, chờ duyệt, duyệt, lượt một phần, ẩn không bị ghi đè, đổi URL lên v2, thu hồi;
+  - tắt tải ảnh thì không ghi URL và không xếp lượt; ảnh tải lên được duyệt luôn; lọc *Chưa có ảnh*;
+  - `imageUrl` trong gợi ý và kế hoạch chỉ có khi đã duyệt và đang hiện.
+- **Flutter:** `grocery_test` (GR01 gồm 320/390/430 dp × chữ 100%/200% × sáng/tối/Midnight), `grocery_v35_test` (S1–S8, gồm ma trận kế hoạch 3 bề rộng × 2 cỡ chữ × 3 giao diện), `grocery_admin_v3_test` và `midnight_route_audit_test` đều đạt. Các kịch bản:
+  - 150k→200k với dự phòng 10% cho giới hạn 135k→180k, và không lưu được giỏ cũ;
+  - ở giới hạn 135k: giỏ đủ 118k còn 17k; giỏ thiếu 96k chỉ tạm tính; giỏ đủ 148k vượt 13k;
+  - đổi sản phẩm với chênh lệch +9.000 đ, khoá và bỏ khoá;
+  - cùng tên khác SKU;
+  - nguồn tắt ảnh và ảnh lỗi đều hiện hình minh họa;
+  - nhập giá thật không tự đánh dấu;
+  - quản trị: xem trước rồi duyệt.
+  - 409 và "một giao dịch duy nhất" nằm trong GR05/GR06.
+- **Chưa làm:** chưa bật ảnh với website thật nào, nên cần duyệt miền CDN trước. Chưa đo dung lượng ảnh thật trên dữ liệu WinMart.
+
 ## V3 — Quản trị nguồn dữ liệu qua giao diện
 
 Một website mới dùng kỹ thuật đã hỗ trợ (HTML tĩnh đọc bằng CSS, JSON-LD Product/Offer, JSON công khai nhúng trong HTML; tìm sản phẩm bằng URL cố định, sitemap XML hoặc trang danh mục có phân trang) được thêm **hoàn toàn trong app**. Không cần sửa code, sửa `appsettings`, viết JSON hay khởi động lại. Luồng chung không có nhánh `if/switch` theo tên siêu thị. WinMart và FujiMart chỉ là cấu hình mẫu.

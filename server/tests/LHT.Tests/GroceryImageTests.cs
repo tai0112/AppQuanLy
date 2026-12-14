@@ -362,6 +362,7 @@ public sealed class GroceryImageTests : IAsyncLifetime
             // Thu hồi: tắt tải + hiện ảnh, ngừng phục vụ ngay, xoá tệp, xoá URL ảnh đã đọc
             await s.Images.ReviewAsync(t10.Id, "approve", _admin, default);
             Assert.NotNull(await s.Images.GetPublicAsync(t10.Id, 2, default));
+            Assert.Equal("queued", (await s.Images.EnqueueAsync(sid, "manual", _admin, default)).Status); // lượt chờ lúc thu hồi → bị huỷ
             Assert.True(await s.Images.RevokeSourceAsync(sid, _admin, "nguồn rút quyền dùng ảnh", default) >= 3);
             Assert.Null(await s.Images.GetPublicAsync(t10.Id, 2, default));
             Assert.Empty(await s.Images.UrlsAsync([.. ids.Values], default));
@@ -371,6 +372,7 @@ public sealed class GroceryImageTests : IAsyncLifetime
             Assert.False(src.ImagesCollect || src.ImagesDisplay);
             await Assert.ThrowsAsync<AppException>(() => s.Images.EnqueueAsync(sid, "manual", _admin, default)); // đã tắt tải ảnh
             Assert.Contains(await s.Db.Set<GroceryAuditEvent>().Select(a => a.Action).ToListAsync(), a => a == "image.revoke");
+            Assert.False(await s.Db.Set<GroceryJob>().AnyAsync(j => j.SourceId == sid && j.Kind == "images" && j.Status == "queued"));
         }
     }
 
@@ -387,6 +389,11 @@ public sealed class GroceryImageTests : IAsyncLifetime
         var parsed = new ParsedListing("M1", "", "Sữa tươi 1L", null, null, 32000, null, Avail.InStock, pack, null, null, "test", ImageUrl: $"https://{CdnHost}/m1.png");
         await ingest.ApplyListingAsync(src, store, parsed, "https://cho.lintin.test/sp/m1", _clock.GetUtcNow(), null, null, "r1", false, "crawl", _clock.GetUtcNow(), default);
         Assert.Null(await s.Db.Set<GroceryListing>().Where(l => l.Id == ids["M1"]).Select(l => l.ImageSourceUrl).FirstAsync());
+        // Danh sách quản trị: mặc định chỉ mặt hàng có ảnh / URL; lọc "Chưa có ảnh" vẫn thấy M1 để tải ảnh lên
+        Assert.Empty((await s.Images.ListAsync(sid, null, 50, default)).Items);
+        var none = await s.Images.ListAsync(sid, "none", 50, default);
+        Assert.Equal(ids["M1"], Assert.Single(none.Items).ListingId);
+        Assert.Equal(1, none.Counts["none"]);
         Assert.False(await s.Images.EnqueueAfterPriceAsync(sid, default));
         await Assert.ThrowsAsync<AppException>(() => s.Images.EnqueueAsync(sid, "manual", _admin, default));
 

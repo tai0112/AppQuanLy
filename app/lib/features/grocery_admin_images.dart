@@ -354,7 +354,14 @@ class _ImageSheetState extends State<_ImageSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('${_it['listingName']}', style: Theme.of(context).textTheme.titleMedium),
-              Text('SKU ${_it['sku']} · ${imageStatusLabel[st] ?? st}${_it['origin'] == null ? '' : ' · ${_it['origin']}'}', style: muted),
+              Text(
+                'SKU ${_it['sku']} · ${imageStatusLabel[st] ?? st}${switch (_it['origin']) {
+                  'upload' => ' · ảnh tải lên',
+                  'crawl' => ' · tự tải từ nguồn',
+                  _ => '',
+                }}',
+                style: muted,
+              ),
               const SizedBox(height: 12),
               Center(
                 child: Container(

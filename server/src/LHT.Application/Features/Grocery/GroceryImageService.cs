@@ -184,6 +184,10 @@ public sealed class GroceryImageService(IAppDbContext db, IGroceryImageProcessor
                 .SetProperty(i => i.Version, i => i.Version + 1).SetProperty(i => i.UpdatedAt, now), ct);
         await db.Set<GroceryListing>().Where(l => l.SourceId == sourceId && l.ImageSourceUrl != null)
             .ExecuteUpdateAsync(u => u.SetProperty(l => l.ImageSourceUrl, (string?)null), ct);
+        // Lượt tải ảnh còn chờ → huỷ (lượt đang chạy tự dừng ghi vì ảnh đã revoked)
+        await db.Set<GroceryJob>().Where(j => j.SourceId == sourceId && j.Kind == GroceryV3.Kinds.Images && j.Status == GroceryConst.JobStatus.Queued)
+            .ExecuteUpdateAsync(u => u.SetProperty(j => j.Status, GroceryConst.JobStatus.Canceled).SetProperty(j => j.ErrorCode, GroceryConst.Err.SourceDisabled)
+                .SetProperty(j => j.FinishedAt, now).SetProperty(j => j.UpdatedAt, now), ct);
         GroceryAudit.Add(db, now, userId, "image.revoke", sourceId, reason: reason, detail: new { count = n });
         await db.SaveChangesAsync(ct);
         await CleanupBlobsAsync(ct);

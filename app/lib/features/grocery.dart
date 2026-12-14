@@ -1314,20 +1314,10 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
   }
 
   Future<void> _editActual(PlanItem it) async {
-    final c = TextEditingController(text: it.actual == null ? '' : amountText(it.actual!));
     final v = await showDialog<int?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-        content: AmountField(controller: c, label: 'Giá thật đã trả', suffix: 'đ', autofocus: true),
-        actions: [
-          if (it.actual != null) TextButton(onPressed: () => Navigator.pop(ctx, -1), child: const Text('Xoá giá thật')),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, parseAmount(c.text).round()), child: const Text('Lưu')),
-        ],
-      ),
+      builder: (_) => _ActualPriceDialog(item: it),
     );
-    c.dispose();
     if (v == null) return;
     await _patch({
       'items': [
@@ -1538,4 +1528,34 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
             ),
     );
   }
+}
+
+/// Hộp nhập giá thật — tự giữ controller (huỷ khi hộp đã đóng hẳn, không phải lúc hiệu ứng đóng còn chạy).
+class _ActualPriceDialog extends StatefulWidget {
+  const _ActualPriceDialog({required this.item});
+  final PlanItem item;
+
+  @override
+  State<_ActualPriceDialog> createState() => _ActualPriceDialogState();
+}
+
+class _ActualPriceDialogState extends State<_ActualPriceDialog> {
+  late final _c = TextEditingController(text: widget.item.actual == null ? '' : amountText(widget.item.actual!));
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.item.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+    content: AmountField(controller: _c, label: 'Giá thật đã trả', suffix: 'đ', autofocus: true),
+    actions: [
+      if (widget.item.actual != null) TextButton(onPressed: () => Navigator.pop(context, -1), child: const Text('Xoá giá thật')),
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Huỷ')),
+      FilledButton(onPressed: () => Navigator.pop(context, parseAmount(_c.text).round()), child: const Text('Lưu')),
+    ],
+  );
 }
