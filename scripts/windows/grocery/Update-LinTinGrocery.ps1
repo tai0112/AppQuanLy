@@ -12,7 +12,9 @@
 param(
     [string]$InstallDir = 'D:\LinTinGrocery',
     [string]$PackageDir,
-    [string]$Zip
+    [string]$Zip,
+    # Chua co appsettings.Production.json -> lay chuoi ket noi tu file nay cua API ('' = khong lay)
+    [string]$ApiConfig = 'D:\BuildApiApp\appsettings.Production.json'
 )
 . (Join-Path $PSScriptRoot 'LinTinGrocery.Common.ps1')
 Assert-Admin
@@ -38,6 +40,7 @@ $from = if (Test-Path (Join-Path $PackageDir 'app')) { Join-Path $PackageDir 'ap
 
 $bak = "$InstallDir.bak"
 Stop-LinTinService
+Initialize-LinTinConfig -Dir $InstallDir -ApiConfig $ApiConfig
 if (Test-Path $bak) { Remove-Item $bak -Recurse -Force }
 Copy-Item -Path $InstallDir -Destination $bak -Recurse -Force
 try {

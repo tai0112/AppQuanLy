@@ -44,3 +44,23 @@ function Set-LinTinAcl([string]$Dir) {
     $prod = Join-Path $Dir 'appsettings.Production.json'
     if (Test-Path $prod) { & icacls $prod /inheritance:r /grant:r 'Administrators:F' 'SYSTEM:F' "${acct}:R" | Out-Null }
 }
+
+# Chua co appsettings.Production.json cua worker -> tao tu chuoi ket noi cua API (dung chung tai khoan SQL voi API).
+# Chi chep ConnectionStrings:Default, khong in mat khau. Da co file thi KHONG dong vao (quan tri co the doi sang login rieng).
+function Initialize-LinTinConfig([string]$Dir, [string]$ApiConfig) {
+    $prod = Join-Path $Dir 'appsettings.Production.json'
+    if (Test-Path $prod) { return }
+    if (-not $ApiConfig -or -not (Test-Path $ApiConfig)) {
+        Write-Warning "Chua co $prod va khong thay cau hinh API ($ApiConfig) - tao file nay bang tay (mau trong docs/GROCERY.md)."
+        return
+    }
+    try { $api = Get-Content -Path $ApiConfig -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { Write-Warning "Khong doc duoc $ApiConfig (JSON loi) - tao $prod bang tay."; return }
+    $cs = $null
+    if ($api.PSObject.Properties['ConnectionStrings'] -and $api.ConnectionStrings.PSObject.Properties['Default']) { $cs = [string]$api.ConnectionStrings.Default }
+    if ([string]::IsNullOrWhiteSpace($cs)) { Write-Warning "$ApiConfig khong co ConnectionStrings:Default - tao $prod bang tay."; return }
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    $json = @{ ConnectionStrings = @{ Default = $cs } } | ConvertTo-Json -Depth 3
+    [IO.File]::WriteAllText($prod, $json, (New-Object Text.UTF8Encoding($false)))
+    Write-Host "Da tao $prod tu chuoi ket noi cua API (dung chung tai khoan SQL)."
+}

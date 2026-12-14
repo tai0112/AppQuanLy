@@ -5,7 +5,8 @@ REM  Build + cap nhat worker Di cho (dich vu Windows LinTinGrocery) tren server.
 REM  Khong dong toi API / IIS / BuildBE.bat / BuildFE.bat.
 REM  Lan dau: chay voi tham so "install"  -> BuildGroceryWorker.bat install
 REM  Cac lan sau: bam dup (cap nhat).
-REM  Khong dung toi: appsettings.Production.json, logs cua worker.
+REM  Giu nguyen appsettings.Production.json, logs cua worker. Chua co appsettings.Production.json
+REM  -> tu tao tu chuoi ket noi cua API (D:\BuildApiApp\appsettings.Production.json, dung chung tai khoan SQL).
 REM ======================================================================
 
 REM ---------- CAU HINH ----------

@@ -13,7 +13,9 @@
 param(
     [string]$InstallDir = 'D:\LinTinGrocery',
     [string]$PackageDir = (Split-Path -Parent $PSScriptRoot),
-    [switch]$NoStart
+    [switch]$NoStart,
+    # Chua co appsettings.Production.json -> lay chuoi ket noi tu file nay cua API ('' = khong lay)
+    [string]$ApiConfig = 'D:\BuildApiApp\appsettings.Production.json'
 )
 . (Join-Path $PSScriptRoot 'LinTinGrocery.Common.ps1')
 Assert-Admin
@@ -33,6 +35,7 @@ New-Service -Name $ServiceName -BinaryPathName "`"$exe`" --loop" -DisplayName $D
 $reg = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
 New-ItemProperty -Path $reg -Name 'Environment' -PropertyType MultiString -Value @('DOTNET_ENVIRONMENT=Production') -Force | Out-Null
 
+Initialize-LinTinConfig -Dir $InstallDir -ApiConfig $ApiConfig
 Set-LinTinAcl -Dir $InstallDir
 
 $prod = Join-Path $InstallDir 'appsettings.Production.json'

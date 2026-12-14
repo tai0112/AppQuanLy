@@ -336,7 +336,7 @@ Trên máy chủ:
 1. Áp dụng migration `DiChoTheoNganSach` cho DB production bằng quy trình hiện có của API (BuildBE). Worker không tự chạy migration.
 2. Tạo login SQL riêng, chỉ có quyền `db_datareader` và `db_datawriter`, không dùng `sa`. Nếu muốn, có thể dùng Windows auth cho `NT SERVICE\LinTinGrocery`.
 3. Chạy `BuildGroceryWorker.bat install`, hoặc giải nén ZIP và chạy `Install-LinTinGrocery.ps1` với quyền Administrator. Thư mục mặc định là `D:\LinTinGrocery`.
-4. Tạo `D:\LinTinGrocery\appsettings.Production.json`. Các bản cập nhật sau giữ nguyên file này.
+4. Tạo `D:\LinTinGrocery\appsettings.Production.json`. Các bản cập nhật sau giữ nguyên file này. Nếu chưa có, `Install-`/`Update-LinTinGrocery.ps1` tự tạo từ `ConnectionStrings:Default` của API (`-ApiConfig`, mặc định `D:\BuildApiApp\appsettings.Production.json`) — tức dùng chung tài khoản SQL với API. Muốn tách login riêng: sửa `User Id`/`Password` trong file này rồi khởi động lại dịch vụ.
    ```json
    {
      "ConnectionStrings": { "Default": "Server=.\\SQLEXPRESS;Database=QuanLy;User Id=lintin_grocery;Password=<mật khẩu riêng>;TrustServerCertificate=True" },
