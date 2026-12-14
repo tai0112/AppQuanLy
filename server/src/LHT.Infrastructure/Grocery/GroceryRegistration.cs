@@ -20,7 +20,9 @@ public static class GroceryRegistration
         services.AddScoped(sp => new GroceryIngestService(sp.GetRequiredService<LHT.Application.Abstractions.IAppDbContext>(), sp.GetRequiredService<TimeProvider>())
         {
             MaxChangePercent = sp.GetRequiredService<IOptionsMonitor<GroceryOptions>>().CurrentValue.MaxChangePercent,
+            UseDbSettings = true,
         });
+        services.AddScoped<GrocerySettingsService>();
         services.AddScoped<GroceryQueryService>();
         services.AddScoped<ShoppingPlanService>();
         services.AddScoped<GroceryAdminService>();

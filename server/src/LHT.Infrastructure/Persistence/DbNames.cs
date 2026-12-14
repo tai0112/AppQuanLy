@@ -96,6 +96,7 @@ internal static class DbNames
         ["GroceryCrawlTarget"] = "DiChoMucTieu",
         ["GroceryRunItem"] = "DiChoMucLuot",
         ["GroceryAuditEvent"] = "DiChoNhatKyQuanTri",
+        ["GrocerySettings"] = "DiChoCaiDat",
     };
 
     /// <summary>Tên cột riêng cho từng bảng (ưu tiên hơn <see cref="Columns"/>).</summary>
@@ -636,6 +637,8 @@ internal static class DbNames
         ["HostPolicyId"] = "ChinhSachMienId",
         ["Reason"] = "LyDo",
         ["DetailJson"] = "ChiTietJson",
+        ["StaleHours"] = "SoGioGiaCu",
+        ["MaxChangePercent"] = "PhanTramLechToiDa",
     };
 
     public static string Table(Type clr)

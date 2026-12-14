@@ -3334,6 +3334,48 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.GrocerySettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<double>("MaxChangePercent")
+                        .HasColumnType("float")
+                        .HasColumnName("PhanTramLechToiDa")
+                        .HasComment("Giá mới lệch quá % này so với giá đã xác minh → chờ duyệt, giữ giá cũ");
+
+                    b.Property<double>("StaleHours")
+                        .HasColumnType("float")
+                        .HasColumnName("SoGioGiaCu")
+                        .HasComment("Giá xác nhận cũ hơn số giờ này = giá tham khảo");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.ToTable("DiChoCaiDat", null, t =>
+                        {
+                            t.HasComment("Đi chợ: cài đặt chung (một dòng, sửa trên app)");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.GrocerySource", b =>
                 {
                     b.Property<Guid>("Id")

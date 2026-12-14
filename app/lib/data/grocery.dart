@@ -264,6 +264,9 @@ class GroceryAdminApi {
   static const _b = '/admin/grocery';
 
   Future<Map<String, dynamic>> overview() => api.get<Map<String, dynamic>>('$_b/sources');
+  Future<Map<String, dynamic>> settings() => api.get<Map<String, dynamic>>('$_b/settings');
+  Future<Map<String, dynamic>> saveSettings(double staleHours, double maxChangePercent) =>
+      api.put<Map<String, dynamic>>('$_b/settings', {'staleHours': staleHours, 'maxChangePercent': maxChangePercent});
   Future<Map<String, dynamic>> source(String id) => api.get<Map<String, dynamic>>('$_b/sources/$id');
   Future<Map<String, dynamic>> create(Map<String, dynamic> body) => api.post<Map<String, dynamic>>('$_b/sources', body);
   Future<Map<String, dynamic>> patch(String id, Map<String, dynamic> body) => api.patch<Map<String, dynamic>>('$_b/sources/$id', body);

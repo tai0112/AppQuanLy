@@ -14,6 +14,8 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:lht_money/core/theme.dart';
 import 'package:lht_money/data/home_style.dart';
 import 'package:lht_money/data/local_store.dart';
+import 'package:lht_money/data/session.dart';
+import 'package:lht_money/features/grocery_admin.dart';
 import 'package:lht_money/features/grocery_admin_wizard.dart';
 import 'package:lht_money/providers.dart';
 
@@ -149,6 +151,11 @@ class _AdminApi implements HttpClientAdapter {
         });
       case ('GET', '/admin/grocery/jobs/j1'):
         return _ok(_inspect);
+      case ('GET', '/admin/grocery/settings'):
+        return _ok({'staleHours': 24, 'maxChangePercent': 50, 'fromDatabase': false});
+      case ('PUT', '/admin/grocery/settings'):
+        final m = Map<String, dynamic>.from(body as Map);
+        return _ok({...m, 'fromDatabase': true});
     }
     throw DioException(requestOptions: o, type: DioExceptionType.connectionError);
   }
@@ -258,4 +265,26 @@ void main() {
       await settle(t, 200); // toast tự ẩn
     });
   }
+
+  testWidgets('GV02 cài đặt chung: đọc giá trị máy chủ, sửa giờ giá cũ + ngưỡng lệch → PUT đúng', (t) async {
+    services.session.codes = {Perm.qtDiCho, Perm.qtDiChoVanHanh};
+    await t.pumpWidget(app(const GroceryAdminPage()));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Cài đặt chung'));
+    await t.pumpAndSettle();
+    expect(find.text('Cài đặt chung'), findsWidgets);
+    expect(find.textContaining('mặc định của máy chủ'), findsOneWidget);
+    final fields = find.byType(TextField);
+    expect(t.widget<TextField>(fields.at(0)).controller!.text, '24');
+    expect(t.widget<TextField>(fields.at(1)).controller!.text, '50');
+    await t.enterText(fields.at(0), '48');
+    await t.enterText(fields.at(1), '30');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Lưu cài đặt'));
+    await t.pumpAndSettle();
+    final put = api.requests.where((r) => r.$1 == 'PUT' && r.$2 == '/admin/grocery/settings').single;
+    expect(put.$3, {'staleHours': 48.0, 'maxChangePercent': 30.0});
+    expect(find.text('Lưu cài đặt'), findsNothing);
+  });
 }

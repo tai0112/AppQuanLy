@@ -220,7 +220,7 @@ Nguyên tắc dữ liệu:
 - Giá lưu bằng VND nguyên. Giá 0 hoặc thiếu giá bị từ chối, không bao giờ ghi.
 - Thời gian lưu theo UTC. Lịch chạy mặc định 05:30 giờ Việt Nam.
 - Giá hiện tại (`DiChoGiaHienTai`) tách khỏi lịch sử (`DiChoLichSuGia`). Lịch sử chỉ thêm dòng mới khi giá hoặc tình trạng thay đổi, nên chạy lại không tạo bản trùng.
-- Giá biến động quá `MaxChangePercent` (mặc định 50%) chuyển sang trạng thái chờ duyệt, chưa hiển thị.
+- Giá biến động quá ngưỡng lệch (mặc định 50%, sửa trên app: Nguồn giá Đi chợ → nút "Cài đặt chung"; lưu bảng `DiChoCaiDat`, ưu tiên hơn `Grocery:MaxChangePercent`) chuyển sang trạng thái chờ duyệt, chưa hiển thị. Số giờ coi giá là cũ (`StaleHours`, mặc định 24) cũng sửa ở đó.
 - Chi nhánh chỉ được ghi nhận khi trang web xác nhận (`branchVerified`). Hệ thống không tự suy đoán chi nhánh. Giá của trang chung được lưu là `web-default`.
 - Mỗi giỏ chỉ lấy hàng của một cửa hàng. Giỏ thiếu món không bao giờ được xếp đầu. Gói hàng được chọn theo tổng tiền thấp nhất (10 trứng: chọn hộp 10 giá 39.000, không chọn 2 hộp 6).
 - Worker không chạy migration. Migration chỉ thêm bảng mới, không sửa bảng cũ.

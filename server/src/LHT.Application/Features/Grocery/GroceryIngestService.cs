@@ -19,6 +19,11 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
 {
     public double MaxChangePercent { get; set; } = 50;
 
+    /// <summary>true (máy chủ / worker): đọc ngưỡng lệch giá từ cài đặt SQL một lần mỗi phạm vi (mỗi lượt) — đổi trên app có hiệu lực từ lượt sau.</summary>
+    public bool UseDbSettings { get; set; }
+
+    private bool _settingsLoaded;
+
     public async Task<IngestOutcome> ApplyAsync(GrocerySource source, GroceryStore store, PageResult page, string runKey, bool isTest, string origin, CancellationToken ct,
         bool catalogOnly = false)
     {
@@ -52,6 +57,11 @@ public sealed class GroceryIngestService(IAppDbContext db, TimeProvider clock)
     public async Task<IngestOutcome> ApplyListingAsync(GrocerySource source, GroceryStore store, ParsedListing p, string? url, DateTimeOffset at, string? etag, string? lastModified,
         string runKey, bool isTest, string origin, DateTimeOffset now, CancellationToken ct, bool catalogOnly = false)
     {
+        if (UseDbSettings && !_settingsLoaded)
+        {
+            MaxChangePercent = await GrocerySettingsService.MaxChangePercentAsync(db, MaxChangePercent, ct);
+            _settingsLoaded = true;
+        }
         var listing = await db.Set<GroceryListing>().FirstOrDefaultAsync(l => l.SourceId == source.Id && l.SourceSku == p.Sku && l.Variant == p.Variant, ct);
         var products = await db.Set<GroceryProduct>().AsNoTracking().ToListAsync(ct);
         if (listing is null)

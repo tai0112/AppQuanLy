@@ -122,6 +122,95 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
     await _load();
   }
 
+  /// Cài đặt chung (lưu SQL): số giờ coi giá là cũ, ngưỡng lệch giá phải chờ duyệt. Sửa cần quyền vận hành.
+  Future<void> _settings() async {
+    final Map<String, dynamic> cur;
+    try {
+      cur = await _api.settings();
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message, error: true);
+      return;
+    }
+    if (!mounted) return;
+    String text(Object? v) {
+      final n = v is num ? v : 0;
+      return n % 1 == 0 ? '${n.toInt()}' : '$n';
+    }
+
+    final stale = TextEditingController(text: text(cur['staleHours']));
+    final pct = TextEditingController(text: text(cur['maxChangePercent']));
+    final canEdit = ref.read(sessionProvider).can(Perm.qtDiChoVanHanh);
+    var saving = false;
+    await showModalBottomSheet<void>(
+      sheetAnimationStyle: kSheetAnim,
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => FormSheetBody(
+          dirty: () => '${stale.text}|${pct.text}',
+          listen: [stale, pct],
+          dirtyMessage: 'Cài đặt chưa được lưu.',
+          action: canEdit
+              ? FormSaveButton(
+                  label: 'Lưu cài đặt',
+                  icon: Icons.check_rounded,
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final s = double.tryParse(stale.text.trim().replaceAll(',', '.'));
+                          final p = double.tryParse(pct.text.trim().replaceAll(',', '.'));
+                          if (s == null || p == null) return showToast(ctx, 'Nhập số hợp lệ', error: true);
+                          set(() => saving = true);
+                          try {
+                            await _api.saveSettings(s, p);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) showToast(context, 'Đã lưu cài đặt — có hiệu lực ngay');
+                          } on ApiException catch (e) {
+                            if (ctx.mounted) showToast(ctx, e.fieldErrors.values.firstOrNull ?? e.message, error: true);
+                          } finally {
+                            if (ctx.mounted) set(() => saving = false);
+                          }
+                        },
+                )
+              : null,
+          children: [
+            const Text('Cài đặt chung', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              cur['fromDatabase'] == true ? 'Đang dùng giá trị đã lưu trên app.' : 'Chưa lưu trên app — đang dùng giá trị mặc định của máy chủ.',
+              style: TextStyle(color: Theme.of(ctx).colorScheme.onSurfaceVariant, fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: stale,
+              enabled: canEdit,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Giá cũ sau (giờ)',
+                helperText: 'Giá xác nhận lâu hơn số giờ này hiển thị là "tham khảo" (1–720)',
+                prefixIcon: Icon(Icons.schedule_rounded),
+                suffixText: 'giờ',
+              ),
+            ),
+            const SizedBox(height: FormTokens.fieldGap),
+            TextField(
+              controller: pct,
+              enabled: canEdit,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Ngưỡng lệch giá chờ duyệt',
+                helperText: 'Giá mới lệch quá mức này so với giá cũ → giữ giá cũ, đưa vào "Chờ duyệt" (5–500)',
+                prefixIcon: Icon(Icons.percent_rounded),
+                suffixText: '%',
+              ),
+            ),
+            if (!canEdit) ...[const SizedBox(height: 12), const Text('Cần quyền vận hành Đi chợ để sửa.', style: TextStyle(fontSize: 13))],
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _createJson() async {
     final adapters = [for (final a in (_ov?['adapters'] as List? ?? const [])) a as String];
     final r = await Navigator.of(context).push<bool>(
@@ -150,6 +239,7 @@ class _GroceryAdminPageState extends ConsumerState<GroceryAdminPage> {
         appBar: AppBar(
           title: const Text('Nguồn giá Đi chợ'),
           actions: [
+            IconButton(onPressed: _settings, tooltip: 'Cài đặt chung', icon: const Icon(Icons.tune_rounded)),
             PopupMenuButton<String>(
               onSelected: (v) => v == 'json' ? unawaited(_createJson()) : null,
               itemBuilder: (_) => [const PopupMenuItem(value: 'json', child: Text('Tạo nguồn bằng JSON (schema 1, nâng cao)'))],

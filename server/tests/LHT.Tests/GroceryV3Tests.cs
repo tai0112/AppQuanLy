@@ -258,6 +258,28 @@ public sealed class GroceryV3Tests : IAsyncLifetime
     // ───────────────────────────── Ma trận kiểm thử mục 4 ─────────────────────────────
 
     [Fact]
+    public async Task V3_CaiDat_luu_SQL_uu_tien_hon_appsettings()
+    {
+        await using var db = CreateDb();
+        var mon = new Mon(_options);
+        var svc = new GrocerySettingsService(db, mon, _clock);
+        var d = await svc.GetAsync(default);
+        Assert.False(d.FromDatabase);
+        Assert.Equal(50, d.MaxChangePercent);
+        await Assert.ThrowsAsync<AppException>(() => svc.UpdateAsync(_admin, new GrocerySettingsRequest { StaleHours = 0, MaxChangePercent = 50 }, default));
+        await Assert.ThrowsAsync<AppException>(() => svc.UpdateAsync(_admin, new GrocerySettingsRequest { StaleHours = 24, MaxChangePercent = 1 }, default));
+
+        Assert.True((await svc.UpdateAsync(_admin, new GrocerySettingsRequest { StaleHours = 48, MaxChangePercent = 20 }, default)).FromDatabase);
+        Assert.Equal(48, (await new GroceryQueryService(db, mon, _clock).GetConfigAsync(default)).StaleHours);
+        var ingest = new GroceryIngestService(db, _clock) { MaxChangePercent = 50, UseDbSettings = true };
+        Assert.Equal(20, await GrocerySettingsService.MaxChangePercentAsync(db, ingest.MaxChangePercent, default));
+
+        await svc.UpdateAsync(_admin, new GrocerySettingsRequest { StaleHours = 12, MaxChangePercent = 30 }, default);
+        Assert.Equal(1, await db.Set<GrocerySettings>().CountAsync());
+        Assert.Equal(2, await db.Set<GroceryAuditEvent>().CountAsync(a => a.Action == "settings.update"));
+    }
+
+    [Fact]
     public async Task V3_AutoEnableDefaults_bat_san_WinMart_mot_lan_va_lap_lich_ngay()
     {
         await using var db = CreateDb();
@@ -836,7 +858,7 @@ public sealed class GroceryV3PermissionTests
     {
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
         services.AddSingleton<LHT.Application.Abstractions.ICurrentUser>(new User(Guid.CreateVersion7()));
-        var ctl = new LHT.Api.Controllers.GroceryAdminController(null!, null!, null!, new FakePerms(codes));
+        var ctl = new LHT.Api.Controllers.GroceryAdminController(null!, null!, null!, new FakePerms(codes), null!);
         ctl.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
         {
             HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services) },
@@ -864,5 +886,6 @@ public sealed class GroceryV3PermissionTests
         await Forbidden(() => c.Patch(id, new PatchSourceRequest { CollectEnabled = true }, default));
         await Forbidden(() => c.Import(new CsvImportRequest { Csv = "" }, default));
         await Forbidden(() => c.Review(id, new(true), default));
+        await Forbidden(() => c.SaveSettings(new GrocerySettingsRequest { StaleHours = 24, MaxChangePercent = 50 }, default));
     }
 }

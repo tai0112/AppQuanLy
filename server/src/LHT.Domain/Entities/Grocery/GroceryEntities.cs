@@ -540,3 +540,14 @@ public class GroceryAuditEvent : BaseEntity
 
     public DateTimeOffset OccurredAt { get; set; }
 }
+
+/// <summary>Cài đặt chung Đi chợ (một dòng). Sửa trên app; chưa có dòng → dùng giá trị trong appsettings (Grocery:StaleHours, Grocery:MaxChangePercent).</summary>
+[Description("Đi chợ: cài đặt chung (một dòng, sửa trên app)")]
+public class GrocerySettings : BaseEntity
+{
+    [Description("Giá xác nhận cũ hơn số giờ này = giá tham khảo")]
+    public double StaleHours { get; set; } = 24;
+
+    [Description("Giá mới lệch quá % này so với giá đã xác minh → chờ duyệt, giữ giá cũ")]
+    public double MaxChangePercent { get; set; } = 50;
+}

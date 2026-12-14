@@ -60,7 +60,7 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
         var products = await db.Set<GroceryProduct>().AsNoTracking().OrderBy(p => p.SortOrder)
             .Select(p => new GroceryProductDto(p.Key, p.Name, p.Group, p.BaseUnit)).ToListAsync(ct);
         var regions = await VisibleStores(false).Select(s => s.Region).Distinct().OrderBy(r => r).ToListAsync(ct);
-        return new GroceryConfigDto(products, Templates, DefaultReserve, Opt.StaleHours, regions);
+        return new GroceryConfigDto(products, Templates, DefaultReserve, await GrocerySettingsService.StaleHoursAsync(db, Opt.StaleHours, ct), regions);
     }
 
     private IQueryable<GroceryStore> VisibleStores(bool includeHidden)
@@ -105,7 +105,7 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
         if (maxAgeHours is { } h && h > 0) { var since = now.AddHours(-h); q = q.Where(x => x.Offer.ConfirmedAt >= since); }
         var total = await q.CountAsync(ct);
         var rows = await q.OrderBy(x => x.Product.SortOrder).ThenBy(x => x.Offer.PriceVnd).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        var stale = TimeSpan.FromHours(Opt.StaleHours);
+        var stale = TimeSpan.FromHours(await GrocerySettingsService.StaleHoursAsync(db, Opt.StaleHours, ct));
         var items = rows.Select(x => new GroceryOfferDto(x.Offer.Id, x.Store.Id, x.Store.Name, x.Source.Key, x.Source.Name, x.Product.Key, x.Product.Name, x.Listing.Name,
             x.Listing.Brand, x.Listing.PackQuantity, x.Listing.PackUnit, x.Listing.IsWeighed, x.Offer.PriceVnd, x.Offer.ListPriceVnd, x.Offer.Availability, x.Offer.PriceType,
             x.Offer.Conditions, x.Offer.ObservedAt, x.Offer.ConfirmedAt, x.Offer.ValidUntil, x.Offer.Origin, x.Listing.Url,
@@ -181,7 +181,7 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
         var stores = storeRows.Select(x => new StoreInfo(x.Store.Id, x.Store.Name, x.Source.Key, x.Source.Name, x.Store.Channel, x.Store.BranchVerified, x.Store.Region)).ToList();
 
         var reservePct = req.ReservePercent ?? DefaultReserve;
-        var stale = TimeSpan.FromHours(Opt.StaleHours);
+        var stale = TimeSpan.FromHours(await GrocerySettingsService.StaleHoursAsync(db, Opt.StaleHours, ct));
         var excludedListings = new HashSet<Guid>(req.ExcludedListings ?? []);
         BasketRequest For(int meals) => new(req.BudgetVnd, reservePct,
             needs.Select(n => new NeedLine(n.ProductKey, n.Name, n.PerPersonMeal * req.People * meals, n.Unit, n.Required, n.LockedListingId)).ToList(), now, stale, excludedListings);

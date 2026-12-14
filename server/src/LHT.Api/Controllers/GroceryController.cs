@@ -65,8 +65,20 @@ public class GroceryController(GroceryQueryService query, ShoppingPlanService pl
 /// </summary>
 [Route("api/v1/admin/grocery")]
 [HasPermission(Perm.QuanTriDiCho)]
-public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportService csv, GroceryHostPolicyService hosts, IPermissionService perms) : BaseApiController
+public class GroceryAdminController(GroceryAdminService admin, GroceryCsvImportService csv, GroceryHostPolicyService hosts, IPermissionService perms,
+    GrocerySettingsService settings) : BaseApiController
 {
+    /// <summary>Cài đặt chung (giờ coi giá là cũ, ngưỡng lệch giá chờ duyệt). Xem: QUAN_TRI.DI_CHO; sửa: QUAN_TRI.DI_CHO_VAN_HANH.</summary>
+    [HttpGet("settings")]
+    public async Task<ActionResult<ApiResponse<GrocerySettingsDto>>> Settings(CancellationToken ct) => OkResponse(await settings.GetAsync(ct));
+
+    [HttpPut("settings")]
+    public async Task<ActionResult<ApiResponse<GrocerySettingsDto>>> SaveSettings([FromBody] GrocerySettingsRequest req, CancellationToken ct)
+    {
+        await Require(Perm.QuanTriDiChoVanHanh, ct);
+        return OkResponse(await settings.UpdateAsync(CurrentUserId, req, ct));
+    }
+
     [HttpGet("sources")]
     public async Task<ActionResult<ApiResponse<AdminOverviewDto>>> Sources(CancellationToken ct) => OkResponse(await admin.OverviewAsync(ct));
 
