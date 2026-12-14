@@ -18,6 +18,7 @@ import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
 import '../data/grocery.dart';
+import '../data/local_store.dart';
 import '../data/models.dart';
 import '../providers.dart';
 import 'common.dart';
@@ -1280,10 +1281,19 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
     unawaited(_load());
   }
 
+  /// NV03: đang tạo / liên kết giao dịch chi (khoá nút, chống bấm hai lần).
+  bool _linking = false;
+  bool _autoRetried = false;
+
   Future<void> _load() async {
     try {
       final p = await _api.plan(widget.id);
       if (mounted) setState(() => _plan = p);
+      // Giao dịch đã lưu trên máy nhưng chưa gắn (mất mạng / app bị tắt / mất phản hồi) → tự thử gắn lại MỘT lần.
+      if (mounted && !_autoRetried && planTxState(ref.read(storeProvider), p).state == PlanTxState.pendingLink) {
+        _autoRetried = true;
+        unawaited(_createTransaction(silent: true));
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -1326,14 +1336,51 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
     });
   }
 
-  Future<void> _createTransaction() async {
-    final p = _plan!;
-    if (p.transactionId != null) return showToast(context, 'Kế hoạch này đã tạo giao dịch chi');
-    final amount = p.spent > 0 ? p.spent : p.planned;
-    final id = await context.push<Object?>('/tx/edit', extra: {'type': TxType.expense, 'amount': amount, 'note': p.name, 'categoryName': 'Đi chợ'});
-    if (id is! String || !mounted) return; // người dùng huỷ form → không gắn gì
-    await _patch({'transactionId': id});
-    if (mounted) showToast(context, 'Đã tạo giao dịch chi ${vnd(amount)}');
+  /// NV03: kế hoạch tạo tối đa MỘT khoản chi. Id giao dịch tất định theo kế hoạch, lưu trên máy trước rồi mới gắn;
+  /// gắn lại chỉ gửi đúng id đã lưu. Không tự khớp giao dịch cũ theo tên / số tiền, không xoá giao dịch.
+  Future<void> _createTransaction({bool silent = false}) async {
+    if (_linking || _plan == null) return;
+    setState(() => _linking = true);
+    try {
+      final store = ref.read(storeProvider);
+      var p = _plan!;
+      final st = planTxState(store, p);
+      if (st.state == PlanTxState.linked) return showToast(context, 'Kế hoạch này đã tạo giao dịch chi');
+      if (st.state == PlanTxState.conflict) {
+        if (!silent) showToast(context, 'Kế hoạch đã gắn với giao dịch chi khác — kiểm tra để tránh chi trùng', error: true);
+        return;
+      }
+      var txId = st.txId;
+      if (txId == null) {
+        if (p.transactionId != null) return;
+        final amount = p.spent > 0 ? p.spent : p.planned;
+        final newId = planNewTxId(store, p.id);
+        // NV04: giỏ đi chợ là VND → truyền rõ tiền tệ + ngữ cảnh kế hoạch; form chỉ cho tài khoản VND đang dùng.
+        await context.push<Object?>(
+          '/tx/edit',
+          extra: {
+            'type': TxType.expense,
+            'amount': amount,
+            'note': p.name,
+            'categoryName': 'Đi chợ',
+            'newId': newId,
+            'requireCurrency': 'VND',
+            'groceryPlanId': p.id,
+          },
+        );
+        if (!mounted) return;
+        // Đã lưu hay chưa xét theo kho trên máy (kể cả "Lưu và nhập tiếp" — form không trả id): huỷ form → không gắn gì.
+        if (store.get(E.transactions, newId) == null) return;
+        txId = newId;
+        p = _plan ?? p;
+      }
+      final r = await linkPlanTransaction(p, txId, patch: _api.patchPlan, reload: _api.plan);
+      if (!mounted) return;
+      setState(() => _plan = r.plan);
+      if (!silent || r.state != PlanTxState.pendingLink) showToast(context, r.message, error: r.state != PlanTxState.linked);
+    } finally {
+      if (mounted) setState(() => _linking = false);
+    }
   }
 
   Widget _header(ShoppingPlan p, ColorScheme scheme, TextStyle muted) {
@@ -1509,21 +1556,47 @@ class _GroceryPlanPageState extends ConsumerState<GroceryPlanPage> {
                 const SizedBox(height: 4),
                 for (final it in p.items) _itemRow(p, it, scheme, muted),
                 const SizedBox(height: 16),
-                if (p.transactionId != null)
-                  ListTile(
-                    leading: const Icon(Icons.receipt_long_rounded, color: AppColors.income),
-                    title: const Text('Đã tạo giao dịch chi'),
-                    subtitle: Text('Mỗi kế hoạch chỉ tạo một giao dịch', style: muted),
-                  )
-                else
-                  SizedBox(
-                    height: 52,
-                    child: FilledButton.icon(
-                      onPressed: _busy ? null : _createTransaction,
-                      icon: const Icon(Icons.north_east_rounded),
-                      label: Text('Tạo giao dịch chi ${vnd(p.spent > 0 ? p.spent : p.planned)}'),
+                ...switch (planTxState(ref.read(storeProvider), p).state) {
+                  PlanTxState.linked => [
+                    ListTile(
+                      leading: const Icon(Icons.receipt_long_rounded, color: AppColors.income),
+                      title: const Text('Đã tạo giao dịch chi'),
+                      subtitle: Text('Mỗi kế hoạch chỉ tạo một giao dịch', style: muted),
                     ),
-                  ),
+                  ],
+                  PlanTxState.conflict => [
+                    ListTile(
+                      leading: const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+                      title: const Text('Kế hoạch đã gắn với giao dịch chi khác'),
+                      subtitle: Text('Giao dịch lưu ở máy này vẫn được giữ — kiểm tra trong danh sách giao dịch và xoá bản thừa nếu bị trùng.', style: muted),
+                    ),
+                  ],
+                  PlanTxState.pendingLink => [
+                    ListTile(
+                      leading: const Icon(Icons.sync_problem_rounded, color: AppColors.warning),
+                      title: const Text('Đã lưu giao dịch chi, chưa liên kết'),
+                      subtitle: Text('Không tạo thêm khoản chi — chỉ liên kết lại giao dịch đã lưu.', style: muted),
+                    ),
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton.tonalIcon(
+                        onPressed: _busy || _linking ? null : _createTransaction,
+                        icon: const Icon(Icons.link_rounded),
+                        label: Text(_linking ? 'Đang liên kết…' : 'Liên kết lại'),
+                      ),
+                    ),
+                  ],
+                  PlanTxState.unsaved => [
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: _busy || _linking ? null : _createTransaction,
+                        icon: const Icon(Icons.north_east_rounded),
+                        label: Text(_linking ? 'Đang xử lý…' : 'Tạo giao dịch chi ${vnd(p.spent > 0 ? p.spent : p.planned)}'),
+                      ),
+                    ),
+                  ],
+                },
               ],
             ),
     );

@@ -472,6 +472,40 @@ public sealed class GroceryIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task NV03_Link_is_idempotent_after_lost_response_and_conflicts_clearly_across_devices()
+    {
+        var me = await UserAsync("nv03");
+        await using var db = CreateDb();
+        var plans = new ShoppingPlanService(db, _clock);
+        var plan = await plans.CreateAsync(me, new CreatePlanRequest
+        {
+            BudgetVnd = 150000, ReservePercent = 10,
+            Items = [new PlanItemInput { ProductKey = "pork", Name = "Thịt (tự nhập)", Packs = 0, EstimatedVnd = 50000, IsEstimate = true }],
+        }, default);
+        var tx = Guid.CreateVersion7();
+
+        // Máy khác đánh dấu món → phiên bản tăng; gắn giao dịch với phiên bản cũ vẫn được (chỉ gắn, kế hoạch chưa gắn).
+        var bumped = await plans.PatchAsync(me, plan.Id, new PatchPlanRequest { Revision = plan.Revision, Items = [new PlanItemPatch { Id = plan.Items[0].Id, IsBought = true }] }, default);
+        var linked = await plans.PatchAsync(me, plan.Id, new PatchPlanRequest { Revision = plan.Revision, TransactionId = tx }, default);
+        Assert.Equal(tx, linked.TransactionId);
+        Assert.Equal(bumped.Revision + 1, linked.Revision);
+
+        // Mất phản hồi: gửi lại cùng giao dịch với phiên bản cũ → kết quả cũ, không 409, không tăng phiên bản.
+        var retry = await plans.PatchAsync(me, plan.Id, new PatchPlanRequest { Revision = plan.Revision, TransactionId = tx }, default);
+        Assert.Equal(tx, retry.TransactionId);
+        Assert.Equal(linked.Revision, retry.Revision);
+
+        // Máy thứ hai gắn giao dịch KHÁC → 409 rõ ràng, kèm bản hiện tại (giao dịch đã gắn), không ghi đè.
+        var other = await Assert.ThrowsAsync<AppException>(() => plans.PatchAsync(me, plan.Id, new PatchPlanRequest { Revision = linked.Revision, TransactionId = Guid.CreateVersion7() }, default));
+        Assert.Equal(409, other.StatusCode);
+        Assert.Contains("giao dịch chi khác", other.Message);
+        Assert.Equal(tx, (await plans.GetAsync(me, plan.Id, default)).TransactionId);
+
+        // Sửa thông thường với phiên bản cũ vẫn bị chặn như trước.
+        Assert.Equal(409, (await Assert.ThrowsAsync<AppException>(() => plans.PatchAsync(me, plan.Id, new PatchPlanRequest { Revision = plan.Revision, Name = "x" }, default))).StatusCode);
+    }
+
+    [Fact]
     public async Task GI11_Csv_import_preview_errors_write_nothing_then_confirm_and_reimport_idempotent()
     {
         await using var db = CreateDb();

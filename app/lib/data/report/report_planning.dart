@@ -726,14 +726,25 @@ HealthScore healthScore(ReportEngine e, ReportConfig cfg) {
   if (budgets.isEmpty) {
     crit.add(HealthCriterion('budget', 'Giữ định mức', 20, null, 'Chưa có định mức theo tháng.'));
   } else {
-    var ok = 0, all = 0;
+    // NV05: tháng thiếu tỷ giá mà phần đã biết chưa vượt → chưa kết luận (không tính vào tỷ lệ); đã vượt thì vẫn tính là vượt.
+    var ok = 0, all = 0, unknown = 0;
     for (final b in budgets) {
       for (final (a, _) in months) {
+        final st = f.budgetStatus(b, a.add(const Duration(days: 1)));
+        if (!st.complete && !st.over) {
+          unknown++;
+          continue;
+        }
         all++;
-        if (f.budgetSpent(b, a.add(const Duration(days: 1))) <= b.limit) ok++;
+        if (st.within) ok++;
       }
     }
-    crit.add(HealthCriterion('budget', 'Giữ định mức', 20, 100 * ok / all, '$ok / $all lượt định mức tháng không vượt.'));
+    final note = unknown == 0 ? '' : ' $unknown lượt thiếu tỷ giá chưa đánh giá.';
+    crit.add(
+      all == 0
+          ? HealthCriterion('budget', 'Giữ định mức', 20, null, 'Chưa đủ tỷ giá để đánh giá định mức.$note')
+          : HealthCriterion('budget', 'Giữ định mức', 20, 100 * ok / all, '$ok / $all lượt định mức tháng không vượt.$note'),
+    );
   }
   // 4. Nghĩa vụ nợ 20%: khoản đi vay đến hạn trong 3 tháng đã trả đủ trước / đúng hạn — không có nợ có hạn → không áp dụng
   final due = f.debts.where((d) => d.isBorrow && d.dueDate != null && !d.dueDate!.isBefore(from) && d.dueDate!.isBefore(to)).toList();

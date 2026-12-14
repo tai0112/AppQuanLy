@@ -442,16 +442,19 @@ Future<Account?> pickAccount(BuildContext context, WidgetRef ref, {String? exclu
 
 /// Hàng nút chọn nhanh nguồn tiền (Tiền mặt / Ngân hàng / Ví...). Chạm 1 lần là chọn.
 class AccountChips extends ConsumerWidget {
-  const AccountChips({super.key, required this.selected, required this.onChanged, this.exclude, this.label});
+  const AccountChips({super.key, required this.selected, required this.onChanged, this.exclude, this.label, this.currency});
   final String? selected;
   final ValueChanged<Account> onChanged;
   final String? exclude;
   final String? label;
 
+  /// Chỉ hiện tài khoản của tiền tệ này (vd giỏ đi chợ: VND).
+  final String? currency;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(financeProvider);
-    final list = f.accounts.where((a) => !a.isArchived && a.id != exclude).toList()
+    final list = f.accounts.where((a) => !a.isArchived && a.id != exclude && (currency == null || a.currencyCode == currency)).toList()
       ..sort((a, b) => (a.isCash ? 0 : 1).compareTo(b.isCash ? 0 : 1)); // tiền mặt lên đầu
     final scheme = Theme.of(context).colorScheme;
     return Column(

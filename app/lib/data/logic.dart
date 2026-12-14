@@ -64,10 +64,10 @@ class Finance {
   double? tryConvert(double amount, String from, String to, [DateTime? at]) {
     if (from == to) return amount;
     final when = at ?? DateTime.now();
-    ExchangeRate? pick(String f, String t) {
-      final list = _pair(f, t);
-      return list.where((r) => !r.effectiveDate.isAfter(when)).firstOrNull ?? list.firstOrNull;
-    }
+    // NV01: chỉ dùng tỷ giá hiệu lực đến HẾT ngày giao dịch (theo ngày địa phương) — không bao giờ lấy tỷ giá tương lai.
+    final day = dateOnly(when);
+    ExchangeRate? pick(String f, String t) =>
+        _pair(f, t).where((r) => r.rate.isFinite && r.rate > 0 && !dateOnly(r.effectiveDate).isAfter(day)).firstOrNull;
 
     final direct = pick(from, to);
     if (direct != null && direct.rate > 0) return amount * direct.rate;
@@ -77,6 +77,37 @@ class Finance {
   }
 
   double convert(double amount, String from, String to, [DateTime? at]) => tryConvert(amount, from, to, at) ?? amount;
+
+  /// Số chữ số lẻ của tiền tệ [code] (chưa khai báo → giữ tối đa 4 số lẻ như ô nhập).
+  int decimalsOf(String code) => currency(code)?.decimals ?? 4;
+
+  /// NV01/NV07: số tiền nhận của giao dịch chuyển khác tiền tệ.
+  /// - Có số nhập tay → phải là số dương hợp lệ, làm tròn theo số lẻ của tiền đích.
+  /// - Để trống → quy đổi theo tỷ giá hiệu lực tới ngày giao dịch; không có → báo thiếu, KHÔNG coi 1:1.
+  TransferToAmount transferToAmount({required double amount, required String from, required String to, required String manualText, required DateTime at}) {
+    if (from == to) return const TransferToAmount.none();
+    final dec = decimalsOf(to);
+    final manual = manualText.trim();
+    if (manual.isNotEmpty) {
+      final v = parseAmount(manual);
+      if (!v.isFinite || v <= 0) return TransferToAmount.error('Số tiền nhận ($to) phải lớn hơn 0');
+      return TransferToAmount.value(roundTo(v, dec));
+    }
+    final v = tryConvert(amount, from, to, at);
+    if (v == null || !v.isFinite || v <= 0) {
+      return TransferToAmount.error('Chưa có tỷ giá $from→$to đến ngày ${Fmt.dateShort(at)} — nhập số tiền nhận hoặc thêm tỷ giá', missingRate: true);
+    }
+    return TransferToAmount.value(roundTo(v, dec));
+  }
+
+  /// NV01: chuyển khác tiền tệ nhưng thiếu số tiền nhận (dữ liệu cũ) → cần đối soát; không tự điền theo tỷ giá hiện tại.
+  bool needsReconcile(Txn t) {
+    if (t.type != TxType.transfer || t.toAccountId == null) return false;
+    final to = account(t.toAccountId);
+    if (to == null || to.currencyCode == t.currencyCode) return false;
+    final v = t.toAmount;
+    return v == null || !v.isFinite || v <= 0;
+  }
 
   /// Các mốc tỷ giá của cặp [from] → [to] (mới nhất trước), gộp cả mốc nhập theo chiều ngược (đổi thành 1 / tỷ giá).
   /// Cùng ngày có cả hai chiều thì lấy chiều thuận.
@@ -446,17 +477,32 @@ class Finance {
     }
   }
 
-  double budgetSpent(Budget b, [DateTime? when]) {
+  /// NV05: số đã chi của định mức — chỉ cộng phần quy đổi được; giao dịch thiếu tỷ giá được đếm riêng (không coi 1:1).
+  BudgetStatus budgetStatus(Budget b, [DateTime? when]) {
     final (from, to) = budgetRange(b, when ?? DateTime.now());
     var sum = 0.0;
+    var missing = 0;
+    final pairs = <String>{};
     for (final t in inRange(from, to)) {
       if (t.type != TxType.expense) continue;
       if (b.scope == 2 && !(rootCategory(t.categoryId)?.id == b.refId || t.categoryId == b.refId)) continue;
       if (b.scope == 3 && t.accountId != b.refId) continue;
-      sum += t.currencyCode == b.currencyCode ? t.amount : convert(t.amount, t.currencyCode, b.currencyCode, at(t));
+      final v = t.currencyCode == b.currencyCode ? t.amount : tryConvert(t.amount, t.currencyCode, b.currencyCode, at(t));
+      if (v == null) {
+        missing++;
+        pairs.add('${t.currencyCode}→${b.currencyCode}');
+      } else {
+        sum += v;
+      }
     }
-    return sum;
+    return BudgetStatus(sum, b.limit, missing, (pairs.toList()..sort()));
   }
+
+  /// Phần đã chi quy đổi được (xem [budgetStatus] để biết còn giao dịch thiếu tỷ giá hay không).
+  double budgetSpent(Budget b, [DateTime? when]) => budgetStatus(b, when).spent;
+
+  /// "Đã tính 300.000 ₫ · còn 1 giao dịch thiếu tỷ giá".
+  String budgetMissingText(BudgetStatus s, String code) => 'Đã tính ${money(s.spent, code)} · còn ${s.missing} giao dịch thiếu tỷ giá';
 
   late final List<Budget> budgets = _m('budgets', [E.budgets], () => store.all(E.budgets).map(Budget.new).where((b) => b.isActive).toList());
 
@@ -468,10 +514,18 @@ class Finance {
       final related =
           b.scope == 1 || (b.scope == 2 && (rootCategory(t.categoryId)?.id == b.refId || t.categoryId == b.refId)) || (b.scope == 3 && t.accountId == b.refId);
       if (!related || b.limit <= 0) continue;
-      final spent = budgetSpent(b, t.occurredAt);
+      final st = budgetStatus(b, t.occurredAt);
+      final spent = st.spent;
       final pct = spent / b.limit * 100;
       if (pct >= 100) {
-        out.add('Đã vượt định mức "${b.name}": ${money(spent, b.currencyCode)} / ${money(b.limit, b.currencyCode)}');
+        // Phần đã biết đã vượt → vẫn cảnh báo vượt, dù còn giao dịch thiếu tỷ giá.
+        out.add(
+          'Đã vượt định mức "${b.name}": ${money(spent, b.currencyCode)} / ${money(b.limit, b.currencyCode)}'
+          '${st.complete ? '' : ' (còn ${st.missing} giao dịch thiếu tỷ giá)'}',
+        );
+      } else if (!st.complete) {
+        // Thiếu dữ liệu: không kết luận "trong định mức".
+        out.add('Định mức "${b.name}": ${budgetMissingText(st, b.currencyCode)}');
       } else if (pct >= b.warnPercent) {
         out.add('Sắp vượt định mức "${b.name}": đã dùng ${pct.toStringAsFixed(0)}%');
       }
@@ -490,6 +544,47 @@ class Finance {
   });
 
   double jarSaved(String jarId) => _jarSaved[jarId] ?? 0;
+}
+
+/// Làm tròn [v] tới [decimals] chữ số lẻ.
+double roundTo(double v, int decimals) {
+  final p = pow(10, decimals.clamp(0, 8));
+  return (v * p).roundToDouble() / p;
+}
+
+/// Kết quả xác định số tiền nhận của chuyển khoản khác tiền tệ (NV01).
+class TransferToAmount {
+  const TransferToAmount.none() : value = null, error = null, missingRate = false;
+  const TransferToAmount.value(double this.value) : error = null, missingRate = false;
+  const TransferToAmount.error(String this.error, {this.missingRate = false}) : value = null;
+
+  /// null + [error] null = cùng tiền tệ (không có số tiền nhận riêng).
+  final double? value;
+  final String? error;
+  final bool missingRate;
+  bool get ok => error == null;
+}
+
+/// Trạng thái định mức (NV05): [spent] là phần đã quy đổi được; [missing] giao dịch còn thiếu tỷ giá ([pairs]).
+class BudgetStatus {
+  const BudgetStatus(this.spent, this.limit, this.missing, this.pairs);
+  final double spent;
+  final double limit;
+  final int missing;
+  final List<String> pairs;
+  bool get complete => missing == 0;
+
+  /// Phần đã biết đã vượt hạn mức → chắc chắn vượt.
+  bool get over => limit > 0 && spent >= limit;
+
+  /// Chỉ kết luận "trong định mức" khi đủ dữ liệu.
+  bool get within => complete && !over;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BudgetStatus && other.spent == spent && other.limit == limit && other.missing == missing && other.pairs.join() == pairs.join();
+  @override
+  int get hashCode => Object.hash(spent, limit, missing, pairs.join());
 }
 
 extension LetX<T> on T {
@@ -884,12 +979,20 @@ extension CycleDays on Cycle {
 class Recurrence {
   static const _days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 
-  static String? build(String freq, {List<int> weekdays = const [], int interval = 1}) {
+  /// [monthDay]: ngày neo (1–31) cho lặp tháng / năm — lưu thành BYMONTHDAY để không trôi ngày sau tháng ngắn (NV06).
+  static String? build(String freq, {List<int> weekdays = const [], int interval = 1, int? monthDay}) {
     if (freq == 'NONE') return null;
     final parts = ['FREQ=$freq'];
     if (interval > 1) parts.add('INTERVAL=$interval');
     if (freq == 'WEEKLY' && weekdays.isNotEmpty) parts.add('BYDAY=${weekdays.map((d) => _days[d - 1]).join(',')}');
+    if ((freq == 'MONTHLY' || freq == 'YEARLY') && monthDay != null && monthDay >= 1 && monthDay <= 31) parts.add('BYMONTHDAY=$monthDay');
     return parts.join(';');
+  }
+
+  /// Ngày neo đã lưu (BYMONTHDAY), null = quy tắc cũ chưa có neo.
+  static int? anchorDay(String? rrule) {
+    final v = int.tryParse(parse(rrule)['BYMONTHDAY'] ?? '');
+    return v != null && v >= 1 && v <= 31 ? v : null;
   }
 
   static final _ruleCache = <String, Map<String, String>>{};
@@ -917,7 +1020,8 @@ class Recurrence {
         final days = r['BYDAY']?.split(',').map((d) => Fmt.weekdaysShort[_days.indexOf(d)]).join(', ');
         return days == null ? 'Hằng tuần' : 'Hằng tuần ($days)';
       case 'MONTHLY':
-        return 'Hằng tháng';
+        final day = anchorDay(rrule);
+        return day == null ? 'Hằng tháng' : 'Hằng tháng (ngày $day)';
       case 'YEARLY':
         return 'Hằng năm';
       default:
@@ -1004,15 +1108,18 @@ class Recurrence {
         }
         return DateTime(from.year, from.month, from.day + 7 * interval, from.hour, from.minute);
       case 'MONTHLY':
+        // Ngày đến hạn = min(ngày neo, ngày cuối tháng đích); quy tắc cũ không có neo → giữ cách cũ (theo ngày kỳ trước).
+        final anchor = anchorDay(rrule) ?? from.day;
         final targetMonth = from.month + interval;
         final year = from.year + (targetMonth - 1) ~/ 12;
         final month = ((targetMonth - 1) % 12) + 1;
         final lastDay = DateTime(year, month + 1, 0).day;
-        return DateTime(year, month, min(from.day, lastDay), from.hour, from.minute);
+        return DateTime(year, month, min(anchor, lastDay), from.hour, from.minute);
       case 'YEARLY':
+        final anchor = anchorDay(rrule) ?? from.day;
         final year = from.year + interval;
         final lastDay = DateTime(year, from.month + 1, 0).day;
-        return DateTime(year, from.month, min(from.day, lastDay), from.hour, from.minute);
+        return DateTime(year, from.month, min(anchor, lastDay), from.hour, from.minute);
       default:
         return DateTime(from.year, from.month + 1, from.day, from.hour, from.minute);
     }
@@ -1025,12 +1132,78 @@ String recurringOccurrenceId(String ruleId, DateTime due) => const Uuid().v5(Nam
 
 /// Tự động sinh các giao dịch định kỳ đã đến hạn; trả về số giao dịch vừa tạo.
 /// Dùng UUID v5 tất định theo `(rule.id, ngày đến hạn)` nên an toàn tuyệt đối khi chạy nhiều lần hoặc nhiều thiết bị.
+/// NV02: kiểm tra một kỳ của quy tắc định kỳ trước khi ghi.
+/// Trả về số tiền nhận (chuyển khác tiền tệ, theo tỷ giá NGÀY ĐẾN HẠN [due]) hoặc lý do kỳ phải chờ.
+({double? toAmount, String? blocked}) recurringPeriodCheck(Finance f, RecurringRule rule, DateTime due, {DateTime? rateAt}) {
+  final acc = f.account(rule.accountId);
+  if (acc == null) return (toAmount: null, blocked: 'Tài khoản nguồn không còn');
+  if (rule.type != TxType.transfer) return (toAmount: null, blocked: null);
+  final to = f.account(rule.toAccountId);
+  if (to == null) return (toAmount: null, blocked: 'Chưa có tài khoản nhận');
+  if (to.id == acc.id) return (toAmount: null, blocked: 'Tài khoản nhận trùng tài khoản nguồn');
+  final cur = (rule.template['currencyCode'] as String?) ?? acc.currencyCode;
+  if (cur != acc.currencyCode) return (toAmount: null, blocked: 'Tiền tệ của quy tắc ($cur) khác tài khoản nguồn (${acc.currencyCode})');
+  if (to.currencyCode == acc.currencyCode) return (toAmount: null, blocked: null);
+  final r = f.transferToAmount(amount: rule.amount, from: acc.currencyCode, to: to.currencyCode, manualText: '', at: rateAt ?? due);
+  if (!r.ok) return (toAmount: null, blocked: 'Chờ tỷ giá ${acc.currencyCode}→${to.currencyCode} ngày ${Fmt.dateShort(rateAt ?? due)}');
+  return (toAmount: r.value, blocked: null);
+}
+
+/// Lý do quy tắc đang đứng ở kỳ đến hạn (null = không bị chặn / chưa đến hạn).
+String? recurringPendingReason(Finance f, RecurringRule rule, {DateTime? now}) {
+  if (!rule.isActive) return null;
+  final due = rule.nextRunAt.toLocal();
+  if (due.isAfter(now ?? DateTime.now())) return null;
+  return recurringPeriodCheck(f, rule, due).blocked;
+}
+
+/// "Chạy ngay" (NV02): ghi kỳ đang chờ [RecurringRule.nextRunAt] với id ổn định (quy tắc + ngày đến hạn) —
+/// chạy lại hay máy chủ tự chạy kỳ đó sau này đều không sinh trùng. Chạy sớm (kỳ chưa tới) thì ghi ngày hôm nay
+/// và quy đổi theo tỷ giá hôm nay (không dùng tỷ giá tương lai).
+({String? error, String? txId}) runRecurringNow(LocalStore store, RecurringRule rule, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  final f = Finance(store);
+  final due = rule.nextRunAt.toLocal();
+  final acc = f.account(rule.accountId);
+  if (acc == null) return (error: 'Tài khoản nguồn không còn', txId: null);
+  if (!(rule.amount > 0)) return (error: 'Số tiền của quy tắc không hợp lệ', txId: null);
+  final txId = recurringOccurrenceId(rule.id, due);
+  final next = Recurrence.nextOccurrence(rule.rrule, due);
+  if (store.get(E.transactions, txId) != null) {
+    store.put(E.recurringRules, {...rule.m, 'nextRunAt': toIso8601WithOffset(next)});
+    return (error: 'Kỳ ${Fmt.dateShort(due)} đã được ghi trước đó', txId: txId);
+  }
+  final early = due.isAfter(current);
+  final when = early ? current : due;
+  final check = recurringPeriodCheck(f, rule, due, rateAt: when);
+  if (check.blocked != null) return (error: check.blocked, txId: null);
+  final cat = f.category(rule.categoryId);
+  store.put(E.transactions, {
+    'id': txId,
+    'type': rule.type,
+    'amount': rule.amount,
+    'currencyCode': acc.currencyCode,
+    'accountId': acc.id,
+    if (rule.type == TxType.transfer) 'toAccountId': rule.toAccountId,
+    if (check.toAmount != null) 'toAmount': check.toAmount,
+    if (rule.type != TxType.transfer && cat != null) 'categoryId': cat.id,
+    if (rule.type != TxType.transfer && cat != null) 'categoryName': cat.name,
+    'accountName': acc.name,
+    'occurredAt': toIso8601WithOffset(when),
+    'note': (rule.note?.isNotEmpty == true) ? rule.note : rule.name,
+    'recurringRuleId': rule.id,
+  });
+  store.put(E.recurringRules, {...rule.m, 'nextRunAt': toIso8601WithOffset(next)});
+  return (error: null, txId: txId);
+}
+
 int runDueRecurringRules(LocalStore store, {DateTime? now}) {
   final current = now ?? DateTime.now();
   var created = 0;
 
   final accs = {for (final a in store.all(E.accounts)) a['id'] as String: a};
   final cats = {for (final c in store.all(E.categories)) c['id'] as String: c};
+  final f = Finance(store);
 
   for (final raw in store.all(E.recurringRules)) {
     final rule = RecurringRule(raw);
@@ -1049,9 +1222,14 @@ int runDueRecurringRules(LocalStore store, {DateTime? now}) {
     final cat = rule.categoryId != null ? cats[rule.categoryId] : null;
     var guard = 0;
 
+    final start = due;
     while (!due.isAfter(current) && guard++ < 60) {
       final txId = recurringOccurrenceId(rule.id, due);
       if (store.get(E.transactions, txId) == null) {
+        // NV02: kỳ chưa đủ điều kiện (thiếu tỷ giá / tài khoản nhận) → dừng ở kỳ này, không ghi nửa vời, không bỏ qua;
+        // các quy tắc khác vẫn chạy. Lần sau (đã có tỷ giá) chạy tiếp đúng kỳ này với cùng id.
+        final check = recurringPeriodCheck(f, rule, due);
+        if (check.blocked != null) break;
         store.put(E.transactions, {
           'id': txId,
           'type': txType,
@@ -1059,6 +1237,7 @@ int runDueRecurringRules(LocalStore store, {DateTime? now}) {
           'currencyCode': tpl['currencyCode'] ?? acc['currencyCode'] ?? 'VND',
           'accountId': accountId,
           if (txType == TxType.transfer && tpl['toAccountId'] != null) 'toAccountId': tpl['toAccountId'],
+          if (check.toAmount != null) 'toAmount': check.toAmount,
           if (txType != TxType.transfer && rule.categoryId != null) 'categoryId': rule.categoryId,
           if (cat != null) 'categoryName': cat['name'],
           'accountName': acc['name'],
@@ -1071,7 +1250,7 @@ int runDueRecurringRules(LocalStore store, {DateTime? now}) {
       due = Recurrence.nextOccurrence(rule.rrule, due);
     }
 
-    store.put(E.recurringRules, {...raw, 'nextRunAt': toIso8601WithOffset(due)}, notify: false);
+    if (due != start) store.put(E.recurringRules, {...raw, 'nextRunAt': toIso8601WithOffset(due)}, notify: false);
   }
 
   if (created > 0) {

@@ -1,6 +1,9 @@
 // Đi chợ theo ngân sách — dữ liệu từ máy chủ (giá do worker thu thập / CSV, không gọi website siêu thị từ app).
 // Giá chỉ là THAM KHẢO kèm nguồn + thời điểm; app không gửi URL tuỳ ý lên máy chủ.
+import 'package:uuid/uuid.dart';
+
 import 'api.dart';
+import 'local_store.dart';
 
 DateTime? _dt(Object? v) => v is String ? DateTime.tryParse(v)?.toLocal() : null;
 int _i(Object? v) => (v as num?)?.toInt() ?? 0;
@@ -334,3 +337,91 @@ class GroceryAdminApi {
   Future<Map<String, dynamic>> uploadImage(String listingId, String dataBase64) =>
       api.post<Map<String, dynamic>>('$_b/listings/$listingId/image', {'dataBase64': dataBase64});
 }
+
+// ============================================================ NV03: kế hoạch → MỘT khoản chi
+
+/// Trạng thái liên kết kế hoạch ↔ giao dịch chi.
+enum PlanTxState {
+  /// Chưa lưu giao dịch nào cho kế hoạch.
+  unsaved,
+
+  /// Đã lưu giao dịch trên máy, chưa gắn được vào kế hoạch (mất mạng / app bị tắt / mất phản hồi).
+  pendingLink,
+
+  /// Kế hoạch đã gắn với giao dịch.
+  linked,
+
+  /// Kế hoạch đã gắn với giao dịch KHÁC giao dịch vừa lưu ở máy này.
+  conflict,
+}
+
+/// Id giao dịch chi của kế hoạch: tất định theo kế hoạch → hai máy / bấm lại / chạy lại đều ghi vào CÙNG một bản ghi
+/// (đồng bộ gộp theo id, không sinh khoản chi thứ hai). Lần [n] > 0 chỉ dùng khi giao dịch trước đã bị người dùng xoá.
+String planTxId(String planId, [int n = 0]) => const Uuid().v5(Namespace.oid.value, n == 0 ? 'grocery-plan:$planId' : 'grocery-plan:$planId:$n');
+
+/// Giao dịch chi đã lưu trên máy cho kế hoạch (chưa xoá), null nếu chưa có.
+String? planSavedTxId(LocalStore store, String planId) {
+  for (var n = 0; n < 50; n++) {
+    final id = planTxId(planId, n);
+    final raw = store.getAny(E.transactions, id);
+    if (raw == null) return null; // các id sau chưa từng dùng
+    if (raw['deletedAt'] == null) return id;
+  }
+  return null;
+}
+
+/// Id để TẠO giao dịch chi mới cho kế hoạch: id đầu tiên chưa từng dùng (bỏ qua bản đã bị xoá — không hồi sinh, không xoá).
+String planNewTxId(LocalStore store, String planId) {
+  for (var n = 0; n < 50; n++) {
+    final id = planTxId(planId, n);
+    if (store.getAny(E.transactions, id) == null) return id;
+  }
+  return const Uuid().v4();
+}
+
+/// Trạng thái hiện tại của kế hoạch [p] trên máy này.
+({PlanTxState state, String? txId}) planTxState(LocalStore store, ShoppingPlan p) {
+  final saved = planSavedTxId(store, p.id);
+  if (p.transactionId != null) {
+    if (saved != null && saved != p.transactionId) return (state: PlanTxState.conflict, txId: saved);
+    return (state: PlanTxState.linked, txId: p.transactionId);
+  }
+  return saved == null ? (state: PlanTxState.unsaved, txId: null) : (state: PlanTxState.pendingLink, txId: saved);
+}
+
+/// Gắn giao dịch [txId] (đã lưu trên máy) vào kế hoạch. Chỉ gửi đúng id đã lưu; không bao giờ tạo / xoá giao dịch.
+/// 409 → tải lại trước: cùng id → xong; id khác → dừng, báo rõ; chưa gắn → thử lại một lần với phiên bản mới.
+Future<({ShoppingPlan plan, PlanTxState state, String message})> linkPlanTransaction(
+  ShoppingPlan p,
+  String txId, {
+  required Future<ShoppingPlan> Function(String id, Map<String, dynamic> body) patch,
+  required Future<ShoppingPlan> Function(String id) reload,
+}) async {
+  var cur = p;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      final next = await patch(cur.id, {'revision': cur.revision, 'transactionId': txId});
+      if (next.transactionId == txId) return (plan: next, state: PlanTxState.linked, message: 'Đã tạo và liên kết giao dịch chi');
+      return (plan: next, state: PlanTxState.conflict, message: _conflictMsg);
+    } on ApiException catch (e) {
+      if (e.status != 409) {
+        return (
+          plan: cur,
+          state: PlanTxState.pendingLink,
+          message: 'Đã lưu giao dịch chi trên máy nhưng chưa liên kết được với kế hoạch (${e.message}). Mở lại kế hoạch để thử lại.',
+        );
+      }
+      try {
+        cur = await reload(cur.id);
+      } on ApiException catch (e2) {
+        return (plan: cur, state: PlanTxState.pendingLink, message: 'Đã lưu giao dịch chi, chưa kiểm tra được kế hoạch (${e2.message}). Mở lại để thử lại.');
+      }
+      if (cur.transactionId == txId) return (plan: cur, state: PlanTxState.linked, message: 'Đã tạo và liên kết giao dịch chi');
+      if (cur.transactionId != null) return (plan: cur, state: PlanTxState.conflict, message: _conflictMsg);
+    }
+  }
+  return (plan: cur, state: PlanTxState.pendingLink, message: 'Kế hoạch đang được sửa ở nơi khác — giao dịch đã lưu, bấm "Liên kết lại" để thử lại.');
+}
+
+const _conflictMsg =
+    'Kế hoạch đã gắn với một giao dịch chi khác (tạo ở thiết bị khác). Giao dịch vừa lưu ở máy này vẫn được giữ — hãy kiểm tra và xoá bản thừa nếu bị trùng.';

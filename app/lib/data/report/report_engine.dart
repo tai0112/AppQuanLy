@@ -669,8 +669,15 @@ class ReportEngine {
       out.add(Insight('avgDay', 'Chi bình quân ${f.money(d.averagePerDay!)} / ngày (trên ${d.elapsedDays} ngày đã qua).'));
     }
     for (final b in f.budgets.where((b) => b.limit > 0 && b.period == 3).take(3)) {
-      final used = f.budgetSpent(b, asOf) / b.limit;
-      if (used >= b.warnPercent / 100) out.add(Insight('budget:${b.id}', 'Định mức "${b.name}" đã dùng ${(used * 100).toStringAsFixed(0)}% (tháng này).'));
+      // NV05: thiếu tỷ giá → không coi 1:1; báo phần đã tính + số giao dịch còn thiếu.
+      final st = f.budgetStatus(b, asOf);
+      final used = st.spent / b.limit;
+      final gap = st.complete ? '' : ' ${f.budgetMissingText(st, b.currencyCode)}.';
+      if (used >= b.warnPercent / 100) {
+        out.add(Insight('budget:${b.id}', 'Định mức "${b.name}" đã dùng ${st.complete ? '' : 'ít nhất '}${(used * 100).toStringAsFixed(0)}% (tháng này).$gap'));
+      } else if (!st.complete) {
+        out.add(Insight('budget:${b.id}', 'Định mức "${b.name}" chưa đủ dữ liệu (tháng này):$gap'));
+      }
     }
     return out;
   }

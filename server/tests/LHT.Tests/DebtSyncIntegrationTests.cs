@@ -95,6 +95,48 @@ public sealed class DebtSyncIntegrationTests : IAsyncLifetime
         return (uid, accVnd.Id, accUsd.Id);
     }
 
+    /// <summary>
+    /// NV03: khoản chi của kế hoạch đi chợ dùng id tất định theo kế hoạch → hai máy (hoặc gửi lại sau khi mất phản hồi)
+    /// cùng đẩy một id chỉ tạo MỘT giao dịch; gửi lại đúng dữ liệu cũ trả kết quả như cũ. Giữ số lẻ toAmount (NV07).
+    /// </summary>
+    [Fact]
+    public async Task NV03_SameTransactionIdFromTwoDevices_StoresOneRow()
+    {
+        Guid userId, accVnd, accUsd;
+        await using (var setupDb = CreateDb())
+            (userId, accVnd, accUsd) = await SeedUserAsync(setupDb, "nv03_tx");
+        var txId = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+        object Body(decimal amount) => new { id = txId, type = 1, amount, currencyCode = "VND", accountId = accVnd, occurredAt = at, note = "Đi chợ 14/12" };
+
+        foreach (var amount in new[] { 250_000m, 250_000m, 260_000m }) // máy A, gửi lại y hệt (mất phản hồi), máy B
+        {
+            await using var db = CreateDb();
+            var res = await CreateSync(db).PushAsync(userId, new SyncPushRequest([new SyncChange("transactions", ToJson(Body(amount)))]), CancellationToken.None);
+            Assert.Single(res.Accepted);
+            Assert.Empty(res.Rejected);
+        }
+        await using (var check = CreateDb())
+        {
+            var rows = await check.Set<Transaction>().IgnoreQueryFilters().Where(t => t.Id == txId).ToListAsync();
+            Assert.Single(rows);
+            Assert.Equal(260_000m, rows[0].Amount);
+        }
+
+        // NV07: chuyển VND → USD giữ 12,75 qua đồng bộ (cột decimal(19,4)).
+        var tId = Guid.NewGuid();
+        await using (var db = CreateDb())
+        {
+            var res = await CreateSync(db).PushAsync(userId, new SyncPushRequest([new SyncChange("transactions", ToJson(new
+            {
+                id = tId, type = 3, amount = 318_750m, currencyCode = "VND", accountId = accVnd, toAccountId = accUsd, toAmount = 12.75m, occurredAt = at,
+            }))]), CancellationToken.None);
+            Assert.Single(res.Accepted);
+        }
+        await using (var check = CreateDb())
+            Assert.Equal(12.75m, (await check.Set<Transaction>().SingleAsync(t => t.Id == tId)).ToAmount);
+    }
+
     [Fact]
     public async Task Concurrency_TwoDevicesPay4MOn5MDebtSimultaneously_OnlyOneAcceptedOtherOverpayment()
     {

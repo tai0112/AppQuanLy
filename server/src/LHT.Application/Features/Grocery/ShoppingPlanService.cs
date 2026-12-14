@@ -130,7 +130,15 @@ public sealed class ShoppingPlanService(IAppDbContext db, TimeProvider clock)
     public async Task<PlanDto> PatchAsync(Guid userId, Guid id, PatchPlanRequest req, CancellationToken ct)
     {
         var p = await db.Set<ShoppingPlan>().FirstOrDefaultAsync(x => x.Id == id && x.UserId == userId, ct) ?? throw AppException.NotFound("Không tìm thấy kế hoạch");
-        if (p.Revision != req.Revision)
+        // NV03: yêu cầu CHỈ gắn giao dịch chi (không đổi tên / trạng thái / món).
+        var linkOnly = req.TransactionId is not null && req.Name is null && req.Status is null && (req.Items is null || req.Items.Count == 0);
+        if (linkOnly && p.TransactionId == req.TransactionId)
+            return await GetAsync(userId, id, ct); // gửi lại đúng giao dịch đã gắn (mất phản hồi / máy khác đã gắn) → trả kết quả cũ, không tăng phiên bản
+        if (linkOnly && p.TransactionId is { } linked && linked != req.TransactionId)
+            throw new AppException(ErrorCodes.Conflict, "Kế hoạch này đã gắn với một giao dịch chi khác", 409, await GetAsync(userId, id, ct));
+        // Gắn giao dịch khi kế hoạch CHƯA gắn: không phụ thuộc phiên bản (đánh dấu món ở máy khác không làm hỏng việc gắn);
+        // ghi đồng thời vẫn được chặn bằng khoá phiên bản khi lưu.
+        if (p.Revision != req.Revision && !linkOnly)
             throw new AppException(ErrorCodes.Conflict, "Kế hoạch vừa được sửa ở nơi khác — đã tải lại bản mới", 409, await GetAsync(userId, id, ct));
         if (req.TransactionId is { } tx)
         {

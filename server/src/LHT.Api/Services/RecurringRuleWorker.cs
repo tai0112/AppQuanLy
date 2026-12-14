@@ -103,7 +103,8 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
 
         // Tài khoản phải là của chính chủ quy tắc và đã có trên máy chủ (chưa đồng bộ lên → để lượt sau, không làm hỏng cả lô).
         var uid = rule.UserId;
-        if (!await db.Set<Account>().AnyAsync(a => a.Id == accountId && a.UserId == uid, ct))
+        var fromCurrency = await db.Set<Account>().Where(a => a.Id == accountId && a.UserId == uid).Select(a => a.CurrencyCode).FirstOrDefaultAsync(ct);
+        if (fromCurrency is null)
         {
             logger.LogInformation("Quy tắc định kỳ {RuleId}: tài khoản {AccountId} chưa có trên máy chủ, chờ lượt sau", rule.Id, accountId);
             return 0;
@@ -114,14 +115,31 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
             : TransactionType.Expense;
         var currency = tpl.TryGetProperty("currencyCode", out var curEl) && curEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(curEl.GetString())
             ? curEl.GetString()!
-            : "VND";
+            : fromCurrency; // mẫu không ghi tiền tệ → theo tài khoản nguồn
         Guid? toAccountId = tpl.TryGetProperty("toAccountId", out var toAccEl) && toAccEl.ValueKind == JsonValueKind.String && Guid.TryParse(toAccEl.GetString(), out var ta) ? ta : null;
         Guid? categoryId = tpl.TryGetProperty("categoryId", out var catEl) && catEl.ValueKind == JsonValueKind.String && Guid.TryParse(catEl.GetString(), out var cid) ? cid : null;
         // Tham chiếu không thuộc chủ quy tắc / chưa có trên máy chủ → bỏ tham chiếu đó (không vi phạm khoá ngoại).
-        if (toAccountId is { } toId && !await db.Set<Account>().AnyAsync(a => a.Id == toId && a.UserId == uid, ct))
+        string? toCurrency = null;
+        if (toAccountId is { } toId)
         {
-            if (txType == TransactionType.Transfer) return 0; // chuyển khoản thiếu tài khoản nhận → chờ lượt sau
-            toAccountId = null;
+            toCurrency = await db.Set<Account>().Where(a => a.Id == toId && a.UserId == uid).Select(a => a.CurrencyCode).FirstOrDefaultAsync(ct);
+            if (toCurrency is null)
+            {
+                if (txType == TransactionType.Transfer) return 0; // chuyển khoản thiếu tài khoản nhận → chờ lượt sau
+                toAccountId = null;
+            }
+        }
+        if (txType == TransactionType.Transfer)
+        {
+            // NV02: tài khoản nhận phải có, khác tài khoản nguồn; tiền tệ mẫu phải khớp tài khoản nguồn → sai thì kỳ đứng chờ.
+            if (toAccountId is null || toAccountId == accountId || !string.Equals(currency, fromCurrency, StringComparison.OrdinalIgnoreCase)) return 0;
+        }
+        var crossCurrency = txType == TransactionType.Transfer && toCurrency is not null && !string.Equals(fromCurrency, toCurrency, StringComparison.OrdinalIgnoreCase);
+        int toDecimals = 4;
+        if (crossCurrency)
+        {
+            var dec = await db.Set<Currency>().Where(c => c.UserId == uid && c.Code == toCurrency).Select(c => (int?)c.Decimals).FirstOrDefaultAsync(ct);
+            toDecimals = dec ?? 4;
         }
         if (categoryId is { } catId && !await db.Set<Category>().AnyAsync(c => c.Id == catId && c.UserId == uid, ct)) categoryId = null;
 
@@ -141,6 +159,18 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
             var exists = await db.Set<Transaction>().IgnoreQueryFilters().AnyAsync(x => x.Id == txId, ct);
             if (!exists)
             {
+                // NV02: chuyển khác tiền tệ → số tiền nhận theo tỷ giá hiệu lực tới NGÀY ĐẾN HẠN; thiếu tỷ giá thì kỳ này chờ
+                // (không ghi nửa vời, không bỏ qua kỳ, không chạy tiếp các kỳ sau).
+                decimal? toAmount = null;
+                if (crossCurrency)
+                {
+                    toAmount = await ConvertAtAsync(db, uid, amount, fromCurrency, toCurrency!, DateOnly.FromDateTime(due.DateTime), toDecimals, ct);
+                    if (toAmount is null)
+                    {
+                        logger.LogInformation("Quy tắc định kỳ {RuleId}: chờ tỷ giá {From}->{To} ngày {Due}", rule.Id, fromCurrency, toCurrency, dateKey);
+                        break;
+                    }
+                }
                 db.Set<Transaction>().Add(new Transaction
                 {
                     Id = txId,
@@ -150,6 +180,7 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
                     CurrencyCode = currency,
                     AccountId = accountId,
                     ToAccountId = txType == TransactionType.Transfer ? toAccountId : null,
+                    ToAmount = toAmount,
                     CategoryId = txType != TransactionType.Transfer ? categoryId : null,
                     OccurredAt = due,
                     Note = string.IsNullOrWhiteSpace(note) ? rule.Name : note,
@@ -165,13 +196,37 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
             due = NextOccurrence(rule.RRule, due);
         }
 
-        rule.NextRunAt = due;
-        rule.UpdatedAt = now;
-        await db.SaveChangesAsync(ct);
+        if (due != rule.NextRunAt || created > 0)
+        {
+            rule.NextRunAt = due;
+            rule.UpdatedAt = now;
+            await db.SaveChangesAsync(ct);
+        }
         return created;
     }
 
-    private static DateTimeOffset NextOccurrence(string rrule, DateTimeOffset from)
+    /// <summary>
+    /// Quy đổi theo tỷ giá của người dùng hiệu lực tới hết ngày <paramref name="day"/> (không dùng tỷ giá tương lai);
+    /// ưu tiên chiều thuận, sau đó chiều ngược — giống Finance.tryConvert phía app. Không có → null (không coi 1:1).
+    /// </summary>
+    public static async Task<decimal?> ConvertAtAsync(IAppDbContext db, Guid uid, decimal amount, string from, string to, DateOnly day, int decimals, CancellationToken ct)
+    {
+        var direct = await db.Set<ExchangeRate>().AsNoTracking()
+            .Where(r => r.UserId == uid && r.FromCode == from && r.ToCode == to && r.Rate > 0 && r.EffectiveDate <= day)
+            .OrderByDescending(r => r.EffectiveDate).Select(r => (decimal?)r.Rate).FirstOrDefaultAsync(ct);
+        decimal? value = direct is { } d ? amount * d : null;
+        if (value is null)
+        {
+            var inverse = await db.Set<ExchangeRate>().AsNoTracking()
+                .Where(r => r.UserId == uid && r.FromCode == to && r.ToCode == from && r.Rate > 0 && r.EffectiveDate <= day)
+                .OrderByDescending(r => r.EffectiveDate).Select(r => (decimal?)r.Rate).FirstOrDefaultAsync(ct);
+            if (inverse is { } i) value = amount / i;
+        }
+        if (value is not { } v || v <= 0) return null;
+        return Math.Round(v, Math.Clamp(decimals, 0, 8), MidpointRounding.AwayFromZero);
+    }
+
+    public static DateTimeOffset NextOccurrence(string rrule, DateTimeOffset from)
     {
         var parts = rrule.Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Split('=', 2))
@@ -185,11 +240,15 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
         {
             "DAILY" => from.AddDays(interval),
             "WEEKLY" => NextWeekly(from, parts.GetValueOrDefault("BYDAY"), interval),
-            "MONTHLY" => AddMonthsClamped(from, interval),
-            "YEARLY" => AddMonthsClamped(from, 12 * interval),
+            "MONTHLY" => AddMonthsClamped(from, interval, Anchor(parts)),
+            "YEARLY" => AddMonthsClamped(from, 12 * interval, Anchor(parts)),
             _ => AddMonthsClamped(from, 1),
         };
     }
+
+    /// <summary>NV06: ngày neo BYMONTHDAY (1–31); quy tắc cũ không có → null (giữ cách tính cũ, không đoán).</summary>
+    private static int? Anchor(Dictionary<string, string> parts) =>
+        parts.TryGetValue("BYMONTHDAY", out var v) && int.TryParse(v, out var d) && d is >= 1 and <= 31 ? d : null;
 
     private static DateTimeOffset NextWeekly(DateTimeOffset from, string? byDay, int interval)
     {
@@ -228,12 +287,13 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
         return from.AddDays(7 * interval);
     }
 
-    private static DateTimeOffset AddMonthsClamped(DateTimeOffset from, int months)
+    private static DateTimeOffset AddMonthsClamped(DateTimeOffset from, int months, int? anchor = null)
     {
         var totalMonths = (from.Year * 12 + from.Month - 1) + months;
         var year = totalMonths / 12;
         var month = (totalMonths % 12) + 1;
-        var day = Math.Min(from.Day, DateTime.DaysInMonth(year, month));
+        // Ngày đến hạn = min(ngày neo, ngày cuối tháng đích); giữ giờ và độ lệch múi giờ của kỳ trước (giờ địa phương).
+        var day = Math.Min(anchor ?? from.Day, DateTime.DaysInMonth(year, month));
         return new DateTimeOffset(year, month, day, from.Hour, from.Minute, from.Second, from.Offset);
     }
 

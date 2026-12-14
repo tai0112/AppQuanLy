@@ -20,13 +20,15 @@ class BudgetCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Chỉ dựng lại khi số đã chi / tên phạm vi / tiền tệ gốc của định mức này đổi, không phải mỗi lần dữ liệu tài chính đổi.
-    ref.watch(financeProvider.select((f) => (f.budgetSpent(budget), f.category(budget.refId)?.name, f.account(budget.refId)?.name, f.baseCurrency)));
+    // NV05: trạng thái gồm cả số giao dịch thiếu tỷ giá → thêm tỷ giá là thẻ tính lại.
+    ref.watch(financeProvider.select((f) => (f.budgetStatus(budget), f.category(budget.refId)?.name, f.account(budget.refId)?.name, f.baseCurrency)));
     final f = ref.read(financeProvider);
-    final spent = f.budgetSpent(budget);
+    final status = f.budgetStatus(budget);
+    final spent = status.spent;
     final pct = budget.limit <= 0 ? 0.0 : spent / budget.limit;
     final color = pct >= 1
         ? AppColors.expense
-        : pct * 100 >= budget.warnPercent
+        : pct * 100 >= budget.warnPercent || !status.complete
         ? AppColors.warning
         : AppColors.income;
     final (from, to) = f.budgetRange(budget, DateTime.now());
@@ -48,7 +50,8 @@ class BudgetCard extends ConsumerWidget {
                 child: Text(budget.name, style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
               Text(
-                (pct * 100).round() > 999 ? '>999%' : '${(pct * 100).round()}%',
+                // Thiếu tỷ giá: % chỉ là mức tối thiểu đã biết.
+                '${status.complete || pct >= 1 ? '' : '≥'}${(pct * 100).round() > 999 ? '>999%' : '${(pct * 100).round()}%'}',
                 style: TextStyle(color: color, fontWeight: FontWeight.w800),
               ),
             ],
@@ -77,13 +80,22 @@ class BudgetCard extends ConsumerWidget {
                   style: const TextStyle(fontSize: 13),
                 ),
               ),
-              CountText(
-                values: [(spent - budget.limit).toDouble(), perDay.toDouble()],
-                text: (cv) => pct >= 1 ? 'Vượt ${f.money(cv[0], budget.currencyCode)}' : 'Còn ${f.money(cv[1], budget.currencyCode)}/ngày',
-                style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
-              ),
+              if (pct >= 1 || status.complete)
+                CountText(
+                  values: [(spent - budget.limit).toDouble(), perDay.toDouble()],
+                  text: (cv) => pct >= 1 ? 'Vượt ${f.money(cv[0], budget.currencyCode)}' : 'Còn ${f.money(cv[1], budget.currencyCode)}/ngày',
+                  style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                ),
             ],
           ),
+          if (!status.complete)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '${f.budgetMissingText(status, budget.currencyCode)} (${status.pairs.join(', ')})',
+                style: const TextStyle(fontSize: 12, color: AppColors.warning, fontWeight: FontWeight.w600),
+              ),
+            ),
         ],
       ),
     );

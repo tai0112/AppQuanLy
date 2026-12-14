@@ -136,7 +136,9 @@ class TxTile extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final catColor = isTransfer ? AppColors.transfer : hexColor(cat?.color, scheme.primary);
     final title = isTransfer ? 'Chuyển khoản' : (cat?.name ?? txn.categoryName ?? 'Không có danh mục');
-    final accLabel = isTransfer ? '${acc?.name ?? '?'} → ${f.account(txn.toAccountId)?.name ?? '?'}' : (acc?.name ?? '');
+    final accLabel = isTransfer
+        ? '${acc?.name ?? '?'} → ${f.account(txn.toAccountId)?.name ?? '?'}${f.needsReconcile(txn) ? ' · cần đối soát' : ''}'
+        : (acc?.name ?? '');
     final extraMeta = [if (txn.location?.isNotEmpty == true) '📍 ${txn.location!}', if (showDate) Fmt.dateShort(txn.occurredAt)].join(' · ');
     // Bấm vào giao dịch: thẻ "biến hình" thành màn sửa giao dịch
     return OpenCard(
@@ -2086,7 +2088,9 @@ class _DayRow extends ConsumerWidget {
       _ => '',
     };
     final acc = f.account(txn.accountId);
-    final accLabel = isTransfer ? '${acc?.name ?? '?'} → ${f.account(txn.toAccountId)?.name ?? '?'}' : (acc?.name ?? '');
+    final accLabel = isTransfer
+        ? '${acc?.name ?? '?'} → ${f.account(txn.toAccountId)?.name ?? '?'}${f.needsReconcile(txn) ? ' · cần đối soát' : ''}'
+        : (acc?.name ?? '');
     final extraMeta = [Fmt.time(txn.occurredAt), if (txn.location?.isNotEmpty == true) '📍 ${txn.location!}'].join(' · ');
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -2406,6 +2410,41 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   /// Số tiền do người dùng tự gõ (khác với bấm chip / OCR) → hiện gợi ý thêm số 0.
   bool _typed = false;
 
+  /// Chuyển khoản cũ khác tiền tệ nhưng thiếu số tiền nhận → hiện "cần đối soát" (NV01).
+  bool _legacyNoToAmount = false;
+
+  /// NV03/NV04: mở từ kế hoạch đi chợ — id giao dịch tất định + chỉ dùng tài khoản VND đang hoạt động.
+  /// Chỉ áp dụng cho giao dịch ĐẦU TIÊN lưu từ form ("Lưu và nhập tiếp" sau đó là giao dịch thường).
+  late String? _presetId = widget.id == null ? widget.preset['newId'] as String? : null;
+  late String? _requiredCurrency = widget.id == null ? widget.preset['requireCurrency'] as String? : null;
+
+  bool _accountAllowed(Account? a) => a != null && !a.isArchived && (_requiredCurrency == null || a.currencyCode == _requiredCurrency);
+
+  /// NV07: đổi tài khoản nhận / tiền tệ nguồn → số tiền nhận cũ không còn đúng, xoá để nhập / quy đổi lại.
+  void _changeAccounts({Account? from, Account? to, bool clearTo = false}) {
+    final oldFrom = account?.currencyCode, oldTo = toAccount?.id, oldToCur = toAccount?.currencyCode;
+    if (from != null) account = from;
+    if (to != null) toAccount = to;
+    if (clearTo) toAccount = null;
+    if (oldFrom != account?.currencyCode || oldTo != toAccount?.id || oldToCur != toAccount?.currencyCode) {
+      if (toAmount.text.isNotEmpty) toAmount.clear();
+    }
+  }
+
+  /// Dòng gợi ý dưới ô "Số tiền nhận".
+  String _toAmountHelper() {
+    final f = ref.read(financeProvider);
+    final from = account!.currencyCode, to = toAccount!.currencyCode;
+    final lines = <String>[
+      if (_legacyNoToAmount && toAmount.text.isEmpty) 'Giao dịch cũ thiếu số tiền nhận — cần đối soát',
+      f.tryConvert(1, from, to, at) != null
+          ? 'Để trống sẽ tự quy đổi theo tỷ giá đến ngày ${Fmt.dateShort(at)}'
+          : 'Chưa có tỷ giá $from→$to đến ngày ${Fmt.dateShort(at)} — cần nhập số tiền nhận',
+      if (widget.id == null && repeatFreq != 'NONE') 'Số nhập tay chỉ áp dụng cho kỳ đầu; các kỳ sau quy đổi theo tỷ giá ngày đến hạn',
+    ];
+    return lines.join('\n');
+  }
+
   /// Vị trí tự lấy ngầm cho giao dịch mới (null = không lấy).
   Future<LocationResult?>? _autoLocation;
 
@@ -2424,7 +2463,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       final t = Txn(rec);
       type = t.type;
       amount.text = Fmt.money(t.amount, symbol: '', decimals: f.currency(t.currencyCode)?.decimals ?? 0).trim();
-      if (t.toAmount != null) toAmount.text = amountText(t.toAmount!.round());
+      // NV07: giữ phần lẻ của số tiền nhận (12,75 USD không thành 13) theo số lẻ của tiền đích.
+      final toCur = f.account(t.toAccountId)?.currencyCode;
+      if (t.toAmount != null) toAmount.text = amountText(roundTo(t.toAmount!, toCur == null ? 4 : f.decimalsOf(toCur)));
+      _legacyNoToAmount = f.needsReconcile(t);
       note.text = t.note ?? '';
       location.text = t.location ?? '';
       latitude = t.latitude;
@@ -2438,6 +2480,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       photos = store.all(E.attachments).map(Attachment.new).where((a) => a.ownerId == t.id).map((a) => a.fileId).toList();
     } else {
       account = f.defaultAccount();
+      if (_requiredCurrency != null && !_accountAllowed(account)) account = f.accounts.where(_accountAllowed).firstOrNull;
       eventId = widget.preset['eventId'] as String?;
       if (widget.preset['date'] is DateTime) at = atDay(widget.preset['date'] as DateTime);
       if (widget.preset['amount'] != null) amount.text = amountText(widget.preset['amount'] as num);
@@ -2559,10 +2602,27 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final store = ref.read(storeProvider);
     final value = parseAmount(amount.text);
     if (!value.isFinite || value <= 0) { showToast(context, ocrBusy ? 'Đang đọc ảnh — chờ chút hoặc nhập số tiền' : 'Nhập số tiền', error: true); return; }
+    if (_requiredCurrency != null) {
+      // NV04: kiểm tra lại lúc lưu (tài khoản có thể vừa đổi / bị lưu trữ ngay trước khi bấm Lưu).
+      final fresh = f.account(account?.id);
+      if (!_accountAllowed(fresh)) {
+        showToast(context, 'Khoản chi đi chợ tính bằng $_requiredCurrency — chọn một tài khoản $_requiredCurrency đang dùng', error: true);
+        return;
+      }
+      account = fresh;
+    }
     if (account == null) { showToast(context, 'Chọn tài khoản', error: true); return; }
     if (type != TxType.transfer && category == null) { showToast(context, 'Chọn danh mục', error: true); return; }
     if (type == TxType.transfer && (toAccount == null || toAccount!.id == account!.id)) {
       showToast(context, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
+      return;
+    }
+    // NV01: chuyển khác tiền tệ phải có số tiền nhận hợp lệ (nhập tay hoặc tỷ giá tới ngày giao dịch) — thiếu thì giữ nháp.
+    final transfer = type == TxType.transfer
+        ? f.transferToAmount(amount: value, from: account!.currencyCode, to: toAccount!.currencyCode, manualText: toAmount.text, at: at)
+        : const TransferToAmount.none();
+    if (!transfer.ok) {
+      showToast(context, transfer.error!, error: true);
       return;
     }
     setState(() => _saving = true);
@@ -2577,11 +2637,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       final proceed = await confirm(context, 'Giao dịch có thể bị trùng', message: 'Đã có giao dịch tương tự trong vòng 2 phút. Bạn vẫn muốn lưu?', ok: 'Vẫn lưu');
       if (!mounted || !proceed) return;
     }
-    final crossCurrency = type == TxType.transfer && toAccount!.currencyCode != account!.currencyCode;
     // Ghi xuống máy NGAY (không mất dữ liệu) nhưng CHƯA báo cho các màn khác: báo sau khi màn này trượt ra xong,
     // để các màn phía sau (Trang chủ, Giao dịch, Thống kê…) không dựng lại / tính lại đúng lúc đang chạy hiệu ứng đóng.
     final saved = store.put(E.transactions, notify: false, {
       if (widget.id != null) 'id': widget.id,
+      if (widget.id == null && _presetId != null) 'id': _presetId,
       'type': type,
       'amount': value,
       'currencyCode': account!.currencyCode,
@@ -2589,9 +2649,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       'accountName': account!.name,
       'toAccountId': type == TxType.transfer ? toAccount!.id : null,
       'toAccountName': type == TxType.transfer ? toAccount?.name : null,
-      'toAmount': crossCurrency
-          ? (parseAmount(toAmount.text) > 0 ? parseAmount(toAmount.text) : f.convert(value, account!.currencyCode, toAccount!.currencyCode))
-          : null,
+      'toAmount': transfer.value,
       'categoryId': type == TxType.transfer ? null : category!.id,
       'categoryName': type == TxType.transfer ? null : category?.name,
       'occurredAt': toIso8601WithOffset(at),
@@ -2632,7 +2690,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       });
     }
     if (widget.id == null && repeatFreq != 'NONE') {
-      final rrule = Recurrence.build(repeatFreq) ?? 'FREQ=MONTHLY';
+      // NV06: lưu ngày neo (ngày của kỳ đầu) để các kỳ sau không trôi sau tháng ngắn.
+      final rrule = Recurrence.build(repeatFreq, monthDay: at.day) ?? 'FREQ=MONTHLY';
       final nextAt = Recurrence.nextOccurrence(rrule, at);
       final tpl = jsonEncode({
         'type': type,
@@ -2665,6 +2724,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       showToast(context, 'Đã lưu giao dịch vào ngày ${Fmt.dateShort(at)}');
     }
     if (again && widget.id == null) {
+      _presetId = null; // giao dịch tiếp theo là giao dịch thường (id mới, không ràng buộc kế hoạch)
+      _requiredCurrency = null;
       store.commit();
       ++_locationGeneration;
       _autoLocation = null;
@@ -4087,13 +4148,30 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                 ),
               ),
             const SizedBox(height: 14),
+            if (_requiredCurrency != null && !f.accounts.any(_accountAllowed))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: AppCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, color: AppColors.warning),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Chưa có tài khoản $_requiredCurrency đang dùng. Giỏ đi chợ tính bằng $_requiredCurrency — vào Tài khoản, thêm một tài khoản $_requiredCurrency rồi quay lại.',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             AccountChips(
               label: type == TxType.transfer ? 'Từ tài khoản' : (type == TxType.income ? 'Nhận vào' : 'Trả bằng'),
+              currency: _requiredCurrency,
               selected: account?.id,
-              onChanged: (a) => setState(() {
-                account = a;
-                if (toAccount?.id == a.id) toAccount = null;
-              }),
+              onChanged: (a) => setState(() => _changeAccounts(from: a, clearTo: toAccount?.id == a.id)),
             ),
             AnimatedSize(
               duration: const Duration(milliseconds: 300),
@@ -4103,7 +4181,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                       padding: const EdgeInsets.only(top: 10),
                       child: Column(
                         children: [
-                          AccountChips(label: 'Đến tài khoản', selected: toAccount?.id, exclude: account?.id, onChanged: (a) => setState(() => toAccount = a)),
+                          AccountChips(label: 'Đến tài khoản', selected: toAccount?.id, exclude: account?.id, onChanged: (a) => setState(() => _changeAccounts(to: a))),
                           if (toAccount != null && account != null && toAccount!.currencyCode != account!.currencyCode)
                             Padding(
                               padding: const EdgeInsets.only(top: 10),
@@ -4113,7 +4191,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                 inputFormatters: const [ThousandsInputFormatter()],
                                 decoration: InputDecoration(
                                   labelText: 'Số tiền nhận (${toAccount!.currencyCode})',
-                                  helperText: 'Để trống sẽ tự quy đổi theo tỷ giá',
+                                  helperText: _toAmountHelper(),
+                                  helperMaxLines: 4,
                                   prefixIcon: const Icon(Icons.currency_exchange_rounded),
                                 ),
                               ),

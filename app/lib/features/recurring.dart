@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:uuid/uuid.dart';
 
 import '../core/format.dart';
 import '../core/icons.dart';
@@ -191,6 +190,13 @@ class _RuleCard extends ConsumerWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        if (recurringPendingReason(finance, rule) case final reason?)
+                          Text(
+                            'Kỳ ${Fmt.dateShort(rule.nextRunAt.toLocal())} đang chờ: $reason',
+                            style: const TextStyle(fontSize: 12, color: AppColors.warning, fontWeight: FontWeight.w600),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                       ],
                     ),
                   ),
@@ -215,29 +221,8 @@ class _RuleCard extends ConsumerWidget {
                     icon: const Icon(Icons.play_arrow_rounded, size: 18),
                     label: const Text('Chạy ngay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                     onPressed: () {
-                      final store = ref.read(storeProvider);
-                      final now = DateTime.now();
-                      final txId = const Uuid().v5(Namespace.oid.value, 'recurring:${rule.id}:${Fmt.isoDate(now)}');
-                      if (store.get(E.transactions, txId) != null) {
-                        showToast(context, 'Hôm nay đã chạy quy tắc này rồi');
-                        return;
-                      }
-                      store.put(E.transactions, {
-                        'id': txId,
-                        'type': rule.type,
-                        'amount': rule.amount,
-                        'currencyCode': rule.currencyCode,
-                        'accountId': rule.accountId,
-                        if (rule.type == TxType.transfer && rule.toAccountId != null) 'toAccountId': rule.toAccountId,
-                        if (rule.type != TxType.transfer && rule.categoryId != null) 'categoryId': rule.categoryId,
-                        if (cat != null) 'categoryName': cat.name,
-                        if (acc != null) 'accountName': acc.name,
-                        'occurredAt': toIso8601WithOffset(now),
-                        'note': (rule.note?.isNotEmpty == true) ? rule.note : rule.name,
-                        'recurringRuleId': rule.id,
-                      });
-                      final next = Recurrence.nextOccurrence(rule.rrule, rule.nextRunAt.toLocal());
-                      store.put(E.recurringRules, {...rule.m, 'nextRunAt': toIso8601WithOffset(next)});
+                      final r = runRecurringNow(ref.read(storeProvider), rule);
+                      if (r.error != null) return showToast(context, r.error!, error: true);
                       Haptic.lightImpact();
                       showToast(context, 'Đã ghi "${rule.name}"');
                     },
@@ -285,6 +270,9 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
       {DateTime.now().weekday};
   var nextRun = existing?.nextRunAt.toLocal() ?? DateTime.now();
   var isActive = existing?.isActive ?? true;
+  // NV06: ngày neo lặp tháng/năm. Quy tắc mới lấy theo ngày chạy đầu; quy tắc cũ chưa có neo thì không đoán,
+  // chỉ đặt khi người dùng đổi ngày / đổi kiểu lặp. Sửa tên / số tiền giữ nguyên neo.
+  int? anchor = existing == null ? nextRun.day : Recurrence.anchorDay(existing.rrule);
 
   await showModalBottomSheet(
     sheetAnimationStyle: kSheetAnim,
@@ -343,8 +331,9 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
                     if (amt <= 0) return showToast(ctx, 'Nhập số tiền hợp lệ', error: true);
                     if (account == null) return showToast(ctx, 'Chọn tài khoản', error: true);
                     if (type == TxType.transfer && toAccount == null) return showToast(ctx, 'Chọn tài khoản nhận', error: true);
+                    if (type == TxType.transfer && toAccount!.id == account!.id) return showToast(ctx, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
                     final ruleName = name.text.trim().isNotEmpty ? name.text.trim() : (category?.name ?? 'Giao dịch định kỳ');
-                    final rrule = Recurrence.build(freq, weekdays: weekdays.toList()..sort(), interval: interval) ?? 'FREQ=MONTHLY';
+                    final rrule = Recurrence.build(freq, weekdays: weekdays.toList()..sort(), interval: interval, monthDay: anchor) ?? 'FREQ=MONTHLY';
                     final tpl = jsonEncode({
                       'type': type,
                       'amount': amt,
@@ -408,6 +397,14 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
             if (type == TxType.transfer) ...[
               const SizedBox(height: 8),
               AccountChips(label: 'Đến tài khoản', selected: toAccount?.id, exclude: account?.id, onChanged: (a) => set(() => toAccount = a)),
+              if (toAccount != null && account != null && toAccount!.currencyCode != account!.currencyCode)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Mỗi kỳ tự quy đổi ${account!.currencyCode}→${toAccount!.currencyCode} theo tỷ giá ngày đến hạn; thiếu tỷ giá thì kỳ đó chờ đến khi có.',
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
+                ),
             ] else
               InfoTile(
                 icon: iconOf(category?.icon),
@@ -431,7 +428,10 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
               labels: const ['Ngày', 'Tuần', 'Tháng', 'Năm'],
               icons: const [Icons.today_rounded, Icons.view_week_rounded, Icons.calendar_month_rounded, Icons.event_rounded],
               height: 46,
-              onChanged: (v) => set(() => freq = v),
+              onChanged: (v) => set(() {
+                if (v != freq) anchor = nextRun.day;
+                freq = v;
+              }),
             ),
             AnimatedSize(
               duration: const Duration(milliseconds: 280),
@@ -503,7 +503,12 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
               value: '${Fmt.time(nextRun)} · ${Fmt.date(nextRun)}',
               onTap: () async {
                 final d = await pickDateTime(ctx, nextRun, title: 'Chọn ngày bắt đầu / lần tới');
-                if (d != null) set(() => nextRun = d);
+                if (d != null) {
+                  set(() {
+                    if (d.day != nextRun.day || d.month != nextRun.month || d.year != nextRun.year) anchor = d.day;
+                    nextRun = d;
+                  });
+                }
               },
             ),
             const SizedBox(height: 8),
