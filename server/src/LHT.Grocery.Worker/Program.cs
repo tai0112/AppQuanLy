@@ -69,7 +69,13 @@ builder.Services.AddSingleton(sp => new GroceryRunner(sp.GetRequiredService<IGro
 var cs = config.GetConnectionString("Default");
 if (needsDb)
 {
-    if (string.IsNullOrWhiteSpace(cs)) { Console.Error.WriteLine("Thiếu ConnectionStrings__Default (biến môi trường hoặc user-secrets của worker)."); return 2; }
+    if (string.IsNullOrWhiteSpace(cs))
+    {
+        const string msg = "Thiếu ConnectionStrings:Default — tạo appsettings.Production.json cạnh LHT.Grocery.Worker.exe (hoặc biến môi trường ConnectionStrings__Default).";
+        Console.Error.WriteLine(msg);
+        StartupLog.Error(msg); // chạy dưới dạng dịch vụ không có console → ghi ra logs để quản trị đọc được
+        return 2;
+    }
     var allowed = config.GetSection("Grocery:Worker:AllowedDevDatabases").Get<List<string>>() ?? ["LinTin_Grocery_Dev"];
     if (cli.RequireDevDb && DevDbGuard.Check(cs, allowed) is { } why) { Console.Error.WriteLine($"Từ chối: {why}. Lệnh *-dev chỉ ghi vào CSDL dev đã cấu hình."); return 2; }
     builder.Services.AddInfrastructure(config);
@@ -437,5 +443,20 @@ internal static class Commands
             Console.WriteLine("Báo cáo: " + file);
         }
         return result.Stores.Count == 0 ? 4 : 0;
+    }
+}
+
+internal static class StartupLog
+{
+    public static void Error(string message)
+    {
+        try
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "logs");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "startup-error.log"), $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz} {message}{Environment.NewLine}");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

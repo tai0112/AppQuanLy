@@ -268,7 +268,7 @@ Kiểm thử:
 |---|---|---|
 | Thêm chi nhánh cho nguồn đã có | Quản trị → nguồn → Sửa cấu hình → thêm `stores[]` → Chạy thử → Kích hoạt | Không |
 | Thêm website có HTML tĩnh đọc được bằng CSS selector, host **đã duyệt** | Quản trị → Tạo nguồn (adapter `css`) hoặc Nhân bản nguồn có sẵn | Không |
-| Thêm website có host **chưa duyệt** | Thêm host vào `Grocery:ApprovedHosts` trong `appsettings.Production.json` của **cả API và worker**, rồi khởi động lại hai dịch vụ | Không build lại, chỉ sửa cấu hình và khởi động lại |
+| Thêm website có host **chưa duyệt** | Quản trị → tab **Miền** → gửi duyệt → Duyệt (lưu SQL, có hiệu lực ngay) | Không |
 | Website cần JavaScript, dùng API nội bộ hoặc có cấu trúc riêng | Viết adapter C# mới (`IGrocerySourceAdapter`) trong `LHT.Infrastructure/Grocery` và đăng ký trong `GroceryRegistration` | **Có**: worker, và API nếu cần chạy thử |
 | Đổi giao diện Flutter | — | Có: web hoặc app |
 
