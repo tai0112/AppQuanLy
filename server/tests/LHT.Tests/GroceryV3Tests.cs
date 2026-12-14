@@ -284,6 +284,9 @@ public sealed class GroceryV3Tests : IAsyncLifetime
     {
         await using var db = CreateDb();
         var on = Options.Create(new GroceryOptions { AutoEnableDefaults = true });
+        // Máy chủ cũ: quản trị đã bấm "Chạy thử" v1 (không còn "draft") nhưng chưa kích hoạt → vẫn được bật
+        var wmId = (await db.Set<GrocerySource>().FirstAsync(x => x.Key == "winmart")).Id;
+        await db.Set<GrocerySourceVersion>().Where(v => v.SourceId == wmId).ExecuteUpdateAsync(u => u.SetProperty(v => v.Status, "failed"));
         await new GrocerySeeder(db, on).SeedAsync(default);
         var wm = await db.Set<GrocerySource>().AsNoTracking().FirstAsync(x => x.Key == "winmart");
         Assert.True(wm.CollectEnabled && wm.ScheduleEnabled && wm.DisplayEnabled);

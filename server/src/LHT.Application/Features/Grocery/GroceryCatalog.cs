@@ -198,7 +198,8 @@ public sealed class GrocerySeeder(IAppDbContext db, Microsoft.Extensions.Options
         foreach (var src in sources.Where(s => AutoEnableKeys.Contains(s.Key) && s.ActiveConfigVersion == null))
         {
             var versions = await db.Set<GrocerySourceVersion>().Where(v => v.SourceId == src.Id).ToListAsync(ct);
-            if (versions is not [{ Version: 1, Status: "draft", ChangeNote: "Cấu hình mặc định", ActivatedAt: null } v]) continue;
+            // Chỉ có v1 mặc định, chưa từng kích hoạt (đã chạy thử — đạt / lỗi — vẫn tính là chưa chỉnh)
+            if (versions is not [{ Version: 1, ChangeNote: "Cấu hình mặc định", ActivatedAt: null } v] || v.Status is "active" or "retired") continue;
             v.Status = "active";
             v.ActivatedAt = now;
             src.ActiveConfigVersion = 1;
