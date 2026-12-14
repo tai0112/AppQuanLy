@@ -50,15 +50,23 @@ function Set-LinTinAcl([string]$Dir) {
 function Initialize-LinTinConfig([string]$Dir, [string]$ApiConfig) {
     $prod = Join-Path $Dir 'appsettings.Production.json'
     if (Test-Path $prod) { return }
-    if (-not $ApiConfig -or -not (Test-Path $ApiConfig)) {
-        Write-Warning "Chua co $prod va khong thay cau hinh API ($ApiConfig) - tao file nay bang tay (mau trong docs/GROCERY.md)."
+    if (-not $ApiConfig) { return }
+    # appsettings.Production.json cua API truoc, roi appsettings.json cung thu muc
+    $candidates = @($ApiConfig, (Join-Path (Split-Path -Parent $ApiConfig) 'appsettings.json')) | Select-Object -Unique
+    $cs = $null
+    foreach ($file in $candidates) {
+        if (-not (Test-Path $file)) { continue }
+        try { $api = Get-Content -Path $file -Raw -Encoding UTF8 | ConvertFrom-Json }
+        catch { Write-Warning "Khong doc duoc $file (JSON loi) - bo qua."; continue }
+        if ($api.PSObject.Properties['ConnectionStrings'] -and $api.ConnectionStrings.PSObject.Properties['Default']) {
+            $v = [string]$api.ConnectionStrings.Default
+            if (-not [string]::IsNullOrWhiteSpace($v)) { $cs = $v; Write-Host "Lay chuoi ket noi tu $file"; break }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($cs)) {
+        Write-Warning "Chua co $prod va khong tim thay ConnectionStrings:Default cua API ($($candidates -join ', ')) - tao file nay bang tay (mau trong docs/GROCERY.md)."
         return
     }
-    try { $api = Get-Content -Path $ApiConfig -Raw -Encoding UTF8 | ConvertFrom-Json }
-    catch { Write-Warning "Khong doc duoc $ApiConfig (JSON loi) - tao $prod bang tay."; return }
-    $cs = $null
-    if ($api.PSObject.Properties['ConnectionStrings'] -and $api.ConnectionStrings.PSObject.Properties['Default']) { $cs = [string]$api.ConnectionStrings.Default }
-    if ([string]::IsNullOrWhiteSpace($cs)) { Write-Warning "$ApiConfig khong co ConnectionStrings:Default - tao $prod bang tay."; return }
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     $json = @{ ConnectionStrings = @{ Default = $cs } } | ConvertTo-Json -Depth 3
     [IO.File]::WriteAllText($prod, $json, (New-Object Text.UTF8Encoding($false)))

@@ -54,9 +54,10 @@ try {
 } catch {
     Write-Warning "Cap nhat loi: $($_.Exception.Message) - phuc hoi ban cu."
     Stop-LinTinService
-    Remove-Item $InstallDir -Recurse -Force
-    Copy-Item -Path $bak -Destination $InstallDir -Recurse -Force
-    Start-Service -Name $ServiceName
+    # Xoa noi dung (khong xoa chinh thu muc: cua so CMD / Explorer dang mo trong do se khoa thu muc) roi chep lai ban cu
+    Get-ChildItem -Path $InstallDir -Force | Where-Object { $_.Name -ne 'logs' } | Remove-Item -Recurse -Force
+    Get-ChildItem -Path $bak -Force | Where-Object { $_.Name -ne 'logs' } | Copy-Item -Destination $InstallDir -Recurse -Force
+    try { Start-Service -Name $ServiceName } catch { Write-Warning "Ban cu cung khong khoi dong duoc: $($_.Exception.Message)" }
     throw
 } finally {
     if ($tmp -and (Test-Path $tmp)) { Remove-Item $tmp -Recurse -Force }
