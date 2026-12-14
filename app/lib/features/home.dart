@@ -159,27 +159,22 @@ class HomePage extends ConsumerWidget {
             label: const Text('Tuỳ chỉnh'),
           ),
         ),
-        AppCard(
-          padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-          child: GridView.count(
-            crossAxisCount: 4,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 4,
-            childAspectRatio: 1.12,
-            children: [
-              for (final (i, ft) in grid.indexed) FeatureTile(feature: ft, compact: true, glow: false, onTap: () => context.push(ft.route)).stagger(i),
-              if (hasMore)
-                FeatureTile(
-                  feature: const Feature('all', 'Tất cả', Icons.apps_rounded, '', color: Color(0xFF8D8D86)),
-                  badge: allowed.length - grid.length,
-                  compact: true,
-                  glow: false,
-                  onTap: () => showAllFeatures(context, allowed),
-                ).stagger(grid.length),
-            ],
-          ),
+        GridView.count(
+          crossAxisCount: 4,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 6,
+          crossAxisSpacing: 4,
+          childAspectRatio: 1.04,
+          children: [
+            for (final (i, ft) in grid.indexed) FeatureTile(feature: ft, onTap: () => context.push(ft.route)).stagger(i),
+            if (hasMore)
+              FeatureTile(
+                feature: const Feature('all', 'Tất cả', Icons.apps_rounded, '', color: Color(0xFF8D8D86)),
+                badge: allowed.length - grid.length,
+                onTap: () => showAllFeatures(context, allowed),
+              ).stagger(grid.length),
+          ],
         ),
       ],
       'important': <Widget>[if (session.can(Perm.lichTrinh)) const ImportantHomeBlock()],
@@ -582,16 +577,13 @@ class _QuickAction extends StatelessWidget {
 /// Ô chức năng (icon + tên) dùng ở lưới tiện ích trang chủ và bảng "Tất cả".
 /// Ô chức năng. Chức năng cần đăng nhập mà chưa đăng nhập: mờ đi + ổ khoá, bấm vào mở màn đăng nhập.
 class FeatureTile extends ConsumerWidget {
-  const FeatureTile({super.key, required this.feature, required this.onTap, this.badge, this.glow = true, this.compact = false});
+  const FeatureTile({super.key, required this.feature, required this.onTap, this.badge, this.glow = true});
   final Feature feature;
   final VoidCallback onTap;
   final int? badge;
 
   /// Bóng màu dưới icon — tắt trên nền tối kiểu Midnight cho dịu.
   final bool glow;
-
-  /// Thu gọn kích thước ô (dùng trong thẻ Tiện ích trên Tổng quan).
-  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -627,10 +619,10 @@ class FeatureTile extends ConsumerWidget {
                         duration: const Duration(milliseconds: 250),
                         opacity: locked ? 0.45 : 1,
                         child: Container(
-                          width: compact ? 46 : 56,
-                          height: compact ? 46 : 56,
+                          width: 56,
+                          height: 56,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(compact ? 15 : 19),
+                            borderRadius: BorderRadius.circular(19),
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
@@ -647,10 +639,10 @@ class FeatureTile extends ConsumerWidget {
                                 left: 0,
                                 right: 0,
                                 top: 0,
-                                height: compact ? 22 : 26,
+                                height: 26,
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.vertical(top: Radius.circular(compact ? 15 : 19)),
+                                    borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
                                     gradient: LinearGradient(
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
@@ -659,7 +651,7 @@ class FeatureTile extends ConsumerWidget {
                                   ),
                                 ),
                               ),
-                              Center(child: Icon(feature.icon, color: Colors.white, size: compact ? 22 : 26)),
+                              Center(child: Icon(feature.icon, color: Colors.white, size: 26)),
                             ],
                           ),
                         ),
