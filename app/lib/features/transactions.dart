@@ -29,6 +29,7 @@ import '../data/notify_prefs.dart';
 import '../data/session.dart';
 import '../data/savings_goals.dart';
 import '../data/tx_entry.dart';
+import '../data/tx_save_trace.dart';
 import '../providers.dart';
 import 'camera_capture.dart';
 import 'common.dart';
@@ -431,7 +432,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       floatingActionButton: widget.showFab && canAdd
-          ? OpenContainer(
+          // Kiểu ghi rõ: để Dart tự suy luận thì route thành `Never` → đóng form kèm kết quả sẽ ném TypeError (xem OpenCard).
+          ? OpenContainer<Object?>(
               transitionDuration: const Duration(milliseconds: 520),
               transitionType: ContainerTransitionType.fadeThrough,
               closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -444,12 +446,16 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
               closedBuilder: (_, open) => SizedBox(
                 width: 56,
                 height: 56,
-                child: InkWell(
-                  onTap: () {
-                    Haptic.mediumImpact();
-                    open();
-                  },
-                  child: Icon(Icons.add_rounded, color: Theme.of(context).colorScheme.onPrimary, size: 28),
+                // animations 3.x dùng Material của gói material_ui → InkWell cần một Material của Flutter ngay trên nó
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: () {
+                      Haptic.mediumImpact();
+                      open();
+                    },
+                    child: Icon(Icons.add_rounded, color: Theme.of(context).colorScheme.onPrimary, size: 28),
+                  ),
                 ),
               ),
             )
@@ -2317,6 +2323,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   // Giải phóng tài nguyên khi đóng màn (tránh tích tụ khi mở/đóng nhiều lần)
   @override
   void dispose() {
+    _closePending?.finish('closed_by_user');
     _amountFocus.removeListener(_syncKeyboardCalc);
     amount.removeListener(_onAmountChanged);
     _amountFocus.dispose();
@@ -2400,6 +2407,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   bool _saving = false;
   bool _allowExit = false;
   bool _exitConfirming = false;
+
+  /// Id của giao dịch MỚI và quy tắc lặp của lượt nhập này, cố định từ đầu: bấm Lưu lại sau lỗi ghi đè đúng bản ghi đó, không tạo bản thứ hai.
+  String _draftId = newId(), _draftRuleId = newId();
+
+  /// Đã ghi giao dịch nhưng form đang bị màn / hộp thoại khác che → tự đóng khi form hiện lại trên cùng.
+  TxSaveTrace? _closePending;
   late String _initialDraft;
   int _locationGeneration = 0;
   String _draft() => jsonEncode([type, amount.text, toAmount.text, note.text, location.text, latitude, longitude, category?.id, account?.id, toAccount?.id, at.toIso8601String(), eventId, repeatFreq, photos]);
@@ -2592,8 +2605,107 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final trace = _closePending;
+    if (trace == null || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    _closePending = null;
+    // Không pop ngay giữa lúc dựng khung hình.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _closeSaved(ref.read(storeProvider), trace);
+    });
+  }
+
   Future<void> _save({bool again = false}) async {
     if (_saving || _exitConfirming) return;
+    final trace = TxSaveTrace();
+    try {
+      await _runSave(trace, again: again);
+    } catch (e, st) {
+      trace.error(e, st, during: 'save');
+      if (!trace.has(TxSaveStage.written)) {
+        // Chưa ghi gì: giữ nguyên dữ liệu đã nhập để bấm Lưu lại.
+        if (mounted) showToast(context, 'Chưa lưu được giao dịch — thông tin vẫn còn, hãy thử lại', error: true);
+      } else if (mounted && !again && !_allowExit) {
+        _closeSaved(ref.read(storeProvider), trace); // đã ghi: chỉ đóng form, không ghi lại
+      } else {
+        _commit(services.store, trace);
+        if (mounted) setState(() => _saving = false);
+        trace.finish();
+      }
+    } finally {
+      if (!_allowExit) {
+        if (mounted && _saving) setState(() => _saving = false);
+        trace.finish(trace.has(TxSaveStage.written) ? null : 'not_saved');
+      }
+    }
+  }
+
+  /// Việc phụ sau khi giao dịch đã nằm trong kho: lỗi thì ghi nhật ký rồi đi tiếp, không được giữ form lại.
+  bool _afterWrite(TxSaveTrace trace, String step, void Function() run) {
+    try {
+      run();
+      return true;
+    } catch (e, st) {
+      trace.error(e, st, during: step);
+      return false;
+    }
+  }
+
+  /// Ghi giao dịch. Lỗi giữa chừng → trả bản ghi về như trước khi bấm Lưu rồi báo lỗi lên trên.
+  Map<String, dynamic> _writeTxn(LocalStore store, String id, Map<String, dynamic> data, TxSaveTrace trace) {
+    final before = store.getAny(E.transactions, id);
+    final dirty = store.isDirty(E.transactions, id);
+    try {
+      return store.put(E.transactions, {...data, 'id': id}, notify: false);
+    } catch (_) {
+      _afterWrite(trace, 'rollback', () => store.restoreLocal(E.transactions, id, before, dirty: dirty));
+      rethrow;
+    }
+  }
+
+  void _commit(LocalStore store, TxSaveTrace trace) {
+    if (_afterWrite(trace, 'commit', store.commit)) trace.mark(TxSaveStage.committed);
+  }
+
+  /// Giao dịch đã ghi xong → đóng form, KHÔNG bao giờ ghi lại. Không trả kết quả: nơi mở form đọc giao dịch từ kho trên máy.
+  void _closeSaved(LocalStore store, TxSaveTrace trace) {
+    final route = ModalRoute.of(context);
+    if (route == null || route.isFirst) {
+      // Không có màn nào phía sau để về: mở khoá form (bấm Lưu tiếp chỉ cập nhật đúng giao dịch này).
+      _commit(store, trace);
+      setState(() {
+        _allowExit = _saving = false;
+        _initialDraft = _draft();
+      });
+      trace.finish('no_route_below');
+      return;
+    }
+    setState(() => _allowExit = true); // Back / vuốt cũng rời được, không hỏi "Bỏ thay đổi?"
+    if (!route.isCurrent) {
+      _closePending = trace;
+      _commit(store, trace);
+      return;
+    }
+    trace.mark(TxSaveStage.navStart);
+    if (!_afterWrite(trace, 'pop', Navigator.of(context).pop)) {
+      _commit(store, trace);
+      setState(() => _saving = false);
+      trace.finish('not_closed');
+      return;
+    }
+    route.completed.then((_) => trace.mark(TxSaveStage.navDone));
+    // Đợi hiệu ứng đóng màn xong (tối đa 600 ms) rồi mới báo cập nhật + đồng bộ.
+    unawaited(
+      route.completed.timeout(const Duration(milliseconds: 600), onTimeout: () => null).whenComplete(() {
+        if (!trace.has(TxSaveStage.committed)) _commit(store, trace);
+        trace.finish();
+      }),
+    );
+  }
+
+  Future<void> _runSave(TxSaveTrace trace, {required bool again}) async {
     if (_calcOp != null && _calcLeft != null) {
       _evalCalc();
       if (_calcOp != null) return;
@@ -2601,7 +2713,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final f = ref.read(financeProvider);
     final store = ref.read(storeProvider);
     final value = parseAmount(amount.text);
-    if (!value.isFinite || value <= 0) { showToast(context, ocrBusy ? 'Đang đọc ảnh — chờ chút hoặc nhập số tiền' : 'Nhập số tiền', error: true); return; }
+    if (!value.isFinite || value <= 0) {
+      showToast(context, ocrBusy ? 'Đang đọc ảnh — chờ chút hoặc nhập số tiền' : 'Nhập số tiền', error: true);
+      return;
+    }
     if (_requiredCurrency != null) {
       // NV04: kiểm tra lại lúc lưu (tài khoản có thể vừa đổi / bị lưu trữ ngay trước khi bấm Lưu).
       final fresh = f.account(account?.id);
@@ -2611,8 +2726,14 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       }
       account = fresh;
     }
-    if (account == null) { showToast(context, 'Chọn tài khoản', error: true); return; }
-    if (type != TxType.transfer && category == null) { showToast(context, 'Chọn danh mục', error: true); return; }
+    if (account == null) {
+      showToast(context, 'Chọn tài khoản', error: true);
+      return;
+    }
+    if (type != TxType.transfer && category == null) {
+      showToast(context, 'Chọn danh mục', error: true);
+      return;
+    }
     if (type == TxType.transfer && (toAccount == null || toAccount!.id == account!.id)) {
       showToast(context, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
       return;
@@ -2625,23 +2746,35 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       showToast(context, transfer.error!, error: true);
       return;
     }
+    trace.mark(TxSaveStage.validated);
     setState(() => _saving = true);
-    try {
-    final duplicate = widget.id == null && Finance(store).transactions.any((t) =>
-      t.type == type && t.amount == value && t.accountId == account!.id &&
-      t.categoryId == (type == TxType.transfer ? null : category?.id) &&
-      t.toAccountId == (type == TxType.transfer ? toAccount?.id : null) &&
-      (t.note ?? '').trim() == note.text.trim() &&
-      t.occurredAt.difference(at).inSeconds.abs() <= 120);
+    final id = widget.id ?? _presetId ?? _draftId;
+    final duplicate =
+        widget.id == null &&
+        Finance(store).transactions.any(
+          (t) =>
+              t.id != id &&
+              t.type == type &&
+              t.amount == value &&
+              t.accountId == account!.id &&
+              t.categoryId == (type == TxType.transfer ? null : category?.id) &&
+              t.toAccountId == (type == TxType.transfer ? toAccount?.id : null) &&
+              (t.note ?? '').trim() == note.text.trim() &&
+              t.occurredAt.difference(at).inSeconds.abs() <= 120,
+        );
     if (duplicate) {
-      final proceed = await confirm(context, 'Giao dịch có thể bị trùng', message: 'Đã có giao dịch tương tự trong vòng 2 phút. Bạn vẫn muốn lưu?', ok: 'Vẫn lưu');
+      final proceed = await confirm(
+        context,
+        'Giao dịch có thể bị trùng',
+        message: 'Đã có giao dịch tương tự trong vòng 2 phút. Bạn vẫn muốn lưu?',
+        ok: 'Vẫn lưu',
+      );
       if (!mounted || !proceed) return;
     }
+    trace.mark(TxSaveStage.duplicateChecked);
     // Ghi xuống máy NGAY (không mất dữ liệu) nhưng CHƯA báo cho các màn khác: báo sau khi màn này trượt ra xong,
     // để các màn phía sau (Trang chủ, Giao dịch, Thống kê…) không dựng lại / tính lại đúng lúc đang chạy hiệu ứng đóng.
-    final saved = store.put(E.transactions, notify: false, {
-      if (widget.id != null) 'id': widget.id,
-      if (widget.id == null && _presetId != null) 'id': _presetId,
+    final saved = _writeTxn(store, id, {
       'type': type,
       'amount': value,
       'currencyCode': account!.currencyCode,
@@ -2658,67 +2791,84 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       'latitude': location.text.trim().isEmpty ? null : latitude,
       'longitude': location.text.trim().isEmpty ? null : longitude,
       'eventId': eventId,
-    });
+    }, trace);
+    trace.mark(TxSaveStage.written);
 
     // Ảnh đính kèm
-    final existing = store.all(E.attachments).map(Attachment.new).where((a) => a.ownerId == saved['id']).toList();
-    for (final a in existing.where((a) => !photos.contains(a.fileId))) {
-      store.remove(E.attachments, a.id, notify: false);
-    }
-    // Ảnh gợi ý chỉ được lưu vào máy / xếp hàng tải lên lúc này (đã xác nhận lưu giao dịch).
     final recent = widget.id == null ? _recentUse : null;
-    final recentFid = recent?.bytes == null ? null : store.addFile(recent!.bytes!, 'image/jpeg', name: 'anh_gan_nhat.jpg');
-    for (final (i, fid) in [...photos, ?recentFid].indexed) {
-      if (existing.any((a) => a.fileId == fid)) continue;
-      store.put(E.attachments, {'ownerType': 1, 'ownerId': saved['id'], 'fileId': fid, 'sortOrder': i}, notify: false);
+    final attached = _afterWrite(trace, 'attachments', () {
+      final existing = store.all(E.attachments).map(Attachment.new).where((a) => a.ownerId == saved['id']).toList();
+      for (final a in existing.where((a) => !photos.contains(a.fileId))) {
+        store.remove(E.attachments, a.id, notify: false);
+      }
+      // Ảnh gợi ý chỉ được lưu vào máy / xếp hàng tải lên lúc này (đã xác nhận lưu giao dịch).
+      final recentFid = recent?.bytes == null ? null : store.addFile(recent!.bytes!, 'image/jpeg', name: 'anh_gan_nhat.jpg');
+      for (final (i, fid) in [...photos, ?recentFid].indexed) {
+        if (existing.any((a) => a.fileId == fid)) continue;
+        store.put(E.attachments, {'ownerType': 1, 'ownerId': saved['id'], 'fileId': fid, 'sortOrder': i}, notify: false);
+      }
+    });
+    if (attached) {
+      trace.mark(TxSaveStage.attachments);
+    } else {
+      showToast(context, 'Đã lưu giao dịch nhưng chưa đính kèm được ảnh — mở lại giao dịch để thêm', error: true);
     }
 
-    store.setMeta('lastAccountId', account!.id); // nhớ nguồn tiền vừa dùng
-    // Ảnh gợi ý đọc được và giao dịch đã lưu → lần sau xếp ảnh này sau (theo tài khoản). OCR lỗi / gỡ ảnh → không đánh dấu.
-    if (recent != null && photoOcr.containsKey(recent.key)) RecentPhotoPrefs.markUsed(store, ref.read(sessionProvider).userId, recent.assetId);
-    // Đã lưu: kết quả quét còn đang chạy (nếu có) không được ghi vào giao dịch / form sau này.
-    _ocrGen++;
-    ocrBusy = false;
-    if (widget.id == null && type == TxType.expense && TxEntry.mode(store) == TxEntryMode.last) TxEntry.remember(store, usedCamera: _usedScan);
+    _afterWrite(trace, 'remember', () {
+      store.setMeta('lastAccountId', account!.id); // nhớ nguồn tiền vừa dùng
+      // Ảnh gợi ý đọc được và giao dịch đã lưu → lần sau xếp ảnh này sau (theo tài khoản). OCR lỗi / gỡ ảnh → không đánh dấu.
+      if (recent != null && photoOcr.containsKey(recent.key)) RecentPhotoPrefs.markUsed(store, ref.read(sessionProvider).userId, recent.assetId);
+      // Đã lưu: kết quả quét còn đang chạy (nếu có) không được ghi vào giao dịch / form sau này.
+      _ocrGen++;
+      ocrBusy = false;
+      if (widget.id == null && type == TxType.expense && TxEntry.mode(store) == TxEntryMode.last) TxEntry.remember(store, usedCamera: _usedScan);
+    });
     // Vị trí chưa lấy xong lúc bấm Lưu → về sau thì gắn thêm vào giao dịch vừa lưu.
     if (widget.id == null && location.text.trim().isEmpty && _autoLocation != null) {
-      final id = saved['id'] as String;
       _autoLocation!.then((r) {
         final cur = store.get(E.transactions, id);
         if (r == null || cur == null || cur['deletedAt'] != null || cur['location'] != null || store.meta('txAutoLocation') == 'off') return;
         store.put(E.transactions, {'id': id, 'location': r.address, 'latitude': r.latitude, 'longitude': r.longitude});
       });
     }
-    if (widget.id == null && repeatFreq != 'NONE') {
-      // NV06: lưu ngày neo (ngày của kỳ đầu) để các kỳ sau không trôi sau tháng ngắn.
-      final rrule = Recurrence.build(repeatFreq, monthDay: at.day) ?? 'FREQ=MONTHLY';
-      final nextAt = Recurrence.nextOccurrence(rrule, at);
-      final tpl = jsonEncode({
-        'type': type,
-        'amount': value,
-        'currencyCode': account!.currencyCode,
-        'accountId': account!.id,
-        if (type == TxType.transfer && toAccount != null) 'toAccountId': toAccount!.id,
-        if (type != TxType.transfer && category != null) 'categoryId': category!.id,
-        if (note.text.trim().isNotEmpty) 'note': note.text.trim(),
-        if (location.text.trim().isNotEmpty) 'location': location.text.trim(),
-        if (location.text.trim().isNotEmpty && latitude != null) 'latitude': latitude,
-        if (location.text.trim().isNotEmpty && longitude != null) 'longitude': longitude,
-      });
-      store.put(E.recurringRules, notify: false, {
-        'name': note.text.trim().isNotEmpty ? note.text.trim() : (category?.name ?? 'Giao dịch định kỳ'),
-        'templateJson': tpl,
-        'rRule': rrule,
-        'nextRunAt': toIso8601WithOffset(nextAt),
-        'isActive': true,
-      });
-    }
-    Haptic.lightImpact();
+    final ruled =
+        widget.id != null ||
+        repeatFreq == 'NONE' ||
+        _afterWrite(trace, 'recurring', () {
+          // NV06: lưu ngày neo (ngày của kỳ đầu) để các kỳ sau không trôi sau tháng ngắn.
+          final rrule = Recurrence.build(repeatFreq, monthDay: at.day) ?? 'FREQ=MONTHLY';
+          final nextAt = Recurrence.nextOccurrence(rrule, at);
+          final tpl = jsonEncode({
+            'type': type,
+            'amount': value,
+            'currencyCode': account!.currencyCode,
+            'accountId': account!.id,
+            if (type == TxType.transfer && toAccount != null) 'toAccountId': toAccount!.id,
+            if (type != TxType.transfer && category != null) 'categoryId': category!.id,
+            if (note.text.trim().isNotEmpty) 'note': note.text.trim(),
+            if (location.text.trim().isNotEmpty) 'location': location.text.trim(),
+            if (location.text.trim().isNotEmpty && latitude != null) 'latitude': latitude,
+            if (location.text.trim().isNotEmpty && longitude != null) 'longitude': longitude,
+          });
+          store.put(E.recurringRules, notify: false, {
+            'id': _draftRuleId,
+            'name': note.text.trim().isNotEmpty ? note.text.trim() : (category?.name ?? 'Giao dịch định kỳ'),
+            'templateJson': tpl,
+            'rRule': rrule,
+            'nextRunAt': toIso8601WithOffset(nextAt),
+            'isActive': true,
+          });
+        });
+    if (!ruled) showToast(context, 'Đã lưu giao dịch nhưng chưa tạo được lịch lặp', error: true);
+    unawaited(Haptic.lightImpact());
     // Finance mới (đọc theo phiên bản bảng hiện tại) — provider chưa được báo nên bản cũ chưa có giao dịch vừa lưu.
-    for (final w in Finance(store).budgetWarnings(Txn(saved))) {
-      ref.read(notifierProvider).show('Cảnh báo định mức', w, inApp: false, kind: NotifyKind.finance);
-      showToast(context, w, error: w.startsWith('Đã vượt'));
-    }
+    final budgeted = _afterWrite(trace, 'budget', () {
+      for (final w in Finance(store).budgetWarnings(Txn(saved))) {
+        ref.read(notifierProvider).show('Cảnh báo định mức', w, inApp: false, kind: NotifyKind.finance);
+        showToast(context, w, error: w.startsWith('Đã vượt'));
+      }
+    });
+    if (budgeted) trace.mark(TxSaveStage.budget);
     final now = DateTime.now();
     if (at.year != now.year || at.month != now.month) {
       showToast(context, 'Đã lưu giao dịch vào ngày ${Fmt.dateShort(at)}');
@@ -2726,22 +2876,49 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     if (again && widget.id == null) {
       _presetId = null; // giao dịch tiếp theo là giao dịch thường (id mới, không ràng buộc kế hoạch)
       _requiredCurrency = null;
-      store.commit();
+      _draftId = newId();
+      _draftRuleId = newId();
+      _commit(store, trace);
       ++_locationGeneration;
       _autoLocation = null;
       final backToCamera = _cameraFirst && _fromCamera;
       _ocrWriting = true;
       setState(() {
-        amount.clear(); toAmount.clear(); note.clear(); location.clear();
-        latitude = null; longitude = null; category = null; toAccount = null;
-        eventId = null; repeatFreq = 'NONE'; photos = []; removedAttachments = [];
-        ocrCandidates = []; ocrSuggestedDate = null; photoOcr.clear(); _imageSigs.clear();
-        _ocrSum = null; _dirHint = null; _scanNotice = null; _autoCategory = null;
-        _recentUse = null; _recentHidden = false; _recentRound++;
-        _typeUser = widget.preset['typeChosen'] == true; _typeEdits = 0;
-        _calcLeft = null; _calcOp = null; _expandedParentId = null; _typed = false;
-        at = atDay(at); _initialDraft = _draft();
-        _amountUser = false; _amountEdits = 0; _usedScan = false; _fromCamera = false;
+        amount.clear();
+        toAmount.clear();
+        note.clear();
+        location.clear();
+        latitude = null;
+        longitude = null;
+        category = null;
+        toAccount = null;
+        eventId = null;
+        repeatFreq = 'NONE';
+        photos = [];
+        removedAttachments = [];
+        ocrCandidates = [];
+        ocrSuggestedDate = null;
+        photoOcr.clear();
+        _imageSigs.clear();
+        _ocrSum = null;
+        _dirHint = null;
+        _scanNotice = null;
+        _autoCategory = null;
+        _recentUse = null;
+        _recentHidden = false;
+        _recentRound++;
+        _typeUser = widget.preset['typeChosen'] == true;
+        _typeEdits = 0;
+        _calcLeft = null;
+        _calcOp = null;
+        _expandedParentId = null;
+        _typed = false;
+        at = atDay(at);
+        _initialDraft = _draft();
+        _amountUser = false;
+        _amountEdits = 0;
+        _usedScan = false;
+        _fromCamera = false;
         if (backToCamera) _camera = true;
       });
       _ocrWriting = false;
@@ -2756,31 +2933,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       showToast(context, 'Đã lưu, nhập giao dịch tiếp theo');
       return;
     }
-    // Đã ghi xong. Đóng đúng route của form, không phụ thuộc vào maybePop
-    // (yêu cầu có thể đã được xử lý nhưng route vẫn còn trên màn hình).
-    final route = ModalRoute.of(context);
-    final navigator = Navigator.of(context);
-    setState(() => _allowExit = true);
-    try {
-      if (route != null && route.isCurrent && navigator.canPop()) {
-        // Các màn lịch và nút + không cần kết quả. Chỉ trả ID cho luồng đi chợ.
-        if (_presetId != null) {
-          navigator.pop<String>(saved['id'] as String);
-        } else {
-          navigator.pop();
-        }
-      }
-    } finally {
-      // Không ghi lại giao dịch nếu có lớp phủ. Cho phép quay lại bằng nút Back.
-      if (route == null || route.isActive) {
-        store.commit();
-      } else {
-        unawaited(route.completed.timeout(const Duration(milliseconds: 600), onTimeout: () => null).whenComplete(store.commit));
-      }
-    }
-    } finally {
-      if (mounted && !_allowExit) setState(() => _saving = false);
-    }
+    _closeSaved(store, trace);
   }
 
   /// Danh mục cha hay dùng nhất của loại hiện tại (đếm theo cả giao dịch của các danh mục con), tối đa [n].

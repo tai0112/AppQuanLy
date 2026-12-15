@@ -1244,7 +1244,9 @@ class OpenCard extends StatelessWidget {
     // ĐẶC của bề mặt cha → lúc biến hình không lộ nền trong suốt / màn cũ.
     final closed = embedded ? Colors.transparent : (color ?? BackdropSkin.of(context)?.cardColor ?? cardBaseOf(scheme, theme.brightness == Brightness.dark));
     final middle = embedded ? (scope?.fill ?? solid) : (closed.a < 1 ? Color.alphaBlend(closed, solid) : closed);
-    return OpenContainer(
+    // PHẢI ghi rõ kiểu: tham số kiểu chỉ xuất hiện ở vị trí nghịch biến nên Dart suy luận `OpenContainer<Never>`; khi đó mọi lệnh
+    // pop(giá trị) trong [page] ném TypeError giữa chừng → màn không đóng và Navigator bị kẹt (lỗi form giao dịch bản 1.1.1–1.1.2).
+    return OpenContainer<Object?>(
       transitionDuration: Motion.of(context) ? const Duration(milliseconds: 150) : const Duration(milliseconds: 520),
       transitionType: ContainerTransitionType.fadeThrough,
       closedElevation: 0,

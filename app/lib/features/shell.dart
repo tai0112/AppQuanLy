@@ -129,7 +129,8 @@ class _AppShellState extends ConsumerState<AppShell> {
         child: KeyedSubtree(key: ValueKey(current.id), child: _pages[current.id]!),
       ),
       floatingActionButton: canAdd && (current.id == 'home' || current.id == 'transactions')
-          ? OpenContainer(
+          // Kiểu ghi rõ, không để suy luận thành `Never` (xem OpenCard)
+          ? OpenContainer<Object?>(
               transitionDuration: const Duration(milliseconds: 520),
               transitionType: ContainerTransitionType.fadeThrough,
               closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -140,12 +141,16 @@ class _AppShellState extends ConsumerState<AppShell> {
               openElevation: 0,
               openBuilder: (c, _) =>
                   TransactionEditPage(type: 1, preset: {if (current.id == 'transactions' && txAddDate.value != null) 'date': txAddDate.value!}),
-              closedBuilder: (c, open) => InkWell(
-                onTap: () {
-                  Haptic.mediumImpact();
-                  open();
-                },
-                child: SizedBox(width: 60, height: 60, child: Icon(Icons.add_rounded, size: 30, color: Theme.of(context).colorScheme.onPrimary)),
+              // animations 3.x dùng Material của gói material_ui → InkWell cần một Material của Flutter ngay trên nó
+              closedBuilder: (c, open) => Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () {
+                    Haptic.mediumImpact();
+                    open();
+                  },
+                  child: SizedBox(width: 60, height: 60, child: Icon(Icons.add_rounded, size: 30, color: Theme.of(context).colorScheme.onPrimary)),
+                ),
               ),
             )
           : null,
