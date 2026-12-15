@@ -2756,17 +2756,28 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       showToast(context, 'Đã lưu, nhập giao dịch tiếp theo');
       return;
     }
-    _allowExit = true;
+    // Đã ghi xong. Đóng đúng route của form, không phụ thuộc vào maybePop
+    // (yêu cầu có thể đã được xử lý nhưng route vẫn còn trên màn hình).
     final route = ModalRoute.of(context);
-    setState(() {});
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) { store.commit(); return; }
-    await Navigator.of(context).maybePop(saved['id']).then((popped) {
-      if (!popped) { store.commit(); if (mounted) setState(() { _saving = false; _allowExit = false; _initialDraft = _draft(); }); return; }
-      // Đợi hiệu ứng đóng màn xong (tối đa 600 ms) rồi mới báo cập nhật + đồng bộ.
-      final done = route is TransitionRoute ? (route as TransitionRoute).completed : Future<void>.delayed(const Duration(milliseconds: 350));
-      done.timeout(const Duration(milliseconds: 600), onTimeout: () => null).whenComplete(store.commit);
-    });
+    final navigator = Navigator.of(context);
+    setState(() => _allowExit = true);
+    try {
+      if (route != null && route.isCurrent && navigator.canPop()) {
+        // Các màn lịch và nút + không cần kết quả. Chỉ trả ID cho luồng đi chợ.
+        if (_presetId != null) {
+          navigator.pop<String>(saved['id'] as String);
+        } else {
+          navigator.pop();
+        }
+      }
+    } finally {
+      // Không ghi lại giao dịch nếu có lớp phủ. Cho phép quay lại bằng nút Back.
+      if (route == null || route.isActive) {
+        store.commit();
+      } else {
+        unawaited(route.completed.timeout(const Duration(milliseconds: 600), onTimeout: () => null).whenComplete(store.commit));
+      }
+    }
     } finally {
       if (mounted && !_allowExit) setState(() => _saving = false);
     }
