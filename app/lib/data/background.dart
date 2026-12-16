@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
@@ -13,8 +14,11 @@ import 'models.dart';
 import 'net_worth_snapshotter.dart';
 import 'notify_intent.dart';
 import 'notify_prefs.dart';
+import 'post_streak.dart';
 import 'reminder_coordinator.dart';
 import 'time_config.dart';
+import 'weather.dart';
+import 'widget_config.dart';
 
 /// Việc chạy nền khi app mở:
 ///  - Nhận sự kiện realtime → hiện thông báo, kích hoạt đồng bộ
@@ -122,56 +126,224 @@ int chatNotificationId(String conversationId) {
 
 int _widgetEpoch = 0;
 
+/// Bộ nhớ tạm trong RAM cho Thời tiết và Chuỗi tin bài để widget đọc dữ liệu thật đã tải (không tự gọi API).
+class WidgetRuntimeCache {
+  static WeatherForecast? weather;
+  static String? weatherLabel;
+  static PostStreakState? streak;
+}
+
 /// Dữ liệu chuẩn bị ghi xuống Home Widget (tách hàm thuần để dễ kiểm thử trên mọi nền tảng).
 @visibleForTesting
-Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now}) {
+Map<String, Object> buildHomeWidgetPayload(
+  Services s, {
+  DateTime? now,
+  WeatherForecast? weather,
+  String? weatherLabel,
+  PostStreakState? streak,
+}) {
   final clock = now ?? DateTime.now();
   final f = Finance(s.store);
   final (from, to) = f.monthRange(clock);
   final t = f.totals(f.inRange(from, to));
   final love = s.store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
   final today = dateOnly(clock);
-  final hideMoney = HomeLayout.of(s.store).hideMoney;
+  final globalHideMoney = HomeLayout.of(s.store).hideMoney;
   String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-  // Lịch 7 ngày tới (mỗi dòng: ngày|giờ|tiêu đề) → widget tự lọc "hôm nay" kể cả khi app không mở qua ngày mới.
+
+  // Lịch 7 ngày tới + danh sách ngày có sự kiện trong tháng hiện tại (cho lịch tháng 03 Lịch trình).
   final events =
       s.store
           .all(E.events)
           .map(EventRec.new)
-          .expand((e) => Recurrence.occurrences(e, today, today.add(const Duration(days: 7))).map((o) => (o, e.title)))
+          .expand((e) => Recurrence.occurrences(e, today, today.add(const Duration(days: 7))).map((o) => (o, e.title, e.isAllDay)))
           .toList()
         ..sort((a, b) => a.$1.compareTo(b.$1));
-  final lines = events.take(40).map((x) => '${day(x.$1)}|${Fmt.time(x.$1)}|${x.$2.replaceAll(RegExp(r'[\r\n]+'), ' ')}').join('\n');
-  // Chi tiêu từng ngày cho biểu đồ cột (bao trọn kỳ tháng + tuần hiện tại) — widget tự cắt theo Tuần/Tháng.
+  final lines = events.take(40).map((x) => '${day(x.$1)}|${x.$3 ? 'Cả ngày' : Fmt.time(x.$1)}|${x.$2.replaceAll(RegExp(r'[\r\n]+'), ' ')}').join('\n');
+
+  final monthStart = DateTime(today.year, today.month, 1);
+  final monthEndCal = DateTime(today.year, today.month + 1, 1);
+  final monthEventDays = <int>{};
+  for (final e in s.store.all(E.events).map(EventRec.new)) {
+    for (final o in Recurrence.occurrences(e, monthStart, monthEndCal)) {
+      monthEventDays.add(o.day);
+    }
+  }
+
+  // Chi tiêu 7 ngày gần nhất + kỳ tháng/tuần cho 02 Tài chính.
   final tc = TimeConfig.of(s.store);
   final ws = tc.weekStart(today);
   final cFrom = ws.isBefore(from) ? ws : from;
   final wEnd = ws.add(const Duration(days: 7));
   final cTo = wEnd.isAfter(to) ? wEnd : to;
   final daily = <String, double>{};
-  if (!hideMoney) {
+  if (!globalHideMoney) {
     for (final tx in f.inRange(cFrom, cTo)) {
       if (tx.type == TxType.expense) daily.update(day(f.at(tx)), (v) => v + f.toBase(tx), ifAbsent: () => f.toBase(tx));
     }
   }
+  final sevenDaysAgo = today.subtract(const Duration(days: 6));
+  final daily7 = <Map<String, Object>>[];
+  const dowLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+  for (var i = 0; i < 7; i++) {
+    final d = sevenDaysAgo.add(Duration(days: i));
+    var sum = 0.0;
+    if (!globalHideMoney) {
+      for (final tx in f.inRange(d, d.add(const Duration(days: 1)))) {
+        if (tx.type == TxType.expense) sum += f.toBase(tx);
+      }
+    }
+    daily7.add({'iso': day(d), 'label': dowLabels[d.weekday - 1], 'amount': sum});
+  }
+
+  // Xu hướng số dư từ NetWorthSnapshots (chỉ dùng nếu có >= 2 mốc).
+  final snapshots = s.store.all(E.netWorthSnapshots).where((m) => m['netWorth'] is num && m['date'] is String).toList()
+    ..sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+  final balanceTrend = globalHideMoney
+      ? const <double>[]
+      : snapshots.reversed.take(7).toList().reversed.map((m) => (m['netWorth'] as num).toDouble()).toList();
+
+  // Hũ tiết kiệm cho 07 Hũ tiết kiệm.
+  final jars = s.store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).map((j) {
+    final saved = f.jarSaved(j.id);
+    final pct = j.target > 0 ? (saved / j.target).clamp(0.0, 1.0) : (saved > 0 ? 1.0 : 0.0);
+    return {
+      'id': j.id,
+      'name': j.name,
+      'saved': globalHideMoney ? 0.0 : saved,
+      'savedText': globalHideMoney ? '••••••' : f.money(saved, j.currencyCode),
+      'target': globalHideMoney ? 0.0 : j.target,
+      'targetText': globalHideMoney ? '••••••' : (j.target > 0 ? f.money(j.target, j.currencyCode) : ''),
+      'pct': pct,
+      'pctInt': (pct * 100).round(),
+      'hasTarget': j.target > 0,
+    };
+  }).toList();
+
+  // Mốc kỷ niệm tình yêu kế tiếp cho 04 Tình yêu.
+  String? nextLoveMilestone;
+  int? nextLoveDays;
+  if (love != null) {
+    final ms = Love.milestones(love.startDate, count: 1).firstOrNull;
+    if (ms != null) {
+      nextLoveMilestone = ms.label;
+      nextLoveDays = dateOnly(ms.date).difference(today).inDays;
+    }
+  }
+
+  // Thời tiết (từ RAM cache, không tự gọi API).
+  final w = weather ?? WidgetRuntimeCache.weather;
+  final wLabel = weatherLabel ?? WidgetRuntimeCache.weatherLabel ?? '';
+  final nowCur = w?.current;
+  final nowUtc = clock.toUtc();
+  final wMap = w == null || nowCur == null
+      ? null
+      : {
+          'label': wLabel,
+          'temp': nowCur.temperature != null ? '${nowCur.temperature!.round()}°' : '--°',
+          'cond': nowCur.description,
+          'code': nowCur.condition,
+          'minMax': w.daily.isNotEmpty && w.daily.first.max != null && w.daily.first.min != null
+              ? '${w.daily.first.max!.round()}° / ${w.daily.first.min!.round()}°'
+              : '',
+          'hourly': [
+            for (final h in w.hourly.where((x) => x.time.isAfter(nowUtc.subtract(const Duration(minutes: 30)))).take(3))
+              {
+                'hour': '${w.local(h.time).hour.toString().padLeft(2, '0')}h',
+                'temp': h.temperature != null ? '${h.temperature!.round()}°' : '--°',
+                'code': h.condition,
+              },
+          ],
+          'daily': [
+            for (final d in w.daily.skip(1).take(3))
+              {
+                'day': dowLabels[d.date.weekday - 1],
+                'min': d.min != null ? '${d.min!.round()}°' : '--°',
+                'max': d.max != null ? '${d.max!.round()}°' : '--°',
+                'code': d.condition,
+              },
+          ],
+        };
+
+  // Chuỗi tin bài (từ server state, không tự tính lại).
+  final st = streak ?? WidgetRuntimeCache.streak;
+  final streakMap = st == null
+      ? null
+      : {
+          'currentDays': st.currentDays,
+          'longestDays': st.longestDays,
+          'postedToday': st.postedToday,
+        };
+
+  final profiles = WidgetConfigStore.load(s.store);
+  final defaultProfileId = WidgetConfigStore.defaultProfileId(s.store, profiles);
   final cur = f.currency(f.baseCurrency);
+
+  final payloadV2 = {
+    'v': 2,
+    'updatedAt': clock.toIso8601String(),
+    'expiresAt': day(to),
+    'loggedIn': s.session.isLoggedIn,
+    'globalHideMoney': globalHideMoney,
+    'defaultProfileId': defaultProfileId,
+    'profiles': [for (final p in profiles) p.toJson()],
+    'overview': {
+      'monthLabel': 'Tháng ${Fmt.month(from)}',
+      'monthEnd': day(to),
+      'monthExpense': globalHideMoney ? '••••••' : f.money(t.expense),
+      'monthIncome': globalHideMoney ? '••••••' : f.money(t.income),
+      'totalBalance': globalHideMoney ? '••••••' : f.money(f.totalBalance),
+      'loveStart': love == null ? '' : day(love.startDate),
+      'loveDays': love == null ? 0 : Love.days(love.startDate),
+    },
+    'finance': {
+      'totalBalance': globalHideMoney ? '••••••' : f.money(f.totalBalance),
+      'monthExpense': globalHideMoney ? '••••••' : f.money(t.expense),
+      'monthIncome': globalHideMoney ? '••••••' : f.money(t.income),
+      'daily7': daily7,
+      'balanceTrend': balanceTrend,
+    },
+    'schedule': {
+      'todayIso': day(today),
+      'month': today.month,
+      'year': today.year,
+      'monthEventDays': (monthEventDays.toList()..sort()),
+      'events': lines,
+    },
+    'love': {
+      'startDate': love == null ? '' : day(love.startDate),
+      'days': love == null ? 0 : Love.days(love.startDate),
+      'partnerName': love?.partnerName ?? '',
+      'myName': (s.session.user?['displayName'] as String?) ?? '',
+      'nextMilestone': nextLoveMilestone ?? '',
+      'nextMilestoneDays': nextLoveDays ?? 0,
+    },
+    'weather': wMap,
+    'streak': streakMap,
+    'jars': jars,
+  };
+
   return {
-    'daily_expense': hideMoney ? '' : daily.entries.map((e) => '${e.key}|${e.value}').join('\n'),
+    'daily_expense': globalHideMoney ? '' : daily.entries.map((e) => '${e.key}|${e.value}').join('\n'),
     'first_day_of_week': tc.firstDayOfWeek,
     'month_start_day': f.monthStartDay,
     'cur_symbol': cur?.symbol ?? f.baseCurrency,
     'cur_before': cur?.symbolBefore ?? false,
     'cur_decimals': cur?.decimals ?? 0,
-    'hide_money': hideMoney,
+    'hide_money': globalHideMoney,
     'month_label': 'Tháng ${Fmt.month(from)}',
-    'month_end': day(to), // hết kỳ → widget ẩn số cũ
-    'month_expense': hideMoney ? '••••••' : f.money(t.expense),
-    'month_income': hideMoney ? '••••••' : f.money(t.income),
+    'month_end': day(to),
+    'month_expense': globalHideMoney ? '••••••' : f.money(t.expense),
+    'month_income': globalHideMoney ? '••••••' : f.money(t.income),
     'love_start': love == null ? '' : day(love.startDate),
     'events': lines,
     'important': _widgetImportant(s, today, day),
+    'widget_payload_v2': jsonEncode(payloadV2),
   };
 }
+
+/// Gọi làm mới widget ngay lập tức (dùng khi người dùng đổi cấu hình trong Cài đặt → Widget).
+Future<void> refreshHomeWidgetNow(Services s) => _updateHomeWidget(s, ++_widgetEpoch);
 
 Future<void> _updateHomeWidget(Services s, [int? epoch]) async {
   if (kIsWeb) return;

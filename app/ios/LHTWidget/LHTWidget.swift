@@ -1,194 +1,1039 @@
-// Widget màn hình chính iOS cho LinTin (WidgetKit + SwiftUI).
-// Target LHTWidget (vn.lht.lintin.LHTWidget) dùng chung App Group "group.vn.lht.money".
-// Dữ liệu do app Flutter ghi qua HomeWidget.saveWidgetData (lib/data/background.dart).
+// Widget màn hình chính & màn hình khoá iOS cho LinTin (WidgetKit + SwiftUI).
+// Hỗ trợ 8 loại × 3 cỡ (Small/Medium/Large) × 5 chủ đề (A Midnight, B Sương mai, D Tối giản, G Anh đào, H Mèo đêm).
+// Tương thích iOS 15.5+ (StaticConfiguration) và iOS 17+ (chọn cấu hình riêng từng widget qua AppIntent).
 
 import SwiftUI
 import WidgetKit
+#if canImport(AppIntents)
+import AppIntents
+#endif
 
 private let appGroup = "group.vn.lht.money"
 
+// MARK: - Models & Payload
+
+enum WidgetKindCode: String {
+    case overview, finance, schedule, love, weather, streak, jars, quickActions
+}
+
+enum WidgetThemeCode: String {
+    case midnight, morning, minimal, sakura, nightCat
+}
+
+struct ThemePalette {
+    let code: WidgetThemeCode
+    let bg1: Color
+    let bg2: Color
+    let fg: Color
+    let muted: Color
+    let accent: Color
+    let cardTint: Color
+
+    static func of(_ code: WidgetThemeCode) -> ThemePalette {
+        switch code {
+        case .midnight:
+            return ThemePalette(
+                code: .midnight,
+                bg1: Color(red: 0.055, green: 0.129, blue: 0.251),
+                bg2: Color(red: 0.102, green: 0.227, blue: 0.420),
+                fg: .white,
+                muted: Color.white.opacity(0.74),
+                accent: Color(red: 0.408, green: 0.910, blue: 0.710),
+                cardTint: Color.white.opacity(0.10)
+            )
+        case .morning:
+            return ThemePalette(
+                code: .morning,
+                bg1: Color(red: 0.992, green: 0.949, blue: 0.918),
+                bg2: Color(red: 0.961, green: 0.847, blue: 0.776),
+                fg: Color(red: 0.114, green: 0.161, blue: 0.267),
+                muted: Color(red: 0.114, green: 0.161, blue: 0.267).opacity(0.68),
+                accent: Color(red: 0.910, green: 0.471, blue: 0.306),
+                cardTint: Color.white.opacity(0.55)
+            )
+        case .minimal:
+            return ThemePalette(
+                code: .minimal,
+                bg1: Color(red: 0.980, green: 0.969, blue: 0.957),
+                bg2: Color(red: 0.945, green: 0.925, blue: 0.906),
+                fg: Color(red: 0.102, green: 0.110, blue: 0.118),
+                muted: Color(red: 0.102, green: 0.110, blue: 0.118).opacity(0.62),
+                accent: Color(red: 0.184, green: 0.659, blue: 0.310),
+                cardTint: Color.black.opacity(0.05)
+            )
+        case .sakura:
+            return ThemePalette(
+                code: .sakura,
+                bg1: Color(red: 0.992, green: 0.910, blue: 0.933),
+                bg2: Color(red: 0.976, green: 0.796, blue: 0.847),
+                fg: Color(red: 0.416, green: 0.098, blue: 0.208),
+                muted: Color(red: 0.416, green: 0.098, blue: 0.208).opacity(0.70),
+                accent: Color(red: 0.839, green: 0.231, blue: 0.420),
+                cardTint: Color.white.opacity(0.50)
+            )
+        case .nightCat:
+            return ThemePalette(
+                code: .nightCat,
+                bg1: Color(red: 0.200, green: 0.149, blue: 0.302),
+                bg2: Color(red: 0.310, green: 0.220, blue: 0.451),
+                fg: .white,
+                muted: Color.white.opacity(0.74),
+                accent: Color(red: 1.000, green: 0.820, blue: 0.361),
+                cardTint: Color.white.opacity(0.11)
+            )
+        }
+    }
+}
+
+struct WidgetProfileData {
+    let id: String
+    let name: String
+    let kind: WidgetKindCode
+    let themeMode: String
+    let theme: WidgetThemeCode
+    let lightTheme: WidgetThemeCode
+    let darkTheme: WidgetThemeCode
+    let hideMoney: Bool
+    let privacyMode: Bool
+    let jarId: String?
+    let quickAction: String
+    let showWeatherOnOverview: Bool
+    let showLoveOnOverview: Bool
+
+    static let fallback = WidgetProfileData(
+        id: "default", name: "Tổng hợp", kind: .overview,
+        themeMode: "fixed", theme: .midnight, lightTheme: .morning, darkTheme: .midnight,
+        hideMoney: false, privacyMode: false, jarId: nil, quickAction: "expense",
+        showWeatherOnOverview: true, showLoveOnOverview: true
+    )
+
+    func resolvedTheme(_ scheme: ColorScheme) -> WidgetThemeCode {
+        themeMode == "auto" ? (scheme == .dark ? darkTheme : lightTheme) : theme
+    }
+}
+
+struct JarItemData {
+    let id: String
+    let name: String
+    let savedText: String
+    let targetText: String
+    let pct: Double
+    let pctInt: Int
+    let hasTarget: Bool
+}
+
+struct DailyBarData {
+    let label: String
+    let amount: Double
+}
+
+struct WeatherHourData {
+    let hour: String
+    let temp: String
+}
+
+struct WeatherDayData {
+    let day: String
+    let minMax: String
+}
+
 struct LHTEntry: TimelineEntry {
     let date: Date
+    let profile: WidgetProfileData
+    let hasData: Bool
     let monthLabel: String
     let monthExpense: String
     let monthIncome: String
-    let loveDays: String
-    let todayEvents: String
-    let hasData: Bool
+    let totalBalance: String
+    let daily7: [DailyBarData]
+    let balanceTrend: [Double]
+    let todayEvents: [(String, String)]
+    let monthEventDays: Set<Int>
+    let loveDays: Int
+    let loveCoupleName: String
+    let loveMilestone: String
+    let loveMilestoneDays: Int
+    let weatherLabel: String
+    let weatherTemp: String
+    let weatherCond: String
+    let weatherMinMax: String
+    let weatherHourly: [WeatherHourData]
+    let weatherDaily: [WeatherDayData]
+    let streakDays: Int
+    let streakLongest: Int
+    let streakPostedToday: Bool
+    let jars: [JarItemData]
 }
 
-struct LHTProvider: TimelineProvider {
-    func placeholder(in context: Context) -> LHTEntry {
-        LHTEntry(
-            date: Date(),
-            monthLabel: "Chi tháng này",
-            monthExpense: "1.250.000 ₫",
-            monthIncome: "15.000.000 ₫",
-            loveDays: "520 ngày",
-            todayEvents: "09:00 Họp nhóm",
-            hasData: true
+// MARK: - Data Reader
+
+private struct WidgetReader {
+    static func readProfiles() -> [WidgetProfileData] {
+        guard let d = UserDefaults(suiteName: appGroup),
+              let raw = d.string(forKey: "widget_payload_v2"),
+              let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["profiles"] as? [[String: Any]] else {
+            return [.fallback]
+        }
+        let parsed = arr.map(parseProfile)
+        return parsed.isEmpty ? [.fallback] : parsed
+    }
+
+    static func parseProfile(_ m: [String: Any]) -> WidgetProfileData {
+        WidgetProfileData(
+            id: (m["id"] as? String) ?? "default",
+            name: (m["name"] as? String) ?? "LinTin",
+            kind: WidgetKindCode(rawValue: (m["kind"] as? String) ?? "overview") ?? .overview,
+            themeMode: (m["themeMode"] as? String) ?? "fixed",
+            theme: WidgetThemeCode(rawValue: (m["theme"] as? String) ?? "midnight") ?? .midnight,
+            lightTheme: WidgetThemeCode(rawValue: (m["lightTheme"] as? String) ?? "morning") ?? .morning,
+            darkTheme: WidgetThemeCode(rawValue: (m["darkTheme"] as? String) ?? "midnight") ?? .midnight,
+            hideMoney: (m["hideMoney"] as? Bool) == true,
+            privacyMode: (m["privacyMode"] as? Bool) == true,
+            jarId: m["jarId"] as? String,
+            quickAction: (m["quickAction"] as? String) ?? "expense",
+            showWeatherOnOverview: (m["showWeatherOnOverview"] as? Bool) ?? true,
+            showLoveOnOverview: (m["showLoveOnOverview"] as? Bool) ?? true
         )
     }
 
+    static func read(profileId: String?, at now: Date) -> LHTEntry {
+        let d = UserDefaults(suiteName: appGroup)
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: .en_US_POSIX)
+        df.dateFormat = "yyyy-MM-dd"
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        let todayStr = df.string(from: today)
+
+        var json: [String: Any]?
+        if let raw = d?.string(forKey: "widget_payload_v2"), let data = raw.data(using: .utf8) {
+            json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+
+        let profiles = (json?["profiles"] as? [[String: Any]])?.map(parseProfile) ?? [.fallback]
+        let defId = (json?["defaultProfileId"] as? String) ?? profiles.first?.id ?? "default"
+        let targetId = profileId ?? defId
+        let profile = profiles.first(where: { $0.id == targetId }) ?? profiles.first ?? .fallback
+
+        let globalHide = (json?["globalHideMoney"] as? Bool) ?? d?.bool(forKey: "hide_money") ?? false
+        let hideMoney = globalHide || profile.hideMoney
+
+        let ov = json?["overview"] as? [String: Any]
+        let fin = json?["finance"] as? [String: Any]
+        let sch = json?["schedule"] as? [String: Any]
+        let lv = json?["love"] as? [String: Any]
+        let wt = json?["weather"] as? [String: Any]
+        let sk = json?["streak"] as? [String: Any]
+        let jarArr = json?["jars"] as? [[String: Any]] ?? []
+
+        let rawExpense = (ov?["monthExpense"] as? String) ?? d?.string(forKey: "month_expense")
+        let rawIncome = (ov?["monthIncome"] as? String) ?? d?.string(forKey: "month_income")
+        let rawEvents = (sch?["events"] as? String) ?? d?.string(forKey: "events")
+        let rawLoveStart = (ov?["loveStart"] as? String) ?? d?.string(forKey: "love_start")
+        let hasData = json != nil || rawExpense != nil || rawIncome != nil || rawEvents != nil || rawLoveStart != nil
+
+        var expense = rawExpense ?? "0 ₫"
+        var income = rawIncome ?? "0 ₫"
+        var balance = (fin?["totalBalance"] as? String) ?? "0 ₫"
+        if hideMoney {
+            expense = "••••••"
+            income = "••••••"
+            balance = "••••••"
+        } else if let endStr = (ov?["monthEnd"] as? String) ?? d?.string(forKey: "month_end"), let endDate = df.date(from: endStr) {
+            if today >= cal.startOfDay(for: endDate) {
+                let sym = d?.string(forKey: "cur_symbol") ?? "₫"
+                let before = d?.bool(forKey: "cur_before") ?? false
+                expense = before ? "\(sym)0" : "0 \(sym)"
+                income = expense
+            }
+        }
+
+        // Love days
+        var loveDays = 0
+        if let startStr = rawLoveStart, !startStr.isEmpty, let startDate = df.date(from: startStr) {
+            let diff = (cal.dateComponents([.day], from: cal.startOfDay(for: startDate), to: today).day ?? 0) + 1
+            if diff > 0 { loveDays = diff }
+        }
+        let myName = (lv?["myName"] as? String) ?? ""
+        let partnerName = (lv?["partnerName"] as? String) ?? ""
+        let coupleName = profile.privacyMode
+            ? "Bên nhau"
+            : ([myName, partnerName].filter { !$0.isEmpty }.joined(separator: " & ").isEmpty ? "Tình yêu" : [myName, partnerName].filter { !$0.isEmpty }.joined(separator: " & "))
+
+        // Today events
+        var todayList: [(String, String)] = []
+        if let rawEvents, !rawEvents.isEmpty {
+            for line in rawEvents.components(separatedBy: .newlines) where !line.isEmpty {
+                let parts = line.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+                guard parts.count == 3, String(parts[0]) == todayStr else { continue }
+                let timeP = String(parts[1]).trimmingCharacters(in: .whitespaces)
+                let titleP = profile.privacyMode ? "Có lịch trình" : String(parts[2]).trimmingCharacters(in: .whitespaces)
+                if !titleP.isEmpty { todayList.append((timeP, titleP)) }
+            }
+            todayList.sort { $0.0 < $1.0 }
+        }
+
+        let monthEventDays = Set((sch?["monthEventDays"] as? [Int]) ?? [])
+
+        let daily7: [DailyBarData] = hideMoney ? [] : ((fin?["daily7"] as? [[String: Any]]) ?? []).map {
+            DailyBarData(label: ($0["label"] as? String) ?? "", amount: ($0["amount"] as? Double) ?? 0)
+        }
+        let trend: [Double] = hideMoney ? [] : ((fin?["balanceTrend"] as? [Double]) ?? [])
+
+        let jars: [JarItemData] = jarArr.map { j in
+            JarItemData(
+                id: (j["id"] as? String) ?? "",
+                name: profile.privacyMode ? "Hũ tiết kiệm" : ((j["name"] as? String) ?? "Hũ"),
+                savedText: hideMoney ? "••••••" : ((j["savedText"] as? String) ?? "0 ₫"),
+                targetText: hideMoney ? "••••••" : ((j["targetText"] as? String) ?? ""),
+                pct: (j["pct"] as? Double) ?? 0,
+                pctInt: (j["pctInt"] as? Int) ?? 0,
+                hasTarget: (j["hasTarget"] as? Bool) ?? false
+            )
+        }
+
+        let wHourly: [WeatherHourData] = ((wt?["hourly"] as? [[String: Any]]) ?? []).map {
+            WeatherHourData(hour: ($0["hour"] as? String) ?? "", temp: ($0["temp"] as? String) ?? "")
+        }
+        let wDaily: [WeatherDayData] = ((wt?["daily"] as? [[String: Any]]) ?? []).map {
+            WeatherDayData(day: ($0["day"] as? String) ?? "", minMax: "\($0["max"] ?? "") / \($0["min"] ?? "")")
+        }
+
+        return LHTEntry(
+            date: now,
+            profile: profile,
+            hasData: hasData,
+            monthLabel: (ov?["monthLabel"] as? String) ?? d?.string(forKey: "month_label") ?? "Tháng \(cal.component(.month, from: today))",
+            monthExpense: expense,
+            monthIncome: income,
+            totalBalance: balance,
+            daily7: daily7,
+            balanceTrend: trend,
+            todayEvents: todayList,
+            monthEventDays: monthEventDays,
+            loveDays: loveDays,
+            loveCoupleName: coupleName,
+            loveMilestone: (lv?["nextMilestone"] as? String) ?? "",
+            loveMilestoneDays: (lv?["nextMilestoneDays"] as? Int) ?? 0,
+            weatherLabel: profile.privacyMode ? "Thời tiết" : ((wt?["label"] as? String) ?? "Chưa chọn nơi"),
+            weatherTemp: (wt?["temp"] as? String) ?? "--°",
+            weatherCond: (wt?["cond"] as? String) ?? "Mở app cập nhật",
+            weatherMinMax: (wt?["minMax"] as? String) ?? "",
+            weatherHourly: wHourly,
+            weatherDaily: wDaily,
+            streakDays: (sk?["currentDays"] as? Int) ?? 0,
+            streakLongest: (sk?["longestDays"] as? Int) ?? 0,
+            streakPostedToday: (sk?["postedToday"] as? Bool) ?? false,
+            jars: jars
+        )
+    }
+}
+
+// MARK: - Theme Backgrounds
+
+private struct ThemeBackgroundLayer: View {
+    let palette: ThemePalette
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [palette.bg1, palette.bg2], startPoint: .topLeading, endPoint: .bottomTrailing)
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                switch palette.code {
+                case .midnight:
+                    ZStack(alignment: .bottom) {
+                        Circle()
+                            .fill(Color.white.opacity(0.16))
+                            .frame(width: 22, height: 22)
+                            .position(x: w - 26, y: 24)
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: h * 0.82))
+                            p.addQuadCurve(to: CGPoint(x: w * 0.5, y: h * 0.78), control: CGPoint(x: w * 0.25, y: h * 0.68))
+                            p.addQuadCurve(to: CGPoint(x: w, y: h * 0.84), control: CGPoint(x: w * 0.75, y: h * 0.88))
+                            p.addLine(to: CGPoint(x: w, y: h))
+                            p.addLine(to: CGPoint(x: 0, y: h))
+                            p.closeSubpath()
+                        }
+                        .fill(Color.white.opacity(0.08))
+                    }
+                case .morning:
+                    ZStack {
+                        Circle()
+                            .fill(palette.accent.opacity(0.28))
+                            .frame(width: 44, height: 44)
+                            .position(x: w * 0.8, y: h * 0.78)
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: h * 0.85))
+                            p.addQuadCurve(to: CGPoint(x: w, y: h * 0.80), control: CGPoint(x: w * 0.5, y: h * 0.72))
+                            p.addLine(to: CGPoint(x: w, y: h))
+                            p.addLine(to: CGPoint(x: 0, y: h))
+                            p.closeSubpath()
+                        }
+                        .fill(palette.accent.opacity(0.14))
+                    }
+                case .minimal:
+                    EmptyView()
+                case .sakura:
+                    ZStack {
+                        Circle()
+                            .fill(palette.accent.opacity(0.14))
+                            .frame(width: 64, height: 64)
+                            .position(x: w - 12, y: h - 10)
+                        Circle()
+                            .fill(palette.accent.opacity(0.10))
+                            .frame(width: 40, height: 40)
+                            .position(x: w - 40, y: 14)
+                    }
+                case .nightCat:
+                    ZStack {
+                        Image(systemName: "moon.stars.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(palette.accent.opacity(0.28))
+                            .position(x: w - 28, y: h - 24)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct WidgetBackgroundCompat: ViewModifier {
+    let palette: ThemePalette
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content.containerBackground(for: .widget) {
+                ThemeBackgroundLayer(palette: palette)
+            }
+        } else {
+            content
+                .padding()
+                .background(ThemeBackgroundLayer(palette: palette))
+        }
+    }
+}
+
+// MARK: - Views
+
+struct LHTWidgetView: View {
+    var entry: LHTEntry
+    @Environment(\.widgetFamily) var family
+    @Environment(\.colorScheme) var colorScheme
+
+    var body: some View {
+        let p = ThemePalette.of(entry.profile.resolvedTheme(colorScheme))
+        if #available(iOS 16.0, *), family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline {
+            lockScreenView(p)
+        } else {
+            mainView(p)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .foregroundStyle(p.fg)
+                .modifier(WidgetBackgroundCompat(palette: p))
+                .widgetURL(primaryURL)
+        }
+    }
+
+    private var primaryURL: URL? {
+        switch entry.profile.kind {
+        case .overview: return URL(string: "lhtmoney://home")
+        case .finance: return URL(string: "lhtmoney://tx/list")
+        case .schedule: return URL(string: "lhtmoney://schedule")
+        case .love: return URL(string: "lhtmoney://love")
+        case .weather: return URL(string: "lhtmoney://weather")
+        case .streak: return URL(string: "lhtmoney://streak")
+        case .jars:
+            if let jid = entry.profile.jarId ?? entry.jars.first?.id, !jid.isEmpty {
+                return URL(string: "lhtmoney://jars/detail?id=\(jid)")
+            }
+            return URL(string: "lhtmoney://jars")
+        case .quickActions:
+            switch entry.profile.quickAction {
+            case "income": return URL(string: "lhtmoney://tx/add?type=2")
+            case "scan": return URL(string: "lhtmoney://tx/scan")
+            case "event": return URL(string: "lhtmoney://schedule/add")
+            default: return URL(string: "lhtmoney://tx/add?type=1")
+            }
+        }
+    }
+
+    @available(iOS 16.0, *)
+    @ViewBuilder
+    private func lockScreenView(_ p: ThemePalette) -> some View {
+        switch family {
+        case .accessoryCircular:
+            VStack(spacing: 1) {
+                Image(systemName: "wallet.pass.fill").font(.caption)
+                Text(entry.profile.kind == .love && entry.loveDays > 0 ? "\(entry.loveDays)d" : "LinTin")
+                    .font(.caption2).bold()
+            }
+        case .accessoryInline:
+            Text(entry.profile.hideMoney ? "LinTin · Đã ẩn số liệu" : "Chi \(entry.monthLabel): \(entry.monthExpense)")
+        default:
+            VStack(alignment: .leading, spacing: 2) {
+                Text("LinTin · \(entry.monthLabel)").font(.caption2).bold()
+                Text(entry.profile.hideMoney ? "••••••" : entry.monthExpense).font(.headline)
+                if let first = entry.todayEvents.first {
+                    Text("\(first.0) \(first.1)").font(.caption2).lineLimit(1)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mainView(_ p: ThemePalette) -> some View {
+        if !entry.hasData && entry.profile.kind != .quickActions {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("LinTin").font(.headline).foregroundStyle(p.accent)
+                Text("Mở LinTin để đồng bộ dữ liệu").font(.caption).foregroundStyle(p.muted)
+            }
+        } else {
+            switch entry.profile.kind {
+            case .overview: overviewView(p)
+            case .finance: financeView(p)
+            case .schedule: scheduleView(p)
+            case .love: loveView(p)
+            case .weather: weatherView(p)
+            case .streak: streakView(p)
+            case .jars: jarsView(p)
+            case .quickActions: quickActionsView(p)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func overviewView(_ p: ThemePalette) -> some View {
+        if family == .systemSmall {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Chi \(entry.monthLabel.lowercased())", systemImage: "wallet.bifold.fill")
+                    .font(.caption2).foregroundStyle(p.muted).lineLimit(1)
+                Text(entry.monthExpense).font(.title3).bold().minimumScaleFactor(0.7).lineLimit(1)
+                Spacer(minLength: 0)
+                if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
+                    Label("\(entry.loveDays) ngày", systemImage: "heart.fill")
+                        .font(.caption).foregroundStyle(p.accent).lineLimit(1)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Chi \(entry.monthLabel.lowercased())").font(.caption2).foregroundStyle(p.muted)
+                        Text(entry.monthExpense).font(.headline).bold().minimumScaleFactor(0.75).lineLimit(1)
+                        Text("Thu \(entry.monthLabel.lowercased())").font(.caption2).foregroundStyle(p.muted).padding(.top, 2)
+                        Text(entry.monthIncome).font(.subheadline).bold().foregroundStyle(p.accent).minimumScaleFactor(0.75).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Divider().overlay(p.fg.opacity(0.18))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Hôm nay", systemImage: "calendar").font(.caption2).bold().foregroundStyle(p.accent)
+                        if entry.todayEvents.isEmpty {
+                            Text("Không có lịch").font(.caption2).foregroundStyle(p.muted)
+                        } else {
+                            ForEach(Array(entry.todayEvents.prefix(family == .systemLarge ? 3 : 2).enumerated()), id: \.offset) { _, ev in
+                                Text("• \(ev.0) \(ev.1)").font(.caption2).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
+                            Label("\(entry.loveDays) ngày", systemImage: "heart.fill")
+                                .font(.caption2).bold().foregroundStyle(p.accent)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if family == .systemLarge && entry.profile.showWeatherOnOverview {
+                    Divider().overlay(p.fg.opacity(0.18))
+                    HStack {
+                        Label(entry.weatherLabel, systemImage: "cloud.sun.fill").font(.caption).bold()
+                        Spacer()
+                        Text("\(entry.weatherTemp) · \(entry.weatherCond)").font(.caption).foregroundStyle(p.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func financeView(_ p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Số dư", systemImage: "banknote.fill").font(.caption2).foregroundStyle(p.muted)
+            Text(entry.totalBalance).font(family == .systemSmall ? .headline : .title3).bold().minimumScaleFactor(0.7).lineLimit(1)
+            if family == .systemSmall {
+                Spacer(minLength: 0)
+                if entry.balanceTrend.count >= 2 {
+                    SparklineView(values: entry.balanceTrend, color: p.accent).frame(height: 36)
+                } else {
+                    Text("Thu: \(entry.monthIncome)").font(.caption2).foregroundStyle(p.accent).lineLimit(1)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading) {
+                        Text("Thu").font(.caption2).foregroundStyle(p.muted)
+                        Text(entry.monthIncome).font(.caption).bold().foregroundStyle(p.accent).lineLimit(1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Chi").font(.caption2).foregroundStyle(p.muted)
+                        Text(entry.monthExpense).font(.caption).bold().foregroundStyle(.red).lineLimit(1)
+                    }
+                }
+                if family == .systemLarge && !entry.daily7.isEmpty {
+                    BarChart7View(bars: entry.daily7, accent: p.accent, muted: p.muted).frame(height: 76)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    if #available(iOS 17.0, *) {
+                        Link(destination: URL(string: "lhtmoney://tx/add?type=2")!) {
+                            Label("Thu", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(p.accent.opacity(0.22)).clipShape(Capsule())
+                        }
+                        Link(destination: URL(string: "lhtmoney://tx/add?type=1")!) {
+                            Label("Chi", systemImage: "minus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(Color.red.opacity(0.20)).clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scheduleView(_ p: ThemePalette) -> some View {
+        let cal = Calendar.current
+        let dayNum = cal.component(.day, from: entry.date)
+        let monthNum = cal.component(.month, from: entry.date)
+        let weekdayIdx = cal.component(.weekday, from: entry.date)
+        let dowNames = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
+        let dow = dowNames[(weekdayIdx - 1) % 7]
+
+        if family == .systemSmall {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(dow).font(.caption2).bold().foregroundStyle(p.muted)
+                Text("\(dayNum)").font(.largeTitle).bold().foregroundStyle(p.accent)
+                Text("Tháng \(monthNum)").font(.caption2).bold()
+                Spacer(minLength: 0)
+                Text(entry.todayEvents.first.map { "\($0.0) \($0.1)" } ?? "Không có lịch").font(.caption2).lineLimit(1)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(dow).font(.caption2).bold().foregroundStyle(p.muted)
+                        Text("\(dayNum)").font(.largeTitle).bold().foregroundStyle(p.accent)
+                        Text("Tháng \(monthNum)").font(.caption2).bold()
+                    }
+                    Divider().overlay(p.fg.opacity(0.18))
+                    VStack(alignment: .leading, spacing: 4) {
+                        if entry.todayEvents.isEmpty {
+                            Text("Không có lịch trình hôm nay").font(.caption).foregroundStyle(p.muted)
+                        } else {
+                            ForEach(Array(entry.todayEvents.prefix(3).enumerated()), id: \.offset) { _, ev in
+                                Text("\(ev.0)  \(ev.1)").font(.caption).lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if family == .systemLarge {
+                    Divider().overlay(p.fg.opacity(0.18))
+                    MonthMiniCalendarView(date: entry.date, eventDays: entry.monthEventDays, accent: p.accent, fg: p.fg, muted: p.muted)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func loveView(_ p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "heart.fill").foregroundStyle(p.accent)
+                Text(entry.loveCoupleName).font(.subheadline).bold().lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Text(entry.loveDays > 0 ? "\(entry.loveDays) ngày" : "Chưa đặt ngày")
+                .font(family == .systemSmall ? .title3 : .title2).bold().foregroundStyle(p.fg)
+            Text("Bên nhau").font(.caption).foregroundStyle(p.muted)
+            if family == .systemLarge && !entry.loveMilestone.isEmpty {
+                Divider().overlay(p.fg.opacity(0.18))
+                Text("\(entry.loveMilestone) · Còn \(max(0, entry.loveMilestoneDays)) ngày")
+                    .font(.caption).bold().foregroundStyle(p.accent)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func weatherView(_ p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.weatherLabel).font(.caption).bold().lineLimit(1)
+                    Text(entry.weatherTemp).font(.title).bold()
+                    Text(entry.weatherCond).font(.caption2).foregroundStyle(p.muted).lineLimit(1)
+                }
+                Spacer()
+                if family != .systemSmall && !entry.weatherHourly.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(Array(entry.weatherHourly.prefix(3).enumerated()), id: \.offset) { _, h in
+                            VStack(spacing: 3) {
+                                Text(h.hour).font(.caption2).foregroundStyle(p.muted)
+                                Image(systemName: "cloud.sun.fill").font(.caption).foregroundStyle(p.accent)
+                                Text(h.temp).font(.caption2).bold()
+                            }
+                        }
+                    }
+                }
+            }
+            if family == .systemLarge && !entry.weatherDaily.isEmpty {
+                Divider().overlay(p.fg.opacity(0.18))
+                ForEach(Array(entry.weatherDaily.prefix(3).enumerated()), id: \.offset) { _, d in
+                    HStack {
+                        Text(d.day).font(.caption).bold()
+                        Spacer()
+                        Text(d.minMax).font(.caption).foregroundStyle(p.muted)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func streakView(_ p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "flame.fill").foregroundStyle(p.accent)
+                Text("\(entry.streakDays) ngày").font(.title3).bold()
+            }
+            Text("Chuỗi đăng bài").font(.caption).foregroundStyle(p.muted)
+            if family != .systemSmall {
+                Divider().overlay(p.fg.opacity(0.18))
+                Text(entry.streakPostedToday ? "✓ Đã đăng hôm nay" : "• Hôm nay chưa đăng")
+                    .font(.caption).bold().foregroundStyle(entry.streakPostedToday ? p.accent : p.muted)
+                Text("Kỷ lục: \(entry.streakLongest) ngày").font(.caption2).foregroundStyle(p.muted)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func jarsView(_ p: ThemePalette) -> some View {
+        let primary = entry.jars.first(where: { $0.id == entry.profile.jarId }) ?? entry.jars.first
+        if let j = primary {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(j.name).font(.subheadline).bold().lineLimit(1)
+                if family == .systemSmall {
+                    Spacer(minLength: 0)
+                    Text(j.hasTarget ? "\(j.pctInt)%" : j.savedText).font(.title2).bold().foregroundStyle(p.accent)
+                    if j.hasTarget {
+                        ProgressView(value: min(max(j.pct, 0), 1)).tint(p.accent)
+                    }
+                } else {
+                    Text(j.savedText).font(.title3).bold().foregroundStyle(p.accent)
+                    if j.hasTarget {
+                        Text("Mục tiêu \(j.targetText) (\(j.pctInt)%)").font(.caption2).foregroundStyle(p.muted)
+                        ProgressView(value: min(max(j.pct, 0), 1)).tint(p.accent)
+                    }
+                    if family == .systemLarge {
+                        ForEach(Array(entry.jars.filter { $0.id != j.id }.prefix(2).enumerated()), id: \.offset) { _, other in
+                            HStack {
+                                Text(other.name).font(.caption2).lineLimit(1)
+                                Spacer()
+                                Text(other.hasTarget ? "\(other.pctInt)%" : other.savedText).font(.caption2).bold().foregroundStyle(p.accent)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if #available(iOS 17.0, *) {
+                            Link(destination: URL(string: "lhtmoney://jars/deposit?id=\(j.id)")!) {
+                                Label("Nạp tiền", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(p.accent.opacity(0.24)).clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        } else {
+            Text("Chưa có hũ tiết kiệm").font(.caption).foregroundStyle(p.muted)
+        }
+    }
+
+    @ViewBuilder
+    private func quickActionsView(_ p: ThemePalette) -> some View {
+        let actions: [(String, String, String)] = [
+            ("Thêm thu", "plus.circle.fill", "lhtmoney://tx/add?type=2"),
+            ("Thêm chi", "minus.circle.fill", "lhtmoney://tx/add?type=1"),
+            ("Quét đơn", "doc.text.viewfinder", "lhtmoney://tx/scan"),
+            ("Thêm lịch", "calendar.badge.plus", "lhtmoney://schedule/add"),
+        ]
+        if family == .systemSmall {
+            let pick = actions.first(where: { $0.2.contains(entry.profile.quickAction) }) ?? actions[1]
+            VStack(spacing: 8) {
+                Image(systemName: pick.1).font(.largeTitle).foregroundStyle(p.accent)
+                Text(pick.0).font(.caption).bold()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if family == .systemMedium {
+            HStack(spacing: 8) {
+                ForEach(actions, id: \.0) { act in
+                    if #available(iOS 17.0, *) {
+                        Link(destination: URL(string: act.2)!) {
+                            VStack(spacing: 6) {
+                                Image(systemName: act.1).font(.title3).foregroundStyle(p.accent)
+                                Text(act.0).font(.caption2).bold().lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(p.cardTint)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                        }
+                    }
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    quickCell(actions[0], p: p)
+                    quickCell(actions[1], p: p)
+                }
+                HStack(spacing: 8) {
+                    quickCell(actions[2], p: p)
+                    quickCell(actions[3], p: p)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func quickCell(_ act: (String, String, String), p: ThemePalette) -> some View {
+        if #available(iOS 17.0, *) {
+            Link(destination: URL(string: act.2)!) {
+                VStack(spacing: 6) {
+                    Image(systemName: act.1).font(.title2).foregroundStyle(p.accent)
+                    Text(act.0).font(.caption).bold()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(p.cardTint)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+        }
+    }
+}
+
+// MARK: - Subviews (Charts & Calendar)
+
+private struct SparklineView: View {
+    let values: [Double]
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let minV = values.min() ?? 0
+            let maxV = values.max() ?? 1
+            let span = max(maxV - minV, 1)
+            Path { path in
+                for (i, v) in values.enumerated() {
+                    let x = geo.size.width * CGFloat(i) / CGFloat(max(values.count - 1, 1))
+                    let y = geo.size.height * (1 - CGFloat((v - minV) / span))
+                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                    else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+private struct BarChart7View: View {
+    let bars: [DailyBarData]
+    let accent: Color
+    let muted: Color
+
+    var body: some View {
+        let maxV = max(bars.map(\.amount).max() ?? 1, 1)
+        HStack(alignment: .bottom, spacing: 6) {
+            ForEach(Array(bars.enumerated()), id: \.offset) { _, b in
+                VStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(b.amount > 0 ? accent : muted.opacity(0.25))
+                        .frame(height: max(4, 52 * CGFloat(b.amount / maxV)))
+                    Text(b.label).font(.system(size: 9)).foregroundStyle(muted)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+private struct MonthMiniCalendarView: View {
+    let date: Date
+    let eventDays: Set<Int>
+    let accent: Color
+    let fg: Color
+    let muted: Color
+
+    var body: some View {
+        let cal = Calendar.current
+        let todayDay = cal.component(.day, from: date)
+        let firstOfMonth = cal.date(from: cal.dateComponents([.year, .month], from: date)) ?? date
+        let daysInMonth = cal.range(of: .day, in: .month, for: date)?.count ?? 30
+        let firstWeekday = (cal.component(.weekday, from: firstOfMonth) + 5) % 7 // T2=0..CN=6
+        let totalCells = firstWeekday + daysInMonth
+        let rows = (totalCells + 6) / 7
+        let cols = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+
+        VStack(spacing: 3) {
+            HStack {
+                ForEach(cols, id: \.self) { c in
+                    Text(c).font(.system(size: 9, weight: .bold)).foregroundStyle(muted).frame(maxWidth: .infinity)
+                }
+            }
+            ForEach(0..<rows, id: \.self) { r in
+                HStack {
+                    ForEach(0..<7, id: \.self) { c in
+                        let idx = r * 7 + c - firstWeekday + 1
+                        if idx >= 1 && idx <= daysInMonth {
+                            let isToday = idx == todayDay
+                            Text("\(idx)")
+                                .font(.system(size: 10, weight: isToday || eventDays.contains(idx) ? .bold : .regular))
+                                .foregroundStyle(isToday ? .white : (eventDays.contains(idx) ? accent : fg))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 1)
+                                .background(isToday ? accent : Color.clear)
+                                .clipShape(Circle())
+                        } else {
+                            Text("").frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Providers & Configurations
+
+struct LHTProvider: TimelineProvider {
+    func placeholder(in context: Context) -> LHTEntry {
+        WidgetReader.read(profileId: nil, at: Date())
+    }
+
     func getSnapshot(in context: Context, completion: @escaping (LHTEntry) -> Void) {
-        completion(read(at: Date()))
+        completion(WidgetReader.read(profileId: nil, at: Date()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<LHTEntry>) -> Void) {
         let now = Date()
         let cal = Calendar.current
         let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86400))
-        let nextHalfHour = now.addingTimeInterval(1800)
-        let refreshAt = min(nextMidnight, nextHalfHour)
-        completion(Timeline(entries: [read(at: now)], policy: .after(refreshAt)))
+        let refreshAt = min(nextMidnight, now.addingTimeInterval(1800))
+        completion(Timeline(entries: [WidgetReader.read(profileId: nil, at: now)], policy: .after(refreshAt)))
+    }
+}
+
+#if canImport(AppIntents)
+@available(iOS 17.0, *)
+struct WidgetProfileEntity: AppEntity {
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Cấu hình Widget")
+    static var defaultQuery = WidgetProfileQuery()
+    var id: String
+    var name: String
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+@available(iOS 17.0, *)
+struct WidgetProfileQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [WidgetProfileEntity] {
+        let all = WidgetReader.readProfiles().map { WidgetProfileEntity(id: $0.id, name: $0.name) }
+        return all.filter { identifiers.contains($0.id) }
     }
 
-    private func read(at now: Date) -> LHTEntry {
-        guard let d = UserDefaults(suiteName: appGroup) else {
-            return LHTEntry(date: now, monthLabel: "Chi tháng này", monthExpense: "0 ₫", monthIncome: "0 ₫", loveDays: "", todayEvents: "Mở LinTin để đồng bộ dữ liệu", hasData: false)
-        }
-        let rawExpense = d.string(forKey: "month_expense")
-        let rawIncome = d.string(forKey: "month_income")
-        let rawEvents = d.string(forKey: "events")
-        let rawLoveStart = d.string(forKey: "love_start")
-        let hasAnyData = rawExpense != nil || rawIncome != nil || rawEvents != nil || rawLoveStart != nil
+    func suggestedEntities() async throws -> [WidgetProfileEntity] {
+        WidgetReader.readProfiles().map { WidgetProfileEntity(id: $0.id, name: $0.name) }
+    }
 
-        let df = DateFormatter()
-        df.calendar = Calendar(identifier: .gregorian)
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "yyyy-MM-dd"
+    func defaultResult() async -> WidgetProfileEntity? {
+        let first = WidgetReader.readProfiles().first ?? .fallback
+        return WidgetProfileEntity(id: first.id, name: first.name)
+    }
+}
+
+@available(iOS 17.0, *)
+struct SelectWidgetConfigIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Chọn cấu hình Widget"
+    static var description = IntentDescription("Chọn loại widget và chủ đề đã tạo trong Cài đặt → Widget.")
+
+    @Parameter(title: "Cấu hình")
+    var profile: WidgetProfileEntity?
+}
+
+@available(iOS 17.0, *)
+struct LHTIntentProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> LHTEntry {
+        WidgetReader.read(profileId: nil, at: Date())
+    }
+
+    func snapshot(for configuration: SelectWidgetConfigIntent, in context: Context) async -> LHTEntry {
+        WidgetReader.read(profileId: configuration.profile?.id, at: Date())
+    }
+
+    func timeline(for configuration: SelectWidgetConfigIntent, in context: Context) async -> Timeline<LHTEntry> {
+        let now = Date()
         let cal = Calendar.current
-        let today = cal.startOfDay(for: now)
-        let todayStr = df.string(from: today)
-
-        let hideMoney = d.bool(forKey: "hide_money")
-        var expense = rawExpense ?? "0 ₫"
-        var income = rawIncome ?? "0 ₫"
-        if hideMoney {
-            expense = "••••••"
-            income = "••••••"
-        } else if let endStr = d.string(forKey: "month_end"), let endDate = df.date(from: endStr) {
-            let endDay = cal.startOfDay(for: endDate)
-            if today >= endDay {
-                let sym = d.string(forKey: "cur_symbol") ?? "₫"
-                let before = d.bool(forKey: "cur_before")
-                expense = before ? "\(sym)0" : "0 \(sym)"
-                income = expense
-            }
-        }
-
-        // Tính số ngày yêu từ love_start (cùng quy ước với Love.days: + 1).
-        var loveText = ""
-        if let startStr = rawLoveStart, !startStr.isEmpty, let startDate = df.date(from: startStr) {
-            let startDay = cal.startOfDay(for: startDate)
-            let diff = (cal.dateComponents([.day], from: startDay, to: today).day ?? 0) + 1
-            if diff > 0 {
-                loveText = "\(diff) ngày"
-            }
-        } else if let legacyLove = d.string(forKey: "love_days"), !legacyLove.isEmpty {
-            loveText = legacyLove
-        }
-
-        // Lọc lịch trình của hôm nay từ events ("yyyy-MM-dd|HH:mm|Tiêu đề").
-        var todayList: [(String, String)] = []
-        if let rawEvents, !rawEvents.isEmpty {
-            for line in rawEvents.components(separatedBy: .newlines) where !line.isEmpty {
-                let parts = line.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
-                guard parts.count == 3 else { continue }
-                let datePart = String(parts[0])
-                guard datePart == todayStr else { continue }
-                let timePart = String(parts[1]).trimmingCharacters(in: .whitespaces)
-                let titlePart = String(parts[2]).trimmingCharacters(in: .whitespaces)
-                if !titlePart.isEmpty {
-                    todayList.append((timePart, titlePart))
-                }
-            }
-            todayList.sort { $0.0 < $1.0 }
-        }
-
-        let eventsText: String
-        if !hasAnyData {
-            eventsText = "Mở LinTin để đồng bộ dữ liệu"
-        } else if todayList.isEmpty {
-            eventsText = d.string(forKey: "today_events") ?? "Không có lịch trình"
-        } else {
-            eventsText = todayList.prefix(3).map { item in
-                item.0.isEmpty ? item.1 : "\(item.0) \(item.1)"
-            }.joined(separator: "\n")
-        }
-
-        let label = d.string(forKey: "month_label") ?? "Chi tháng này"
-        return LHTEntry(
-            date: now,
-            monthLabel: label,
-            monthExpense: expense,
-            monthIncome: income,
-            loveDays: loveText,
-            todayEvents: eventsText,
-            hasData: hasAnyData
-        )
+        let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86400))
+        let refreshAt = min(nextMidnight, now.addingTimeInterval(1800))
+        return Timeline(entries: [WidgetReader.read(profileId: configuration.profile?.id, at: now)], policy: .after(refreshAt))
     }
 }
+#endif
 
-private struct WidgetBackgroundCompat: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 17.0, *) {
-            content.containerBackground(.fill.tertiary, for: .widget)
-        } else {
-            content
-                .padding()
-                .background(Color(.secondarySystemBackground))
-        }
+private func supportedFamiliesCompat() -> [WidgetFamily] {
+    if #available(iOS 16.0, *) {
+        return [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline]
     }
+    return [.systemSmall, .systemMedium, .systemLarge]
 }
 
-struct LHTWidgetView: View {
-    var entry: LHTEntry
-    @Environment(\.widgetFamily) var family
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(entry.hasData ? "Chi \(entry.monthLabel.lowercased())" : "LinTin")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(entry.monthExpense)
-                .font(.title3)
-                .bold()
-                .foregroundStyle(.red)
-                .minimumScaleFactor(0.7)
-                .lineLimit(1)
-            if family != .systemSmall {
-                Text("Thu: \(entry.monthIncome)")
-                    .font(.caption)
-                    .lineLimit(1)
-                Divider()
-                Text(entry.todayEvents)
-                    .font(.caption)
-                    .lineLimit(3)
-            }
-            Spacer(minLength: 0)
-            if !entry.loveDays.isEmpty {
-                Label(entry.loveDays, systemImage: "heart.fill")
-                    .font(.caption)
-                    .foregroundStyle(.pink)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(WidgetBackgroundCompat())
-        .widgetURL(URL(string: "lhtmoney:///"))
-    }
-}
-
-@main
-struct LHTWidget: Widget {
+struct LHTLegacyWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "LHTWidget", provider: LHTProvider()) { entry in
             LHTWidgetView(entry: entry)
         }
         .configurationDisplayName("LinTin")
-        .description("Chi tiêu tháng, lịch trình hôm nay, ngày yêu")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("Tổng hợp, tài chính, lịch trình, tình yêu, thời tiết, chuỗi, hũ & thao tác nhanh")
+        .supportedFamilies(supportedFamiliesCompat())
+    }
+}
+
+#if canImport(AppIntents)
+@available(iOS 17.0, *)
+struct LHTConfigurableWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "LHTWidget", intent: SelectWidgetConfigIntent.self, provider: LHTIntentProvider()) { entry in
+            LHTWidgetView(entry: entry)
+        }
+        .configurationDisplayName("LinTin")
+        .description("Tổng hợp, tài chính, lịch trình, tình yêu, thời tiết, chuỗi, hũ & thao tác nhanh")
+        .supportedFamilies(supportedFamiliesCompat())
+    }
+}
+#endif
+
+@main
+struct LHTWidgetBundle: WidgetBundle {
+    @WidgetBundleBuilder
+    var body: some Widget {
+        #if canImport(AppIntents)
+        if #available(iOS 17.0, *) {
+            LHTConfigurableWidget()
+        } else {
+            LHTLegacyWidget()
+        }
+        #else
+        LHTLegacyWidget()
+        #endif
     }
 }

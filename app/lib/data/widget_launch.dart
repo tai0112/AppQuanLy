@@ -4,6 +4,7 @@ import 'package:home_widget/home_widget.dart';
 
 import '../app.dart';
 import '../providers.dart';
+import 'local_store.dart';
 import 'models.dart';
 import 'notify_intent.dart';
 
@@ -13,12 +14,12 @@ import 'notify_intent.dart';
 /// Deep link mặc định của Flutter đã tắt trên Android (`flutter_deeplinking_enabled=false` trong AndroidManifest) — trước đây engine
 /// cũng đẩy nguyên URI vào GoRouter, sinh "GoException: no routes for location: lhtmoney://tx/add?type=1" và mở form hai lần.
 void listenHomeWidgetLaunch() {
-  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  if (kIsWeb) return;
   HomeWidget.initiallyLaunchedFromHomeWidget().then(widgetLaunch.handle).catchError((_) => false);
   HomeWidget.widgetClicked.listen(widgetLaunch.handle, onError: (_) {});
 }
 
-/// Mở form thêm giao dịch từ URI widget — dùng chung cho lần mở đầu và các lần bấm sau.
+/// Mở màn hình tương ứng từ URI widget — danh sách đích hợp lệ (không chuyển URI thô cho GoRouter).
 final widgetLaunch = WidgetLaunchHandler(
   ready: _routerReady,
   topIsNewTxForm: (type) {
@@ -31,18 +32,32 @@ final widgetLaunch = WidgetLaunchHandler(
     }
   },
   push: (type) => router.push('/tx/edit', extra: {'type': type}),
+  navigateRoute: (route, extra) {
+    if (route == '/jars/detail') {
+      final id = extra?['id'] as String?;
+      if (id == null || services.store.get(E.savingsJars, id) == null) {
+        router.push('/jars');
+        return;
+      }
+    }
+    if (route == '/') {
+      router.go('/');
+      return;
+    }
+    router.push(route, extra: extra);
+  },
 );
 
-/// Xử lý URI widget: hợp lệ → đợi router sẵn sàng rồi mở form thêm giao dịch đúng loại; KHÔNG tạo giao dịch nào.
+/// Xử lý URI widget: hợp lệ → đợi router sẵn sàng rồi mở màn tương ứng; KHÔNG tự tạo giao dịch hay nạp tiền.
 /// - Cùng một lần bấm tới từ cả `initiallyLaunched…` lẫn `widgetClicked` (hoặc gửi trùng) trong [dedupeWindow] → chỉ mở một lần.
 /// - Form thêm cùng loại đang ở trên cùng → không chồng thêm form thứ hai.
-/// - URI sai (scheme / host / đường dẫn khác) → bỏ qua, app mở bình thường. Thiếu / sai `type` → mặc định khoản chi
-///   (`type` chỉ nhận [TxType.expense] / [TxType.income]).
+/// - URI sai (scheme / host / đường dẫn khác) → bỏ qua, app mở bình thường.
 class WidgetLaunchHandler {
   WidgetLaunchHandler({
     required this.ready,
     required this.topIsNewTxForm,
     required this.push,
+    this.navigateRoute,
     DateTime Function()? now,
     this.dedupeWindow = const Duration(milliseconds: 1500),
   }) : _now = now ?? DateTime.now;
@@ -50,6 +65,7 @@ class WidgetLaunchHandler {
   final Future<void> Function() ready;
   final bool Function(int type) topIsNewTxForm;
   final void Function(int type) push;
+  final void Function(String route, Map<String, dynamic>? extra)? navigateRoute;
   final DateTime Function() _now;
   final Duration dedupeWindow;
 
@@ -63,18 +79,59 @@ class WidgetLaunchHandler {
     return t == TxType.income ? TxType.income : TxType.expense;
   }
 
-  /// Trả về true nếu đã mở form.
+  /// Danh sách URI điều hướng được phép từ widget.
+  static ({String route, Map<String, dynamic>? extra})? parseAllowedRoute(Uri? uri) {
+    if (uri == null || uri.scheme != 'lhtmoney') return null;
+    final key = '${uri.host}${uri.path}';
+    return switch (key) {
+      'home' || '' => (route: '/', extra: null),
+      'tx/list' => (route: '/transactions', extra: null),
+      'tx/scan' => (route: '/tx/edit', extra: {'type': TxType.expense, 'scan': true}),
+      'schedule/add' => (route: '/schedule/edit', extra: {'date': DateTime.now()}),
+      'schedule/open' || 'schedule' => (route: '/schedule', extra: null),
+      'love' => (route: '/love', extra: null),
+      'weather' => (route: '/weather', extra: null),
+      'streak' => (route: '/feed', extra: null),
+      'streak/compose' => (route: '/feed/compose', extra: null),
+      'jars' => (route: '/jars', extra: null),
+      'jars/detail' || 'jars/deposit' => (
+          route: '/jars/detail',
+          extra: {
+            if (uri.queryParameters['id'] != null) 'id': uri.queryParameters['id'],
+            if (key == 'jars/deposit') 'deposit': true,
+          },
+        ),
+      _ => null,
+    };
+  }
+
+  /// Trả về true nếu đã mở màn hình tương ứng.
   Future<bool> handle(Uri? uri) async {
-    final type = parseAddType(uri);
-    if (type == null) return false;
+    if (uri == null) return false;
     final key = uri.toString();
     final at = _now();
     if (_lastUri == key && _lastAt != null && at.difference(_lastAt!) < dedupeWindow) return false;
+
+    final type = parseAddType(uri);
+    if (type != null) {
+      _lastUri = key;
+      _lastAt = at;
+      await ready();
+      if (uri.queryParameters['scan'] == '1') {
+        navigateRoute?.call('/tx/edit', {'type': TxType.expense, 'scan': true});
+        return true;
+      }
+      if (topIsNewTxForm(type)) return false;
+      push(type);
+      return true;
+    }
+
+    final target = parseAllowedRoute(uri);
+    if (target == null) return false;
     _lastUri = key;
     _lastAt = at;
     await ready();
-    if (topIsNewTxForm(type)) return false;
-    push(type);
+    navigateRoute?.call(target.route, target.extra);
     return true;
   }
 }

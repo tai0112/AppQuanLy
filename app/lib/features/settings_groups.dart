@@ -413,6 +413,16 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
           onTap: () => context.push('/settings/menu'),
         ),
         _S(
+          id: 'widgets',
+          icon: Icons.widgets_rounded,
+          color: const Color(0xFF12A594),
+          title: 'Widget',
+          subtitle: '8 loại widget · 5 chủ đề · xem trước 3 cỡ',
+          keywords: 'widget man hinh chinh midnight suong mai anh dao meo dem',
+          section: 'Bố cục',
+          onTap: () => context.push('/settings/widgets'),
+        ),
+        _S(
           id: 'reduce-motion',
           icon: Icons.animation_rounded,
           color: const Color(0xFF8E4EC6),

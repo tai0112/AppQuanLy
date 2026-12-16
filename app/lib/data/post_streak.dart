@@ -8,6 +8,7 @@ import 'local_store.dart' show newId;
 
 import '../providers.dart';
 import 'api.dart';
+import 'background.dart';
 import 'realtime.dart';
 import 'sync.dart';
 
@@ -73,6 +74,7 @@ class PostStreakController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _set(Map<String, dynamic> raw) {
     state = PostStreakState(raw);
+    WidgetRuntimeCache.streak = state;
     error = null;
     if (!_disposed) notifyListeners();
   }

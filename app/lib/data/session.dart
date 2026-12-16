@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'home_style.dart';
+import 'background.dart';
 import 'local_store.dart';
 import 'realtime.dart';
 import 'report/report_engine.dart';
@@ -170,6 +171,9 @@ class Session extends ChangeNotifier {
     if (previousUser != null && previousUser != newUser) {
       await store.wipe();
       ReportEngine.clearCache();
+    WidgetRuntimeCache.weather = null;
+    WidgetRuntimeCache.weatherLabel = null;
+    WidgetRuntimeCache.streak = null;
       seedDefaults(store);
     }
     api.saveTokens(r);
@@ -203,6 +207,9 @@ class Session extends ChangeNotifier {
     api.clearTokens();
     await store.wipe();
     ReportEngine.clearCache();
+    WidgetRuntimeCache.weather = null;
+    WidgetRuntimeCache.weatherLabel = null;
+    WidgetRuntimeCache.streak = null;
     store.setMeta('lastUserId', null);
     user = null;
     codes = {};
@@ -235,7 +242,10 @@ class Session extends ChangeNotifier {
     await realtime.disconnect();
     api.clearTokens();
     await store.wipe();
-    ReportEngine.clearCache(); // kết quả báo cáo nhớ theo phiên bản kho — kho mới có thể trùng phiên bản
+    ReportEngine.clearCache();
+    WidgetRuntimeCache.weather = null;
+    WidgetRuntimeCache.weatherLabel = null;
+    WidgetRuntimeCache.streak = null; // kết quả báo cáo nhớ theo phiên bản kho — kho mới có thể trùng phiên bản
     user = null;
     codes = {};
     roles = [];
