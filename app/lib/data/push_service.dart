@@ -3,11 +3,39 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../providers.dart';
 import 'background.dart';
 import 'notify_intent.dart';
 import 'notify_prefs.dart';
+
+/// Độ trễ thử lại hữu hạn khi chờ APNs token trên iOS trước khi gọi `getToken()`.
+const _apnsBackoff = [
+  Duration(milliseconds: 400),
+  Duration(milliseconds: 800),
+  Duration(milliseconds: 1500),
+  Duration(milliseconds: 2500),
+];
+
+/// Lấy FCM token an toàn: trên iOS chờ `getApnsToken()` có giá trị với số lần thử hữu hạn; Android lấy thẳng.
+@visibleForTesting
+Future<String?> resolveFcmTokenWithApnsRetry({
+  required TargetPlatform platform,
+  required Future<String?> Function() getApnsToken,
+  required Future<String?> Function() getFcmToken,
+  List<Duration> delays = _apnsBackoff,
+}) async {
+  if (platform == TargetPlatform.iOS) {
+    var apns = await getApnsToken();
+    for (var i = 0; (apns == null || apns.isEmpty) && i < delays.length; i++) {
+      await Future<void>.delayed(delays[i]);
+      apns = await getApnsToken();
+    }
+    if (apns == null || apns.isEmpty) return null;
+  }
+  return getFcmToken();
+}
 
 /// Handler chạy khi app đang nền / đã đóng: OS tự hiển thị notification payload từ FCM/APNs,
 /// không tạo thêm local notification thứ hai để tránh trùng.
@@ -20,12 +48,13 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
 /// Quản lý Remote Push (FCM/APNs): đăng ký token thiết bị, thu hồi khi đăng xuất/đổi tài khoản,
 /// nhận tin foreground (banner trên cùng + chống trùng SignalR) và điều hướng khi bấm push.
-class PushService {
+class PushService with WidgetsBindingObserver {
   PushService(this._services);
 
   final Services _services;
   bool _ready = false;
   bool _syncInFlight = false;
+  bool _disposed = false;
   String? _currentToken;
   String? _syncedUserId;
   String? _syncedToken;
@@ -34,11 +63,11 @@ class PushService {
   StreamSubscription<RemoteMessage>? _openSub;
 
   Future<void> init() async {
-    if (kIsWeb) return;
+    if (kIsWeb || _ready || _disposed) return;
     try {
       if (Firebase.apps.isEmpty) await Firebase.initializeApp();
-    } catch (e) {
-      debugPrint('[PUSH] Chưa cấu hình Firebase trên client (thiếu google-services.json / GoogleService-Info.plist): $e');
+    } catch (_) {
+      debugPrint('[PUSH] Chưa cấu hình Firebase trên client.');
       return;
     }
 
@@ -50,8 +79,9 @@ class PushService {
       await fm.setForegroundNotificationPresentationOptions(alert: false, badge: true, sound: false);
 
       _ready = true;
+      WidgetsBinding.instance.addObserver(this);
       _services.session.onBeforeLogout = unregister;
-      _services.session.addListener(_syncTokenIfNeeded);
+      _services.session.addListener(_onSessionChanged);
 
       _tokenSub = fm.onTokenRefresh.listen((token) {
         _currentToken = token;
@@ -62,13 +92,29 @@ class PushService {
       _fgSub = FirebaseMessaging.onMessage.listen(_onForegroundMessage);
       _openSub = FirebaseMessaging.onMessageOpenedApp.listen(_onMessageOpened);
 
-      _currentToken = await fm.getToken();
-      await _syncTokenIfNeeded();
+      // Không chặn UI lúc khởi động khi chờ APNs token trên iOS.
+      unawaited(_syncTokenIfNeeded());
 
       final initial = await fm.getInitialMessage();
       if (initial != null) _onMessageOpened(initial);
-    } catch (e) {
-      debugPrint('[PUSH] Khởi tạo FirebaseMessaging thất bại: $e');
+    } catch (_) {
+      debugPrint('[PUSH] Khởi tạo FirebaseMessaging thất bại.');
+    }
+  }
+
+  void _onSessionChanged() {
+    if (!_services.session.isLoggedIn) {
+      _syncedUserId = null;
+      _syncedToken = null;
+      return;
+    }
+    unawaited(_syncTokenIfNeeded());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _ready && _syncedToken == null) {
+      unawaited(_syncTokenIfNeeded());
     }
   }
 
@@ -79,13 +125,18 @@ class PushService {
   };
 
   Future<void> _syncTokenIfNeeded() async {
-    if (!_ready || _syncInFlight) return;
+    if (!_ready || _syncInFlight || _disposed) return;
     final session = _services.session;
     final uid = session.userId;
     if (!session.isLoggedIn || uid == null) return;
     _syncInFlight = true;
     try {
-      final token = _currentToken ??= await FirebaseMessaging.instance.getToken();
+      final fm = FirebaseMessaging.instance;
+      final token = _currentToken ??= await resolveFcmTokenWithApnsRetry(
+        platform: defaultTargetPlatform,
+        getApnsToken: fm.getAPNSToken,
+        getFcmToken: fm.getToken,
+      );
       if (token == null || token.isEmpty) return;
       if (!session.isLoggedIn || session.userId != uid) return;
       if (_syncedUserId == uid && _syncedToken == token) return;
@@ -97,8 +148,8 @@ class PushService {
         _syncedUserId = uid;
         _syncedToken = token;
       }
-    } catch (e) {
-      debugPrint('[PUSH] Đăng ký token thiết bị thất bại: $e');
+    } catch (_) {
+      debugPrint('[PUSH] Đăng ký token thiết bị thất bại.');
     } finally {
       _syncInFlight = false;
     }
@@ -146,10 +197,12 @@ class PushService {
   }
 
   void dispose() {
+    _disposed = true;
+    if (_ready) WidgetsBinding.instance.removeObserver(this);
     _tokenSub?.cancel();
     _fgSub?.cancel();
     _openSub?.cancel();
-    _services.session.removeListener(_syncTokenIfNeeded);
+    _services.session.removeListener(_onSessionChanged);
   }
 }
 

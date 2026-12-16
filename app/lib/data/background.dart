@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 
 import '../core/format.dart';
+import '../features/registry.dart';
 import '../providers.dart';
 import 'local_store.dart';
 import 'important_dates.dart';
@@ -46,12 +47,25 @@ void startBackgroundTasks(Services s) {
   s.session.addListener(reminders.onSessionChanged);
 
   Timer? debounce;
-  void refresh() {
+  var lastUserId = s.session.userId;
+  void refresh({bool immediate = false}) {
     debounce?.cancel();
-    debounce = Timer(const Duration(seconds: 3), () => _updateHomeWidget(s));
+    final epoch = ++_widgetEpoch;
+    if (immediate) {
+      unawaited(_updateHomeWidget(s, epoch));
+    } else {
+      debounce = Timer(const Duration(seconds: 3), () => _updateHomeWidget(s, epoch));
+    }
   }
 
-  s.store.addListener(refresh);
+  s.store.addListener(() => refresh());
+  s.session.addListener(() {
+    final uid = s.session.userId;
+    if (uid != lastUserId) {
+      lastUserId = uid;
+      refresh(immediate: true);
+    }
+  });
   s.notifier.requestPermission().then((_) => reminders.request(delay: Duration.zero));
   refresh();
   // Mốc tài sản ròng hôm nay (ghi ở nền, gộp thay đổi, tối đa 10 phút / lần)
@@ -106,49 +120,78 @@ int chatNotificationId(String conversationId) {
   return 200000 + h % 100000;
 }
 
-Future<void> _updateHomeWidget(Services s) async {
+int _widgetEpoch = 0;
+
+/// Dữ liệu chuẩn bị ghi xuống Home Widget (tách hàm thuần để dễ kiểm thử trên mọi nền tảng).
+@visibleForTesting
+Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now}) {
+  final clock = now ?? DateTime.now();
+  final f = Finance(s.store);
+  final (from, to) = f.monthRange(clock);
+  final t = f.totals(f.inRange(from, to));
+  final love = s.store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
+  final today = dateOnly(clock);
+  final hideMoney = HomeLayout.of(s.store).hideMoney;
+  String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  // Lịch 7 ngày tới (mỗi dòng: ngày|giờ|tiêu đề) → widget tự lọc "hôm nay" kể cả khi app không mở qua ngày mới.
+  final events =
+      s.store
+          .all(E.events)
+          .map(EventRec.new)
+          .expand((e) => Recurrence.occurrences(e, today, today.add(const Duration(days: 7))).map((o) => (o, e.title)))
+          .toList()
+        ..sort((a, b) => a.$1.compareTo(b.$1));
+  final lines = events.take(40).map((x) => '${day(x.$1)}|${Fmt.time(x.$1)}|${x.$2.replaceAll(RegExp(r'[\r\n]+'), ' ')}').join('\n');
+  // Chi tiêu từng ngày cho biểu đồ cột (bao trọn kỳ tháng + tuần hiện tại) — widget tự cắt theo Tuần/Tháng.
+  final tc = TimeConfig.of(s.store);
+  final ws = tc.weekStart(today);
+  final cFrom = ws.isBefore(from) ? ws : from;
+  final wEnd = ws.add(const Duration(days: 7));
+  final cTo = wEnd.isAfter(to) ? wEnd : to;
+  final daily = <String, double>{};
+  if (!hideMoney) {
+    for (final tx in f.inRange(cFrom, cTo)) {
+      if (tx.type == TxType.expense) daily.update(day(f.at(tx)), (v) => v + f.toBase(tx), ifAbsent: () => f.toBase(tx));
+    }
+  }
+  final cur = f.currency(f.baseCurrency);
+  return {
+    'daily_expense': hideMoney ? '' : daily.entries.map((e) => '${e.key}|${e.value}').join('\n'),
+    'first_day_of_week': tc.firstDayOfWeek,
+    'month_start_day': f.monthStartDay,
+    'cur_symbol': cur?.symbol ?? f.baseCurrency,
+    'cur_before': cur?.symbolBefore ?? false,
+    'cur_decimals': cur?.decimals ?? 0,
+    'hide_money': hideMoney,
+    'month_label': 'Tháng ${Fmt.month(from)}',
+    'month_end': day(to), // hết kỳ → widget ẩn số cũ
+    'month_expense': hideMoney ? '••••••' : f.money(t.expense),
+    'month_income': hideMoney ? '••••••' : f.money(t.income),
+    'love_start': love == null ? '' : day(love.startDate),
+    'events': lines,
+    'important': _widgetImportant(s, today, day),
+  };
+}
+
+Future<void> _updateHomeWidget(Services s, [int? epoch]) async {
   if (kIsWeb) return;
+  if (epoch != null && epoch != _widgetEpoch) return;
   try {
     await HomeWidget.setAppGroupId('group.vn.lht.money'); // iOS: App Group dùng chung với Widget Extension
-    final f = Finance(s.store);
-    final (from, to) = f.monthRange(DateTime.now());
-    final t = f.totals(f.inRange(from, to));
-    final love = s.store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
-    final today = dateOnly(DateTime.now());
-    String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-    // Lịch 7 ngày tới (mỗi dòng: ngày|giờ|tiêu đề) → widget tự lọc "hôm nay" kể cả khi app không mở qua ngày mới.
-    final events =
-        s.store
-            .all(E.events)
-            .map(EventRec.new)
-            .expand((e) => Recurrence.occurrences(e, today, today.add(const Duration(days: 7))).map((o) => (o, e.title)))
-            .toList()
-          ..sort((a, b) => a.$1.compareTo(b.$1));
-    final lines = events.take(40).map((x) => '${day(x.$1)}|${Fmt.time(x.$1)}|${x.$2.replaceAll('\n', ' ')}').join('\n');
-    // Chi tiêu từng ngày cho biểu đồ cột (bao trọn kỳ tháng + tuần hiện tại) — widget tự cắt theo Tuần/Tháng.
-    final tc = TimeConfig.of(s.store);
-    final ws = tc.weekStart(today);
-    final cFrom = ws.isBefore(from) ? ws : from;
-    final wEnd = ws.add(const Duration(days: 7));
-    final cTo = wEnd.isAfter(to) ? wEnd : to;
-    final daily = <String, double>{};
-    for (final t in f.inRange(cFrom, cTo)) {
-      if (t.type == TxType.expense) daily.update(day(f.at(t)), (v) => v + f.toBase(t), ifAbsent: () => f.toBase(t));
+    if (epoch != null && epoch != _widgetEpoch) return;
+    final payload = buildHomeWidgetPayload(s);
+    for (final e in payload.entries) {
+      if (epoch != null && epoch != _widgetEpoch) return;
+      final v = e.value;
+      if (v is int) {
+        await HomeWidget.saveWidgetData<int>(e.key, v);
+      } else if (v is bool) {
+        await HomeWidget.saveWidgetData<bool>(e.key, v);
+      } else {
+        await HomeWidget.saveWidgetData<String>(e.key, v.toString());
+      }
     }
-    final cur = f.currency(f.baseCurrency);
-    await HomeWidget.saveWidgetData<String>('daily_expense', daily.entries.map((e) => '${e.key}|${e.value}').join('\n'));
-    await HomeWidget.saveWidgetData<int>('first_day_of_week', tc.firstDayOfWeek);
-    await HomeWidget.saveWidgetData<int>('month_start_day', f.monthStartDay);
-    await HomeWidget.saveWidgetData<String>('cur_symbol', cur?.symbol ?? f.baseCurrency);
-    await HomeWidget.saveWidgetData<bool>('cur_before', cur?.symbolBefore ?? false);
-    await HomeWidget.saveWidgetData<int>('cur_decimals', cur?.decimals ?? 0);
-    await HomeWidget.saveWidgetData<String>('month_label', 'Tháng ${Fmt.month(from)}');
-    await HomeWidget.saveWidgetData<String>('month_end', day(to)); // hết kỳ → widget ẩn số cũ
-    await HomeWidget.saveWidgetData<String>('month_expense', f.money(t.expense));
-    await HomeWidget.saveWidgetData<String>('month_income', f.money(t.income));
-    await HomeWidget.saveWidgetData<String>('love_start', love == null ? '' : day(love.startDate));
-    await HomeWidget.saveWidgetData<String>('events', lines);
-    await HomeWidget.saveWidgetData<String>('important', _widgetImportant(s, today, day));
+    if (epoch != null && epoch != _widgetEpoch) return;
     await HomeWidget.updateWidget(iOSName: 'LHTWidget', androidName: 'LHTWidgetProvider');
   } catch (_) {
     // Widget chưa được thêm vào máy → bỏ qua.
