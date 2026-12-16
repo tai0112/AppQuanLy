@@ -47,7 +47,9 @@ definitions:
         flutter build ios --config-only --release --no-codesign
     - name: Install pods
       script: |
-        find . -name "Podfile" -execdir pod install \;
+        set -e
+        cd ios
+        if [ -f Podfile ]; then pod install; fi
     - name: Verify Xcode project targets
       script: |
         xcodebuild -list -workspace ios/Runner.xcworkspace
