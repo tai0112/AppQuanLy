@@ -55,12 +55,16 @@ definitions:
         xcodebuild -list -workspace ios/Runner.xcworkspace
     - name: Flutter build ipa
       script: |
-        BUILD_NUM_ARG=""
-        if [ -n "${IOS_BUILD_NUMBER:-}" ]; then
-          BUILD_NUM_ARG="--build-number=$IOS_BUILD_NUMBER"
-        fi
+        set -e
+        VERSION=$(awk '/^version:[[:space:]]/ { print $2; exit }' pubspec.yaml)
+        BUILD_NAME=${VERSION%+*}
+        BUILD_NUMBER_IOS=${IOS_BUILD_NUMBER:-${VERSION##*+}}
+        case "$BUILD_NUMBER_IOS" in
+          ''|*[!0-9]*) echo "Invalid iOS build number: check pubspec.yaml or IOS_BUILD_NUMBER"; exit 1 ;;
+        esac
+        echo "LinTin iOS: $BUILD_NAME ($BUILD_NUMBER_IOS)"
         flutter build ipa --release \
-          $BUILD_NUM_ARG \
+          --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER_IOS" \
           --export-options-plist=/Users/builder/export_options.plist
     - name: Verify exported IPA (Widget + Push + Entitlements)
       script: |
