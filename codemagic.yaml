@@ -42,6 +42,9 @@ definitions:
     - name: Get Flutter packages
       script: |
         flutter packages pub get
+    - name: Generate Flutter iOS configuration and Swift packages
+      script: |
+        flutter build ios --config-only --release --no-codesign
     - name: Install pods
       script: |
         find . -name "Podfile" -execdir pod install \;
