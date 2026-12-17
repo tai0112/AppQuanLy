@@ -27,6 +27,11 @@
 		F5A5DDE969BCBF30BCFD57E0 /* alert.wav in Resources */ = {isa = PBXBuildFile; fileRef = E6526A71BAA545619675BB54 /* alert.wav */; };
 		3E5EFBEEADA8D026049D6B59 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 42977AAB052799EABBF7600C /* PrivacyInfo.xcprivacy */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		B3A11A7E0000000000000010 /* midnight.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B3A11A7E0000000000000020 /* midnight.jpg */; };
+		B3A11A7E0000000000000011 /* morning.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B3A11A7E0000000000000021 /* morning.jpg */; };
+		B3A11A7E0000000000000012 /* minimal.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B3A11A7E0000000000000022 /* minimal.jpg */; };
+		B3A11A7E0000000000000013 /* sakura.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B3A11A7E0000000000000023 /* sakura.jpg */; };
+		B3A11A7E0000000000000014 /* nightCat.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B3A11A7E0000000000000024 /* nightCat.jpg */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -102,6 +107,11 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B8A1F3012EC4000100000001 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+		B3A11A7E0000000000000020 /* midnight.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = midnight.jpg; path = "../assets/widget_art/midnight.jpg"; sourceTree = SOURCE_ROOT; };
+		B3A11A7E0000000000000021 /* morning.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = morning.jpg; path = "../assets/widget_art/morning.jpg"; sourceTree = SOURCE_ROOT; };
+		B3A11A7E0000000000000022 /* minimal.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = minimal.jpg; path = "../assets/widget_art/minimal.jpg"; sourceTree = SOURCE_ROOT; };
+		B3A11A7E0000000000000023 /* sakura.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = sakura.jpg; path = "../assets/widget_art/sakura.jpg"; sourceTree = SOURCE_ROOT; };
+		B3A11A7E0000000000000024 /* nightCat.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = nightCat.jpg; path = "../assets/widget_art/nightCat.jpg"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -159,6 +169,11 @@
 		A1B2C3D42EC5000700000001 /* LHTWidget */ = {
 			isa = PBXGroup;
 			children = (
+				B3A11A7E0000000000000020 /* midnight.jpg */,
+				B3A11A7E0000000000000021 /* morning.jpg */,
+				B3A11A7E0000000000000022 /* minimal.jpg */,
+				B3A11A7E0000000000000023 /* sakura.jpg */,
+				B3A11A7E0000000000000024 /* nightCat.jpg */,
 				A1B2C3D42EC5000200000001 /* LHTWidget.swift */,
 				A1B2C3D42EC5000200000002 /* Info.plist */,
 				A1B2C3D42EC5000200000003 /* LHTWidget.entitlements */,
@@ -316,6 +331,11 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B3A11A7E0000000000000010 /* midnight.jpg in Resources */,
+				B3A11A7E0000000000000011 /* morning.jpg in Resources */,
+				B3A11A7E0000000000000012 /* minimal.jpg in Resources */,
+				B3A11A7E0000000000000013 /* sakura.jpg in Resources */,
+				B3A11A7E0000000000000014 /* nightCat.jpg in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

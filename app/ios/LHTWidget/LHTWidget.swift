@@ -48,7 +48,7 @@ struct ThemePalette {
                 bg2: Color(red: 0.961, green: 0.847, blue: 0.776),
                 fg: Color(red: 0.114, green: 0.161, blue: 0.267),
                 muted: Color(red: 0.114, green: 0.161, blue: 0.267).opacity(0.68),
-                accent: Color(red: 0.910, green: 0.471, blue: 0.306),
+                accent: Color(red: 0.59, green: 0.25, blue: 0.10),
                 cardTint: Color.white.opacity(0.55)
             )
         case .minimal:
@@ -58,7 +58,7 @@ struct ThemePalette {
                 bg2: Color(red: 0.945, green: 0.925, blue: 0.906),
                 fg: Color(red: 0.102, green: 0.110, blue: 0.118),
                 muted: Color(red: 0.102, green: 0.110, blue: 0.118).opacity(0.62),
-                accent: Color(red: 0.184, green: 0.659, blue: 0.310),
+                accent: Color(red: 0.08, green: 0.43, blue: 0.26),
                 cardTint: Color.black.opacity(0.05)
             )
         case .sakura:
@@ -68,7 +68,7 @@ struct ThemePalette {
                 bg2: Color(red: 0.976, green: 0.796, blue: 0.847),
                 fg: Color(red: 0.416, green: 0.098, blue: 0.208),
                 muted: Color(red: 0.416, green: 0.098, blue: 0.208).opacity(0.70),
-                accent: Color(red: 0.839, green: 0.231, blue: 0.420),
+                accent: Color(red: 0.64, green: 0.12, blue: 0.32),
                 cardTint: Color.white.opacity(0.50)
             )
         case .nightCat:
@@ -336,82 +336,60 @@ private struct WidgetReader {
 
 private struct ThemeBackgroundLayer: View {
     let palette: ThemePalette
+    let overview: Bool
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [palette.bg1, palette.bg2], startPoint: .topLeading, endPoint: .bottomTrailing)
-            GeometryReader { geo in
-                let w = geo.size.width
-                let h = geo.size.height
-                switch palette.code {
-                case .midnight:
-                    ZStack(alignment: .bottom) {
-                        Circle()
-                            .fill(Color.white.opacity(0.16))
-                            .frame(width: 22, height: 22)
-                            .position(x: w - 26, y: 24)
-                        Path { p in
-                            p.move(to: CGPoint(x: 0, y: h * 0.82))
-                            p.addQuadCurve(to: CGPoint(x: w * 0.5, y: h * 0.78), control: CGPoint(x: w * 0.25, y: h * 0.68))
-                            p.addQuadCurve(to: CGPoint(x: w, y: h * 0.84), control: CGPoint(x: w * 0.75, y: h * 0.88))
-                            p.addLine(to: CGPoint(x: w, y: h))
-                            p.addLine(to: CGPoint(x: 0, y: h))
-                            p.closeSubpath()
-                        }
-                        .fill(Color.white.opacity(0.08))
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let wide = w > h * 1.45
+            let dark = palette.code == .midnight || palette.code == .nightCat
+            let art = Image(palette.code.rawValue + ".jpg", bundle: .main).resizable()
+            ZStack {
+                palette.bg1
+                if wide {
+                    // Use separate sky and landscape crops so the moon stays round.
+                    art.frame(width: w, height: w)
+                        .frame(width: w, height: h, alignment: .top).clipped()
+                    if palette.code == .nightCat {
+                        art.frame(width: h, height: h)
+                            .mask(LinearGradient(colors: [.clear, .black, .black, .black], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: w, alignment: .trailing)
+                    } else {
+                        art.frame(width: w, height: w)
+                            .frame(width: w, height: h, alignment: .bottom).clipped()
+                            .mask(LinearGradient(stops: [
+                                .init(color: .clear, location: 0.30),
+                                .init(color: .black.opacity(0.38), location: 0.60),
+                                .init(color: .black, location: 0.86)
+                            ], startPoint: .top, endPoint: .bottom))
                     }
-                case .morning:
-                    ZStack {
-                        Circle()
-                            .fill(palette.accent.opacity(0.28))
-                            .frame(width: 44, height: 44)
-                            .position(x: w * 0.8, y: h * 0.78)
-                        Path { p in
-                            p.move(to: CGPoint(x: 0, y: h * 0.85))
-                            p.addQuadCurve(to: CGPoint(x: w, y: h * 0.80), control: CGPoint(x: w * 0.5, y: h * 0.72))
-                            p.addLine(to: CGPoint(x: w, y: h))
-                            p.addLine(to: CGPoint(x: 0, y: h))
-                            p.closeSubpath()
-                        }
-                        .fill(palette.accent.opacity(0.14))
-                    }
-                case .minimal:
-                    EmptyView()
-                case .sakura:
-                    ZStack {
-                        Circle()
-                            .fill(palette.accent.opacity(0.14))
-                            .frame(width: 64, height: 64)
-                            .position(x: w - 12, y: h - 10)
-                        Circle()
-                            .fill(palette.accent.opacity(0.10))
-                            .frame(width: 40, height: 40)
-                            .position(x: w - 40, y: 14)
-                    }
-                case .nightCat:
-                    ZStack {
-                        Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(palette.accent.opacity(0.28))
-                            .position(x: w - 28, y: h - 24)
-                    }
+                } else {
+                    art.scaledToFill().frame(width: w, height: h).clipped()
                 }
-            }
+                if !overview {
+                    (dark ? Color.black : Color.white).opacity(0.32)
+                }
+                if palette.code == .sakura {
+                    LinearGradient(colors: [palette.bg1.opacity(0.62), .clear], startPoint: .top, endPoint: .center)
+                }
+            }.frame(width: w, height: h).clipped()
         }
     }
 }
 
 private struct WidgetBackgroundCompat: ViewModifier {
+    let overview: Bool
     let palette: ThemePalette
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             content.containerBackground(for: .widget) {
-                ThemeBackgroundLayer(palette: palette)
+                ThemeBackgroundLayer(palette: palette, overview: overview)
             }
         } else {
             content
                 .padding()
-                .background(ThemeBackgroundLayer(palette: palette))
+                .background(ThemeBackgroundLayer(palette: palette, overview: overview))
         }
     }
 }
@@ -431,7 +409,7 @@ struct LHTWidgetView: View {
             mainView(p)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .foregroundStyle(p.fg)
-                .modifier(WidgetBackgroundCompat(palette: p))
+                .modifier(WidgetBackgroundCompat(overview: entry.profile.kind == .overview, palette: p))
                 .widgetURL(primaryURL)
         }
     }
@@ -503,59 +481,139 @@ struct LHTWidgetView: View {
         }
     }
 
-    @ViewBuilder
-    private func overviewView(_ p: ThemePalette) -> some View {
-        if family == .systemSmall {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Chi \(entry.monthLabel.lowercased())", systemImage: "wallet.bifold.fill")
-                    .font(.caption2).foregroundStyle(p.muted).lineLimit(1)
-                Text(entry.monthExpense).font(.title3).bold().minimumScaleFactor(0.7).lineLimit(1)
-                Spacer(minLength: 0)
-                if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
-                    Label("\(entry.loveDays) ngày", systemImage: "heart.fill")
-                        .font(.caption).foregroundStyle(p.accent).lineLimit(1)
-                }
+    private func money(_ p: ThemePalette, income: Bool, size: CGFloat) -> some View {
+        let month = entry.monthLabel.lowercased().components(separatedBy: "/").first ?? entry.monthLabel
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text((income ? "Thu " : "Chi ") + month)
+                Image(systemName: income ? "arrow.down.left" : "arrow.up.right")
+                    .foregroundStyle(income ? p.accent : Color(red: 0.96, green: 0.40, blue: 0.43))
             }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Chi \(entry.monthLabel.lowercased())").font(.caption2).foregroundStyle(p.muted)
-                        Text(entry.monthExpense).font(.headline).bold().minimumScaleFactor(0.75).lineLimit(1)
-                        Text("Thu \(entry.monthLabel.lowercased())").font(.caption2).foregroundStyle(p.muted).padding(.top, 2)
-                        Text(entry.monthIncome).font(.subheadline).bold().foregroundStyle(p.accent).minimumScaleFactor(0.75).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .lineLimit(1).minimumScaleFactor(0.78)
+            Text(income ? entry.monthIncome : entry.monthExpense)
+                .font(.system(size: size, weight: .bold, design: .rounded))
+                .monospacedDigit().foregroundStyle(income ? p.accent : p.fg)
+                .lineLimit(1).minimumScaleFactor(0.55).allowsTightening(true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-                    Divider().overlay(p.fg.opacity(0.18))
+    @ViewBuilder
+    private func together(_ p: ThemePalette) -> some View {
+        if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
+            HStack(spacing: 5) {
+                Image(systemName: "heart.fill").foregroundStyle(Color(red: 0.99, green: 0.39, blue: 0.55))
+                Text("\(entry.loveDays) ngày")
+            }
+            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Capsule().fill(p.cardTint))
+            .overlay(Capsule().stroke(p.fg.opacity(0.14), lineWidth: 0.7))
+        }
+    }
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label("Hôm nay", systemImage: "calendar").font(.caption2.bold()).foregroundStyle(p.accent)
-                        if entry.todayEvents.isEmpty {
-                            Text("Không có lịch").font(.caption2).foregroundStyle(p.muted)
-                        } else {
-                            ForEach(Array(entry.todayEvents.prefix(family == .systemLarge ? 3 : 2).enumerated()), id: \.offset) { _, ev in
-                                Text("• \(ev.0) \(ev.1)").font(.caption2).lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
-                            Label("\(entry.loveDays) ngày", systemImage: "heart.fill")
-                                .font(.caption2.bold()).foregroundStyle(p.accent)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if family == .systemLarge && entry.profile.showWeatherOnOverview {
-                    Divider().overlay(p.fg.opacity(0.18))
-                    HStack {
-                        Label(entry.weatherLabel, systemImage: "cloud.sun.fill").font(.caption.bold())
-                        Spacer()
-                        Text("\(entry.weatherTemp) · \(entry.weatherCond)").font(.caption).foregroundStyle(p.muted)
+    private func agenda(_ p: ThemePalette, limit: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if entry.todayEvents.isEmpty {
+                Text("Không có lịch").foregroundStyle(p.muted)
+            } else {
+                ForEach(Array(entry.todayEvents.prefix(limit).enumerated()), id: \.offset) { _, event in
+                    HStack(spacing: 5) {
+                        Text(event.0).monospacedDigit().foregroundStyle(p.accent).layoutPriority(1)
+                        Text(event.1)
                     }
                 }
             }
         }
+        .font(.system(size: family == .systemLarge ? 14 : 12, design: .rounded))
+        .lineLimit(1).minimumScaleFactor(0.83)
+    }
+
+    @ViewBuilder
+    private func overviewView(_ p: ThemePalette) -> some View {
+        if family == .systemSmall {
+            VStack(alignment: .leading, spacing: 9) {
+                money(p, income: false, size: 20)
+                together(p)
+            }
+        } else if family == .systemLarge {
+            largeOverview(p)
+        } else {
+            HStack(alignment: .top, spacing: 11) {
+                VStack(alignment: .leading, spacing: 9) {
+                    money(p, income: false, size: 20)
+                    money(p, income: true, size: 18)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Hôm nay", systemImage: "calendar")
+                        .font(.system(size: 14, weight: .bold, design: .rounded)).lineLimit(1)
+                    agenda(p, limit: 2)
+                    together(p)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func largeOverview(_ p: ThemePalette) -> some View {
+        let dark = p.code == .midnight || p.code == .nightCat
+        let day = Calendar.current.component(.day, from: entry.date)
+        return VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .top, spacing: 12) {
+                money(p, income: false, size: 23)
+                money(p, income: true, size: 23)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                VStack(spacing: 1) {
+                    Text(entry.date, formatter: Self.weekday)
+                        .font(.system(size: 11, weight: .bold))
+                    Text("\(day)").font(.system(size: 25, weight: .bold, design: .rounded))
+                }
+                .frame(width: 51, height: 54)
+                .background(RoundedRectangle(cornerRadius: 14).fill(p.cardTint))
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text("Hôm nay").font(.system(size: 16, weight: .bold, design: .rounded))
+                        Spacer(minLength: 0)
+                        together(p)
+                    }
+                    agenda(p, limit: 3)
+                }
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 19).fill(p.cardTint))
+            .overlay(RoundedRectangle(cornerRadius: 19).stroke(p.fg.opacity(0.12), lineWidth: 1))
+            if entry.profile.showWeatherOnOverview {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(entry.weatherLabel, systemImage: weatherSymbol)
+                        .font(.system(size: 13, weight: .semibold))
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(entry.weatherTemp).font(.system(size: 25, weight: .bold, design: .rounded))
+                        Text(entry.weatherCond).font(.system(size: 13, weight: .medium))
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 11).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 16).fill(dark ? Color.black.opacity(0.29) : Color.white.opacity(0.64)))
+                .padding(.trailing, p.code == .nightCat ? 102 : 10)
+            }
+        }
+    }
+
+    private static let weekday: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "vi_VN")
+        f.dateFormat = "EEE"
+        return f
+    }()
+
+    private var weatherSymbol: String {
+        let condition = entry.weatherCond.lowercased()
+        if condition.contains("dông") || condition.contains("giông") { return "cloud.bolt.rain.fill" }
+        if condition.contains("mưa") { return "cloud.rain.fill" }
+        if condition.contains("mây") { return "cloud.fill" }
+        if condition.contains("nắng") { return "sun.max.fill" }
+        return "thermometer"
     }
 
     @ViewBuilder

@@ -349,7 +349,12 @@ class _WidgetPreviewCard extends StatelessWidget {
     final bg = Color(th.bgHex);
     final bg2 = Color(th.bg2Hex);
     final fg = Color(th.fgHex);
-    final accent = Color(th.accentHex);
+    final accent = switch (th) {
+      WidgetThemeId.morning => const Color(0xff96401a),
+      WidgetThemeId.minimal => const Color(0xff146e42),
+      WidgetThemeId.sakura => const Color(0xffa31f52),
+      _ => Color(th.accentHex),
+    };
     final w = switch (size) {
       WidgetSize.small => 160.0,
       WidgetSize.medium => 330.0,
@@ -358,7 +363,7 @@ class _WidgetPreviewCard extends StatelessWidget {
     final h = switch (size) {
       WidgetSize.small => 160.0,
       WidgetSize.medium => 160.0,
-      WidgetSize.large => 280.0,
+      WidgetSize.large => 345.0,
     };
     final moneySample = profile.hideMoney ? '••••••' : '15.000.000 ₫';
     final expenseSample = profile.hideMoney ? '••••••' : '4.680.000 ₫';
@@ -369,15 +374,20 @@ class _WidgetPreviewCard extends StatelessWidget {
         duration: const Duration(milliseconds: 220),
         width: w,
         height: h,
-        padding: const EdgeInsets.all(14),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
           gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [bg, bg2]),
+
           boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.14), blurRadius: 16, offset: const Offset(0, 6))],
         ),
-        child: DefaultTextStyle(
+        child: Stack(fit: StackFit.expand, children: [
+          _art(th),
+          Padding(padding: const EdgeInsets.all(14), child: DefaultTextStyle(
           style: TextStyle(color: fg, fontSize: 12),
-          child: Column(
+          child: profile.kind == WidgetKind.overview
+              ? _overview(fg, accent, expenseSample, moneySample, eventSample)
+              : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -433,8 +443,119 @@ class _WidgetPreviewCard extends StatelessWidget {
               ],
             ],
           ),
-        ),
+        )),
+        ]),
       ),
     );
+  }
+
+  Widget _art(WidgetThemeId theme) {
+    final path = 'assets/widget_art/${theme.id}.jpg';
+    final dark = theme == WidgetThemeId.midnight || theme == WidgetThemeId.nightCat;
+    final cat = theme == WidgetThemeId.nightCat;
+    return Stack(fit: StackFit.expand, children: [
+      Image.asset(path, fit: BoxFit.cover, alignment: size == WidgetSize.medium ? Alignment.topCenter : Alignment.center),
+      if (size == WidgetSize.medium)
+        ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => (cat
+              ? const LinearGradient(colors: [Colors.transparent, Colors.black], stops: [0.5, 0.68])
+              : const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.black38, Colors.black], stops: [0.30, 0.60, 0.86]))
+              .createShader(bounds),
+          child: Image.asset(path, fit: cat ? BoxFit.contain : BoxFit.cover, alignment: Alignment.bottomRight),
+        ),
+      if (profile.kind != WidgetKind.overview)
+        ColoredBox(color: (dark ? Colors.black : Colors.white).withValues(alpha: 0.32)),
+      if (theme == WidgetThemeId.sakura)
+        const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.center, colors: [Color(0x9EFDE8EE), Colors.transparent],
+        ))),
+    ]);
+  }
+
+  Widget _overview(Color fg, Color accent, String expense, String income, String event) {
+    final large = size == WidgetSize.large;
+    final now = DateTime.now();
+    final dark = fg.computeLuminance() > 0.5;
+    final tint = Colors.white.withValues(alpha: dark ? 0.13 : 0.56);
+    Widget fit(String value, double font, Color color) => FittedBox(
+      fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+      child: Text(value, maxLines: 1, style: TextStyle(fontSize: font, fontWeight: FontWeight.w800, color: color)),
+    );
+    Widget cash(bool incoming) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Flexible(child: Text('${incoming ? 'Thu' : 'Chi'} tháng ${now.month}', maxLines: 1)),
+        const SizedBox(width: 4),
+        Icon(incoming ? Icons.south_west : Icons.north_east, size: 13, color: incoming ? accent : Colors.redAccent),
+      ]),
+      const SizedBox(height: 3),
+      fit(incoming ? income : expense, large ? 22 : 19, incoming ? accent : fg),
+    ]);
+    final love = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(20)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.favorite, size: 14, color: Color(0xffff6088)),
+        const SizedBox(width: 5),
+        Text(profile.privacyMode ? 'Bên nhau' : '628 ngày', style: const TextStyle(fontWeight: FontWeight.bold)),
+      ]),
+    );
+    final showLove = profile.showLoveOnOverview;
+    final calendar = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        if (!large) Icon(Icons.calendar_today_rounded, color: fg, size: 14),
+        if (!large) const SizedBox(width: 5),
+        Expanded(child: fit('Hôm nay', large ? 16 : 14, fg)),
+        if (large && showLove) Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: love)),
+      ]),
+      const SizedBox(height: 5),
+      Text(event, maxLines: 1, overflow: TextOverflow.ellipsis),
+      if (!large && showLove) ...[const SizedBox(height: 6), love],
+    ]);
+    if (size == WidgetSize.small) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        cash(false), if (showLove) ...[const SizedBox(height: 8), love],
+      ]);
+    }
+    if (!large) {
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          cash(false), const SizedBox(height: 9), cash(true),
+        ])),
+        const SizedBox(width: 11),
+        Expanded(child: calendar),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [Expanded(child: cash(false)), const SizedBox(width: 12), Expanded(child: cash(true))]),
+      const SizedBox(height: 13),
+      Container(
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(19)),
+        child: Row(children: [
+          Container(
+            width: 51, height: 54, alignment: Alignment.center,
+            decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(14)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(now.weekday == 7 ? 'CN' : 'T${now.weekday + 1}'),
+              fit('${now.day}', 24, fg),
+            ]),
+          ),
+          const SizedBox(width: 12), Expanded(child: calendar),
+        ]),
+      ),
+      if (profile.showWeatherOnOverview) ...[
+        const SizedBox(height: 13),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(color: dark ? Colors.black26 : Colors.white60, borderRadius: BorderRadius.circular(16)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(profile.privacyMode ? 'Thời tiết' : 'Gần Hà Nội'),
+            fit('24° · Ít mây', 16, fg),
+          ]),
+        ),
+      ],
+    ]);
   }
 }
