@@ -42,6 +42,16 @@ if [ "${#appex_list[@]}" -ne 1 ] || [ "$(basename "${appex_list[0]}")" != "LHTWi
 fi
 WIDGET_DIR="${appex_list[0]}"
 
+echo "Kiểm tra ảnh nền trong LHTWidget.appex..."
+for theme in midnight morning minimal sakura nightCat; do
+  image="$WIDGET_DIR/$theme.jpg"
+  if [ ! -s "$image" ] || ! sips -g format "$image" 2>/dev/null | grep -qi 'format: jpeg'; then
+    echo "ERROR: Thiếu hoặc không đọc được LHTWidget.appex/$theme.jpg" >&2
+    exit 1
+  fi
+  echo "   OK: $theme.jpg"
+done
+
 echo "1. Xác minh chữ ký codesign..."
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 codesign --verify --strict --verbose=2 "$WIDGET_DIR"

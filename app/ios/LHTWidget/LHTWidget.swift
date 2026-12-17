@@ -4,6 +4,8 @@
 
 import SwiftUI
 import WidgetKit
+import ImageIO
+import UIKit
 #if canImport(AppIntents)
 import AppIntents
 #endif
@@ -334,38 +336,66 @@ private struct WidgetReader {
 
 // MARK: - Theme Backgrounds
 
+// Decode in the extension process and archive one size-bounded bitmap.
+// A named resource may otherwise be resolved later in a different process.
+private enum WidgetArtwork {
+    static func render(_ theme: WidgetThemeCode, size: CGSize) -> UIImage? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 1, size.height > 1,
+              let url = Bundle.main.url(forResource: theme.rawValue, withExtension: "jpg"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let w = size.width
+        let h = size.height
+        let scale = min(2.0, 900.0 / max(w, h))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(ceil(max(w, h) * scale)),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let photo = UIImage(cgImage: bitmap)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let side = max(w, h)
+            if w <= h * 1.45 {
+                photo.draw(in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side))
+                return
+            }
+            // Keep the original sky and blend in the landscape from the bottom.
+            photo.draw(in: CGRect(x: 0, y: 0, width: w, height: w))
+            let cat = theme == .nightCat
+            let stops: [CGFloat] = cat ? [0, 0.36, 1] : [0.30, 0.60, 0.86]
+            let colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(cat ? 1 : 0.38).cgColor, UIColor.black.cgColor]
+            guard let gradient = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: stops) else { return }
+            let ctx = renderer.cgContext
+            ctx.saveGState()
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            let rect = cat ? CGRect(x: w - h, y: 0, width: h, height: h) : CGRect(x: 0, y: h - w, width: w, height: w)
+            photo.draw(in: rect)
+            ctx.setBlendMode(.destinationIn)
+            ctx.drawLinearGradient(gradient, start: cat ? CGPoint(x: w - h, y: 0) : .zero,
+                                   end: cat ? CGPoint(x: w, y: 0) : CGPoint(x: 0, y: h),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
+    }
+}
+
 private struct ThemeBackgroundLayer: View {
     let palette: ThemePalette
     let overview: Bool
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let wide = w > h * 1.45
             let dark = palette.code == .midnight || palette.code == .nightCat
-            let art = Image(palette.code.rawValue + ".jpg", bundle: .main).resizable()
             ZStack {
-                palette.bg1
-                if wide {
-                    // Use separate sky and landscape crops so the moon stays round.
-                    art.frame(width: w, height: w)
-                        .frame(width: w, height: h, alignment: .top).clipped()
-                    if palette.code == .nightCat {
-                        art.frame(width: h, height: h)
-                            .mask(LinearGradient(colors: [.clear, .black, .black, .black], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: w, alignment: .trailing)
-                    } else {
-                        art.frame(width: w, height: w)
-                            .frame(width: w, height: h, alignment: .bottom).clipped()
-                            .mask(LinearGradient(stops: [
-                                .init(color: .clear, location: 0.30),
-                                .init(color: .black.opacity(0.38), location: 0.60),
-                                .init(color: .black, location: 0.86)
-                            ], startPoint: .top, endPoint: .bottom))
-                    }
+                if let image = WidgetArtwork.render(palette.code, size: geo.size) {
+                    Image(uiImage: image).renderingMode(.original).resizable().accessibilityHidden(true)
                 } else {
-                    art.scaledToFill().frame(width: w, height: h).clipped()
+                    LinearGradient(colors: [palette.bg1, palette.bg2], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
                 if !overview {
                     (dark ? Color.black : Color.white).opacity(0.32)
@@ -373,7 +403,7 @@ private struct ThemeBackgroundLayer: View {
                 if palette.code == .sakura {
                     LinearGradient(colors: [palette.bg1.opacity(0.62), .clear], startPoint: .top, endPoint: .center)
                 }
-            }.frame(width: w, height: h).clipped()
+            }.frame(width: geo.size.width, height: geo.size.height).clipped()
         }
     }
 }
