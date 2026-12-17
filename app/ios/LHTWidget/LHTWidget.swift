@@ -543,23 +543,6 @@ struct LHTWidgetView: View {
         }
     }
 
-    private func agenda(_ p: ThemePalette, limit: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if entry.todayEvents.isEmpty {
-                Text("Không có lịch").foregroundStyle(p.muted)
-            } else {
-                ForEach(Array(entry.todayEvents.prefix(limit).enumerated()), id: \.offset) { _, event in
-                    HStack(spacing: 5) {
-                        Text(event.0).monospacedDigit().foregroundStyle(p.accent).layoutPriority(1)
-                        Text(event.1)
-                    }
-                }
-            }
-        }
-        .font(.system(size: family == .systemLarge ? 14 : 12, design: .rounded))
-        .lineLimit(1).minimumScaleFactor(0.83)
-    }
-
     @ViewBuilder
     private func overviewView(_ p: ThemePalette) -> some View {
         if family == .systemSmall {
@@ -567,75 +550,149 @@ struct LHTWidgetView: View {
                 money(p, income: false, size: 20)
                 together(p)
             }
-        } else if family == .systemLarge {
-            largeOverview(p)
         } else {
-            HStack(alignment: .top, spacing: 11) {
-                VStack(alignment: .leading, spacing: 9) {
-                    money(p, income: false, size: 20)
-                    money(p, income: true, size: 18)
+            GeometryReader { geo in
+                let large = family == .systemLarge
+                let compact = !large && geo.size.height < 125
+                VStack(alignment: .leading, spacing: large ? 12 : (compact ? 3 : 6)) {
+                    overviewHeader(p, large: large)
+                    overviewAgenda(p, large: large)
+                    Spacer(minLength: 0)
+                    HStack(spacing: large ? 8 : 6) {
+                        glassAmount(p, income: false, large: large, compact: compact)
+                        glassAmount(p, income: true, large: large, compact: compact)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Hôm nay", systemImage: "calendar")
-                        .font(.system(size: 14, weight: .bold, design: .rounded)).lineLimit(1)
-                    agenda(p, limit: 2)
-                    together(p)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
         }
     }
 
-    private func largeOverview(_ p: ThemePalette) -> some View {
+    private func overviewHeader(_ p: ThemePalette, large: Bool) -> some View {
+        let cal = Calendar(identifier: .gregorian)
+        let days = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
+        let weekday = days[cal.component(.weekday, from: entry.date) - 1]
+        return HStack(spacing: large ? 10 : 6) {
+            Text("\(cal.component(.day, from: entry.date))")
+                .font(.system(size: large ? 46 : 30, weight: .bold, design: .rounded))
+            Capsule().fill(p.fg.opacity(0.35)).frame(width: 1, height: large ? 35 : 24)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(weekday).fontWeight(.bold)
+                Text("Tháng \(cal.component(.month, from: entry.date))")
+            }
+            Spacer(minLength: 0)
+            if large {
+                VStack(alignment: .leading, spacing: 3) { overviewBadges() }
+            } else {
+                overviewBadges()
+            }
+        }
+        .padding(.trailing, p.code == .midnight ? (large ? 32 : 15) : 0)
+        .font(.system(size: large ? 15 : 11, weight: .medium, design: .rounded))
+        .lineLimit(1).minimumScaleFactor(0.72)
+    }
+
+    @ViewBuilder
+    private func overviewBadges() -> some View {
+        if entry.profile.showWeatherOnOverview && !entry.weatherTemp.isEmpty && entry.weatherTemp != "--°" {
+            HStack(spacing: 4) {
+                Image(systemName: weatherSymbol)
+                Text(entry.weatherTemp)
+            }
+        }
+        if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
+            HStack(spacing: 4) {
+                Image(systemName: "heart.fill").foregroundStyle(Color(red: 0.98, green: 0.35, blue: 0.51))
+                Text("\(entry.loveDays) ngày")
+            }
+        }
+    }
+
+    private func overviewAgenda(_ p: ThemePalette, large: Bool) -> some View {
+        let now = Calendar.current.component(.hour, from: entry.date) * 60
+            + Calendar.current.component(.minute, from: entry.date)
+        let items = entry.todayEvents.map { event -> (time: String, title: String, past: Bool) in
+            let parts = event.0.prefix(5).split(separator: ":")
+            if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) {
+                return (event.0, event.1, h * 60 + m < now)
+            }
+            return (event.0, event.1, false)
+        }
+        let limit = large ? 3 : 1
+        let upcoming = items.filter { !$0.past }
+        let previous = items.filter { $0.past }
+        let visible = Array(previous.suffix(max(0, limit - upcoming.count))) + Array(upcoming.prefix(limit))
+        let extra = items.count - visible.count
         let dark = p.code == .midnight || p.code == .nightCat
-        let day = Calendar.current.component(.day, from: entry.date)
-        return VStack(alignment: .leading, spacing: 13) {
-            HStack(alignment: .top, spacing: 12) {
-                money(p, income: false, size: 23)
-                money(p, income: true, size: 23)
-            }
-            HStack(alignment: .top, spacing: 12) {
-                VStack(spacing: 1) {
-                    Text(entry.date, formatter: Self.weekday)
-                        .font(.system(size: 11, weight: .bold))
-                    Text("\(day)").font(.system(size: 25, weight: .bold, design: .rounded))
+        let mint = dark ? Color(red: 0.38, green: 0.98, blue: 0.91) : Color(red: 0.01, green: 0.33, blue: 0.32)
+        let peach = dark ? Color(red: 1, green: 0.81, blue: 0.57) : Color(red: 0.56, green: 0.20, blue: 0.08)
+        return VStack(alignment: .leading, spacing: 5) {
+            if visible.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "calendar").foregroundStyle(mint)
+                    Text("Hôm nay trống lịch")
                 }
-                .frame(width: 51, height: 54)
-                .background(RoundedRectangle(cornerRadius: 14).fill(p.cardTint))
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text("Hôm nay").font(.system(size: 16, weight: .bold, design: .rounded))
-                        Spacer(minLength: 0)
-                        together(p)
+                .padding(.horizontal, 9).padding(.vertical, large ? 6 : 2)
+                .background(Capsule().fill(p.cardTint))
+                .overlay(Capsule().stroke(p.fg.opacity(0.18), lineWidth: 0.7))
+            } else {
+                if large {
+                    Text("LỊCH HÔM NAY").tracking(1.5).font(.system(size: 11, weight: .bold)).foregroundStyle(mint)
+                }
+                ForEach(visible.indices, id: \.self) { index in
+                    let item = visible[index]
+                    let tint = index.isMultiple(of: 2) ? mint : peach
+                    HStack(spacing: 7) {
+                        Capsule().fill(tint).frame(width: 3, height: large ? 14 : 11)
+                        if !item.time.isEmpty {
+                            Text(item.time).fontWeight(.bold).monospacedDigit().foregroundStyle(tint).layoutPriority(1)
+                        }
+                        Text(item.title)
+                        if !large && extra > 0 {
+                            Text("+\(extra)").foregroundStyle(p.muted).layoutPriority(1)
+                        }
                     }
-                    agenda(p, limit: 3)
+                    .opacity(item.past ? 0.68 : 1)
                 }
-            }
-            .padding(11)
-            .background(RoundedRectangle(cornerRadius: 19).fill(p.cardTint))
-            .overlay(RoundedRectangle(cornerRadius: 19).stroke(p.fg.opacity(0.12), lineWidth: 1))
-            if entry.profile.showWeatherOnOverview {
-                VStack(alignment: .leading, spacing: 3) {
-                    Label(entry.weatherLabel, systemImage: weatherSymbol)
-                        .font(.system(size: 13, weight: .semibold))
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(entry.weatherTemp).font(.system(size: 25, weight: .bold, design: .rounded))
-                        Text(entry.weatherCond).font(.system(size: 13, weight: .medium))
-                    }
+                if large && extra > 0 {
+                    Text("+\(extra) lịch khác").font(.caption).foregroundStyle(p.muted)
                 }
-                .lineLimit(1).minimumScaleFactor(0.75)
-                .padding(.horizontal, 11).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 16).fill(dark ? Color.black.opacity(0.29) : Color.white.opacity(0.64)))
-                .padding(.trailing, p.code == .nightCat ? 102 : 10)
             }
         }
+        .font(.system(size: large ? 15 : 12, weight: .medium, design: .rounded))
+        .lineLimit(1).minimumScaleFactor(0.82)
     }
 
-    private static let weekday: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "vi_VN")
-        f.dateFormat = "EEE"
-        return f
-    }()
+    private func glassAmount(_ p: ThemePalette, income: Bool, large: Bool, compact: Bool) -> some View {
+        let dark = p.code == .midnight || p.code == .nightCat
+        let tint = income ? Color(red: 0.26, green: 0.96, blue: 0.85) : Color(red: 1, green: 0.56, blue: 0.43)
+        let base = dark ? Color(red: 0.04, green: 0.10, blue: 0.19).opacity(0.82) : Color.white.opacity(0.85)
+        let shape = RoundedRectangle(cornerRadius: large ? 15 : 12, style: .continuous)
+        let month = entry.monthLabel.lowercased().components(separatedBy: "/").first ?? entry.monthLabel
+        return VStack(alignment: .leading, spacing: large ? 4 : 2) {
+            HStack(spacing: 5) {
+                Image(systemName: income ? "arrow.down.left" : "arrow.up.right")
+                    .foregroundStyle(dark ? tint : p.fg)
+                Text((income ? "Thu " : "Chi ") + month)
+            }
+            .font(.system(size: large ? 13 : 11, weight: .medium, design: .rounded))
+            Text(income ? entry.monthIncome : entry.monthExpense)
+                .font(.system(size: large ? 20 : 17, weight: .bold, design: .rounded))
+                .monospacedDigit().allowsTightening(true)
+        }
+        .lineLimit(1).minimumScaleFactor(0.45)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, large ? 11 : 8)
+        .padding(.vertical, large ? 10 : (compact ? 4 : 6))
+        .background(
+            shape.fill(base).overlay(shape.fill(LinearGradient(
+                colors: [tint.opacity(0.31), tint.opacity(0.04), tint.opacity(0.13)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )))
+        )
+        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.54), tint.opacity(0.38), .white.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
+        .accessibilityElement(children: .combine)
+    }
 
     private var weatherSymbol: String {
         let condition = entry.weatherCond.lowercased()
