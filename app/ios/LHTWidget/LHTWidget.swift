@@ -202,7 +202,7 @@ private struct WidgetReader {
         let d = UserDefaults(suiteName: appGroup)
         let df = DateFormatter()
         df.calendar = Calendar(identifier: .gregorian)
-        df.locale = Locale(identifier: .en_US_POSIX)
+        df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd"
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
@@ -530,7 +530,7 @@ struct LHTWidgetView: View {
                     Divider().overlay(p.fg.opacity(0.18))
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Label("Hôm nay", systemImage: "calendar").font(.caption2).bold().foregroundStyle(p.accent)
+                        Label("Hôm nay", systemImage: "calendar").font(.caption2.bold()).foregroundStyle(p.accent)
                         if entry.todayEvents.isEmpty {
                             Text("Không có lịch").font(.caption2).foregroundStyle(p.muted)
                         } else {
@@ -541,7 +541,7 @@ struct LHTWidgetView: View {
                         Spacer(minLength: 0)
                         if entry.profile.showLoveOnOverview && entry.loveDays > 0 {
                             Label("\(entry.loveDays) ngày", systemImage: "heart.fill")
-                                .font(.caption2).bold().foregroundStyle(p.accent)
+                                .font(.caption2.bold()).foregroundStyle(p.accent)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -549,7 +549,7 @@ struct LHTWidgetView: View {
                 if family == .systemLarge && entry.profile.showWeatherOnOverview {
                     Divider().overlay(p.fg.opacity(0.18))
                     HStack {
-                        Label(entry.weatherLabel, systemImage: "cloud.sun.fill").font(.caption).bold()
+                        Label(entry.weatherLabel, systemImage: "cloud.sun.fill").font(.caption.bold())
                         Spacer()
                         Text("\(entry.weatherTemp) · \(entry.weatherCond)").font(.caption).foregroundStyle(p.muted)
                     }
@@ -1022,18 +1022,28 @@ struct LHTConfigurableWidget: Widget {
 }
 #endif
 
+// Chỉ đăng ký một widget có kind LHTWidget trên mỗi phiên bản iOS.
+private struct LHTLegacyBundle: WidgetBundle {
+    var body: some Widget { LHTLegacyWidget() }
+}
+
+#if canImport(AppIntents)
+@available(iOS 17.0, *)
+private struct LHTConfigurableBundle: WidgetBundle {
+    var body: some Widget { LHTConfigurableWidget() }
+}
+#endif
+
 @main
-struct LHTWidgetBundle: WidgetBundle {
-    @WidgetBundleBuilder
-    var body: some Widget {
+enum LHTWidgetBundle {
+    @MainActor
+    static func main() {
         #if canImport(AppIntents)
         if #available(iOS 17.0, *) {
-            LHTConfigurableWidget()
-        } else {
-            LHTLegacyWidget()
+            LHTConfigurableBundle.main()
+            return
         }
-        #else
-        LHTLegacyWidget()
         #endif
+        LHTLegacyBundle.main()
     }
 }
