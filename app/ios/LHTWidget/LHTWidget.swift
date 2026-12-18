@@ -18,6 +18,145 @@ enum WidgetKindCode: String {
     case overview, finance, schedule, love, weather, streak, jars, quickActions
 }
 
+// MARK: - Thao tác & liên kết (bản sao của lib/data/widget_actions.dart — test/widget_actions_test.dart so khớp)
+
+/// Tạo URL mở app cho MỌI điểm chạm (widgetURL + Link). Luôn thêm đúng một tham số `homeWidget`:
+/// plugin home_widget 0.10.0 chỉ nhận URL có query tên `homeWidget`; thiếu nó URL rơi vào deep link mặc định → về trang chủ.
+enum LHTLink {
+    static let scheme = "lhtmoney"
+    static let marker = "homeWidget"
+    static let home = URL(string: "lhtmoney://home?homeWidget")!
+
+    /// path dạng "tx/add" (phần đầu là host). Query sắp theo khoá, marker luôn ở cuối — khớp WidgetActions.uriFor bên Dart.
+    static func url(_ path: String, _ query: [String: String] = [:]) -> URL {
+        var c = URLComponents()
+        c.scheme = scheme
+        let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+        c.host = parts.first ?? "home"
+        c.path = parts.count > 1 ? "/" + parts[1] : ""
+        var items: [URLQueryItem] = query.keys.sorted().map { URLQueryItem(name: $0, value: query[$0]) }
+        items.append(URLQueryItem(name: marker, value: nil))
+        c.queryItems = items
+        return c.url ?? home
+    }
+}
+
+/// ID ổn định của thao tác widget — trùng ID trong Dart (lưu cấu hình). Chỉ thêm mới, không đổi ID đã phát hành.
+enum WidgetActionCode: String, CaseIterable {
+    case expense, income, camera, scan, transactions, stats, accounts, budgets, jars, jarDetail, jarDeposit, debts, rental
+    case event, schedule, important, love, weather, grocery, reminders
+    case chat, notifications, feed, compose, home
+
+    /// Giá trị `quickAction` cũ của profile → thao tác (giá trị lạ → Thêm chi, như trước).
+    static func legacy(_ v: String) -> WidgetActionCode {
+        switch v {
+        case "income": return .income
+        case "scan": return .scan
+        case "event", "schedule": return .event
+        case "camera": return .camera
+        default: return .expense
+        }
+    }
+
+    /// (đường dẫn, query cố định) — PHẢI khớp WidgetActions.all trong Dart.
+    var route: (String, [String: String]) {
+        switch self {
+        case .expense: return ("tx/add", ["type": "1"])
+        case .income: return ("tx/add", ["type": "2"])
+        case .camera: return ("tx/camera", [:])
+        case .scan: return ("tx/scan", [:])
+        case .transactions: return ("tx/list", [:])
+        case .stats: return ("stats", [:])
+        case .accounts: return ("accounts", [:])
+        case .budgets: return ("budgets", [:])
+        case .jars: return ("jars", [:])
+        case .jarDetail: return ("jars/detail", [:])
+        case .jarDeposit: return ("jars/deposit", [:])
+        case .debts: return ("debts", [:])
+        case .rental: return ("rental", [:])
+        case .event: return ("schedule/add", [:])
+        case .schedule: return ("schedule/open", [:])
+        case .important: return ("important", [:])
+        case .love: return ("love", [:])
+        case .weather: return ("weather", [:])
+        case .grocery: return ("grocery", [:])
+        case .reminders: return ("reminders", [:])
+        case .chat: return ("chat", [:])
+        case .notifications: return ("notifications", [:])
+        case .feed: return ("feed", [:])
+        case .compose: return ("feed/compose", [:])
+        case .home: return ("home", [:])
+        }
+    }
+
+    /// Nhãn ngắn trên nút — PHẢI khớp `label` trong Dart.
+    var label: String {
+        switch self {
+        case .expense: return "Thêm chi"
+        case .income: return "Thêm thu"
+        case .camera: return "Chụp đơn"
+        case .scan: return "Từ ảnh"
+        case .transactions: return "Giao dịch"
+        case .stats: return "Thống kê"
+        case .accounts: return "Số dư"
+        case .budgets: return "Ngân sách"
+        case .jars: return "Hũ"
+        case .jarDetail: return "Chi tiết hũ"
+        case .jarDeposit: return "Nạp hũ"
+        case .debts: return "Khoản nợ"
+        case .rental: return "Cho thuê"
+        case .event: return "Thêm lịch"
+        case .schedule: return "Lịch"
+        case .important: return "Ngày quan trọng"
+        case .love: return "Ngày yêu"
+        case .weather: return "Thời tiết"
+        case .grocery: return "Đi chợ"
+        case .reminders: return "Nhắc việc"
+        case .chat: return "Tin nhắn"
+        case .notifications: return "Thông báo"
+        case .feed: return "Bảng tin"
+        case .compose: return "Đăng bài"
+        case .home: return "Tổng quan"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .expense: return "minus.circle.fill"
+        case .income: return "plus.circle.fill"
+        case .camera: return "camera.fill"
+        case .scan: return "doc.text.viewfinder"
+        case .transactions: return "list.bullet.rectangle"
+        case .stats: return "chart.pie.fill"
+        case .accounts: return "creditcard.fill"
+        case .budgets: return "gauge"
+        case .jars, .jarDetail: return "archivebox.fill"
+        case .jarDeposit: return "tray.and.arrow.down.fill"
+        case .debts: return "arrow.left.arrow.right"
+        case .rental: return "house.fill"
+        case .event: return "calendar.badge.plus"
+        case .schedule: return "calendar"
+        case .important: return "star.fill"
+        case .love: return "heart.fill"
+        case .weather: return "cloud.sun.fill"
+        case .grocery: return "cart.fill"
+        case .reminders: return "bell.fill"
+        case .chat: return "bubble.left.and.bubble.right.fill"
+        case .notifications: return "bell.badge.fill"
+        case .feed: return "newspaper.fill"
+        case .compose: return "square.and.pencil"
+        case .home: return "house"
+        }
+    }
+
+    /// URL mở app (kèm marker). Hũ: thêm id nếu có.
+    func url(jarId: String? = nil) -> URL {
+        var q = route.1
+        if let jid = jarId, !jid.isEmpty, self == .jarDetail || self == .jarDeposit { q["id"] = jid }
+        return LHTLink.url(route.0, q)
+    }
+}
+
 enum WidgetThemeCode: String {
     case midnight, morning, minimal, sakura, nightCat
 }
@@ -444,26 +583,24 @@ struct LHTWidgetView: View {
         }
     }
 
-    private var primaryURL: URL? {
+    /// Đích chung của cả widget (cỡ nhỏ: mọi phần chỉ về đích này; vừa/lớn: phần không có Link riêng).
+    private var primaryURL: URL {
         switch entry.profile.kind {
-        case .overview: return URL(string: "lhtmoney://home")
-        case .finance: return URL(string: "lhtmoney://tx/list")
-        case .schedule: return URL(string: "lhtmoney://schedule")
-        case .love: return URL(string: "lhtmoney://love")
-        case .weather: return URL(string: "lhtmoney://weather")
-        case .streak: return URL(string: "lhtmoney://streak")
+        case .overview: return WidgetActionCode.home.url()
+        case .finance: return WidgetActionCode.transactions.url()
+        case .schedule: return WidgetActionCode.schedule.url()
+        case .love: return WidgetActionCode.love.url()
+        case .weather: return WidgetActionCode.weather.url()
+        case .streak: return WidgetActionCode.feed.url()
         case .jars:
             if let jid = entry.profile.jarId ?? entry.jars.first?.id, !jid.isEmpty {
-                return URL(string: "lhtmoney://jars/detail?id=\(jid)")
+                return WidgetActionCode.jarDetail.url(jarId: jid)
             }
-            return URL(string: "lhtmoney://jars")
+            return WidgetActionCode.jars.url()
         case .quickActions:
-            switch entry.profile.quickAction {
-            case "income": return URL(string: "lhtmoney://tx/add?type=2")
-            case "scan": return URL(string: "lhtmoney://tx/scan")
-            case "event": return URL(string: "lhtmoney://schedule/add")
-            default: return URL(string: "lhtmoney://tx/add?type=1")
-            }
+            // Cỡ vừa/lớn: khoảng trống giữa các nút mở trang an toàn (không bật máy ảnh ngoài ý muốn).
+            if family != .systemSmall { return WidgetActionCode.home.url() }
+            return WidgetActionCode.legacy(entry.profile.quickAction).url()
         }
     }
 
@@ -730,17 +867,18 @@ struct LHTWidgetView: View {
                     BarChart7View(bars: entry.daily7, accent: p.accent, muted: p.muted).frame(height: 76)
                 }
                 Spacer(minLength: 0)
+                // Link có từ iOS 14 trên widget vừa/lớn — không chặn theo iOS 17 (trước đây iOS 15.5–16 thấy hàng nút trống).
                 HStack(spacing: 8) {
-                    if #available(iOS 17.0, *) {
-                        Link(destination: URL(string: "lhtmoney://tx/add?type=2")!) {
-                            Label("Thu", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
-                                .background(p.accent.opacity(0.22)).clipShape(Capsule())
-                        }
-                        Link(destination: URL(string: "lhtmoney://tx/add?type=1")!) {
-                            Label("Chi", systemImage: "minus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
-                                .background(Color.red.opacity(0.20)).clipShape(Capsule())
-                        }
+                    Link(destination: WidgetActionCode.income.url()) {
+                        Label("Thu", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .background(p.accent.opacity(0.22)).clipShape(Capsule())
                     }
+                    .accessibilityLabel("Thêm khoản thu")
+                    Link(destination: WidgetActionCode.expense.url()) {
+                        Label("Chi", systemImage: "minus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .background(Color.red.opacity(0.20)).clipShape(Capsule())
+                    }
+                    .accessibilityLabel("Thêm khoản chi")
                 }
             }
         }
@@ -892,12 +1030,11 @@ struct LHTWidgetView: View {
                             }
                         }
                         Spacer(minLength: 0)
-                        if #available(iOS 17.0, *) {
-                            Link(destination: URL(string: "lhtmoney://jars/deposit?id=\(j.id)")!) {
-                                Label("Nạp tiền", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
-                                    .background(p.accent.opacity(0.24)).clipShape(Capsule())
-                            }
+                        Link(destination: WidgetActionCode.jarDeposit.url(jarId: j.id)) {
+                            Label("Nạp tiền", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(p.accent.opacity(0.24)).clipShape(Capsule())
                         }
+                        .accessibilityLabel("Nạp tiền vào hũ \(j.name)")
                     }
                 }
                 Spacer(minLength: 0)
@@ -909,62 +1046,48 @@ struct LHTWidgetView: View {
 
     @ViewBuilder
     private func quickActionsView(_ p: ThemePalette) -> some View {
-        let actions: [(String, String, String)] = [
-            ("Thêm thu", "plus.circle.fill", "lhtmoney://tx/add?type=2"),
-            ("Thêm chi", "minus.circle.fill", "lhtmoney://tx/add?type=1"),
-            ("Quét đơn", "doc.text.viewfinder", "lhtmoney://tx/scan"),
-            ("Thêm lịch", "calendar.badge.plus", "lhtmoney://schedule/add"),
-        ]
+        // Bốn ô cũ giữ nguyên thứ tự (cấu hình cũ không đổi giao diện); mỗi ô có ID ổn định cho biểu tượng, nhãn và URL.
+        let actions: [WidgetActionCode] = [.income, .expense, .scan, .event]
         if family == .systemSmall {
-            let pick = actions.first(where: { $0.2.contains(entry.profile.quickAction) }) ?? actions[1]
+            // Cỡ nhỏ: một đích chung (widgetURL) — biểu tượng / nhãn lấy cùng ID với URL, không đoán theo chuỗi URL.
+            let pick = WidgetActionCode.legacy(entry.profile.quickAction)
             VStack(spacing: 8) {
-                Image(systemName: pick.1).font(.largeTitle).foregroundStyle(p.accent)
-                Text(pick.0).font(.caption).bold()
+                Image(systemName: pick.symbol).font(.largeTitle).foregroundStyle(p.accent)
+                Text(pick.label).font(.caption).bold()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
         } else if family == .systemMedium {
             HStack(spacing: 8) {
-                ForEach(actions, id: \.0) { act in
-                    if #available(iOS 17.0, *) {
-                        Link(destination: URL(string: act.2)!) {
-                            VStack(spacing: 6) {
-                                Image(systemName: act.1).font(.title3).foregroundStyle(p.accent)
-                                Text(act.0).font(.caption2).bold().lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(p.cardTint)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                        }
-                    }
+                ForEach(actions, id: \.self) { act in
+                    quickCell(act, p: p, compact: true)
                 }
             }
         } else {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    quickCell(actions[0], p: p)
-                    quickCell(actions[1], p: p)
+                    quickCell(actions[0], p: p, compact: false)
+                    quickCell(actions[1], p: p, compact: false)
                 }
                 HStack(spacing: 8) {
-                    quickCell(actions[2], p: p)
-                    quickCell(actions[3], p: p)
+                    quickCell(actions[2], p: p, compact: false)
+                    quickCell(actions[3], p: p, compact: false)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func quickCell(_ act: (String, String, String), p: ThemePalette) -> some View {
-        if #available(iOS 17.0, *) {
-            Link(destination: URL(string: act.2)!) {
-                VStack(spacing: 6) {
-                    Image(systemName: act.1).font(.title2).foregroundStyle(p.accent)
-                    Text(act.0).font(.caption).bold()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(p.cardTint)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+    private func quickCell(_ act: WidgetActionCode, p: ThemePalette, compact: Bool) -> some View {
+        Link(destination: act.url()) {
+            VStack(spacing: 6) {
+                Image(systemName: act.symbol).font(compact ? .title3 : .title2).foregroundStyle(p.accent)
+                Text(act.label).font(compact ? .caption2 : .caption).bold().lineLimit(1)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(p.cardTint)
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 14 : 16))
         }
+        .accessibilityLabel(act.label)
     }
 }
 

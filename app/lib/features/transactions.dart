@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:go_router/go_router.dart';
 import 'package:table_calendar/table_calendar.dart';
 
@@ -39,6 +40,7 @@ import 'jars.dart' show JarLinkedTxnPage;
 import 'recent_photo_card.dart';
 import 'txn_conflicts.dart';
 import '../core/motion.dart';
+import '../core/open_drafts.dart';
 
 Color txColor(int type) => switch (type) {
   TxType.income => AppColors.income,
@@ -2358,6 +2360,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   // Giải phóng tài nguyên khi đóng màn (tránh tích tụ khi mở/đóng nhiều lần)
   @override
   void dispose() {
+    OpenDrafts.remove(this);
     _closePending?.finish('closed_by_user');
     _amountFocus.removeListener(_syncKeyboardCalc);
     amount.removeListener(_onAmountChanged);
@@ -2425,7 +2428,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   int _ocrGen = 0;
 
   /// Gợi ý ảnh gần nhất: người dùng bỏ qua / đã dùng trong lượt nhập này → ẩn thẻ; khoá đổi sau "Lưu và thêm tiếp" để truy vấn lại.
-  bool _recentHidden = false;
+  /// Mở từ "Từ ảnh" (widget): trình chọn ảnh đã mở — không hiện thêm thẻ gợi ý ảnh gần nhất / bàn phím chồng lên.
+  late bool _recentHidden = widget.preset['scan'] == true;
   int _recentRound = 0;
 
   /// Ảnh gợi ý đang dùng: CHƯA lưu vào kho / chưa xếp hàng tải lên — chỉ lưu & đính kèm khi bấm Lưu (huỷ thì không còn gì).
@@ -2566,6 +2570,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     _initialDraft = _draft();
     _lastAmountText = amount.text;
     amount.addListener(_onAmountChanged);
+    OpenDrafts.add(this, () => !_allowExit && _draft() != _initialDraft); // thao tác widget tới khi đang mở form → biết có nháp không
   }
 
   void _onAmountChanged() {
@@ -2600,7 +2605,18 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     onManual: () => _leaveCamera(focus: true),
     onUnavailable: (denied) {
       _leaveCamera(focus: true);
-      showToast(context, denied ? 'Chưa có quyền máy ảnh — nhập tay, hoặc bật lại trong Cài đặt của máy' : 'Không mở được máy ảnh — nhập tay');
+      if (!denied) return showToast(context, 'Không mở được máy ảnh — nhập tay');
+      // Từ chối quyền: về biểu mẫu nhập tay (không mở lại máy ảnh), còn nút "Quét ảnh" để chọn ảnh, và lối tắt mở Cài đặt.
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: const Text('Chưa có quyền máy ảnh — nhập tay hoặc bấm Quét ảnh để chọn ảnh'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(label: 'Mở Cài đặt', onPressed: () => Geolocator.openAppSettings()),
+        ),
+      );
     },
   );
 
@@ -3791,7 +3807,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                           child: TextField(
                             controller: amount,
                             focusNode: _amountFocus,
-                            autofocus: widget.id == null && !_cameraFirst,
+                            autofocus: widget.id == null && !_cameraFirst && widget.preset['scan'] != true,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             inputFormatters: const [ThousandsInputFormatter()],
                             onChanged: (_) => _typed = true, // không setState: chỉ các phần nghe [amount] dựng lại

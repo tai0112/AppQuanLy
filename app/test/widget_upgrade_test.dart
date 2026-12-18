@@ -57,15 +57,15 @@ void main() {
     });
   });
 
-  group('WidgetLaunchHandler whitelist', () {
+  group('WidgetActions whitelist (Android lhtmoney://app/*)', () {
     test('accepts whitelisted lhtmoney://app/* routes and rejects unknown', () {
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('lhtmoney://app/home')), isNotNull);
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('lhtmoney://app/tx/add?type=expense')), isNotNull);
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('lhtmoney://app/tx/scan')), isNotNull);
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('lhtmoney://app/jars/deposit?id=abc')), isNotNull);
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('lhtmoney://app/schedule/open')), isNotNull);
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('lhtmoney://app/unknown/evil')), isNull);
-      expect(WidgetLaunchHandler.parseAllowedRoute(Uri.parse('https://evil.example/tx/add')), isNull);
+      expect(WidgetActions.parse(Uri.parse('lhtmoney://app/home')), isNotNull);
+      expect(WidgetActions.parse(Uri.parse('lhtmoney://app/tx/add?type=expense')), isNotNull);
+      expect(WidgetActions.parse(Uri.parse('lhtmoney://app/tx/scan')), isNotNull);
+      expect(WidgetActions.parse(Uri.parse('lhtmoney://app/jars/deposit?id=abc')), isNotNull);
+      expect(WidgetActions.parse(Uri.parse('lhtmoney://app/schedule/open')), isNotNull);
+      expect(WidgetActions.parse(Uri.parse('lhtmoney://app/unknown/evil')), isNull);
+      expect(WidgetActions.parse(Uri.parse('https://evil.example/tx/add')), isNull);
     });
   });
 

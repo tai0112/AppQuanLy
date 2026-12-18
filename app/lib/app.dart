@@ -175,7 +175,7 @@ final router = GoRouter(
     GoRoute(path: '/recurring', pageBuilder: (c, s) => _page(s, const RecurringPage())),
     GoRoute(
       path: '/jars/detail',
-      pageBuilder: (c, s) => _page(s, JarDetailPage(id: _extra(s)['id'] as String)),
+      pageBuilder: (c, s) => _page(s, JarDetailRoute(id: _extra(s)['id'] as String, openDeposit: _extra(s)['deposit'] == true)),
     ),
     GoRoute(path: '/electricity', pageBuilder: (c, s) => _page(s, const ElectricityPage())),
     GoRoute(
@@ -343,6 +343,7 @@ class LhtApp extends ConsumerWidget {
   }
 }
 
-/// URI riêng của app (`lhtmoney://…`, vd widget iOS mở bằng `lhtmoney:///`) lọt vào router (deep link nền tảng) → về trang chủ thay vì
-/// trang lỗi. Lệnh mở form từ widget do HomeWidget xử lý riêng (lib/data/widget_launch.dart), router không tự mở form lần nữa.
+/// Lưới an toàn: URI riêng của app (`lhtmoney://…`) lọt vào router (deep link nền tảng) → về trang chủ thay vì trang lỗi.
+/// Deep link mặc định của Flutter đã tắt trên iOS (Info.plist `FlutterDeepLinkingEnabled=false`) và Android; mọi thao tác widget
+/// do HomeWidget + lib/data/widget_launch.dart xử lý (danh sách đích hợp lệ), router không tự mở màn lần nữa.
 String? redirectAppLinks(BuildContext context, GoRouterState state) => state.uri.scheme == 'lhtmoney' ? '/' : null;

@@ -11,6 +11,7 @@ import 'icons.dart';
 import 'app_style.dart';
 import 'theme.dart';
 import 'motion.dart';
+import 'open_drafts.dart';
 import '../features/color_picker.dart' show CustomColorButton;
 
 /// Khung bấm có hiệu ứng thu nhỏ + rung nhẹ, dùng cho mọi nút/thẻ để bấm "mượt".
@@ -839,6 +840,7 @@ class DirtyGuardState extends State<DirtyGuard> {
   @override
   void initState() {
     super.initState();
+    OpenDrafts.add(this, () => dirty); // thao tác widget tới khi form đang mở → biết có nháp không
     for (final l in widget.listen) {
       l.addListener(_recheck);
     }
@@ -846,6 +848,7 @@ class DirtyGuardState extends State<DirtyGuard> {
 
   @override
   void dispose() {
+    OpenDrafts.remove(this);
     for (final l in widget.listen) {
       l.removeListener(_recheck);
     }

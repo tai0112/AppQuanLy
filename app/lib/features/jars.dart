@@ -1180,6 +1180,34 @@ class _JarAmountField extends StatelessWidget {
   }
 }
 
+/// Chi tiết hũ, có thể mở sẵn bảng "Nạp tiền" một lần (nút "Nạp hũ" của widget). Chỉ mở bảng nhập — không tự nạp;
+/// hũ đã xoá / đang lưu trữ → chỉ hiện chi tiết (kèm giải thích sẵn có), không mở bảng.
+class JarDetailRoute extends ConsumerStatefulWidget {
+  const JarDetailRoute({super.key, required this.id, this.openDeposit = false});
+  final String id;
+  final bool openDeposit;
+
+  @override
+  ConsumerState<JarDetailRoute> createState() => _JarDetailRouteState();
+}
+
+class _JarDetailRouteState extends ConsumerState<JarDetailRoute> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.openDeposit) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rec = ref.read(storeProvider).get(E.savingsJars, widget.id);
+      if (rec == null || Jar(rec).isClosed) return;
+      JarDetailPage(id: widget.id)._deposit(context, ref, Jar(rec));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => JarDetailPage(id: widget.id);
+}
+
 class JarDetailPage extends ConsumerWidget {
   const JarDetailPage({super.key, required this.id});
   final String id;

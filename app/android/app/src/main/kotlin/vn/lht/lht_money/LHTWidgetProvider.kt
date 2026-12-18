@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetPlugin
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1103,8 +1104,10 @@ class LHTWidgetProvider : AppWidgetProvider() {
       return bmp
     }
 
+    // Action của plugin home_widget: chỉ intent mang action này mới tới Dart (initiallyLaunchedFromHomeWidget / widgetClicked).
+    // ACTION_VIEW bị plugin bỏ qua (deep link mặc định của Flutter cũng đã tắt) → bấm widget chỉ mở trang chủ.
     private fun launch(context: Context, uri: String, code: Int): PendingIntent {
-      val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri), context, MainActivity::class.java).apply {
+      val i = Intent(HomeWidgetLaunchIntent.HOME_WIDGET_LAUNCH_ACTION, Uri.parse(uri), context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       }
       return PendingIntent.getActivity(context, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

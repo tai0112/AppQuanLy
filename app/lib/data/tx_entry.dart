@@ -30,8 +30,10 @@ class TxEntry {
   static void setScanFillsNote(LocalStore s, bool v) => s.setMeta(_noteKey, v ? 'on' : 'off');
 
   /// Màn thêm khoản chi MỚI có mở máy ảnh trước không. Sửa / thu / chuyển / mở kèm số tiền sẵn (tiền điện, chi phí lịch) → không.
+  /// `camera: true` (nút "Chụp đơn" của widget) → luôn mở máy ảnh, ưu tiên hơn cài đặt; `noCamera: true` (nút Chi/Thu/Từ ảnh) → không.
   static bool opensCamera(LocalStore s, {required String? id, required int type, Map<String, dynamic> preset = const {}}) {
     if (kIsWeb || id != null || type != 1) return false;
+    if (preset['camera'] == true) return true;
     if (preset['noCamera'] == true || preset['amount'] != null) return false;
     return switch (mode(s)) {
       TxEntryMode.form => false,
