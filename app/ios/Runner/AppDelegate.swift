@@ -17,6 +17,10 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // Đăng ký sau khi FlutterFire đã gắn trình nhận callback vào engine.
+    DispatchQueue.main.async {
+      UIApplication.shared.registerForRemoteNotifications()
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LHTRecentPhoto") {
       RecentPhotoBridge.shared.attach(messenger: registrar.messenger())
     }

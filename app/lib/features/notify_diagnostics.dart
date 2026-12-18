@@ -8,6 +8,7 @@ import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/notifications.dart';
 import '../data/notify_prefs.dart';
+import '../data/push_service.dart';
 import '../data/reminder_coordinator.dart';
 import '../data/reminder_engine.dart';
 import '../providers.dart';
@@ -138,6 +139,28 @@ class _NotifyDiagnosticsPageState extends ConsumerState<NotifyDiagnosticsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
               children: [
+                if (!kIsWeb) ...[
+                  AppCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Thông báo đẩy tin nhắn', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        ValueListenableBuilder<String>(
+                          valueListenable: PushService.status,
+                          builder: (context, value, _) => Text(value),
+                        ),
+                        TextButton.icon(
+                          onPressed: PushService.retryRegistration,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Đăng ký lại thiết bị'),
+                        ),
+                        const Text('Để thử nhận tin, hãy khóa màn hình và nhờ tài khoản khác gửi tin nhắn mới.'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,4 +1,89 @@
+definitions:
+  ios_environment: &ios_env
+    groups:
+      - firebase
+    ios_signing:
+      provisioning_profiles:
+        - lintin_app_store_push
+        - lintin_widget_app_store
+      certificates:
+        - lintin_apple_distribution
+    flutter: stable
+    xcode: latest
+    cocoapods: default
+
+  ios_scripts: &ios_scripts
+    - name: Set up code signing settings on Xcode project
+      script: |
+        xcode-project use-profiles
+    - name: Verify provisioning profiles & entitlements
+      script: |
+        chmod +x ../scripts/verify-ios-profiles.sh ../scripts/verify-ios-ipa.sh
+        ../scripts/verify-ios-profiles.sh
+    - name: Configure & validate GoogleService-Info.plist
+      script: |
+        PLIST_PATH="ios/Runner/GoogleService-Info.plist"
+        if [ -n "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
+          printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > "$PLIST_PATH" || {
+            echo "ERROR: Giải mã GOOGLE_SERVICE_INFO_PLIST_BASE64 thất bại." >&2
+            exit 1
+          }
+        elif [ ! -f "$PLIST_PATH" ]; then
+          echo "ERROR: Thiếu biến GOOGLE_SERVICE_INFO_PLIST_BASE64 và không có $PLIST_PATH." >&2
+          exit 1
+        fi
+        plutil -lint "$PLIST_PATH"
+        BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :BUNDLE_ID" "$PLIST_PATH" 2>/dev/null || true)
+        PROJECT_ID=$(/usr/libexec/PlistBuddy -c "Print :PROJECT_ID" "$PLIST_PATH" 2>/dev/null || true)
+        if [ "$BUNDLE_ID" != "vn.lht.lintin" ] || [ "$PROJECT_ID" != "lintin-593e3" ]; then
+          echo "ERROR: GoogleService-Info.plist không khớp (BUNDLE_ID=$BUNDLE_ID, PROJECT_ID=$PROJECT_ID)." >&2
+          exit 1
+        fi
+    - name: Get Flutter packages
+      script: |
+        flutter packages pub get
+    - name: Generate Flutter iOS configuration and Swift packages
+      script: |
+        flutter build ios --config-only --release --no-codesign
+    - name: Install pods
+      script: |
+        set -e
+        cd ios
+        if [ -f Podfile ]; then pod install; fi
+    - name: Verify Xcode project targets
+      script: |
+        xcodebuild -list -workspace ios/Runner.xcworkspace
+    - name: Flutter build ipa
+      script: |
+        set -e
+        VERSION=$(awk '/^version:[[:space:]]/ { print $2; exit }' pubspec.yaml)
+        BUILD_NAME=${VERSION%+*}
+        BUILD_NUMBER_IOS=${IOS_BUILD_NUMBER:-${VERSION##*+}}
+        case "$BUILD_NUMBER_IOS" in
+          ''|*[!0-9]*) echo "Invalid iOS build number: check pubspec.yaml or IOS_BUILD_NUMBER"; exit 1 ;;
+        esac
+        echo "LinTin iOS: $BUILD_NAME ($BUILD_NUMBER_IOS)"
+        flutter build ipa --release \
+          --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER_IOS" \
+          --export-options-plist=/Users/builder/export_options.plist
+    - name: Verify exported IPA (Widget + Push + Entitlements)
+      script: |
+        ../scripts/verify-ios-ipa.sh
+
 workflows:
+  # Kiểm tra build + ký + cổng xác minh IPA (KHÔNG tải lên TestFlight).
+  ios-validate:
+    name: iOS Validate Build (No Publish)
+    working_directory: app
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: AppLinTin
+    environment: *ios_env
+    scripts: *ios_scripts
+    artifacts:
+      - build/ios/ipa/*.ipa
+
   ios-release:
     name: iOS Release Build
     working_directory: app
@@ -6,48 +91,8 @@ workflows:
     instance_type: mac_mini_m2
     integrations:
       app_store_connect: AppLinTin
-    environment:
-      groups:
-        - firebase
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: vn.lht.lintin
-      flutter: stable
-      xcode: latest
-      cocoapods: default
-    scripts:
-      - name: Set up code signing settings on Xcode project
-        script: |
-          xcode-project use-profiles
-      - name: Configure & validate GoogleService-Info.plist
-        script: |
-          PLIST_PATH="ios/Runner/GoogleService-Info.plist"
-          if [ -n "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
-            printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > "$PLIST_PATH" || {
-              echo "ERROR: Giải mã GOOGLE_SERVICE_INFO_PLIST_BASE64 thất bại." >&2
-              exit 1
-            }
-          elif [ ! -f "$PLIST_PATH" ]; then
-            echo "ERROR: Thiếu biến GOOGLE_SERVICE_INFO_PLIST_BASE64 và không có $PLIST_PATH." >&2
-            exit 1
-          fi
-          plutil -lint "$PLIST_PATH"
-          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :BUNDLE_ID" "$PLIST_PATH" 2>/dev/null || true)
-          PROJECT_ID=$(/usr/libexec/PlistBuddy -c "Print :PROJECT_ID" "$PLIST_PATH" 2>/dev/null || true)
-          if [ "$BUNDLE_ID" != "vn.lht.lintin" ] || [ "$PROJECT_ID" != "lintin-593e3" ]; then
-            echo "ERROR: GoogleService-Info.plist không khớp (BUNDLE_ID=$BUNDLE_ID, PROJECT_ID=$PROJECT_ID)." >&2
-            exit 1
-          fi
-      - name: Get Flutter packages
-        script: |
-          flutter packages pub get
-      - name: Install pods
-        script: |
-          find . -name "Podfile" -execdir pod install \;
-      - name: Flutter build ipa
-        script: |
-          flutter build ipa --release \
-            --export-options-plist=/Users/builder/export_options.plist
+    environment: *ios_env
+    scripts: *ios_scripts
     artifacts:
       - build/ios/ipa/*.ipa
     publishing:

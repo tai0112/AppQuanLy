@@ -1,11 +1,50 @@
-# Thêm widget màn hình chính iOS
+# LinTin iOS WidgetKit & Firebase Push (TestFlight)
 
-Cần máy Mac có Xcode.
+Tài liệu vận hành cho target WidgetKit `LHTWidget` (`vn.lht.lintin.LHTWidget`) và luồng Firebase Cloud Messaging (APNs Production) trên iOS + Windows IIS.
 
-1. `cd app && flutter build ios --config-only` rồi mở `ios/Runner.xcworkspace` bằng Xcode.
-2. **File → New → Target → Widget Extension**, đặt tên `LHTWidget`, bỏ chọn "Include Configuration Intent".
-3. Thay nội dung file Swift Xcode vừa tạo bằng [app/ios/LHTWidget/LHTWidget.swift](../app/ios/LHTWidget/LHTWidget.swift).
-4. Chọn target **Runner** → *Signing & Capabilities* → **+ App Groups** → `group.vn.lht.money`.
-   Làm tương tự cho target **LHTWidget**.
-5. Build lại app. App Flutter ghi dữ liệu (`month_expense`, `month_income`, `love_days`, `today_events`) mỗi khi dữ liệu thay đổi và gọi `HomeWidget.updateWidget(iOSName: 'LHTWidget')` — xem `lib/data/background.dart`.
-6. Trên iPhone: giữ màn hình chính → **+** → tìm "LHT Money".
+## 1. Cấu trúc Xcode & Entitlements
+
+- **Runner** (`vn.lht.lintin`, Team `LW3CBN8949`):
+  - `app/ios/Runner/Runner.entitlements`: `aps-environment` + `com.apple.security.application-groups` (`group.vn.lht.money`).
+  - `app/ios/Runner/Info.plist`: giữ `UIBackgroundModes` (`remote-notification`).
+- **LHTWidget** (`vn.lht.lintin.LHTWidget`, Team `LW3CBN8949`):
+  - `app/ios/LHTWidget/LHTWidget.swift`: hỗ trợ iOS 15.5+ (dùng `WidgetBackgroundCompat` fallback cho iOS < 17), tên hiển thị `LinTin`, `kind = "LHTWidget"`.
+  - `app/ios/LHTWidget/Info.plist`: `NSExtensionPointIdentifier = com.apple.widgetkit-extension`, dùng chung `$(FLUTTER_BUILD_NAME)` và `$(FLUTTER_BUILD_NUMBER)`.
+  - `app/ios/LHTWidget/LHTWidget.entitlements`: chỉ `com.apple.security.application-groups` (`group.vn.lht.money`), **không** gắn `aps-environment` hay liên kết Firebase/Flutter engine.
+  - `app/ios/Runner.xcodeproj/project.pbxproj`: đã khai báo target `LHTWidget` (`LHTWidget.appex`), dependency và `Embed App Extensions` vào `Runner`.
+
+## 2. Đồng bộ dữ liệu Widget (`background.dart` ↔ `LHTWidget.swift`)
+
+Flutter ghi vào `group.vn.lht.money` qua `HomeWidget.saveWidgetData`:
+- `month_expense`, `month_income`, `month_label`, `month_end`: hết kỳ (`today >= month_end`) widget tự về `0`, không hiện số tháng cũ.
+- `hide_money`: khi bật ẩn số dư ở Trang chủ, widget che thành `••••••` và xoá `daily_expense`.
+- `love_start` (`yyyy-MM-dd`): widget tự tính số ngày theo ngày địa phương (`diff + 1`, khớp `Love.days`).
+- `events` (`yyyy-MM-dd|HH:mm|Tiêu đề`, 7 ngày tới): widget tự lọc đúng ngày hôm nay, sắp xếp theo giờ và làm mới qua nửa đêm.
+- Khi đăng xuất/xoá tài khoản (`session.dart`), `store.wipe()` + `seedDefaults()` xoá dữ liệu cũ và `_widgetEpoch` huỷ mọi lượt ghi chậm của tài khoản trước.
+
+## 3. Firebase & Windows IIS
+
+- **App iOS (`push_service.dart`)**:
+  - Chờ `getAPNSToken()` có giá trị với retry hữu hạn (`_apnsBackoff`) trước khi gọi `getToken()`, đồng thời thử lại khi app `resumed` hoặc đăng nhập; không chặn UI khởi động và không áp dụng điều kiện APNs trên Android.
+  - Chống trùng thông báo với SignalR qua `tryClaimMessageNotice` và tắt alert hệ thống ở foreground để chỉ hiện Top Banner trong app.
+- **Firebase Console**:
+  - Kiểm tra **Cloud Messaging → LinTin iOS → Production** đã tải lên APNs Auth Key (`.p8`), Key ID `LGN9ZF7V8X`, Team ID `LW3CBN8949`.
+- **Windows IIS (`FcmPushSender.cs`, `ChatPushWorker.cs`)**:
+  - `FcmPushSender` ưu tiên `FIREBASE_CREDENTIALS_JSON` trước `FIREBASE_CREDENTIALS_PATH`. Nếu chuyển sang dùng file JSON ngoài thư mục website (ví dụ `D:\Service\LinTin\Secrets\firebase-admin.json`):
+    1. Đặt biến môi trường `FIREBASE_CREDENTIALS_PATH=D:\Service\LinTin\Secrets\firebase-admin.json` (và xoá biến `FIREBASE_CREDENTIALS_JSON` cũ nếu có).
+    2. Cấp quyền đọc (Read) file JSON cho đúng **IIS App Pool Identity** (`IIS AppPool\<TenPool>`).
+    3. **Recycle App Pool** sau khi đổi cấu hình để `FcmPushSender` nạp lại credential mới.
+  - Không đưa file `.p8` hoặc `firebase-admin.json` vào repository, app hoặc log.
+
+## 4. Quy trình build Codemagic (`ios-validate` → `ios-release`)
+
+- `codemagic.yaml` dùng `provisioning_profiles: [lintin_app_store_push, lintin_widget_app_store]` và `certificates: [lintin_apple_distribution]` (không dùng profile cũ `lintin_app_store`).
+- Trước khi chạy release, kiểm tra build number cao nhất trên App Store Connect / TestFlight (mốc hiện tại trong `app/pubspec.yaml` là `1.1.3+20`). Có thể truyền biến môi trường `IOS_BUILD_NUMBER` (ví dụ `21` hoặc cao hơn số hiện tại trên TestFlight) khi chạy workflow trên Codemagic để không ảnh hưởng mã Android.
+- **Bước 1**: Chạy thủ công workflow **`ios-validate`** trên nhánh `main` (chạy `verify-ios-profiles.sh`, `xcodebuild -list`, `flutter build ipa`, `verify-ios-ipa.sh`, xuất `.ipa` artifact và **không** publish).
+- **Bước 2**: Khi `ios-validate` đạt xanh, chạy thủ công **`ios-release`** để xuất IPA và gửi lên TestFlight.
+
+## 5. Checklist kiểm thử trên iPhone thật
+
+1. Cài bản TestFlight, đăng nhập và cấp quyền Thông báo.
+2. Thêm widget **LinTin** lên màn hình chính (Small & Medium), đối chiếu thu/chi tháng, số ngày yêu và lịch hôm nay với trong app; tạo giao dịch thử, bật ẩn tiền, chạm widget mở app, đăng xuất và kiểm tra widget tự làm mới.
+3. Gửi thử push từ Firebase Console tới FCM token thiết bị, sau đó dùng tài khoản thứ hai nhắn tin thật khi app đang mở, chạy nền và đã tắt hẳn (cold start) để xác nhận chỉ hiện 1 thông báo, chạm mở đúng phòng chat và không nhận tin sau khi đăng xuất.

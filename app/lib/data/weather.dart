@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'api.dart';
+import 'background.dart';
 import 'local_store.dart';
 import 'weather_places.dart';
 
@@ -404,6 +405,8 @@ class WeatherStore extends ChangeNotifier with WidgetsBindingObserver {
       final data = await _api.post<Map<String, dynamic>>('/weather/forecast', {'latitude': s.lat, 'longitude': s.lon});
       if (_disposed || my != _seq || _spot?.key != s.key) return;
       _forecast = WeatherForecast(data);
+      WidgetRuntimeCache.weather = _forecast;
+      WidgetRuntimeCache.weatherLabel = s.label;
       _forecastKey = s.key;
       _receivedAt = _clock();
       issue = WeatherIssue.none;

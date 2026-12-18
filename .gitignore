@@ -1,4 +1,5 @@
 # Bí mật — không commit
+keys/
 server/.env
 *.local.json
 app/ios/Runner/GoogleService-Info.plist

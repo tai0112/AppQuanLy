@@ -2555,6 +2555,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         category = f.categories.where((c) => c.name == widget.preset['categoryName']).firstOrNull;
       }
       if (widget.preset['amount'] != null) _amountUser = true;
+      if (widget.preset['scan'] == true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _pickAndScanReceipt();
+        });
+      }
       // Mở máy ảnh trước: chưa lấy vị trí (hộp thoại xin quyền không chen lên máy ảnh) — lấy khi về form.
       if (location.text.isEmpty && store.meta('txAutoLocation') != 'off' && !_camera) _startAutoLocation(store);
     }
