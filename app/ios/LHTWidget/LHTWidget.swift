@@ -120,6 +120,40 @@ enum WidgetActionCode: String, CaseIterable {
         }
     }
 
+    /// Nhãn VoiceOver đầy đủ — PHẢI khớp `a11y` trong Dart.
+    var a11y: String {
+        switch self {
+        case .expense: return "Thêm khoản chi"
+        case .income: return "Thêm khoản thu"
+        case .camera: return "Chụp hoá đơn bằng máy ảnh"
+        case .scan: return "Quét hoá đơn từ ảnh trong máy"
+        case .transactions: return "Mở danh sách giao dịch"
+        case .stats: return "Mở thống kê tháng"
+        case .accounts: return "Mở tài khoản và số dư"
+        case .budgets: return "Mở ngân sách"
+        case .jars: return "Mở danh sách hũ tiết kiệm"
+        case .jarDetail: return "Mở hũ tiết kiệm"
+        case .jarDeposit: return "Nạp tiền vào hũ đã chọn"
+        case .debts: return "Mở khoản nợ"
+        case .rental: return "Mở nhà cho thuê"
+        case .event: return "Thêm lịch trình hôm nay"
+        case .schedule: return "Mở lịch trình hôm nay"
+        case .important: return "Mở ngày quan trọng"
+        case .love: return "Mở ngày yêu"
+        case .weather: return "Mở dự báo thời tiết"
+        case .grocery: return "Mở danh sách đi chợ"
+        case .reminders: return "Mở nhắc việc"
+        case .chat: return "Mở tin nhắn"
+        case .notifications: return "Mở thông báo"
+        case .feed: return "Mở bảng tin"
+        case .compose: return "Tạo bài viết mới"
+        case .home: return "Mở trang Tổng quan"
+        }
+    }
+
+    /// Chọn được làm nút (khớp `button` trong Dart: chỉ "Chi tiết hũ" là đích chạm riêng của widget Hũ).
+    var isButton: Bool { self != .jarDetail }
+
     var symbol: String {
         switch self {
         case .expense: return "minus.circle.fill"
@@ -226,6 +260,97 @@ struct ThemePalette {
     }
 }
 
+// MARK: - Cấu hình hai khối dùng chung theo cỡ (bản sao WidgetSizeConfig trong lib/data/widget_config.dart)
+
+/// Hàng thao tác nhanh + cụm số tiền của MỘT cỡ — độc lập với loại nội dung (đổi loại chỉ thay vùng chính).
+struct WidgetSizeConfigData: Equatable {
+    var showQuickActions: Bool
+    var quickActionIds: [String]
+    var quickPlacement: String      // "below" | "above"
+    var showMoneyBlock: Bool        // thẻ thu/chi (nhỏ: một chỉ số)
+    var showBalance: Bool           // dòng "Số dư hiện tại" (vừa/lớn)
+    var moneyMetric: String         // vừa/lớn: both|expense|income — nhỏ: expense|income|balance
+    var tapActionBySlot: [String: String]   // main | balance | expense | income → ID thao tác
+    var defaultAction: String?      // đích nền (nhỏ: đích duy nhất)
+
+    static let legacyIds = ["income", "expense", "scan", "event"]
+
+    /// Tương đương giao diện TRƯỚC nâng cấp (profile thiếu `sizes`) — khớp WidgetSizeConfig.legacy bên Dart.
+    static func legacy(_ kind: WidgetKindCode, small: Bool, quickAction: String) -> WidgetSizeConfigData {
+        var c = WidgetSizeConfigData(showQuickActions: false, quickActionIds: legacyIds, quickPlacement: "below",
+                                     showMoneyBlock: false, showBalance: false,
+                                     moneyMetric: small ? "expense" : "both", tapActionBySlot: [:], defaultAction: nil)
+        switch kind {
+        case .overview:
+            c.showMoneyBlock = true
+        case .finance:
+            c.showMoneyBlock = true
+            c.showBalance = !small
+            c.moneyMetric = small ? "balance" : "both"
+        case .quickActions:
+            c.showQuickActions = true
+            c.moneyMetric = "both"
+            if small { c.defaultAction = WidgetActionCode.legacy(quickAction).rawValue }
+        default:
+            break
+        }
+        return c
+    }
+
+    /// Đọc một cỡ; thiếu khoá → lấy từ base. "Chỉ số dư" cũ (moneyMetric=balance ở vừa/lớn) → showBalance=true, showMoneyBlock=false.
+    static func parse(_ m: [String: Any], small: Bool, base: WidgetSizeConfigData) -> WidgetSizeConfigData {
+        var c = base
+        if let v = m["showQuickActions"] as? Bool { c.showQuickActions = v }
+        if let v = m["quickActionIds"] as? [Any] {
+            let ids = sanitize(v.compactMap { $0 as? String }, max: small ? 1 : 8)
+            c.quickActionIds = ids.isEmpty ? legacyIds : ids
+        }
+        if let v = m["quickPlacement"] as? String { c.quickPlacement = v == "above" ? "above" : "below" }
+        if let v = m["showMoneyBlock"] as? Bool { c.showMoneyBlock = v }
+        if let v = m["showBalance"] as? Bool { c.showBalance = v }
+        if let v = m["moneyMetric"] as? String { c.moneyMetric = v }
+        if small && c.moneyMetric == "balance" && m["showMoneyBlock"] as? Bool == nil { c.showMoneyBlock = true }
+        if !small && c.moneyMetric == "balance" {
+            if m["showBalance"] as? Bool == nil { c.showBalance = true }
+            c.showMoneyBlock = false
+            c.moneyMetric = "both"
+        }
+        let allowed = small ? ["expense", "income", "balance"] : ["both", "expense", "income"]
+        if !allowed.contains(c.moneyMetric) { c.moneyMetric = allowed[0] }
+        if small { c.showBalance = false }
+        if let slots = m["tapActionBySlot"] as? [String: Any] {
+            var out: [String: String] = [:]
+            for (k, v) in slots {
+                if ["main", "balance", "expense", "income"].contains(k), let id = v as? String, WidgetActionCode(rawValue: id) != nil { out[k] = id }
+            }
+            c.tapActionBySlot = out
+        }
+        if m.keys.contains("defaultAction") {
+            let d = m["defaultAction"] as? String
+            c.defaultAction = (d.flatMap { WidgetActionCode(rawValue: $0) } != nil) ? d : nil
+        }
+        return c
+    }
+
+    /// Lọc ID lạ / trùng / không phải nút, giữ thứ tự (khớp WidgetActions.sanitizeIds).
+    static func sanitize(_ ids: [String], max: Int) -> [String] {
+        var out: [String] = []
+        for id in ids where !out.contains(id) {
+            guard let a = WidgetActionCode(rawValue: id), a.isButton else { continue }
+            out.append(id)
+            if out.count >= max { break }
+        }
+        return out
+    }
+
+    /// Nút hiển thị: vừa ≤ 4, lớn ≤ 8 (4 cột × 2 hàng); nhỏ không có hàng nút (một đích chung).
+    func buttons(small: Bool, large: Bool) -> [WidgetActionCode] {
+        guard showQuickActions, !small else { return [] }
+        let ids = WidgetSizeConfigData.sanitize(quickActionIds, max: large ? 8 : 4)
+        return (ids.isEmpty ? WidgetSizeConfigData.legacyIds : ids).compactMap { WidgetActionCode(rawValue: $0) }
+    }
+}
+
 struct WidgetProfileData {
     let id: String
     let name: String
@@ -240,6 +365,10 @@ struct WidgetProfileData {
     let quickAction: String
     let showWeatherOnOverview: Bool
     let showLoveOnOverview: Bool
+    /// Lịch âm: nil = kế thừa cài đặt Lịch âm của app (bước lịch âm dùng sau).
+    var showLunar: Bool? = nil
+    /// "small" | "medium" | "large" → cấu hình đã lưu. Thiếu cỡ → legacy.
+    var sizes: [String: WidgetSizeConfigData] = [:]
 
     static let fallback = WidgetProfileData(
         id: "default", name: "Tổng hợp", kind: .overview,
@@ -250,6 +379,10 @@ struct WidgetProfileData {
 
     func resolvedTheme(_ scheme: ColorScheme) -> WidgetThemeCode {
         themeMode == "auto" ? (scheme == .dark ? darkTheme : lightTheme) : theme
+    }
+
+    func sizeConfig(_ size: String) -> WidgetSizeConfigData {
+        sizes[size] ?? WidgetSizeConfigData.legacy(kind, small: size == "small", quickAction: quickAction)
     }
 }
 
@@ -286,6 +419,12 @@ struct LHTEntry: TimelineEntry {
     let monthExpense: String
     let monthIncome: String
     let totalBalance: String
+    /// Số dư đã biết (có tài khoản tính vào tổng). false → hiện "Chưa đồng bộ", không suy ra 0.
+    let balanceKnown: Bool
+    /// Thu/chi tháng đã có (payload đã ghi).
+    let monthKnown: Bool
+    /// Che số tiền: ẩn tiền toàn app / của profile hoặc chế độ riêng tư (cả nhãn trợ năng).
+    let moneyMasked: Bool
     let daily7: [DailyBarData]
     let balanceTrend: [Double]
     let todayEvents: [(String, String)]
@@ -322,10 +461,27 @@ private struct WidgetReader {
     }
 
     static func parseProfile(_ m: [String: Any]) -> WidgetProfileData {
-        WidgetProfileData(
+        let kind = WidgetKindCode(rawValue: (m["kind"] as? String) ?? "overview") ?? .overview
+        let quickAction = (m["quickAction"] as? String) ?? "expense"
+        var sizes: [String: WidgetSizeConfigData] = [:]
+        if let raw = m["sizes"] as? [String: Any] {
+            for key in ["small", "medium", "large"] {
+                if let sm = raw[key] as? [String: Any] {
+                    let small = key == "small"
+                    sizes[key] = WidgetSizeConfigData.parse(sm, small: small, base: .legacy(kind, small: small, quickAction: quickAction))
+                }
+            }
+        } else if m["moneyMetric"] is String || m["showBalance"] is Bool || m["quickActionIds"] is [Any] {
+            // Bản trung gian: khoá phẳng ở cấp profile → áp dụng cả 3 cỡ.
+            for key in ["small", "medium", "large"] {
+                let small = key == "small"
+                sizes[key] = WidgetSizeConfigData.parse(m, small: small, base: .legacy(kind, small: small, quickAction: quickAction))
+            }
+        }
+        return WidgetProfileData(
             id: (m["id"] as? String) ?? "default",
             name: (m["name"] as? String) ?? "LinTin",
-            kind: WidgetKindCode(rawValue: (m["kind"] as? String) ?? "overview") ?? .overview,
+            kind: kind,
             themeMode: (m["themeMode"] as? String) ?? "fixed",
             theme: WidgetThemeCode(rawValue: (m["theme"] as? String) ?? "midnight") ?? .midnight,
             lightTheme: WidgetThemeCode(rawValue: (m["lightTheme"] as? String) ?? "morning") ?? .morning,
@@ -333,9 +489,11 @@ private struct WidgetReader {
             hideMoney: (m["hideMoney"] as? Bool) == true,
             privacyMode: (m["privacyMode"] as? Bool) == true,
             jarId: m["jarId"] as? String,
-            quickAction: (m["quickAction"] as? String) ?? "expense",
+            quickAction: quickAction,
             showWeatherOnOverview: (m["showWeatherOnOverview"] as? Bool) ?? true,
-            showLoveOnOverview: (m["showLoveOnOverview"] as? Bool) ?? true
+            showLoveOnOverview: (m["showLoveOnOverview"] as? Bool) ?? true,
+            showLunar: m["showLunar"] as? Bool,
+            sizes: sizes
         )
     }
 
@@ -357,7 +515,10 @@ private struct WidgetReader {
         let profiles = (json?["profiles"] as? [[String: Any]])?.map(parseProfile) ?? [.fallback]
         let defId = (json?["defaultProfileId"] as? String) ?? profiles.first?.id ?? "default"
         let targetId = profileId ?? defId
-        let profile = profiles.first(where: { $0.id == targetId }) ?? profiles.first ?? .fallback
+        // Profile đã bị xoá trong app → về cấu hình Mặc định (không hiện widget trống), rồi profile đầu tiên.
+        let profile = profiles.first(where: { $0.id == targetId })
+            ?? profiles.first(where: { $0.id == defId })
+            ?? profiles.first ?? .fallback
 
         let globalHide = (json?["globalHideMoney"] as? Bool) ?? d?.bool(forKey: "hide_money") ?? false
         let hideMoney = globalHide || profile.hideMoney
@@ -376,14 +537,20 @@ private struct WidgetReader {
         let rawLoveStart = (ov?["loveStart"] as? String) ?? d?.string(forKey: "love_start")
         let hasData = json != nil || rawExpense != nil || rawIncome != nil || rawEvents != nil || rawLoveStart != nil
 
-        var expense = rawExpense ?? "0 ₫"
-        var income = rawIncome ?? "0 ₫"
-        var balance = (fin?["totalBalance"] as? String) ?? "0 ₫"
-        if hideMoney {
+        // Thiếu dữ liệu ≠ 0: hiện "Chưa đồng bộ". Ẩn tiền HOẶC riêng tư → che cả ba giá trị.
+        let notSynced = "Chưa đồng bộ"
+        let moneyMasked = hideMoney || profile.privacyMode
+        let monthKnown = rawExpense != nil || rawIncome != nil
+        let balanceRaw = (fin?["totalBalance"] as? String) ?? (ov?["totalBalance"] as? String)
+        let balanceKnown = balanceRaw != nil && ((fin?["balanceKnown"] as? Bool) ?? (ov?["balanceKnown"] as? Bool) ?? true)
+        var expense = rawExpense ?? notSynced
+        var income = rawIncome ?? notSynced
+        var balance = balanceKnown ? (balanceRaw ?? notSynced) : notSynced
+        if moneyMasked {
             expense = "••••••"
             income = "••••••"
             balance = "••••••"
-        } else if let endStr = (ov?["monthEnd"] as? String) ?? d?.string(forKey: "month_end"), let endDate = df.date(from: endStr) {
+        } else if monthKnown, let endStr = (ov?["monthEnd"] as? String) ?? d?.string(forKey: "month_end"), let endDate = df.date(from: endStr) {
             if today >= cal.startOfDay(for: endDate) {
                 let sym = d?.string(forKey: "cur_symbol") ?? "₫"
                 let before = d?.bool(forKey: "cur_before") ?? false
@@ -451,6 +618,9 @@ private struct WidgetReader {
             monthExpense: expense,
             monthIncome: income,
             totalBalance: balance,
+            balanceKnown: balanceKnown,
+            monthKnown: monthKnown,
+            moneyMasked: moneyMasked,
             daily7: daily7,
             balanceTrend: trend,
             todayEvents: todayList,
@@ -584,7 +754,9 @@ struct LHTWidgetView: View {
     }
 
     /// Đích chung của cả widget (cỡ nhỏ: mọi phần chỉ về đích này; vừa/lớn: phần không có Link riêng).
+    /// defaultAction của cỡ (nếu có) thay đích mặc định theo loại.
     private var primaryURL: URL {
+        if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d) { return actionURL(a) }
         switch entry.profile.kind {
         case .overview: return WidgetActionCode.home.url()
         case .finance: return WidgetActionCode.transactions.url()
@@ -601,6 +773,268 @@ struct LHTWidgetView: View {
             // Cỡ vừa/lớn: khoảng trống giữa các nút mở trang an toàn (không bật máy ảnh ngoài ý muốn).
             if family != .systemSmall { return WidgetActionCode.home.url() }
             return WidgetActionCode.legacy(entry.profile.quickAction).url()
+        }
+    }
+
+    /// Thao tác của đích chung (cỡ nhỏ hiện biểu tượng + nhãn từ CÙNG ID với URL).
+    private var primaryAction: WidgetActionCode {
+        if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d) { return a }
+        switch entry.profile.kind {
+        case .overview: return .home
+        case .finance: return .transactions
+        case .schedule: return .schedule
+        case .love: return .love
+        case .weather: return .weather
+        case .streak: return .feed
+        case .jars: return (entry.profile.jarId ?? entry.jars.first?.id) == nil ? .jars : .jarDetail
+        case .quickActions: return family == .systemSmall ? WidgetActionCode.legacy(entry.profile.quickAction) : .home
+        }
+    }
+
+    // MARK: Bố cục chung (mục 0) — vùng chính + cụm tiền + hàng nút, dùng cho cả 8 loại. Quy tắc khớp resolveWidgetLayout (Dart).
+
+    private var sizeKey: String { family == .systemSmall ? "small" : (family == .systemLarge ? "large" : "medium") }
+    private var cfg: WidgetSizeConfigData { entry.profile.sizeConfig(sizeKey) }
+    private var buttons: [WidgetActionCode] { cfg.buttons(small: family == .systemSmall, large: family == .systemLarge) }
+    /// Cụm tiền vẽ riêng (Tài chính: tiền LÀ nội dung chính, không vẽ thêm thẻ).
+    private var hasCluster: Bool { (cfg.showBalance || cfg.showMoneyBlock) && entry.profile.kind != .finance }
+
+    /// Cỡ vừa chật: ẩn lịch hẹn / dòng phụ trước, giữ số tiền và nút (khớp `compact` trong resolveWidgetLayout).
+    private var composedCompact: Bool {
+        family == .systemMedium && ((hasCluster && !buttons.isEmpty) || (cfg.showMoneyBlock && cfg.showBalance)
+            || (entry.profile.kind == .finance && !buttons.isEmpty))
+    }
+
+    /// Số lịch hẹn tối đa của vùng chính.
+    private var agendaLimit: Int {
+        if family == .systemSmall || composedCompact { return 0 }
+        if family == .systemLarge { return buttons.count > 4 && hasCluster ? 1 : 3 }
+        return 1
+    }
+
+    private func actionURL(_ a: WidgetActionCode) -> URL {
+        if a == .jarDetail || a == .jarDeposit {
+            let ids = entry.jars.map { $0.id }
+            if let jid = entry.profile.jarId ?? ids.first, ids.contains(jid) { return a.url(jarId: jid) }
+            return WidgetActionCode.jars.url()   // hũ thiếu / đã xoá → danh sách hũ
+        }
+        return a.url()
+    }
+
+    /// Đích riêng của vùng (vừa/lớn). nil = theo widgetURL (không gắn Link). Số dư mặc định mở Tài khoản.
+    private func slotURL(_ slot: String) -> URL? {
+        if family == .systemSmall { return nil }
+        if let id = cfg.tapActionBySlot[slot], let a = WidgetActionCode(rawValue: id) { return actionURL(a) }
+        return slot == "balance" ? WidgetActionCode.accounts.url() : nil
+    }
+
+    /// Bọc Link khi vùng có đích riêng — không lồng Link (vùng chính, thẻ tiền và nút là các vùng tách rời).
+    @ViewBuilder
+    private func tappable<V: View>(_ url: URL?, @ViewBuilder _ content: () -> V) -> some View {
+        if let url { Link(destination: url) { content() } } else { content() }
+    }
+
+    private func balanceLine(_ p: ThemePalette, large: Bool) -> some View {
+        let dark = p.code == .midnight || p.code == .nightCat
+        let base = dark ? Color(red: 0.04, green: 0.10, blue: 0.19).opacity(0.82) : Color.white.opacity(0.85)
+        let peach = dark ? Color(red: 1, green: 0.81, blue: 0.57) : Color(red: 0.56, green: 0.20, blue: 0.08)
+        let shape = RoundedRectangle(cornerRadius: large ? 13 : 10, style: .continuous)
+        let label = entry.moneyMasked ? "Số dư hiện tại: đã ẩn"
+            : (entry.balanceKnown ? "Số dư hiện tại: \(entry.totalBalance)" : "Số dư hiện tại: chưa đồng bộ")
+        return tappable(slotURL("balance")) {
+            HStack(spacing: 8) {
+                Text("Số dư hiện tại").font(.system(size: large ? 13 : 11, weight: .medium, design: .rounded))
+                    .lineLimit(1).layoutPriority(1)
+                Spacer(minLength: 4)
+                Text(entry.totalBalance)
+                    .font(.system(size: large ? 17 : 14, weight: .bold, design: .rounded))
+                    .monospacedDigit().foregroundStyle(peach)
+                    .lineLimit(1).minimumScaleFactor(0.4).allowsTightening(true)
+            }
+            .padding(.horizontal, large ? 11 : 9).padding(.vertical, large ? 7 : 3)
+            .frame(maxWidth: .infinity)
+            .background(shape.fill(base))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.30), lineWidth: 0.8))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+
+    /// Cụm tiền: dòng số dư (nếu bật) phía trên hai thẻ kính tháng (dùng lại glassAmount của mẫu B).
+    @ViewBuilder
+    private func moneyCluster(_ p: ThemePalette, large: Bool, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: large ? 6 : 3) {
+            if cfg.showBalance { balanceLine(p, large: large) }
+            if cfg.showMoneyBlock {
+                HStack(spacing: large ? 8 : 6) {
+                    if cfg.moneyMetric != "income" {
+                        tappable(slotURL("expense")) { glassAmount(p, income: false, large: large, compact: compact) }
+                    }
+                    if cfg.moneyMetric != "expense" {
+                        tappable(slotURL("income")) { glassAmount(p, income: true, large: large, compact: compact) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hàng nút: tối đa 4 cột; lớn 5–8 nút → 2 hàng. Mỗi nút một Link, biểu tượng/nhãn/URL từ cùng ID.
+    private func dock(_ p: ThemePalette, large: Bool) -> some View {
+        let items = buttons
+        let cols = min(4, max(1, items.count))
+        let rows: [[WidgetActionCode]] = stride(from: 0, to: items.count, by: cols).map { Array(items[$0..<min($0 + cols, items.count)]) }
+        return VStack(spacing: large ? 6 : 4) {
+            ForEach(rows.indices, id: \.self) { r in
+                HStack(spacing: large ? 6 : 4) {
+                    ForEach(rows[r], id: \.self) { act in dockCell(act, p: p, large: large) }
+                    if rows[r].count < cols {
+                        ForEach(0..<(cols - rows[r].count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func dockCell(_ act: WidgetActionCode, p: ThemePalette, large: Bool) -> some View {
+        Link(destination: actionURL(act)) {
+            VStack(spacing: 2) {
+                Image(systemName: act.symbol).font(.system(size: large ? 15 : 13, weight: .semibold)).foregroundStyle(p.accent)
+                Text(act.label).font(.system(size: large ? 11 : 9.5, weight: .semibold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, large ? 7 : 4)
+            .background(RoundedRectangle(cornerRadius: large ? 12 : 10, style: .continuous).fill(p.cardTint))
+            .overlay(RoundedRectangle(cornerRadius: large ? 12 : 10, style: .continuous).strokeBorder(p.fg.opacity(0.14), lineWidth: 0.6))
+        }
+        .accessibilityLabel(act.a11y)
+    }
+
+    /// Cụm dưới cùng: tiền + nút. Đảo vị trí hàng nút di chuyển CẢ cụm tiền.
+    @ViewBuilder
+    private func bundle(_ p: ThemePalette, large: Bool, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: large ? 8 : (compact ? 3 : 4)) {
+            if cfg.quickPlacement == "above" {
+                if !buttons.isEmpty { dock(p, large: large) }
+                if hasCluster { moneyCluster(p, large: large, compact: compact) }
+            } else {
+                if hasCluster { moneyCluster(p, large: large, compact: compact) }
+                if !buttons.isEmpty { dock(p, large: large) }
+            }
+        }
+    }
+
+    /// Loại chuyên biệt giữ NGUYÊN giao diện cũ khi chưa ghép khối nào (cấu hình cũ không đổi).
+    private var usesLegacyKindView: Bool { buttons.isEmpty && !hasCluster }
+
+    /// Vùng chính rút gọn khi ghép hai khối (mọi loại trừ Tổng hợp / Tài chính có bố cục riêng).
+    @ViewBuilder
+    private func composedMain(_ p: ThemePalette, large: Bool, compact: Bool) -> some View {
+        let headSize: CGFloat = large ? 18 : (compact ? 13 : 15)
+        VStack(alignment: .leading, spacing: large ? 5 : 2) {
+            if !entry.hasData {
+                Text("LinTin").font(.system(size: headSize, weight: .bold, design: .rounded)).foregroundStyle(p.accent)
+                Text("Mở LinTin để đồng bộ dữ liệu").font(.caption2).foregroundStyle(p.muted)
+            } else {
+                switch entry.profile.kind {
+                case .schedule:
+                    let cal = Calendar.current
+                    Text("Lịch hôm nay · \(cal.component(.day, from: entry.date))/\(cal.component(.month, from: entry.date))")
+                        .font(.system(size: headSize, weight: .bold, design: .rounded))
+                    if agendaLimit > 0 {
+                        if entry.todayEvents.isEmpty {
+                            Text("Không có lịch trình hôm nay").font(.caption).foregroundStyle(p.muted)
+                        } else {
+                            ForEach(Array(entry.todayEvents.prefix(agendaLimit).enumerated()), id: \.offset) { _, ev in
+                                Text("\(ev.0) · \(ev.1)").font(.caption).lineLimit(1)
+                            }
+                        }
+                    }
+                case .love:
+                    Text(entry.loveDays > 0 ? "♥ \(entry.loveDays) ngày" : "Chưa đặt ngày")
+                        .font(.system(size: headSize, weight: .bold, design: .rounded))
+                    if !compact { Text(entry.loveCoupleName).font(.caption).foregroundStyle(p.muted).lineLimit(1) }
+                case .weather:
+                    Text(entry.weatherTemp == "--°" ? entry.weatherLabel : "\(entry.weatherTemp) · \(entry.weatherLabel)")
+                        .font(.system(size: headSize, weight: .bold, design: .rounded))
+                    if !compact { Text(entry.weatherCond).font(.caption).foregroundStyle(p.muted).lineLimit(1) }
+                case .streak:
+                    Text("🔥 \(entry.streakDays) ngày liên tiếp").font(.system(size: headSize, weight: .bold, design: .rounded))
+                    if !compact { Text("Kỷ lục \(entry.streakLongest) ngày").font(.caption).foregroundStyle(p.muted) }
+                case .jars:
+                    let jar = entry.jars.first(where: { $0.id == entry.profile.jarId }) ?? (entry.profile.jarId == nil ? entry.jars.first : nil)
+                    if let j = jar {
+                        Text("Hũ · \(j.name)").font(.system(size: headSize, weight: .bold, design: .rounded))
+                        if !compact {
+                            Text(entry.moneyMasked ? "Đã đạt \(j.pctInt)% mục tiêu" : "\(j.savedText) · \(j.pctInt)%").font(.caption).foregroundStyle(p.muted)
+                            if j.hasTarget { ProgressView(value: min(max(j.pct, 0), 1)).tint(p.accent) }
+                        }
+                    } else {
+                        Text("Hũ tiết kiệm").font(.system(size: headSize, weight: .bold, design: .rounded))
+                        Text(entry.jars.isEmpty ? "Chưa có hũ tiết kiệm" : "Hũ đã chọn không còn — chọn lại trong app")
+                            .font(.caption2).foregroundStyle(p.muted)
+                    }
+                default:
+                    Text("Nhập nhanh").font(.system(size: headSize, weight: .bold, design: .rounded))
+                    if buttons.isEmpty && !hasCluster {
+                        Text("Bật hàng nút trong Cài đặt → Widget").font(.caption2).foregroundStyle(p.muted)
+                    }
+                }
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func composedView(_ p: ThemePalette) -> some View {
+        let large = family == .systemLarge
+        let compact = composedCompact
+        VStack(alignment: .leading, spacing: large ? 10 : (compact ? 3 : 5)) {
+            tappable(slotURL("main")) { composedMain(p, large: large, compact: compact) }
+            Spacer(minLength: 0)
+            bundle(p, large: large, compact: compact)
+        }
+    }
+
+    // Cỡ nhỏ: một chỉ số + MỘT đích chạm chung (widgetURL) — không Link.
+    private func smallMetric(_ p: ThemePalette) -> some View {
+        let m = cfg.moneyMetric
+        let month = entry.monthLabel.lowercased()
+        let label: String
+        let value: String
+        switch m {
+        case "balance": label = "Số dư hiện tại"; value = entry.totalBalance
+        case "income": label = "Thu " + month; value = entry.monthIncome
+        default: label = "Chi " + month; value = entry.monthExpense
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(p.muted).lineLimit(1)
+            Text(value).font(.system(size: 19, weight: .bold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.45)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry.moneyMasked ? "\(label): đã ẩn" : "\(label): \(value)")
+    }
+
+    private func smallPill(_ p: ThemePalette) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: primaryAction.symbol).foregroundStyle(p.accent)
+            Text(primaryAction.label).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(Capsule().fill(p.cardTint))
+        .accessibilityLabel(primaryAction.a11y)
+    }
+
+    @ViewBuilder
+    private func smallComposed(_ p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            composedMain(p, large: false, compact: true)
+            Spacer(minLength: 0)
+            if cfg.showMoneyBlock { smallMetric(p) }
+            if cfg.showQuickActions { smallPill(p) }
         }
     }
 
@@ -629,22 +1063,48 @@ struct LHTWidgetView: View {
 
     @ViewBuilder
     private func mainView(_ p: ThemePalette) -> some View {
-        if !entry.hasData && entry.profile.kind != .quickActions {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("LinTin").font(.headline).foregroundStyle(p.accent)
-                Text("Mở LinTin để đồng bộ dữ liệu").font(.caption).foregroundStyle(p.muted)
+        let kind = entry.profile.kind
+        let small = family == .systemSmall
+        if kind == .overview {
+            // Bố cục C + hai thẻ kính B. Thiếu dữ liệu: giữ màn chờ cũ, trừ khi đã bật hàng nút (nút vẫn bấm được).
+            if entry.hasData || !buttons.isEmpty || (small && cfg.showQuickActions) { overviewView(p) } else { syncPlaceholder(p) }
+        } else if kind == .finance {
+            if entry.hasData || !buttons.isEmpty { financeView(p) } else { syncPlaceholder(p) }
+        } else if small {
+            if kind == .quickActions || (!cfg.showMoneyBlock && !cfg.showQuickActions) {
+                if !entry.hasData && kind != .quickActions { syncPlaceholder(p) } else { legacyKindView(p) }
+            } else {
+                smallComposed(p)
             }
+        } else if kind == .quickActions && buttons.isEmpty && !hasCluster {
+            composedView(p)       // đã tắt hàng nút và số tiền: tiêu đề + gợi ý, không vẽ 4 ô cũ
+        } else if usesLegacyKindView {
+            if !entry.hasData && kind != .quickActions { syncPlaceholder(p) } else { legacyKindView(p) }
+        } else if kind == .quickActions && !hasCluster {
+            quickActionsView(p)   // 4 ô cũ (hoặc danh sách đã chọn) lấp đầy khung
         } else {
-            switch entry.profile.kind {
-            case .overview: overviewView(p)
-            case .finance: financeView(p)
-            case .schedule: scheduleView(p)
-            case .love: loveView(p)
-            case .weather: weatherView(p)
-            case .streak: streakView(p)
-            case .jars: jarsView(p)
-            case .quickActions: quickActionsView(p)
-            }
+            composedView(p)       // thiếu dữ liệu: vùng chính báo "Mở LinTin…", nút vẫn bấm được
+        }
+    }
+
+    private func syncPlaceholder(_ p: ThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("LinTin").font(.headline).foregroundStyle(p.accent)
+            Text("Mở LinTin để đồng bộ dữ liệu").font(.caption).foregroundStyle(p.muted)
+        }
+    }
+
+    @ViewBuilder
+    private func legacyKindView(_ p: ThemePalette) -> some View {
+        switch entry.profile.kind {
+        case .overview: overviewView(p)
+        case .finance: financeView(p)
+        case .schedule: scheduleView(p)
+        case .love: loveView(p)
+        case .weather: weatherView(p)
+        case .streak: streakView(p)
+        case .jars: jarsView(p)
+        case .quickActions: quickActionsView(p)
         }
     }
 
@@ -684,25 +1144,55 @@ struct LHTWidgetView: View {
     private func overviewView(_ p: ThemePalette) -> some View {
         if family == .systemSmall {
             VStack(alignment: .leading, spacing: 9) {
-                money(p, income: false, size: 20)
+                if cfg.showMoneyBlock {
+                    switch cfg.moneyMetric {
+                    case "income": money(p, income: true, size: 20)
+                    case "balance": smallMetric(p)
+                    default: money(p, income: false, size: 20)
+                    }
+                } else {
+                    overviewHeaderCompact(p)
+                }
                 together(p)
+                if cfg.showQuickActions {
+                    Spacer(minLength: 0)
+                    smallPill(p)
+                }
             }
         } else {
             GeometryReader { geo in
                 let large = family == .systemLarge
-                let compact = !large && geo.size.height < 125
-                VStack(alignment: .leading, spacing: large ? 12 : (compact ? 3 : 6)) {
-                    overviewHeader(p, large: large)
-                    overviewAgenda(p, large: large)
-                    Spacer(minLength: 0)
-                    HStack(spacing: large ? 8 : 6) {
-                        glassAmount(p, income: false, large: large, compact: compact)
-                        glassAmount(p, income: true, large: large, compact: compact)
+                let tight = composedCompact
+                let compact = tight || (!large && geo.size.height < 125)
+                let gap: CGFloat = large ? 12 : (compact ? 3 : 6)
+                VStack(alignment: .leading, spacing: gap) {
+                    tappable(slotURL("main")) {
+                        VStack(alignment: .leading, spacing: gap) {
+                            if tight { overviewHeaderCompact(p) } else { overviewHeader(p, large: large) }
+                            if agendaLimit > 0 { overviewAgenda(p, large: large, limit: agendaLimit) }
+                        }
                     }
+                    Spacer(minLength: 0)
+                    bundle(p, large: large, compact: compact)
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
         }
+    }
+
+    /// Dòng ngày một hàng (cỡ vừa khi ghép số dư/thẻ + nút, cỡ nhỏ khi tắt số tiền).
+    private func overviewHeaderCompact(_ p: ThemePalette) -> some View {
+        let cal = Calendar(identifier: .gregorian)
+        let days = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
+        let weekday = days[cal.component(.weekday, from: entry.date) - 1]
+        return HStack(spacing: 6) {
+            Text("\(weekday) · \(cal.component(.day, from: entry.date))/\(cal.component(.month, from: entry.date))").fontWeight(.bold)
+            Spacer(minLength: 0)
+            if family != .systemSmall { overviewBadges() }
+        }
+        .padding(.trailing, p.code == .midnight && family != .systemSmall ? 15 : 0)
+        .font(.system(size: family == .systemSmall ? 13 : 12, weight: .medium, design: .rounded))
+        .lineLimit(1).minimumScaleFactor(0.72)
     }
 
     private func overviewHeader(_ p: ThemePalette, large: Bool) -> some View {
@@ -745,7 +1235,7 @@ struct LHTWidgetView: View {
         }
     }
 
-    private func overviewAgenda(_ p: ThemePalette, large: Bool) -> some View {
+    private func overviewAgenda(_ p: ThemePalette, large: Bool, limit: Int) -> some View {
         let now = Calendar.current.component(.hour, from: entry.date) * 60
             + Calendar.current.component(.minute, from: entry.date)
         let items = entry.todayEvents.map { event -> (time: String, title: String, past: Bool) in
@@ -755,7 +1245,6 @@ struct LHTWidgetView: View {
             }
             return (event.0, event.1, false)
         }
-        let limit = large ? 3 : 1
         let upcoming = items.filter { !$0.past }
         let previous = items.filter { $0.past }
         let visible = Array(previous.suffix(max(0, limit - upcoming.count))) + Array(upcoming.prefix(limit))
@@ -828,7 +1317,8 @@ struct LHTWidgetView: View {
             )))
         )
         .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.54), tint.opacity(0.38), .white.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((income ? "Thu " : "Chi ") + month + (entry.moneyMasked ? ": đã ẩn" : (entry.monthKnown ? ": " + (income ? entry.monthIncome : entry.monthExpense) : ": chưa đồng bộ")))
     }
 
     private var weatherSymbol: String {
@@ -840,45 +1330,99 @@ struct LHTWidgetView: View {
         return "thermometer"
     }
 
+    /// Tài chính: số dư + thu/chi LÀ nội dung chính — dùng lại các thẻ có sẵn, công tắc Số tiền điều khiển phần nào hiện
+    /// (không vẽ thêm cụm tiền thứ hai). Cấu hình cũ (số dư + thu/chi, không hàng nút) giữ nguyên giao diện và nút Thu/Chi cũ.
     @ViewBuilder
     private func financeView(_ p: ThemePalette) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("Số dư", systemImage: "banknote.fill").font(.caption2).foregroundStyle(p.muted)
-            Text(entry.totalBalance).font(family == .systemSmall ? .headline : .title3).bold().minimumScaleFactor(0.7).lineLimit(1)
+        let above = cfg.quickPlacement == "above"
+        let compact = composedCompact
+        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
             if family == .systemSmall {
-                Spacer(minLength: 0)
-                if entry.balanceTrend.count >= 2 {
-                    SparklineView(values: entry.balanceTrend, color: p.accent).frame(height: 36)
-                } else {
-                    Text("Thu: \(entry.monthIncome)").font(.caption2).foregroundStyle(p.accent).lineLimit(1)
-                }
-            } else {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading) {
-                        Text("Thu").font(.caption2).foregroundStyle(p.muted)
-                        Text(entry.monthIncome).font(.caption).bold().foregroundStyle(p.accent).lineLimit(1)
+                if !cfg.showMoneyBlock || cfg.moneyMetric == "balance" {
+                    Label("Số dư", systemImage: "banknote.fill").font(.caption2).foregroundStyle(p.muted)
+                    Text(entry.totalBalance).font(.headline).bold().minimumScaleFactor(0.7).lineLimit(1)
+                        .accessibilityLabel(entry.moneyMasked ? "Số dư: đã ẩn" : "Số dư: \(entry.totalBalance)")
+                    Spacer(minLength: 0)
+                    if entry.balanceTrend.count >= 2 {
+                        SparklineView(values: entry.balanceTrend, color: p.accent).frame(height: 36)
+                    } else {
+                        Text("Thu: \(entry.monthIncome)").font(.caption2).foregroundStyle(p.accent).lineLimit(1)
                     }
-                    VStack(alignment: .leading) {
-                        Text("Chi").font(.caption2).foregroundStyle(p.muted)
-                        Text(entry.monthExpense).font(.caption).bold().foregroundStyle(.red).lineLimit(1)
+                } else {
+                    Text("Tài chính · \(entry.monthLabel)").font(.caption2).bold().foregroundStyle(p.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                    smallMetric(p)
+                }
+                if cfg.showQuickActions { smallPill(p) }
+            } else {
+                if above && !buttons.isEmpty { dock(p, large: family == .systemLarge) }
+                if cfg.showBalance {
+                    tappable(cfg.tapActionBySlot["balance"].flatMap { WidgetActionCode(rawValue: $0) }.map { actionURL($0) }) {
+                        if compact {
+                            HStack(spacing: 6) {
+                                Label("Số dư", systemImage: "banknote.fill").font(.caption2).foregroundStyle(p.muted)
+                                Text(entry.totalBalance).font(.headline).bold().minimumScaleFactor(0.5).lineLimit(1)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("Số dư", systemImage: "banknote.fill").font(.caption2).foregroundStyle(p.muted)
+                                Text(entry.totalBalance).font(.title3).bold().minimumScaleFactor(0.7).lineLimit(1)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(entry.moneyMasked ? "Số dư: đã ẩn" : (entry.balanceKnown ? "Số dư: \(entry.totalBalance)" : "Số dư: chưa đồng bộ"))
+                }
+                if cfg.showMoneyBlock {
+                    HStack(spacing: 12) {
+                        if cfg.moneyMetric != "expense" {
+                            tappable(slotURL("income")) {
+                                VStack(alignment: .leading) {
+                                    Text("Thu").font(.caption2).foregroundStyle(p.muted)
+                                    Text(entry.monthIncome).font(.caption).bold().foregroundStyle(p.accent).lineLimit(1)
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(entry.moneyMasked ? "Thu: đã ẩn" : "Thu: \(entry.monthIncome)")
+                        }
+                        if cfg.moneyMetric != "income" {
+                            tappable(slotURL("expense")) {
+                                VStack(alignment: .leading) {
+                                    Text("Chi").font(.caption2).foregroundStyle(p.muted)
+                                    Text(entry.monthExpense).font(.caption).bold().foregroundStyle(.red).lineLimit(1)
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(entry.moneyMasked ? "Chi: đã ẩn" : "Chi: \(entry.monthExpense)")
+                        }
+                    }
+                }
+                if !cfg.showBalance && !cfg.showMoneyBlock {
+                    tappable(slotURL("main")) {
+                        Text("Tài chính · \(entry.monthLabel)").font(.headline).lineLimit(1)
                     }
                 }
                 if family == .systemLarge && !entry.daily7.isEmpty {
-                    BarChart7View(bars: entry.daily7, accent: p.accent, muted: p.muted).frame(height: 76)
+                    BarChart7View(bars: entry.daily7, accent: p.accent, muted: p.muted).frame(height: buttons.count > 4 ? 56 : 76)
                 }
                 Spacer(minLength: 0)
-                // Link có từ iOS 14 trên widget vừa/lớn — không chặn theo iOS 17 (trước đây iOS 15.5–16 thấy hàng nút trống).
-                HStack(spacing: 8) {
-                    Link(destination: WidgetActionCode.income.url()) {
-                        Label("Thu", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
-                            .background(p.accent.opacity(0.22)).clipShape(Capsule())
+                if buttons.isEmpty {
+                    // Nút Thu/Chi có sẵn của mẫu Tài chính — chỉ khi hàng nút tắt (không vẽ hai lần).
+                    // Link có từ iOS 14 trên widget vừa/lớn — không chặn theo iOS 17 (trước đây iOS 15.5–16 thấy hàng nút trống).
+                    HStack(spacing: 8) {
+                        Link(destination: WidgetActionCode.income.url()) {
+                            Label("Thu", systemImage: "plus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(p.accent.opacity(0.22)).clipShape(Capsule())
+                        }
+                        .accessibilityLabel("Thêm khoản thu")
+                        Link(destination: WidgetActionCode.expense.url()) {
+                            Label("Chi", systemImage: "minus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(Color.red.opacity(0.20)).clipShape(Capsule())
+                        }
+                        .accessibilityLabel("Thêm khoản chi")
                     }
-                    .accessibilityLabel("Thêm khoản thu")
-                    Link(destination: WidgetActionCode.expense.url()) {
-                        Label("Chi", systemImage: "minus").font(.caption).bold().frame(maxWidth: .infinity).padding(.vertical, 6)
-                            .background(Color.red.opacity(0.20)).clipShape(Capsule())
-                    }
-                    .accessibilityLabel("Thêm khoản chi")
+                } else if !above {
+                    dock(p, large: family == .systemLarge)
                 }
             }
         }
@@ -1046,11 +1590,11 @@ struct LHTWidgetView: View {
 
     @ViewBuilder
     private func quickActionsView(_ p: ThemePalette) -> some View {
-        // Bốn ô cũ giữ nguyên thứ tự (cấu hình cũ không đổi giao diện); mỗi ô có ID ổn định cho biểu tượng, nhãn và URL.
-        let actions: [WidgetActionCode] = [.income, .expense, .scan, .event]
+        // Danh sách nút theo cỡ (cấu hình cũ = 4 ô cũ Thu · Chi · Từ ảnh · Thêm lịch); mỗi ô có ID ổn định cho biểu tượng, nhãn và URL.
+        let actions: [WidgetActionCode] = buttons.isEmpty ? [.income, .expense, .scan, .event] : buttons
         if family == .systemSmall {
             // Cỡ nhỏ: một đích chung (widgetURL) — biểu tượng / nhãn lấy cùng ID với URL, không đoán theo chuỗi URL.
-            let pick = WidgetActionCode.legacy(entry.profile.quickAction)
+            let pick = primaryAction
             VStack(spacing: 8) {
                 Image(systemName: pick.symbol).font(.largeTitle).foregroundStyle(p.accent)
                 Text(pick.label).font(.caption).bold()
@@ -1064,14 +1608,14 @@ struct LHTWidgetView: View {
                 }
             }
         } else {
+            // Lớn: ≤ 4 nút → lưới 2 × 2 như cũ; 5–8 nút → tối đa 4 cột × 2 hàng.
+            let cols = actions.count <= 4 ? 2 : 4
+            let rows: [[WidgetActionCode]] = stride(from: 0, to: actions.count, by: cols).map { Array(actions[$0..<min($0 + cols, actions.count)]) }
             VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    quickCell(actions[0], p: p, compact: false)
-                    quickCell(actions[1], p: p, compact: false)
-                }
-                HStack(spacing: 8) {
-                    quickCell(actions[2], p: p, compact: false)
-                    quickCell(actions[3], p: p, compact: false)
+                ForEach(rows.indices, id: \.self) { r in
+                    HStack(spacing: 8) {
+                        ForEach(rows[r], id: \.self) { act in quickCell(act, p: p, compact: cols > 2) }
+                    }
                 }
             }
         }
@@ -1087,7 +1631,7 @@ struct LHTWidgetView: View {
             .background(p.cardTint)
             .clipShape(RoundedRectangle(cornerRadius: compact ? 14 : 16))
         }
-        .accessibilityLabel(act.label)
+        .accessibilityLabel(act.a11y)
     }
 }
 

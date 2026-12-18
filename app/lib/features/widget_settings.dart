@@ -336,8 +336,6 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
   }
 }
 
-enum WidgetSize { small, medium, large }
-
 class _WidgetPreviewCard extends StatelessWidget {
   const _WidgetPreviewCard({required this.profile, required this.size});
   final WidgetProfile profile;

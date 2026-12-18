@@ -19,6 +19,7 @@ import 'reminder_coordinator.dart';
 import 'time_config.dart';
 import 'weather.dart';
 import 'widget_config.dart';
+import 'widget_layout.dart' show widgetBalanceKnown;
 
 /// Việc chạy nền khi app mở:
 ///  - Nhận sự kiện realtime → hiện thông báo, kích hoạt đồng bộ
@@ -135,13 +136,7 @@ class WidgetRuntimeCache {
 
 /// Dữ liệu chuẩn bị ghi xuống Home Widget (tách hàm thuần để dễ kiểm thử trên mọi nền tảng).
 @visibleForTesting
-Map<String, Object> buildHomeWidgetPayload(
-  Services s, {
-  DateTime? now,
-  WeatherForecast? weather,
-  String? weatherLabel,
-  PostStreakState? streak,
-}) {
+Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherForecast? weather, String? weatherLabel, PostStreakState? streak}) {
   final clock = now ?? DateTime.now();
   final f = Finance(s.store);
   final (from, to) = f.monthRange(clock);
@@ -199,9 +194,7 @@ Map<String, Object> buildHomeWidgetPayload(
   // Xu hướng số dư từ NetWorthSnapshots (chỉ dùng nếu có >= 2 mốc).
   final snapshots = s.store.all(E.netWorthSnapshots).where((m) => m['netWorth'] is num && m['date'] is String).toList()
     ..sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
-  final balanceTrend = globalHideMoney
-      ? const <double>[]
-      : snapshots.reversed.take(7).toList().reversed.map((m) => (m['netWorth'] as num).toDouble()).toList();
+  final balanceTrend = globalHideMoney ? const <double>[] : snapshots.reversed.take(7).toList().reversed.map((m) => (m['netWorth'] as num).toDouble()).toList();
 
   // Hũ tiết kiệm cho 07 Hũ tiết kiệm.
   final jars = s.store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).map((j) {
@@ -267,20 +260,18 @@ Map<String, Object> buildHomeWidgetPayload(
 
   // Chuỗi tin bài (từ server state, không tự tính lại).
   final st = streak ?? WidgetRuntimeCache.streak;
-  final streakMap = st == null
-      ? null
-      : {
-          'currentDays': st.currentDays,
-          'longestDays': st.longestDays,
-          'postedToday': st.postedToday,
-        };
+  final streakMap = st == null ? null : {'currentDays': st.currentDays, 'longestDays': st.longestDays, 'postedToday': st.postedToday};
 
   final profiles = WidgetConfigStore.load(s.store);
   final defaultProfileId = WidgetConfigStore.defaultProfileId(s.store, profiles);
   final cur = f.currency(f.baseCurrency);
+  // Số dư: cùng nguồn với Tổng quan (Finance.totalBalance). Chưa có tài khoản tính vào tổng → THIẾU (widget hiện "Chưa đồng bộ"),
+  // không phải 0. Giữ chuỗi totalBalance cho Android / bản widget cũ.
+  final balanceKnown = widgetBalanceKnown(f);
 
   final payloadV2 = {
     'v': 2,
+    'profileSchema': WidgetProfile.schemaVersion,
     'updatedAt': clock.toIso8601String(),
     'expiresAt': day(to),
     'loggedIn': s.session.isLoggedIn,
@@ -293,23 +284,19 @@ Map<String, Object> buildHomeWidgetPayload(
       'monthExpense': globalHideMoney ? '••••••' : f.money(t.expense),
       'monthIncome': globalHideMoney ? '••••••' : f.money(t.income),
       'totalBalance': globalHideMoney ? '••••••' : f.money(f.totalBalance),
+      'balanceKnown': balanceKnown,
       'loveStart': love == null ? '' : day(love.startDate),
       'loveDays': love == null ? 0 : Love.days(love.startDate),
     },
     'finance': {
       'totalBalance': globalHideMoney ? '••••••' : f.money(f.totalBalance),
+      'balanceKnown': balanceKnown,
       'monthExpense': globalHideMoney ? '••••••' : f.money(t.expense),
       'monthIncome': globalHideMoney ? '••••••' : f.money(t.income),
       'daily7': daily7,
       'balanceTrend': balanceTrend,
     },
-    'schedule': {
-      'todayIso': day(today),
-      'month': today.month,
-      'year': today.year,
-      'monthEventDays': (monthEventDays.toList()..sort()),
-      'events': lines,
-    },
+    'schedule': {'todayIso': day(today), 'month': today.month, 'year': today.year, 'monthEventDays': (monthEventDays.toList()..sort()), 'events': lines},
     'love': {
       'startDate': love == null ? '' : day(love.startDate),
       'days': love == null ? 0 : Love.days(love.startDate),

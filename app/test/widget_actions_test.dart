@@ -23,11 +23,13 @@ void main() {
     return out;
   }
 
-  Map<String, String> swiftLabels() {
-    final body = swift.substring(swift.indexOf('var label: String {'));
-    final end = body.indexOf('var symbol: String {');
-    return {for (final m in RegExp(r'case \.(\w+): return "([^"]*)"').allMatches(body.substring(0, end))) m.group(1)!: m.group(2)!};
+  Map<String, String> swiftTable(String start, String end) {
+    final body = swift.substring(swift.indexOf(start));
+    final stop = body.indexOf(end);
+    return {for (final m in RegExp(r'case \.(\w+): return "([^"]*)"').allMatches(body.substring(0, stop))) m.group(1)!: m.group(2)!};
   }
+
+  Map<String, String> swiftLabels() => swiftTable('var label: String {', 'var a11y: String {');
 
   test('ID ổn định, không trùng; nút chọn được có nhãn ngắn và nhãn trợ năng', () {
     final ids = WidgetActions.all.map((a) => a.id).toList();
@@ -50,6 +52,11 @@ void main() {
       expect(routes[a.id]!.$1, a.path, reason: a.id);
       expect(routes[a.id]!.$2, a.query, reason: a.id);
       expect(labels[a.id], a.label, reason: a.id);
+    }
+    // Nhãn VoiceOver đầy đủ cũng khớp (nút widget đọc cùng câu với preview Flutter)
+    final a11y = swiftTable('var a11y: String {', 'var isButton: Bool');
+    for (final a in WidgetActions.all) {
+      expect(a11y[a.id], a.a11y, reason: a.id);
     }
   });
 
