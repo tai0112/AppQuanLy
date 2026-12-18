@@ -6,16 +6,16 @@ import type { ExpenseSlice, TrendPoint } from "./types";
 
 /**
  * Biểu đồ tài chính dùng chung cho cá nhân và quản trị. Số liệu LUÔN hiện (không phụ thuộc rê chuột / tooltip):
- * - Cột đôi thu / chi: số gọn trên đỉnh từng cột + đơn vị ở chú thích; màn hẹp → thanh ngang có số đầy đủ ở cuối.
- * - Vòng tròn cơ cấu chi: nhãn ngoài (tên, số tiền, %), tổng ở tâm; chú giải có số + % (màn hẹp chỉ còn chú giải dạng thanh).
- * Mỗi cột / nhãn / lát / dòng chú giải là nút bấm (chuột, chạm, Enter / Space). Có bảng số liệu đầy đủ thay thế.
+ * - Cột đôi thu / chi: số gọn trên đỉnh từng cột + đơn vị ở chú thích; khối hẹp (@container < 440px) → thanh ngang có số đầy đủ ở cuối.
+ * - Vòng tròn cơ cấu chi: nhãn ngoài (tên, số tiền, %), tổng ở tâm (bấm để xem tất cả khoản chi); khối hẹp → chú giải dạng thanh.
+ * Mỗi cột / nhãn / lát / tâm / dòng chú giải là nút bấm (chuột, chạm, Enter / Space). Có bảng số liệu đầy đủ thay thế.
  */
 
-/** Bảng màu phân loại đã kiểm tra CVD theo thứ tự cố định (dùng khi danh mục không có màu riêng). */
-const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
-const OTHER = "#98a2b3";
+const SERIES = ["#087565", "#E06D3B", "#385BC2", "#C98A12", "#A6366B", "#15803D", "#6947BC", "#C8432E"];
+const MASK = "••••";
 
-export const sliceColor = (s: ExpenseSlice, i: number) => (s.kind === "other" ? OTHER : s.kind === "uncategorized" ? "#b8bfcc" : (s.color ?? SERIES[i % SERIES.length]!));
+export const sliceColor = (s: ExpenseSlice, i: number) =>
+  s.kind === "other" ? "var(--chart-other)" : s.kind === "uncategorized" ? "var(--chart-uncat)" : (s.color ?? SERIES[i % SERIES.length]!);
 
 const keyActivate = (fn: () => void) => (e: KeyboardEvent) => {
   if (e.key === "Enter" || e.key === " ") {
@@ -29,7 +29,8 @@ const monthLabel = (key: string) => {
   return { short: `T${Number(m)}`, year: y ?? "" };
 };
 
-/** Số nhãn ở một bên vòng tròn (theo góc giữa của lát) → chiều cao đủ để không chồng nhãn. */
+const cumulative = (xs: number[]) => xs.map((_, i) => xs.slice(0, i + 1).reduce((p, x) => p + x, 0));
+
 function placedCount(slices: ExpenseSlice[], right: boolean) {
   const total = slices.reduce((p, s) => p + Number(s.amount), 0) || 1;
   const ends = cumulative(slices.map((s) => Number(s.amount)));
@@ -39,33 +40,43 @@ function placedCount(slices: ExpenseSlice[], right: boolean) {
   }).length;
 }
 
-/** Tổng cộng dồn: [a, a+b, a+b+c, …]. */
-const cumulative = (xs: number[]) => xs.map((_, i) => xs.slice(0, i + 1).reduce((p, x) => p + x, 0));
-
 const pct = (part: number, total: number) => (total > 0 ? (part / total) * 100 : 0);
 const pctText = (v: number) => `${v.toLocaleString("vi-VN", { maximumFractionDigits: v < 10 ? 1 : 0 })}%`;
 
 // ------------------------------------------------------------------ Cột đôi thu / chi
 
-export function TrendChart({ points, cur, activeKey, onSelect }: { points: TrendPoint[]; cur: CurrencyInfo; activeKey?: string; onSelect: (key: string, type: 1 | 2) => void }) {
+export function TrendChart({
+  points,
+  cur,
+  activeKey,
+  hidden = false,
+  onSelect,
+}: {
+  points: TrendPoint[];
+  cur: CurrencyInfo;
+  activeKey?: string;
+  hidden?: boolean;
+  onSelect: (key: string, type?: 1 | 2) => void;
+}) {
   const max = Math.max(1, ...points.flatMap((p) => [Number(p.income), Number(p.expense)]));
   const W = 600;
-  const H = 250;
+  const H = 248;
   const top = 26;
-  const base = H - 40;
-  const slot = W / points.length;
+  const base = H - 38;
+  const slot = W / Math.max(1, points.length);
   const bw = Math.min(34, slot * 0.32);
-  const gap = Math.min(16, slot * 0.16);
+  const gap = Math.min(14, slot * 0.14);
   const bars: { p: TrendPoint; type: 1 | 2; x: number; v: number }[] = [];
   points.forEach((p, i) => {
     const cx = slot * i + slot / 2;
     bars.push({ p, type: 2, x: cx - gap / 2 - bw, v: Number(p.income) });
     bars.push({ p, type: 1, x: cx + gap / 2, v: Number(p.expense) });
   });
-  const full = (v: string) => formatMoney(v, cur);
+  const full = (v: string) => (hidden ? `${MASK} ${cur.symbol}` : formatMoney(v, cur));
+  const compact = (v: string) => (hidden ? MASK : formatCompact(v, { ...cur, symbol: "" }).trim());
 
   return (
-    <figure className="flex flex-col gap-3">
+    <figure className="@container flex flex-col gap-3">
       <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span className="flex items-center gap-3">
           <Legend color="var(--color-income)" label="Thu" />
@@ -76,17 +87,20 @@ export function TrendChart({ points, cur, activeKey, onSelect }: { points: Trend
         </span>
       </figcaption>
 
-      {/* Desktop / máy tính bảng: SVG cột đôi */}
-      <svg viewBox={`0 0 ${W} ${H}`} className="hidden w-full sm:block" role="group" aria-label="Thu chi theo kỳ">
+      {/* Khối đủ rộng (>= 440px): SVG cột đôi */}
+      <svg viewBox={`0 0 ${W} ${H}`} className="hidden w-full @[440px]:block" role="group" aria-label="Thu chi theo kỳ">
         {[0.25, 0.5, 0.75].map((f) => (
           <line key={f} x1={0} x2={W} y1={base - (base - top) * f} y2={base - (base - top) * f} stroke="var(--border)" strokeDasharray="3 4" />
         ))}
         <line x1={0} x2={W} y1={base} y2={base} stroke="var(--border)" />
         {bars.map(({ p, type, x, v }) => {
-          const h = v > 0 ? Math.max(2, ((base - top) * v) / max) : 0;
+          const h = v > 0 ? Math.max(3, ((base - top) * v) / max) : 0;
           const value = type === 2 ? p.income : p.expense;
           const active = activeKey === p.key;
-          const label = `${type === 2 ? "Thu" : "Chi"} ${monthLabel(p.key).short}/${p.key.slice(0, 4)}: ${full(value)} — mở danh sách`;
+          const m = monthLabel(p.key);
+          const label = hidden
+            ? `${type === 2 ? "Thu" : "Chi"} ${m.short}/${p.key.slice(0, 4)} (đang ẩn số tiền) — mở danh sách`
+            : `${type === 2 ? "Thu" : "Chi"} ${m.short}/${p.key.slice(0, 4)}: ${full(value)} — mở danh sách`;
           return (
             <g
               key={`${p.key}-${type}`}
@@ -98,8 +112,7 @@ export function TrendChart({ points, cur, activeKey, onSelect }: { points: Trend
               onKeyDown={keyActivate(() => onSelect(p.key, type))}
             >
               <title>{label}</title>
-              {/* vùng bấm lớn hơn cột (gồm cả nhãn số) */}
-              <rect x={x - 4} y={top - 22} width={bw + 8} height={base - top + 22} fill="transparent" />
+              <rect x={x - 5} y={top - 22} width={bw + 10} height={base - top + 22} fill="transparent" />
               <rect
                 x={x}
                 y={base - h}
@@ -108,42 +121,63 @@ export function TrendChart({ points, cur, activeKey, onSelect }: { points: Trend
                 rx={4}
                 className="chart-bar"
                 fill={type === 2 ? "var(--color-income)" : "var(--color-expense)"}
-                opacity={activeKey && !active ? 0.45 : 1}
+                opacity={activeKey && !active ? 0.5 : 1}
               />
-              <text x={x + bw / 2} y={base - h - 6} textAnchor="middle" fontSize={11.5} fill="var(--text)" className="tabular-nums">
-                {formatCompact(value, { ...cur, symbol: "" }).trim()}
+              <text x={x + bw / 2} y={base - h - 6} textAnchor="middle" fontSize={11.5} fontWeight={active ? 600 : 500} fill="var(--text)" className="tabular-nums">
+                {compact(value)}
               </text>
             </g>
           );
         })}
         {points.map((p, i) => {
           const m = monthLabel(p.key);
+          const active = activeKey === p.key;
+          const cx = slot * i + slot / 2;
           return (
-            <text key={p.key} x={slot * i + slot / 2} y={base + 19} textAnchor="middle" fontSize={13} fill={activeKey === p.key ? "var(--text)" : "var(--muted)"} fontWeight={activeKey === p.key ? 600 : 400}>
-              {m.short}/{m.year.slice(2)}
-            </text>
+            <g
+              key={p.key}
+              role="button"
+              tabIndex={0}
+              aria-label={`Mở giao dịch kỳ ${m.short}/${m.year}`}
+              className="cursor-pointer"
+              onClick={() => onSelect(p.key)}
+              onKeyDown={keyActivate(() => onSelect(p.key))}
+            >
+              <rect x={cx - slot / 2 + 4} y={base + 2} width={slot - 8} height={28} rx={6} fill={active ? "var(--brand-50)" : "transparent"} />
+              <text x={cx} y={base + 20} textAnchor="middle" fontSize={12.5} fill={active ? "var(--color-brand-600)" : "var(--muted)"} fontWeight={active ? 600 : 400}>
+                {m.short}/{m.year.slice(2)}
+              </text>
+            </g>
           );
         })}
       </svg>
 
-      {/* Điện thoại: thanh ngang, số đầy đủ ở cuối */}
-      <ul className="flex flex-col gap-3 sm:hidden">
+      {/* Khối hẹp (< 440px): thanh ngang, số đầy đủ ở cuối */}
+      <ul className="flex flex-col gap-3 @[440px]:hidden">
         {[...points].reverse().map((p) => {
           const m = monthLabel(p.key);
           return (
             <li key={p.key} className="flex flex-col gap-1">
-              <p className={`text-xs ${activeKey === p.key ? "font-semibold" : "text-muted"}`}>
+              <p className={`text-xs ${activeKey === p.key ? "font-semibold text-[var(--color-brand-600)]" : "text-muted"}`}>
                 Kỳ {m.short}/{m.year}
               </p>
               {([2, 1] as const).map((type) => {
                 const value = type === 2 ? p.income : p.expense;
                 return (
-                  <button key={type} type="button" onClick={() => onSelect(p.key, type)} className="flex min-h-11 items-center gap-2 rounded-lg px-1 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5">
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => onSelect(p.key, type)}
+                    className="flex min-h-11 items-center gap-2 rounded-lg px-1.5 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5"
+                  >
                     <span className="w-7 shrink-0 text-xs text-muted">{type === 2 ? "Thu" : "Chi"}</span>
                     <span className="h-3 min-w-0 flex-1 rounded-full surface-2">
                       <span
                         className="chart-bar block h-3 rounded-full"
-                        style={{ width: `${Math.max(Number(value) > 0 ? 2 : 0, (Number(value) / max) * 100)}%`, background: type === 2 ? "var(--color-income)" : "var(--color-expense)" }}
+                        style={{
+                          width: `${Math.max(Number(value) > 0 ? 2 : 0, (Number(value) / max) * 100)}%`,
+                          background: type === 2 ? "var(--color-income)" : "var(--color-expense)",
+                        }}
                       />
                     </span>
                     <span className="money shrink-0 text-xs font-medium">{full(value)}</span>
@@ -158,7 +192,12 @@ export function TrendChart({ points, cur, activeKey, onSelect }: { points: Trend
       <DataTable
         caption="Bảng số liệu thu chi theo kỳ"
         headers={["Kỳ", "Thu", "Chi", "Chênh lệch"]}
-        rows={points.map((p) => [`${monthLabel(p.key).short}/${p.key.slice(0, 4)}`, full(p.income), full(p.expense), formatMoney(p.net, cur, { sign: true })])}
+        rows={points.map((p) => [
+          `${monthLabel(p.key).short}/${p.key.slice(0, 4)}`,
+          full(p.income),
+          full(p.expense),
+          hidden ? `${MASK} ${cur.symbol}` : formatMoney(p.net, cur, { sign: true }),
+        ])}
       />
     </figure>
   );
@@ -166,15 +205,28 @@ export function TrendChart({ points, cur, activeKey, onSelect }: { points: Trend
 
 // ------------------------------------------------------------------ Vòng tròn cơ cấu chi
 
-export function ExpenseDonut({ slices, total, cur, onSelect }: { slices: ExpenseSlice[]; total: string; cur: CurrencyInfo; onSelect: (s: ExpenseSlice) => void }) {
+export function ExpenseDonut({
+  slices,
+  total,
+  cur,
+  hidden = false,
+  onSelect,
+  onSelectTotal,
+}: {
+  slices: ExpenseSlice[];
+  total: string;
+  cur: CurrencyInfo;
+  hidden?: boolean;
+  onSelect: (s: ExpenseSlice) => void;
+  onSelectTotal?: () => void;
+}) {
   const sum = Number(total);
-  // viewBox gần kích thước hiển thị thật trong cột 40% (≈ 1 đơn vị = 1px) → chữ không bị thu nhỏ
-  const W = 420;
-  const H = Math.max(240, Math.ceil(Math.max(placedCount(slices, true), placedCount(slices, false)) * 38 + 30));
+  const W = 460;
+  const H = Math.max(236, Math.ceil(Math.max(placedCount(slices, true), placedCount(slices, false)) * 38 + 28));
   const cx = W / 2;
   const cy = H / 2;
-  const R = 66;
-  const r = 44;
+  const R = 62;
+  const r = 41;
   const ends = cumulative(slices.map((s) => Number(s.amount)));
   const arcs = slices.map((s, i) => {
     const v = Number(s.amount);
@@ -183,7 +235,10 @@ export function ExpenseDonut({ slices, total, cur, onSelect }: { slices: Expense
     return { s, i, v, a0, a1, mid: (a0 + a1) / 2, color: sliceColor(s, i), p: pct(v, sum) };
   });
 
-  // Nhãn ngoài: chia trái / phải theo góc giữa, sắp theo y rồi đẩy cách nhau tối thiểu (không chồng chữ)
+  // Nhóm chi lớn nhất theo số thực
+  const topArc = arcs.reduce<(typeof arcs)[number] | null>((best, curArc) => (!best || curArc.v > best.v ? curArc : best), null);
+
+  // Nhãn ngoài: chia trái / phải theo góc giữa, đẩy cách nhau tối thiểu
   const pt = (a: number, rad: number) => [cx + rad * Math.sin(a), cy - rad * Math.cos(a)] as const;
   const placed = arcs.map((a) => {
     const [ex, ey] = pt(a.mid, R + 6);
@@ -202,7 +257,6 @@ export function ExpenseDonut({ slices, total, cur, onSelect }: { slices: Expense
   const path = (a0: number, a1: number) => {
     const span = a1 - a0;
     if (span >= Math.PI * 2 - 1e-6) {
-      // một lát duy nhất: vẽ vòng đầy bằng hai nửa
       return `M ${cx} ${cy - R} A ${R} ${R} 0 1 1 ${cx} ${cy + R} A ${R} ${R} 0 1 1 ${cx} ${cy - R} M ${cx} ${cy - r} A ${r} ${r} 0 1 0 ${cx} ${cy + r} A ${r} ${r} 0 1 0 ${cx} ${cy - r} Z`;
     }
     const large = span > Math.PI ? 1 : 0;
@@ -212,47 +266,86 @@ export function ExpenseDonut({ slices, total, cur, onSelect }: { slices: Expense
     const [x3, y3] = pt(a0, r);
     return `M ${x0} ${y0} A ${R} ${R} 0 ${large} 1 ${x1} ${y1} L ${x2} ${y2} A ${r} ${r} 0 ${large} 0 ${x3} ${y3} Z`;
   };
-  const trim = (n: string) => (n.length > 15 ? n.slice(0, 14) + "…" : n);
-  const full = (v: string) => formatMoney(v, cur);
-  const label = (a: (typeof arcs)[number]) => `${a.s.name}: ${full(a.s.amount)}, ${pctText(a.p)} tổng chi — mở danh sách`;
+  const trim = (n: string) => (n.length > 17 ? n.slice(0, 16) + "…" : n);
+  const full = (v: string) => (hidden ? `${MASK} ${cur.symbol}` : formatMoney(v, cur));
+  const compact = (v: string) => (hidden ? `${MASK} ${cur.symbol}` : formatCompact(v, cur));
+  const label = (a: (typeof arcs)[number]) =>
+    hidden
+      ? `${a.s.name} (đang ẩn số tiền), ${pctText(a.p)} tổng chi — mở danh sách`
+      : `${a.s.name}: ${full(a.s.amount)}, ${pctText(a.p)} tổng chi — mở danh sách`;
 
   return (
-    <figure className="flex flex-col gap-3">
-      <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto hidden w-full max-w-[480px] sm:block" role="group" aria-label="Cơ cấu chi theo danh mục">
+    <figure className="@container flex flex-col gap-3">
+      {topArc && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl surface-2 px-3 py-2 text-xs">
+          <span className="text-muted">
+            Chi nhiều nhất: <strong className="font-semibold text-[var(--text)]">{topArc.s.name}</strong>
+          </span>
+          <span className="money font-semibold text-expense">
+            {compact(topArc.s.amount)} · {pctText(topArc.p)}
+          </span>
+        </div>
+      )}
+
+      {/* Khối đủ rộng (>= 350px): SVG vòng tròn + nhãn ngoài + tâm bấm được */}
+      <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto hidden w-full max-w-[500px] @[350px]:block" role="group" aria-label="Cơ cấu chi theo danh mục">
         {placed.map((a) => {
-          const lx = a.right ? cx + R + 22 : cx - R - 22;
+          const lx = a.right ? cx + R + 20 : cx - R - 20;
           return (
-            <g key={a.s.categoryId ?? a.s.kind} role="button" tabIndex={0} aria-label={label(a)} className="chart-hit cursor-pointer" onClick={() => onSelect(a.s)} onKeyDown={keyActivate(() => onSelect(a.s))}>
+            <g
+              key={a.s.categoryId ?? a.s.kind}
+              role="button"
+              tabIndex={0}
+              aria-label={label(a)}
+              className="chart-hit cursor-pointer"
+              onClick={() => onSelect(a.s)}
+              onKeyDown={keyActivate(() => onSelect(a.s))}
+            >
               <title>{label(a)}</title>
               <path d={path(a.a0, a.a1)} fill={a.color} stroke="var(--surface)" strokeWidth={2} className="chart-slice" />
-              <polyline points={`${a.ex},${a.ey} ${a.right ? lx - 8 : lx + 8},${a.ly} ${lx},${a.ly}`} fill="none" stroke="var(--muted)" strokeWidth={1} opacity={0.6} />
+              <polyline points={`${a.ex},${a.ey} ${a.right ? lx - 7 : lx + 7},${a.ly} ${lx},${a.ly}`} fill="none" stroke="var(--muted)" strokeWidth={1} opacity={0.65} />
               <text x={a.right ? lx + 4 : lx - 4} y={a.ly - 3} textAnchor={a.right ? "start" : "end"} fontSize={12.5} fill="var(--text)" fontWeight={500}>
                 {trim(a.s.name)}
               </text>
               <text x={a.right ? lx + 4 : lx - 4} y={a.ly + 13} textAnchor={a.right ? "start" : "end"} fontSize={11.5} fill="var(--muted)" className="tabular-nums">
-                {formatCompact(a.s.amount, cur)} · {pctText(a.p)}
+                {compact(a.s.amount)} · {pctText(a.p)}
               </text>
             </g>
           );
         })}
-        <text x={cx} y={cy - 5} textAnchor="middle" fontSize={11.5} fill="var(--muted)">
-          Tổng chi
-        </text>
-        <text x={cx} y={cy + 13} textAnchor="middle" fontSize={13.5} fontWeight={600} fill="var(--text)" className="tabular-nums">
-          {formatCompact(total, cur)}
-        </text>
+        <g
+          role={onSelectTotal ? "button" : undefined}
+          tabIndex={onSelectTotal ? 0 : undefined}
+          aria-label={onSelectTotal ? (hidden ? "Tổng chi (đang ẩn) — mở tất cả khoản chi trong kỳ" : `Tổng chi ${full(total)} — mở tất cả khoản chi trong kỳ`) : undefined}
+          className={onSelectTotal ? "cursor-pointer" : undefined}
+          onClick={onSelectTotal}
+          onKeyDown={onSelectTotal ? keyActivate(onSelectTotal) : undefined}
+        >
+          <circle cx={cx} cy={cy} r={r - 2} fill="transparent" />
+          <text x={cx} y={cy - 5} textAnchor="middle" fontSize={11.5} fill="var(--muted)">
+            Tổng chi
+          </text>
+          <text x={cx} y={cy + 13} textAnchor="middle" fontSize={13.5} fontWeight={600} fill="var(--text)" className="tabular-nums">
+            {compact(total)}
+          </text>
+        </g>
       </svg>
 
-      {/* Chú giải: bấm để mở danh mục; trên điện thoại thay cho vòng tròn (thanh ngang, số ở cuối) */}
+      {/* Chú giải: bấm để mở danh mục; khối hẹp (< 350px) hiển thị dạng thanh ngang */}
       <ul className="flex flex-col gap-1" aria-label="Chú giải cơ cấu chi">
-        <li className="flex justify-between px-1 text-xs text-muted sm:hidden">
+        <li className="flex justify-between px-1 text-xs text-muted @[350px]:hidden">
           <span>Tổng chi</span>
           <span className="money font-medium text-[var(--text)]">{full(total)}</span>
         </li>
         {arcs.map((a) => (
           <li key={a.s.categoryId ?? a.s.kind}>
-            <button type="button" onClick={() => onSelect(a.s)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5">
-              <span className="size-3 shrink-0 rounded-sm" style={{ background: a.color }} aria-hidden />
+            <button
+              type="button"
+              onClick={() => onSelect(a.s)}
+              aria-label={label(a)}
+              className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1.5 text-left text-sm hover:bg-black/5 dark:hover:bg-white/5"
+            >
+              <span className="size-3 shrink-0 rounded-sm border border-black/10 dark:border-white/15" style={{ background: a.color }} aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-2">
                   <span className="truncate">{a.s.name}</span>
@@ -260,7 +353,7 @@ export function ExpenseDonut({ slices, total, cur, onSelect }: { slices: Expense
                     {full(a.s.amount)} <span className="text-xs font-normal text-muted">· {pctText(a.p)}</span>
                   </span>
                 </span>
-                <span className="mt-1 block h-1.5 rounded-full surface-2 sm:hidden">
+                <span className="mt-1 block h-1.5 rounded-full surface-2 @[350px]:hidden">
                   <span className="chart-bar block h-1.5 rounded-full" style={{ width: `${Math.max(1, a.p)}%`, background: a.color }} />
                 </span>
               </span>
@@ -268,6 +361,13 @@ export function ExpenseDonut({ slices, total, cur, onSelect }: { slices: Expense
           </li>
         ))}
       </ul>
+
+      <DataTable
+        caption="Bảng số liệu cơ cấu chi trong kỳ"
+        summaryLabel="Xem bảng số liệu cơ cấu chi"
+        headers={["Nhóm", "Số tiền", "Tỷ lệ"]}
+        rows={arcs.map((a) => [a.s.name, full(a.s.amount), pctText(a.p)])}
+      />
     </figure>
   );
 }
@@ -282,10 +382,10 @@ function Legend({ color, label }: { color: string; label: string }) {
 }
 
 /** Bảng số liệu thay thế cho biểu đồ (đọc màn hình / không nhìn được màu). */
-export function DataTable({ caption, headers, rows }: { caption: string; headers: string[]; rows: string[][] }) {
+export function DataTable({ caption, summaryLabel = "Xem bảng số liệu", headers, rows }: { caption: string; summaryLabel?: string; headers: string[]; rows: string[][] }) {
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer text-xs text-muted hover:text-[var(--text)]">Xem bảng số liệu</summary>
+      <summary className="cursor-pointer text-xs text-muted hover:text-[var(--text)]">{summaryLabel}</summary>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-xs">
           <caption className="sr-only">{caption}</caption>

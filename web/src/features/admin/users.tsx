@@ -167,7 +167,7 @@ function UserDrawer({ user, roles, onClose }: { user: AdminUser | null; roles?: 
             </p>
           )}
           {can("QUAN_TRI.DU_LIEU_GIAO_DICH_XEM") && (
-            <Link href={`/admin/users/${user.id}/data`} className="inline-flex w-fit rounded-xl bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700">
+            <Link href={`/admin/users/${user.id}/data`} className="inline-flex w-fit rounded-xl bg-brand-600 px-4 py-2 font-medium text-[var(--brand-fg)] hover:bg-brand-700">
               Xem thu chi →
             </Link>
           )}
@@ -348,7 +348,7 @@ export function OwnersSearch() {
                     {o.emailMasked} · ID {o.id}
                   </p>
                 </div>
-                <Link href={`/admin/users/${o.id}/data`} className="shrink-0 rounded-xl bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">
+                <Link href={`/admin/users/${o.id}/data`} className="shrink-0 rounded-xl bg-brand-600 px-3 py-1.5 text-sm font-medium text-[var(--brand-fg)] hover:bg-brand-700">
                   Xem thu chi
                 </Link>
               </li>

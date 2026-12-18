@@ -1,42 +1,278 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-effective-mode="dark"], [data-effective-mode="dark"] *));
+
 @theme {
-  --color-brand-50: #eef6ff;
-  --color-brand-100: #d9eaff;
-  --color-brand-500: #2f6fed;
-  --color-brand-600: #2459c9;
-  --color-brand-700: #1e48a3;
+  --color-brand-50: var(--brand-50);
+  --color-brand-100: var(--brand-100);
+  --color-brand-500: var(--brand-500);
+  --color-brand-600: var(--brand-600);
+  --color-brand-700: var(--brand-700);
   --color-income: var(--income);
   --color-expense: var(--expense);
   --color-balance: var(--balance);
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-inter), "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+/* Mặc định: Ngọc lam · Sáng */
 :root {
-  --bg: #f4f6f5;
+  --bg: #f3f7f6;
   --surface: #ffffff;
-  --surface-2: #f1f3f8;
-  --border: #e3e6ef;
-  --text: #141824;
-  --muted: #5d6476;
-  /* Thu xanh ngọc, chi san hô (đủ tương phản 4.5:1 cho chữ trên nền sáng), thẻ số dư xanh đậm */
-  --income: #0b8273;
-  --expense: #cf4a35;
-  --balance: #0b4f45;
+  --surface-2: #e8f0ee;
+  --border: #d5e2df;
+  --text: #0f2421;
+  --muted: #49615c;
+  --income: #087565;
+  --expense: #c8432e;
+  --balance: #0b4845;
+  --balance-end: #083735;
+  --brand-50: #e7f4f1;
+  --brand-100: #cce9e2;
+  --brand-500: #087565;
+  --brand-600: #087565;
+  --brand-700: #065d50;
+  --brand-fg: #ffffff;
+  --focus-ring: #087565;
+  --chart-other: #7a8899;
+  --chart-uncat: #9aa5b4;
   color-scheme: light;
 }
 
+/* ---------------- Ngọc lam (turquoise) ---------------- */
+:root[data-theme="turquoise"][data-effective-mode="dark"],
+:root[data-theme="turquoise"][data-mode="dark"] {
+  --bg: #0c1919;
+  --surface: #122323;
+  --surface-2: #19302f;
+  --border: #254341;
+  --text: #e9f5f2;
+  --muted: #93b5ae;
+  --income: #5ee4c2;
+  --expense: #ff8a75;
+  --balance: #0e5652;
+  --balance-end: #0a3f3c;
+  --brand-50: #14332f;
+  --brand-100: #a8f2de;
+  --brand-500: #5ee4c2;
+  --brand-600: #5ee4c2;
+  --brand-700: #7cead0;
+  --brand-fg: #062621;
+  --focus-ring: #5ee4c2;
+  --chart-other: #8f9fb2;
+  --chart-uncat: #748496;
+  color-scheme: dark;
+}
+
+/* ---------------- Midnight ---------------- */
+:root[data-theme="midnight"] {
+  --bg: #f2f5fc;
+  --surface: #ffffff;
+  --surface-2: #e7ecf8;
+  --border: #d3dcf0;
+  --text: #121c36;
+  --muted: #4e5c80;
+  --income: #0b7a69;
+  --expense: #c8432e;
+  --balance: #172e60;
+  --balance-end: #102148;
+  --brand-50: #eaf0fd;
+  --brand-100: #d4e0fa;
+  --brand-500: #385bc2;
+  --brand-600: #385bc2;
+  --brand-700: #2c499e;
+  --brand-fg: #ffffff;
+  --focus-ring: #385bc2;
+  --chart-other: #758299;
+  --chart-uncat: #95a1b8;
+  color-scheme: light;
+}
+:root[data-theme="midnight"][data-effective-mode="dark"],
+:root[data-theme="midnight"][data-mode="dark"] {
+  --bg: #090f20;
+  --surface: #101933;
+  --surface-2: #172346;
+  --border: #273866;
+  --text: #eaf0ff;
+  --muted: #97a9d6;
+  --income: #4dd4ba;
+  --expense: #ff8a75;
+  --balance: #172e60;
+  --balance-end: #0e1f45;
+  --brand-50: #18254a;
+  --brand-100: #c4d5ff;
+  --brand-500: #9dbaff;
+  --brand-600: #9dbaff;
+  --brand-700: #b5cbff;
+  --brand-fg: #09132b;
+  --focus-ring: #9dbaff;
+  --chart-other: #92a0bd;
+  --chart-uncat: #7886a3;
+  color-scheme: dark;
+}
+
+/* ---------------- Hồng pastel (pastel-pink) ---------------- */
+:root[data-theme="pastel-pink"] {
+  --bg: #fff5f9;
+  --surface: #ffffff;
+  --surface-2: #fcebf2;
+  --border: #f1d3e0;
+  --text: #2e1421;
+  --muted: #6e4a5c;
+  --income: #0b7a69;
+  --expense: #c8432e;
+  --balance: #733152;
+  --balance-end: #57233d;
+  --brand-50: #fceaf2;
+  --brand-100: #f7d3e3;
+  --brand-500: #a6366b;
+  --brand-600: #a6366b;
+  --brand-700: #872955;
+  --brand-fg: #ffffff;
+  --focus-ring: #a6366b;
+  --chart-other: #8a7380;
+  --chart-uncat: #a8939f;
+  color-scheme: light;
+}
+:root[data-theme="pastel-pink"][data-effective-mode="dark"],
+:root[data-theme="pastel-pink"][data-mode="dark"] {
+  --bg: #21141f;
+  --surface: #2c1b29;
+  --surface-2: #392335;
+  --border: #4e3249;
+  --text: #fceef5;
+  --muted: #c8a3b7;
+  --income: #4dd4ba;
+  --expense: #ff8e7a;
+  --balance: #733152;
+  --balance-end: #55223c;
+  --brand-50: #42223a;
+  --brand-100: #ffd0e4;
+  --brand-500: #ffabcf;
+  --brand-600: #ffabcf;
+  --brand-700: #ffc2dc;
+  --brand-fg: #2e0e1d;
+  --focus-ring: #ffabcf;
+  --chart-other: #b59aa9;
+  --chart-uncat: #967c8b;
+  color-scheme: dark;
+}
+
+/* ---------------- Tím lavender (lavender) ---------------- */
+:root[data-theme="lavender"] {
+  --bg: #f7f5fc;
+  --surface: #ffffff;
+  --surface-2: #eeeaf9;
+  --border: #ddd5f2;
+  --text: #1e1633;
+  --muted: #5a4f78;
+  --income: #0b7a69;
+  --expense: #c8432e;
+  --balance: #473278;
+  --balance-end: #34245a;
+  --brand-50: #f0ebfb;
+  --brand-100: #dfd5f7;
+  --brand-500: #6947bc;
+  --brand-600: #6947bc;
+  --brand-700: #53369b;
+  --brand-fg: #ffffff;
+  --focus-ring: #6947bc;
+  --chart-other: #7f7896;
+  --chart-uncat: #9d96b3;
+  color-scheme: light;
+}
+:root[data-theme="lavender"][data-effective-mode="dark"],
+:root[data-theme="lavender"][data-mode="dark"] {
+  --bg: #181428;
+  --surface: #211c36;
+  --surface-2: #2b2546;
+  --border: #3e3663;
+  --text: #f1edff;
+  --muted: #ada1d4;
+  --income: #4dd4ba;
+  --expense: #ff8a75;
+  --balance: #473278;
+  --balance-end: #332359;
+  --brand-50: #302552;
+  --brand-100: #dfd3ff;
+  --brand-500: #c7b3ff;
+  --brand-600: #c7b3ff;
+  --brand-700: #d8caff;
+  --brand-fg: #170e2e;
+  --focus-ring: #c7b3ff;
+  --chart-other: #9f96bf;
+  --chart-uncat: #847ba3;
+  color-scheme: dark;
+}
+
+/* ---------------- Xanh biển (ocean) ---------------- */
+:root[data-theme="ocean"] {
+  --bg: #f1f8fc;
+  --surface: #ffffff;
+  --surface-2: #e5f1f8;
+  --border: #cee2ee;
+  --text: #0f2433;
+  --muted: #4a6578;
+  --income: #0b7a69;
+  --expense: #c8432e;
+  --balance: #103f60;
+  --balance-end: #0b2e47;
+  --brand-50: #e6f4fc;
+  --brand-100: #cbe7f8;
+  --brand-500: #0868a1;
+  --brand-600: #0868a1;
+  --brand-700: #065280;
+  --brand-fg: #ffffff;
+  --focus-ring: #0868a1;
+  --chart-other: #758896;
+  --chart-uncat: #96a7b3;
+  color-scheme: light;
+}
+:root[data-theme="ocean"][data-effective-mode="dark"],
+:root[data-theme="ocean"][data-mode="dark"] {
+  --bg: #0a1824;
+  --surface: #102334;
+  --surface-2: #173047;
+  --border: #244663;
+  --text: #e9f5fc;
+  --muted: #92b4cc;
+  --income: #4dd4ba;
+  --expense: #ff8a75;
+  --balance: #103f60;
+  --balance-end: #0b2d47;
+  --brand-50: #13324a;
+  --brand-100: #b5e4ff;
+  --brand-500: #88d5ff;
+  --brand-600: #88d5ff;
+  --brand-700: #a6e0ff;
+  --brand-fg: #062033;
+  --focus-ring: #88d5ff;
+  --chart-other: #8ba3b5;
+  --chart-uncat: #718899;
+  color-scheme: dark;
+}
+
+/* Fallback CSS khi JS chưa kịp chạy cho mode="system" */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e1118;
-    --surface: #161a24;
-    --surface-2: #1d2230;
-    --border: #2a3142;
-    --text: #e8ebf3;
-    --muted: #9aa3b8;
-    --income: #2cc2ad;
-    --expense: #f2836f;
-    --balance: #0f5c50;
+  :root[data-mode="system"]:not([data-effective-mode="light"]) {
+    --bg: #0c1919;
+    --surface: #122323;
+    --surface-2: #19302f;
+    --border: #254341;
+    --text: #e9f5f2;
+    --muted: #93b5ae;
+    --income: #5ee4c2;
+    --expense: #ff8a75;
+    --balance: #0e5652;
+    --balance-end: #0a3f3c;
+    --brand-50: #14332f;
+    --brand-100: #a8f2de;
+    --brand-500: #5ee4c2;
+    --brand-600: #5ee4c2;
+    --brand-700: #7cead0;
+    --brand-fg: #062621;
+    --focus-ring: #5ee4c2;
+    --chart-other: #8f9fb2;
+    --chart-uncat: #748496;
     color-scheme: dark;
   }
 }
@@ -88,10 +324,10 @@ body {
   }
 }
 .anim-in {
-  animation: fade-up 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: fade-up 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 .anim-fade {
-  animation: fade-in 200ms ease-out both;
+  animation: fade-in 180ms ease-out both;
 }
 .skeleton {
   background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
@@ -114,29 +350,17 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-brand-500);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-/* Biểu đồ: phần tử bấm được có focus rõ ràng, hiệu ứng ngắn */
-.chart-hit:focus-visible {
-  outline: none;
-}
-.chart-hit:focus-visible .chart-bar,
-.chart-hit:focus-visible .chart-slice {
-  stroke: var(--text);
-  stroke-width: 2.5;
-}
 .chart-hit:hover .chart-bar,
-.chart-hit:hover .chart-slice {
+.chart-hit:focus-visible .chart-bar {
   filter: brightness(1.08);
 }
-.chart-bar {
-  transition: width 300ms ease-out, opacity 150ms;
-}
-
-/* Lightbox ảnh */
-.lightbox-img {
-  transition: transform 120ms ease-out;
-  touch-action: none;
+.chart-hit:hover .chart-slice,
+.chart-hit:focus-visible .chart-slice {
+  filter: brightness(1.08);
+  transform-box: fill-box;
+  transform-origin: center;
 }

@@ -42,6 +42,7 @@ export function UserDataPage({ userId }: { userId: string }) {
   const [filters, setFilters] = useState<TxnFilters>(ALL_TIME);
   const [overviewM, setOverviewM] = useState<string | null>(null);
   const [categoriesM, setCategoriesM] = useState<string | null>(null);
+  const [savedScrollY, setSavedScrollY] = useState<number | null>(null);
 
   const owner = useQuery({ queryKey: ["data-owner", userId], queryFn: ({ signal }) => bff<DataOwner>(`/admin/data/users/${userId}`, { signal }), retry: false });
   const caps = useQuery({ queryKey: ["data-caps", session.userId], queryFn: ({ signal }) => bff<DataCapabilities>("/admin/data/capabilities", { signal }) });
@@ -103,7 +104,19 @@ export function UserDataPage({ userId }: { userId: string }) {
         canViewImages: !!access.canViewImages,
       }
     : null;
-  const openList = (f: TxnFilters) => (setFilters(f), setTab("transactions"));
+  const openList = (f: TxnFilters) => {
+    if (tab === "overview" && typeof window !== "undefined") setSavedScrollY(window.scrollY);
+    setFilters(f);
+    setTab("transactions");
+  };
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    if (next === "overview" && savedScrollY !== null && typeof window !== "undefined") {
+      const y = savedScrollY;
+      setSavedScrollY(null);
+      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior }));
+    }
+  };
   const writes = scope?.kind === "admin" ? [scope.canCreate && "thêm", scope.canEdit && "sửa", scope.canDelete && "xoá"].filter(Boolean).join(", ") : "";
 
   return (
@@ -185,7 +198,7 @@ export function UserDataPage({ userId }: { userId: string }) {
                 ...(can("QUAN_TRI.DU_LIEU_NHAT_KY") ? [["audits", "Nhật ký truy cập"]] : []),
               ] as [Tab, string][]
             ).map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`min-h-10 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === k ? "surface font-medium shadow-sm" : "text-muted"}`}>
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => selectTab(k)} className={`min-h-10 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === k ? "surface font-medium shadow-sm" : "text-muted"}`}>
                 {label}
               </button>
             ))}

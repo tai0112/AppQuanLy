@@ -8,6 +8,7 @@ import { adminNav, hasAny, personalNav, ADMIN_CODES, PERSONAL_CODES, type NavIte
 import { request } from "@/lib/bff";
 import { useSession } from "../providers";
 import { IconCollapse, IconLogout, IconMenu, NAV_ICONS } from "./icons";
+import { ThemeTrigger } from "../theme/theme-picker";
 
 const COLLAPSE_KEY = "lt_nav_collapsed";
 const listeners = new Set<() => void>();
@@ -62,7 +63,7 @@ export function Shell({ area, children }: { area: "app" | "admin"; children: Rea
 
   return (
     <div className={`min-h-screen lg:grid ${collapsed ? "lg:grid-cols-[76px_1fr]" : "lg:grid-cols-[252px_1fr]"} transition-[grid-template-columns] duration-200`}>
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-brand-600 focus:px-3 focus:py-2 focus:text-white">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-brand-600 focus:px-3 focus:py-2 focus:text-[var(--brand-fg)]">
         Bỏ qua điều hướng
       </a>
       <aside
@@ -124,18 +125,19 @@ export function Shell({ area, children }: { area: "app" | "admin"; children: Rea
       </aside>
       {menu && <div className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setMenu(false)} aria-hidden />}
       <div className="min-w-0">
-        <header className="surface sticky top-0 z-20 flex items-center gap-3 border-b border-soft px-4 py-2.5 lg:hidden">
-          <button className="grid size-11 place-items-center rounded-lg hover:bg-black/5" aria-label="Mở menu" aria-expanded={menu} onClick={() => setMenu(true)}>
+        <header className="surface sticky top-0 z-20 flex items-center gap-2.5 border-b border-soft px-3 py-2.5 lg:hidden">
+          <button className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10" aria-label="Mở menu" aria-expanded={menu} onClick={() => setMenu(true)}>
             <IconMenu />
           </button>
           <span className="min-w-0 flex-1 truncate font-semibold">{current?.label ?? (area === "app" ? "Cá nhân" : "Quản trị")}</span>
           {canApp && canAdmin && (
-            <Link href={area === "app" ? "/admin" : "/app"} className="rounded-lg px-2 py-1.5 text-sm text-muted hover:bg-black/5">
+            <Link href={area === "app" ? "/admin" : "/app"} className="rounded-lg px-2 py-1.5 text-sm text-muted hover:bg-black/5 dark:hover:bg-white/10">
               {area === "app" ? "Quản trị" : "Cá nhân"}
             </Link>
           )}
+          <ThemeTrigger compact />
         </header>
-        <main id="main" className={`mx-auto max-w-7xl px-4 py-6 sm:px-6 ${area === "app" ? "pb-24 lg:pb-6" : ""}`}>
+        <main id="main" className={`mx-auto max-w-[1440px] px-3 py-5 sm:px-6 lg:py-6 ${area === "app" ? "pb-24 lg:pb-6" : ""}`}>
           {children}
         </main>
         {area === "app" && (
@@ -166,10 +168,10 @@ function NavLink({ n, active, narrow, onClick }: { n: NavItem; active: boolean; 
       aria-current={active ? "page" : undefined}
       title={narrow ? n.label : undefined}
       className={`relative flex min-h-11 items-center gap-3 rounded-xl px-3 transition-colors ${narrow ? "lg:justify-center lg:px-0" : ""} ${
-        active ? "bg-[var(--balance)]/10 font-medium text-[var(--balance)] dark:bg-white/10 dark:text-white" : "text-[var(--text)] hover:bg-black/5 dark:hover:bg-white/5"
+        active ? "bg-[var(--brand-50)] font-medium text-[var(--color-brand-600)] dark:bg-white/10 dark:text-[var(--color-brand-100)]" : "text-[var(--text)] hover:bg-black/5 dark:hover:bg-white/5"
       }`}
     >
-      {active && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-[var(--balance)] dark:bg-brand-100" aria-hidden />}
+      {active && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-[var(--color-brand-600)]" aria-hidden />}
       <I className="size-5 shrink-0" />
       <span className={narrow ? "lg:sr-only" : ""}>{n.label}</span>
     </Link>
@@ -178,12 +180,17 @@ function NavLink({ n, active, narrow, onClick }: { n: NavItem; active: boolean; 
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="anim-in mb-5 flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+    <div className="anim-in mb-5 flex flex-wrap items-start justify-between gap-3 lg:flex-nowrap lg:items-center">
+      <div className="min-w-0 flex-1">
+        <h1 className="text-[26px] leading-tight font-semibold tracking-tight sm:text-[28px]">{title}</h1>
         {subtitle && <div className="mt-1 text-sm text-muted">{subtitle}</div>}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {actions}
+        <div className="hidden lg:block">
+          <ThemeTrigger />
+        </div>
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
+import { ThemeTrigger } from "@/components/theme/theme-picker";
 import { BffError, request } from "@/lib/bff";
 
 const schema = z.object({
@@ -32,12 +33,15 @@ export function LoginForm({ next, expired }: { next: string; expired: boolean })
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="surface anim-in flex w-full max-w-sm flex-col gap-4 rounded-2xl p-6 shadow-sm" noValidate>
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-xl bg-brand-600 text-lg font-bold text-white">L</span>
-        <div>
-          <h1 className="text-xl font-semibold">Đăng nhập LinTin</h1>
-          <p className="text-sm text-muted">Dùng cùng tài khoản với ứng dụng</p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--balance)] text-lg font-bold text-white">L</span>
+          <div>
+            <h1 className="text-xl font-semibold">Đăng nhập LinTin</h1>
+            <p className="text-sm text-muted">Dùng cùng tài khoản với ứng dụng</p>
+          </div>
         </div>
+        <ThemeTrigger compact />
       </div>
       {error && (
         <p role="alert" className="rounded-xl bg-expense/10 px-3 py-2 text-sm text-expense">

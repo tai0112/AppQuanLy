@@ -3,7 +3,7 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
 const styles: Record<Variant, string> = {
-  primary: "bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50",
+  primary: "bg-brand-600 text-[var(--brand-fg)] hover:bg-brand-700 disabled:opacity-50",
   secondary: "surface hover:brightness-95 dark:hover:brightness-125 disabled:opacity-50",
   ghost: "hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50",
   danger: "bg-expense text-white hover:brightness-110 disabled:opacity-50",
