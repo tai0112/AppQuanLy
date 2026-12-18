@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "photo_camera_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M192 256C192 221 221 192 256 192C291 192 320 221 320 256C320 291 291 320 256 320C221 320 192 291 192 256ZM427 85L359 85L333 57C325 48 313 43 301 43L211 43C199 43 187 48 179 57L153 85L85 85C62 85 43 105 43 128L43 384C43 407 62 427 85 427L427 427C450 427 469 407 469 384L469 128C469 105 450 85 427 85ZM256 363C197 363 149 315 149 256C149 197 197 149 256 149C315 149 363 197 363 256C363 315 315 363 256 363Z" />
+</vector>

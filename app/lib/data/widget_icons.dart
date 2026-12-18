@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 /// Một biểu tượng chọn được cho nút thao tác nhanh: ID ổn định (lưu trong `buttonIcons`) ↔ Material (preview Flutter)
 /// ↔ SF Symbol (widget iOS). Swift có bản sao `WidgetIconCode.symbols` trong ios/LHTWidget/LHTWidget.swift —
 /// test/widget_v3_more_test.dart so khớp ID + tên SF Symbol hai bên. Chỉ dùng SF Symbol có từ iOS 15 trở xuống.
-/// Android vẽ nút chữ (RemoteViews) nên không dùng biểu tượng.
+/// Android: vector Material `res/drawable/lht_wi_<id>.xml` + bảng `WidgetIconRes.ICONS` (WidgetCharts.kt) — test/widget_android_icons_test.dart
+/// kiểm tra đủ drawable và ánh xạ Kotlin cho mọi ID.
 class WidgetIcon {
   const WidgetIcon(this.id, this.label, this.sf, this.material);
   final String id;

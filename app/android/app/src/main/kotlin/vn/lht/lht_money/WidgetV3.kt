@@ -2,6 +2,8 @@ package vn.lht.lht_money
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -116,6 +118,7 @@ internal data class WidgetSizeCfg(
   val incomeFirst: Boolean,
   val compactMoney: Boolean,
   val buttonLabels: Map<String, String>,
+  val buttonIcons: Map<String, String>,
   val moneyPeriod: String,
   val sectionOrder: List<String>?,
   val options: Map<String, Any>,
@@ -136,6 +139,7 @@ internal data class WidgetSizeCfg(
     val OPTION_DEFAULTS: Map<String, Any> = mapOf(
       "overview.agenda" to true,
       "finance.net" to false,
+      "finance.chart" to true,
       "schedule.time" to true,
       "schedule.titles" to true,
       "schedule.lines" to "3",
@@ -147,6 +151,7 @@ internal data class WidgetSizeCfg(
       "streak.longest" to true,
       "streak.today" to true,
       "streak.compose" to false,
+      "jars.progress" to true,
       "jars.target" to true,
       "jars.remaining" to false,
       "jars.deposit" to true,
@@ -169,6 +174,7 @@ internal data class WidgetSizeCfg(
         incomeFirst = false,
         compactMoney = false,
         buttonLabels = emptyMap(),
+        buttonIcons = emptyMap(),
         moneyPeriod = "month",
         sectionOrder = null,
         options = emptyMap(),
@@ -224,6 +230,15 @@ internal data class WidgetSizeCfg(
           if (WidgetActionCodes.ROUTES.containsKey(k) && v.isNotEmpty()) labels[k] = v.take(12)
         }
       }
+      // Biểu tượng tuỳ chỉnh: chỉ giữ thao tác có thật + biểu tượng có trong bộ tuyển chọn (khớp Swift buttonIcons).
+      val icons = LinkedHashMap<String, String>()
+      val rawIcons = m.optJSONObject("buttonIcons")
+      if (rawIcons != null) {
+        for (k in rawIcons.keys()) {
+          val v = rawIcons.opt(k) as? String ?: continue
+          if (WidgetActionCodes.ROUTES.containsKey(k) && WidgetIconRes.ICONS.containsKey(v)) icons[k] = v
+        }
+      }
       val opts = LinkedHashMap<String, Any>()
       val rawOpts = m.optJSONObject("options")
       if (rawOpts != null) for (k in rawOpts.keys()) rawOpts.opt(k)?.let { if (it is Boolean || it is String) opts[k] = it }
@@ -244,6 +259,7 @@ internal data class WidgetSizeCfg(
         incomeFirst = if (m.opt("incomeFirst") is Boolean) m.getBoolean("incomeFirst") else base.incomeFirst,
         compactMoney = if (m.opt("compactMoney") is Boolean) m.getBoolean("compactMoney") else base.compactMoney,
         buttonLabels = if (rawLabels != null) labels else base.buttonLabels,
+        buttonIcons = if (rawIcons != null) icons else base.buttonIcons,
         moneyPeriod = if (m.has("moneyPeriod")) (if (period != null && PERIODS.contains(period)) period else "month") else base.moneyPeriod,
         sectionOrder = (m.opt("sectionOrder") as? JSONArray)?.let { sanitizeOrder(it) } ?: base.sectionOrder,
         options = if (rawOpts != null) opts else base.options,
@@ -275,7 +291,9 @@ internal data class WidgetSizeCfg(
  * Bố cục V3 cho Android trong giới hạn RemoteViews: vùng chính (theo loại của cỡ) + cụm tiền (số dư + thẻ thu/chi theo
  * showBalance / showMoneyBlock / moneyMetric / moneyPeriod) + hàng nút đã chọn đúng thứ tự (tối đa 4 cột, lớn 2 hàng).
  * Ghép động bằng RemoteViews.addView. Quy tắc khớp resolveWidgetLayout (Dart): thiếu số liệu → "Chưa đồng bộ" (không 0),
- * ẩn tiền / riêng tư che cả ba giá trị, chức năng tắt → bỏ nút & vùng chạm về đích mặc định. Biểu tượng tuỳ chỉnh (iOS) không vẽ.
+ * ẩn tiền / riêng tư che cả ba giá trị, chức năng tắt → bỏ nút & vùng chạm về đích mặc định.
+ * Nút có biểu tượng vector (mặc định theo thao tác, `buttonIcons` thay thế) tô màu accent. Biểu đồ (WidgetCharts): Tài chính nhỏ
+ * = đường xu hướng số dư, Tài chính lớn = cột chi 7 ngày, Hũ = thanh tiến độ — ẩn khi che tiền / riêng tư / thiếu dữ liệu.
  */
 internal object WidgetV3 {
   private const val MASK = "••••••"
@@ -448,6 +466,7 @@ internal object WidgetV3 {
     val loveDays = love.optInt("days", 0)
     val weather = root.optJSONObject("weather")
     val streak = root.optJSONObject("streak")
+    var jarProgress: Double? = null // tỉ lệ hũ đã chọn (0–1) cho thanh tiến độ; null = không vẽ
     when (kind) {
       "finance" -> {
         headline = "Tài chính · $periodLabel"
@@ -498,6 +517,8 @@ internal object WidgetV3 {
           placeholder = if (jarsArr.length() == 0) "Chưa có hũ tiết kiệm" else "Hũ đã chọn không còn — chọn lại trong Cài đặt → Widget"
         } else {
           val pct = jar.optInt("pctInt", 0)
+          // Tỉ lệ % không phải số tiền (dòng phụ vẫn hiện "Đã đạt x%" khi che tiền) → vẽ như Swift ProgressView.
+          if (jar.optBoolean("hasTarget", false) && c.flag("jars.progress") && jar.opt("pct") is Number) jarProgress = jar.optDouble("pct", 0.0)
           headline = if (privacy) "Hũ tiết kiệm" else "Hũ · ${jar.optString("name", "Hũ")}"
           detail = if (masked) "Đã đạt $pct% mục tiêu" else "${jar.optString("savedText", "")} · $pct%"
           if (!small && jar.optBoolean("hasTarget", false)) {
@@ -515,6 +536,7 @@ internal object WidgetV3 {
     var agendaLimit = if (small) 0 else if (large) (if (kind == "schedule") (c.choice("schedule.lines").toIntOrNull() ?: 3) else 3) else 1
     var extraLimit = if (small) 0 else if (large) 3 else 1
     if (compact) {
+      jarProgress = null
       agendaLimit = 0
       extraLimit = 0
       detail = null
@@ -628,17 +650,36 @@ internal object WidgetV3 {
       if (cards.isEmpty()) null else cardsView(if (moneyInMain) cards.reversed() else cards), // Tài chính: Thu trước Chi như mẫu cũ
     )
 
-    val dockIds = listOf(R.id.dk_1, R.id.dk_2, R.id.dk_3, R.id.dk_4)
-    fun dockRows(items: List<Pair<String, Tap>>, cols: Int, labelOf: (String) -> String): List<RemoteViews> =
+    val dockIds = listOf(
+      Triple(R.id.dk_1, R.id.dk_1_i, R.id.dk_1_t),
+      Triple(R.id.dk_2, R.id.dk_2_i, R.id.dk_2_t),
+      Triple(R.id.dk_3, R.id.dk_3_i, R.id.dk_3_t),
+      Triple(R.id.dk_4, R.id.dk_4_i, R.id.dk_4_t),
+    )
+    // [iconOf] null = nút chữ (nút có sẵn của mẫu); [labelOf] null = chỉ biểu tượng (tắt nhãn).
+    fun dockRows(items: List<Pair<String, Tap>>, cols: Int, iconOf: (String) -> Int?, labelOf: (String) -> String?): List<RemoteViews> =
       items.chunked(maxOf(1, cols)).map { row ->
         val v = RemoteViews(context.packageName, R.layout.lht_w_dock)
-        for ((k, vid) in dockIds.withIndex()) {
+        for ((k, ids) in dockIds.withIndex()) {
+          val (vid, iconId, textId) = ids
           val item = row.getOrNull(k)
           when {
             item != null -> {
+              val icon = iconOf(item.first)
+              val label = labelOf(item.first) ?: if (icon == null) "•" else null
               v.setViewVisibility(vid, View.VISIBLE)
-              v.setTextViewText(vid, labelOf(item.first))
-              v.setTextColor(vid, theme.textColor)
+              if (icon != null) {
+                v.setViewVisibility(iconId, View.VISIBLE)
+                v.setImageViewResource(iconId, icon)
+                v.setInt(iconId, "setColorFilter", theme.accentColor)
+              }
+              if (label != null) {
+                v.setTextViewText(textId, label)
+                v.setTextColor(textId, theme.textColor)
+                if (icon != null) v.setTextViewTextSize(textId, TypedValue.COMPLEX_UNIT_SP, 10f)
+              } else {
+                v.setViewVisibility(textId, View.GONE)
+              }
               v.setInt(vid, "setBackgroundResource", cardBg)
               v.setContentDescription(vid, WidgetActionCodes.ROUTES[item.first]?.label ?: item.first)
               v.setOnClickPendingIntent(vid, pi(item.second))
@@ -650,11 +691,48 @@ internal object WidgetV3 {
         v
       }
     val showLabels = kind != "quickActions" || c.flag("quick.labels")
-    fun buttonLabel(aid: String) = if (!showLabels) "•" else (c.buttonLabels[aid] ?: WidgetActionCodes.ROUTES[aid]?.label ?: aid)
-    fun dockViews(): List<RemoteViews> = if (buttons.isEmpty()) emptyList() else dockRows(buttons, columns, ::buttonLabel)
+    fun buttonLabel(aid: String): String? = if (!showLabels) null else (c.buttonLabels[aid] ?: WidgetActionCodes.ROUTES[aid]?.label ?: aid)
+    fun buttonIcon(aid: String): Int? = WidgetIconRes.forButton(aid, c.buttonIcons[aid])
+    fun dockViews(): List<RemoteViews> = if (buttons.isEmpty()) emptyList() else dockRows(buttons, columns, ::buttonIcon, ::buttonLabel)
 
     val spacer = { RemoteViews(context.packageName, R.layout.lht_w_spacer) }
     val parts = mutableListOf<RemoteViews>()
+
+    // ── Biểu đồ (Bitmap theo bề ngang widget; chỉ dựng ở lần render này — không hẹn giờ vẽ lại) ──
+    val chartW = (dims.first - 24).coerceAtLeast(80)
+    fun chartView(bmp: Bitmap, desc: String): RemoteViews {
+      val v = RemoteViews(context.packageName, R.layout.lht_w_chart)
+      v.setImageViewBitmap(R.id.ch_image, bmp)
+      v.setContentDescription(R.id.ch_image, desc)
+      return v
+    }
+    val fin = root.optJSONObject("finance")
+    val chartOn = kind == "finance" && !masked && c.flag("finance.chart")
+    // Tài chính nhỏ (số dư là số chính): xu hướng số dư khi có ≥ 2 mốc thật (thiếu → không vẽ, không suy ra 0).
+    val sparkline: RemoteViews? = if (!chartOn || !small || (balance == null && cards.isNotEmpty())) null else {
+      val arr = fin?.optJSONArray("balanceTrend")
+      val values = if (arr == null) DoubleArray(0) else DoubleArray(arr.length()) { arr.optDouble(it, Double.NaN) }
+      if (values.any { it.isNaN() }) null else WidgetCharts.sparkline(context, chartW, 28, values, theme.accentColor)?.let { chartView(it, "Xu hướng số dư") }
+    }
+    // Tài chính lớn: cột chi 7 ngày (`finance.daily7`). Dữ liệu cũ (ngày cuối ≠ hôm nay) → ẩn thay vì vẽ lệch ngày.
+    val bars: RemoteViews? = if (!chartOn || !large) null else {
+      val arr = fin?.optJSONArray("daily7")
+      val rows = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.filter { it.opt("amount") is Number }
+      if (rows.isEmpty() || rows.size != (arr?.length() ?: 0) || rows.last().optString("iso") != todayKey) null else {
+        WidgetCharts.bars7(
+          context,
+          chartW,
+          if (buttons.size > 4) 48 else 64,
+          rows.map { it.optString("label", "") },
+          DoubleArray(rows.size) { rows[it].optDouble("amount", 0.0) },
+          theme.accentColor,
+          theme.subColor,
+        )?.let { chartView(it, "Biểu đồ chi 7 ngày") }
+      }
+    }
+    val progress: RemoteViews? = jarProgress?.let { p ->
+      chartView(WidgetCharts.progress(context, chartW, p, theme.accentColor, theme.textColor), "Tiến độ hũ ${(p * 100).toInt()}%")
+    }
 
     if (small) {
       parts.add(mainView(withAgenda = false, badges = emptyList()))
@@ -664,6 +742,8 @@ internal object WidgetV3 {
         parts.add(lineView(metric.label, null, theme.subColor, pill = false))
         parts.add(lineView(metric.value, null, theme.textColor, pill = false))
       }
+      sparkline?.let { parts.add(it) }
+      progress?.let { parts.add(it) }
       if (c.showQuickActions || kind == "quickActions") {
         parts.add(lineView(WidgetActionCodes.ROUTES[background.actionId]?.label ?: "LinTin", null, theme.accentColor, pill = true))
       }
@@ -703,7 +783,9 @@ internal object WidgetV3 {
     } else {
       val quickFill = kind == "quickActions" && !hasCluster && buttons.isNotEmpty()
       if (!quickFill) parts.add(mainView(withAgenda = true, badges = emptyList()))
+      progress?.let { parts.add(it) }
       if (moneyInMain) parts.addAll(moneyViews())
+      bars?.let { parts.add(it) }
       parts.add(spacer())
       // Nút có sẵn của mẫu chuyên biệt — chỉ khi hàng nút tắt (không vẽ hai lần); bỏ nút của chức năng tắt.
       if (buttons.isEmpty()) {
@@ -712,7 +794,7 @@ internal object WidgetV3 {
         if (kind == "jars" && large && c.flag("jars.deposit") && placeholder == null) tryTap("jarDeposit")?.let { builtIns.add("jarDeposit" to it) }
         if (kind == "streak" && c.flag("streak.compose")) tryTap("compose")?.let { builtIns.add("compose" to it) }
         val builtInLabels = mapOf("income" to "+ Thu", "expense" to "− Chi", "compose" to "✎ Soạn bài")
-        if (builtIns.isNotEmpty()) parts.addAll(dockRows(builtIns, builtIns.size) { a -> builtInLabels[a] ?: "+ Nạp tiền" })
+        if (builtIns.isNotEmpty()) parts.addAll(dockRows(builtIns, builtIns.size, { null }) { a -> builtInLabels[a] ?: "+ Nạp tiền" })
       }
       val money = if (moneyInMain) emptyList() else moneyViews()
       if (c.quickPlacement == "above") {

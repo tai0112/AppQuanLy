@@ -157,13 +157,15 @@ class WidgetRuntimeCache {
 ///       defaultAction? (đích nền / đích duy nhất cỡ nhỏ), templateId?,
 ///       style? { font small|normal|large, density compact|normal|roomy, accent? mint|coral|gold|sky|rose|violet, overlay? 0–60 (%) },
 ///       options? { "loại.trường": bool|chuỗi } — danh mục & mặc định: WidgetOptions.all (lib/data/widget_config.dart)
-///       buttonIcons? {id thao tác: id biểu tượng WidgetIcons} (Android vẽ nút chữ, bỏ qua),
+///       buttonIcons? {id thao tác: id biểu tượng WidgetIcons} (Android: vector `lht_wi_<id>`, thiếu → biểu tượng mặc định `lht_wa_<thao tác>`),
 ///       moneyPeriod? month|week|today|year (thiếu = month; kỳ khác đọc `periods.<kỳ>`),
 ///       sectionOrder? [date|weather|love|agenda|money|quick] thứ tự nhóm Tổng hợp vừa/lớn (thiếu = mặc định theo quickPlacement)
 ///     } }  — thiếu `sizes` / thiếu cỡ = cấu hình cũ (WidgetSizeConfig.legacy), giữ nguyên giao diện & đích cũ.
 ///   disabledActions[] ID thao tác có chức năng tắt / không có quyền → bỏ nút, vùng chạm gán nó về đích mặc định (thiếu = không có)
 ///   periods { week|today|year: { label, from, until (yyyy-MM-dd, until không gồm), expense, income, expenseShort, incomeShort,
 ///     net, netShort } } — ngày hiện tại ngoài [from, until) hoặc thiếu kỳ → "Chưa đồng bộ" (không suy ra 0)
+///   Biểu đồ Android (WidgetCharts.kt, cùng dữ liệu Swift): finance.balanceTrend → đường số dư (cỡ nhỏ), finance.daily7 [{iso,label,amount}]
+///     → cột chi 7 ngày (cỡ lớn, ẩn khi iso cuối ≠ hôm nay), jars[].pct → thanh tiến độ; che tiền / riêng tư → không vẽ biểu đồ tiền.
 ///   overview / finance: monthLabel, monthEnd, monthExpense, monthIncome, totalBalance, balanceKnown,
 ///     monthExpenseShort, monthIncomeShort, totalBalanceShort, monthNet, monthNetShort (đã che khi globalHideMoney), daily7, balanceTrend
 ///   schedule { todayIso, month, year, monthEventDays[], events "yyyy-MM-dd|HH:mm|tiêu đề\n…" }, love {…}, weather {…|null}, streak {…|null},

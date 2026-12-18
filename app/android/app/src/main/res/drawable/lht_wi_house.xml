@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "house_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M405 198L405 107C405 95 396 85 384 85L363 85C351 85 341 95 341 107L341 141L270 77C262 70 250 70 242 77L63 237C56 244 61 256 70 256L107 256L107 405C107 417 116 427 128 427L192 427C204 427 213 417 213 405L213 299L299 299L299 405C299 417 308 427 320 427L384 427C396 427 405 417 405 405L405 256L442 256C451 256 456 244 449 237L405 198ZM213 213C213 190 233 171 256 171C279 171 299 190 299 213L213 213Z" />
+</vector>

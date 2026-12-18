@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "edit_square" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M149 363L149 212L297 64L107 64C83 64 64 83 64 107L64 405C64 429 83 448 107 448L405 448C429 448 448 429 448 405L448 215L300 363L149 363ZM192 320L282 320L436 166L346 76L192 230L192 320ZM489 53L459 23C442 6 415 6 398 23L376 46L466 136L489 113C506 97 506 70 489 53Z" />
+</vector>

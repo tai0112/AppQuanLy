@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Biểu đồ / thanh tiến độ V3: Bitmap vẽ bằng Canvas đúng cỡ (mật độ điểm ảnh giới hạn), chiều cao theo tỉ lệ ảnh. -->
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ch_image"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="4dp"
+    android:adjustViewBounds="true"
+    android:contentDescription="@null"
+    android:scaleType="fitXY" />

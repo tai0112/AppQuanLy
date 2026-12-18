@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "directions_car_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M404 128C399 116 387 107 373 107L139 107C125 107 113 116 108 128L66 249C65 254 64 258 64 263L64 416C64 434 78 448 96 448C114 448 128 434 128 416L128 405L384 405L384 416C384 433 398 448 416 448C433 448 448 434 448 416L448 263C448 259 447 254 446 249L404 128ZM139 341C121 341 107 327 107 309C107 292 121 277 139 277C156 277 171 292 171 309C171 327 156 341 139 341ZM373 341C356 341 341 327 341 309C341 292 356 277 373 277C391 277 405 292 405 309C405 327 391 341 373 341ZM107 235L134 153C137 145 145 139 154 139L358 139C367 139 375 145 378 153L405 235L107 235Z" />
+</vector>

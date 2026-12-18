@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "medication_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M363 64L149 64C138 64 128 74 128 85C128 97 138 107 149 107L363 107C374 107 384 97 384 85C384 74 374 64 363 64ZM363 128L149 128C126 128 107 147 107 171L107 405C107 429 126 448 149 448L363 448C386 448 405 429 405 405L405 171C405 147 386 128 363 128ZM309 320L288 320L288 341C288 359 274 373 256 373C238 373 224 359 224 341L224 320L203 320C185 320 171 306 171 288C171 270 185 256 203 256L224 256L224 235C224 217 238 203 256 203C274 203 288 217 288 235L288 256L309 256C327 256 341 270 341 288C341 306 327 320 309 320Z" />
+</vector>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "shopping_bag_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M384 128L341 128C341 81 303 43 256 43C209 43 171 81 171 128L128 128C105 128 85 147 85 171L85 427C85 450 105 469 128 469L384 469C407 469 427 450 427 427L427 171C427 147 407 128 384 128ZM213 213C213 225 204 235 192 235C180 235 171 225 171 213L171 171L213 171L213 213ZM256 85C279 85 299 105 299 128L213 128C213 105 233 85 256 85ZM341 213C341 225 332 235 320 235C308 235 299 225 299 213L299 171L341 171L341 213Z" />
+</vector>

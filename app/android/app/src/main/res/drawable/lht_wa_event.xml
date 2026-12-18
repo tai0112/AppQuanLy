@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "event_available_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M341 225C335 218 325 218 319 225L226 317L192 284C186 277 176 277 169 284C163 290 163 300 169 306L211 348C219 356 233 356 241 348L341 247C348 241 348 231 341 225ZM405 64L384 64L384 43C384 31 374 21 363 21C351 21 341 31 341 43L341 64L171 64L171 43C171 31 161 21 149 21C138 21 128 31 128 43L128 64L107 64C83 64 64 83 64 107L64 405C64 429 83 448 107 448L405 448C429 448 448 429 448 405L448 107C448 83 429 64 405 64ZM384 405L128 405C116 405 107 396 107 384L107 171L405 171L405 384C405 396 396 405 384 405Z" />
+</vector>

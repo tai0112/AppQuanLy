@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "credit_card_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M427 85L85 85C62 85 43 104 43 128L43 384C43 408 62 427 85 427L427 427C450 427 469 408 469 384L469 128C469 104 450 85 427 85ZM405 384L107 384C95 384 85 374 85 363L85 256L427 256L427 363C427 374 417 384 405 384ZM427 171L85 171L85 128L427 128L427 171Z" />
+</vector>

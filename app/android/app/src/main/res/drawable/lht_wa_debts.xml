@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "swap_horiz_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M131 253L72 313C68 317 68 323 72 328L131 387C138 394 149 389 149 380L149 341L277 341C289 341 299 332 299 320C299 308 289 299 277 299L149 299L149 260C149 251 138 246 131 253ZM441 185L381 125C375 118 363 123 363 132L363 171L235 171C223 171 213 180 213 192C213 204 223 213 235 213L363 213L363 252C363 261 374 266 381 259L440 199C445 195 445 189 441 185Z" />
+</vector>

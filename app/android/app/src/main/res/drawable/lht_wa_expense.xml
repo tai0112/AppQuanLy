@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "remove_circle_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M256 43C138 43 43 138 43 256C43 374 138 469 256 469C374 469 469 374 469 256C469 138 374 43 256 43ZM341 277L171 277C159 277 149 268 149 256C149 244 159 235 171 235L341 235C353 235 363 244 363 256C363 268 353 277 341 277Z" />
+</vector>

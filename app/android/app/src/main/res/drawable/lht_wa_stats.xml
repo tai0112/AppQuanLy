@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "pie_chart_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M235 68L235 444C235 458 222 468 209 465C113 444 43 358 43 256C43 154 113 68 209 47C222 44 235 54 235 68ZM278 68L278 213C278 225 288 234 299 234L444 234C458 234 468 222 465 208C447 128 384 65 304 47C291 44 278 54 278 68ZM278 299L278 444C278 458 291 468 304 465C384 447 447 384 465 303C468 290 458 277 444 277L300 277C288 278 278 287 278 299Z" />
+</vector>

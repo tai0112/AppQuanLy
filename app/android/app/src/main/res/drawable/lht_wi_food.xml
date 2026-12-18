@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "restaurant_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M341 128L341 256C341 279 361 299 384 299L405 299L405 448C405 460 415 469 427 469C438 469 448 460 448 448L448 67C448 53 435 43 422 46C375 57 341 96 341 128ZM235 192L192 192L192 64C192 52 182 43 171 43C159 43 149 52 149 64L149 192L107 192L107 64C107 52 97 43 85 43C74 43 64 52 64 64L64 192C64 239 102 277 149 277L149 448C149 460 159 469 171 469C182 469 192 460 192 448L192 277C239 277 277 239 277 192L277 64C277 52 268 43 256 43C244 43 235 52 235 64L235 192Z" />
+</vector>

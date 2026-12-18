@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "local_gas_station_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M422 154L354 86C348 80 337 80 331 86C325 92 325 102 331 109L365 142C343 151 327 174 331 200C335 224 355 243 378 245C388 246 397 244 405 241L405 395C405 406 396 416 384 416C372 416 363 406 363 395L363 299C363 275 343 256 320 256L299 256L299 107C299 83 279 64 256 64L128 64C105 64 85 83 85 107L85 427C85 438 95 448 107 448L277 448C289 448 299 438 299 427L299 288L331 288L331 392C331 420 351 445 378 448C410 451 437 426 437 395L437 192C437 177 431 164 422 154ZM256 213L128 213L128 128C128 116 138 107 149 107L235 107C246 107 256 116 256 128L256 213ZM384 213C372 213 363 204 363 192C363 180 372 171 384 171C396 171 405 180 405 192C405 204 396 213 384 213Z" />
+</vector>

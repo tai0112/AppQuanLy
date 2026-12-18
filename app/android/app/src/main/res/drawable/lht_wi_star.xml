@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "star_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M256 368L345 422C361 432 381 417 376 399L353 298L431 230C445 218 438 195 419 193L316 184L276 89C268 72 244 72 236 89L196 184L93 193C74 194 67 218 81 230L159 298L136 399C131 417 151 432 167 422L256 368Z" />
+</vector>

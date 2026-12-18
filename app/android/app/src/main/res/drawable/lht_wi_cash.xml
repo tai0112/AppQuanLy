@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "payments_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M491 171L491 384C491 407 471 427 448 427L107 427C95 427 85 417 85 405C85 394 95 384 107 384L448 384L448 171C448 159 458 149 469 149C481 149 491 159 491 171ZM85 341C50 341 21 313 21 277L21 149C21 114 50 85 85 85L341 85C377 85 405 114 405 149L405 299C405 322 386 341 363 341L85 341ZM149 213C149 249 178 277 213 277C249 277 277 249 277 213C277 178 249 149 213 149C178 149 149 178 149 213Z" />
+</vector>

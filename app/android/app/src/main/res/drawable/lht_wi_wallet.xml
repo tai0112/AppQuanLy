@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "account_balance_wallet_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M213 341L213 171C213 147 232 128 256 128L448 128L448 107C448 83 429 64 405 64L107 64C83 64 64 83 64 107L64 405C64 429 83 448 107 448L405 448C429 448 448 429 448 405L448 384L256 384C232 384 213 365 213 341ZM277 171C266 171 256 180 256 192L256 320C256 332 266 341 277 341L469 341L469 171L277 171ZM341 288C324 288 309 274 309 256C309 238 324 224 341 224C359 224 373 238 373 256C373 274 359 288 341 288Z" />
+</vector>

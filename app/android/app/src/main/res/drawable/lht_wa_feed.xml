@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "newspaper_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M451 82L434 100L413 79C405 71 392 71 383 79L363 100L342 79C334 71 320 71 312 79L292 100L271 79C263 71 249 71 241 79L221 100L200 79C192 71 178 71 170 79L149 100L129 79C121 71 107 71 99 79L78 100L61 82C54 76 43 80 43 90L43 405C43 429 62 448 85 448L427 448C450 448 469 429 469 405L469 90C469 80 458 76 451 82ZM235 405L85 405L85 277L235 277L235 405ZM427 405L277 405L277 363L427 363L427 405ZM427 320L277 320L277 277L427 277L427 320ZM427 235L85 235L85 171L427 171L427 235Z" />
+</vector>

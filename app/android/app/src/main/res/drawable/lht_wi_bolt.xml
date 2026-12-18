@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons "bolt_rounded" (Google, Apache License 2.0). Sinh từ MaterialIcons-Regular.otf của Flutter — khớp preview. Màu tô bằng setColorFilter (accent). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M228 448C220 448 214 441 215 434L235 299L160 299C141 299 153 283 153 282C180 234 221 164 274 70C276 66 280 64 285 64C292 64 298 71 297 78L278 213L352 213C361 213 366 217 361 227C291 350 250 421 238 442C236 446 232 448 228 448Z" />
+</vector>
