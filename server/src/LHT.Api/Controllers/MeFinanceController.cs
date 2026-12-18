@@ -13,7 +13,7 @@ namespace LHT.Api.Controllers;
 /// Không thay đổi /sync hay API cũ của app.
 /// </summary>
 [Route("api/v1/me")]
-public class MeFinanceController(FinanceQueryService finance, TransactionWriteService writer, DataAccessService access,
+public class MeFinanceController(FinanceQueryService finance, TransactionWriteService writer, TransactionImageService images, DataAccessService access,
     IPermissionService perms, IOptionsMonitor<WebDataOptions> options) : BaseApiController
 {
     private WriteContext Ctx => new(CurrentUserId, null, null, HttpContext.TraceIdentifier);
@@ -33,6 +33,11 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
         return OkResponse(await finance.SummaryAsync(CurrentUserId, from, toExclusive, tz, withBalances, ct));
     }
 
+    /// <summary>Thu / chi nhiều kỳ liên tiếp (biểu đồ cột), kỳ cuối = end ("YYYY-MM"), count ≤ 24.</summary>
+    [HttpGet("finance/trends"), HasPermission(Perm.GiaoDich)]
+    public async Task<ActionResult<ApiResponse<FinanceTrendsDto>>> Trends([FromQuery] string? end, [FromQuery] string? tz, CancellationToken ct, [FromQuery] int count = 6)
+        => OkResponse(await finance.TrendsAsync(CurrentUserId, end, count, tz, ct));
+
     [HttpGet("finance/lookups"), HasPermission(Perm.GiaoDich)]
     public async Task<ActionResult<ApiResponse<FinanceLookupsDto>>> Lookups(CancellationToken ct) => OkResponse(await finance.LookupsAsync(CurrentUserId, ct));
 
@@ -51,11 +56,23 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
     [HttpGet("transactions/{id:guid}"), HasPermission(Perm.GiaoDich)]
     public async Task<ActionResult<ApiResponse<TransactionDto>>> Get(Guid id, CancellationToken ct) => OkResponse(await finance.GetAsync(CurrentUserId, id, ct));
 
+    /// <summary>Ảnh đính kèm của giao dịch (metadata).</summary>
+    [HttpGet("transactions/{id:guid}/images"), HasPermission(Perm.GiaoDich)]
+    public async Task<ActionResult<ApiResponse<List<TransactionImageDto>>>> Images(Guid id, CancellationToken ct) => OkResponse(await images.ListAsync(CurrentUserId, id, ct));
+
+    /// <summary>Nội dung ảnh (nhị phân, không lưu đệm công khai).</summary>
+    [HttpGet("transactions/{id:guid}/images/{attachmentId:guid}"), HasPermission(Perm.GiaoDich)]
+    public async Task<IActionResult> Image(Guid id, Guid attachmentId, CancellationToken ct)
+    {
+        var (bytes, mime) = await images.OpenAsync(CurrentUserId, id, attachmentId, ct);
+        return ImageResult.Create(Response, bytes, mime);
+    }
+
     [HttpPost("transactions"), HasPermission(Perm.GiaoDich)]
     public async Task<ActionResult<ApiResponse<TransactionDto>>> Create(CreateTransactionRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
-        return OkResponse(await writer.CreateAsync(CurrentUserId, req, Ctx, ct));
+        return OkResponse(await writer.CreateAsync(CurrentUserId, req with { Reason = null }, Ctx, ct));
     }
 
     [HttpPatch("transactions/{id:guid}"), HasPermission(Perm.GiaoDich)]
@@ -82,4 +99,16 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
     [HttpGet("data-audits")]
     public async Task<ActionResult<ApiResponse<PagedResult<MyDataAuditDto>>>> MyAudits([FromQuery] int page = 1, [FromQuery] int pageSize = 30, CancellationToken ct = default)
         => OkResponse(await access.MineAsync(CurrentUserId, page, pageSize, ct));
+}
+
+/// <summary>Trả ảnh: không cho trình duyệt / proxy / CDN lưu đệm, không đoán kiểu, chỉ hiển thị inline.</summary>
+internal static class ImageResult
+{
+    public static IActionResult Create(HttpResponse response, byte[] bytes, string mime)
+    {
+        response.Headers.CacheControl = "private, no-store";
+        response.Headers["X-Content-Type-Options"] = "nosniff";
+        response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+        return new FileContentResult(bytes, mime);
+    }
 }

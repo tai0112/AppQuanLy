@@ -52,9 +52,43 @@ export interface Summary {
   transactionCount: number;
   totalBalance?: string | null;
   accounts?: AccountBalance[] | null;
-  topExpenseCategories: { categoryId?: string | null; name: string; color?: string | null; amount: string }[];
+  topExpenseCategories: ExpenseSlice[];
+  categoryStats?: { categoryId: string; type: number; amount: string; count: number }[] | null;
   missingRateCurrencies: string[];
   computedAt: string;
+}
+/** Lát cơ cấu chi: danh mục gốc, "chưa phân loại" hoặc "Khác" (gộp nhóm ngoài top). Tổng các lát = tổng chi. */
+export interface ExpenseSlice {
+  categoryId?: string | null;
+  name: string;
+  color?: string | null;
+  amount: string;
+  kind: "category" | "uncategorized" | "other";
+  count: number;
+}
+export interface TrendPoint {
+  key: string;
+  from: string;
+  toExclusive: string;
+  income: string;
+  expense: string;
+  net: string;
+  count: number;
+}
+export interface Trends {
+  baseCurrency: string;
+  monthStartDay: number;
+  points: TrendPoint[];
+  missingRateCurrencies: string[];
+  computedAt: string;
+}
+export interface TxnImage {
+  id: string;
+  mimeType: string;
+  size: number;
+  sortOrder: number;
+  caption?: string | null;
+  available: boolean;
 }
 export interface Txn {
   id: string;
@@ -76,6 +110,8 @@ export interface Txn {
   lockedReason?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** null = không có quyền xem ảnh. */
+  imageCount?: number | null;
 }
 export interface TxnPage {
   items: Txn[];
@@ -86,9 +122,16 @@ export interface TxnPage {
   expense: string;
   baseCurrency: string;
   missingRateCurrencies: string[];
+  net: string;
 }
 
 /** Phạm vi dữ liệu: của chính mình, hoặc của một người dùng (quản trị) qua phiên truy cập. */
-export type FinanceScope = { kind: "me"; userId: string } | { kind: "admin"; ownerId: string; accessId: string; canEdit: boolean };
+export type FinanceScope =
+  | { kind: "me"; userId: string }
+  | { kind: "admin"; ownerId: string; accessId: string; canEdit: boolean; canCreate: boolean; canDelete: boolean; canViewImages: boolean };
+
+export const canCreateIn = (s: FinanceScope) => s.kind === "me" || s.canCreate;
+export const canEditIn = (s: FinanceScope) => s.kind === "me" || s.canEdit;
+export const canDeleteIn = (s: FinanceScope) => s.kind === "me" || s.canDelete;
 
 export const TYPE_LABEL: Record<number, string> = { 1: "Chi", 2: "Thu", 3: "Chuyển khoản" };

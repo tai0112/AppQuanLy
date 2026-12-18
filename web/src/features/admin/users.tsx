@@ -64,8 +64,8 @@ export function UsersManager() {
           <>
             <ul className="divide-y divide-[var(--border)]">
               {list.data.items.map((u) => (
-                <li key={u.id}>
-                  <button className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03]" onClick={() => setSelected(u)}>
+                <li key={u.id} className="flex items-center hover:bg-black/[0.02] dark:hover:bg-white/[0.03]">
+                  <button className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left" onClick={() => setSelected(u)}>
                     <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-500/15 text-sm font-semibold text-brand-600">{initials(u.displayName)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">
@@ -80,6 +80,15 @@ export function UsersManager() {
                       {roles.data && u.roleIds.map((r) => <Badge key={r}>{roleName(r) ?? "?"}</Badge>)}
                     </span>
                   </button>
+                  {can("QUAN_TRI.DU_LIEU_GIAO_DICH_XEM") && (
+                    <Link
+                      href={`/admin/users/${u.id}/data`}
+                      className="mr-3 inline-flex min-h-10 shrink-0 items-center rounded-xl border border-soft px-3 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                      aria-label={`Xem thu chi của ${u.displayName}`}
+                    >
+                      Thu chi
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>
@@ -159,7 +168,7 @@ function UserDrawer({ user, roles, onClose }: { user: AdminUser | null; roles?: 
           )}
           {can("QUAN_TRI.DU_LIEU_GIAO_DICH_XEM") && (
             <Link href={`/admin/users/${user.id}/data`} className="inline-flex w-fit rounded-xl bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700">
-              Quản lý dữ liệu →
+              Xem thu chi →
             </Link>
           )}
           <section className="flex flex-col gap-2">
@@ -340,7 +349,7 @@ export function OwnersSearch() {
                   </p>
                 </div>
                 <Link href={`/admin/users/${o.id}/data`} className="shrink-0 rounded-xl bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">
-                  Quản lý dữ liệu
+                  Xem thu chi
                 </Link>
               </li>
             ))}

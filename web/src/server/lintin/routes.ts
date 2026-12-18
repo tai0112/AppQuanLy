@@ -11,6 +11,8 @@ export interface BffRoute {
   body?: string[];
   /** Gửi kèm header X-Data-Access-Id (quản trị dữ liệu người dùng). */
   accessHeader?: boolean;
+  /** Phản hồi nhị phân (ảnh) thay vì JSON — BFF chỉ chuyển tiếp kiểu ảnh raster đã biết, không cho lưu đệm. */
+  binary?: boolean;
 }
 
 export const P = {
@@ -25,11 +27,15 @@ export const P = {
   chuoi: "QUAN_TRI.CHUOI_DANG_BAI",
   duLieuXem: "QUAN_TRI.DU_LIEU_GIAO_DICH_XEM",
   duLieuSua: "QUAN_TRI.DU_LIEU_GIAO_DICH_SUA",
+  duLieuTao: "QUAN_TRI.DU_LIEU_GIAO_DICH_TAO",
+  duLieuXoa: "QUAN_TRI.DU_LIEU_GIAO_DICH_XOA",
+  duLieuAnh: "QUAN_TRI.DU_LIEU_GIAO_DICH_ANH",
   duLieuNhatKy: "QUAN_TRI.DU_LIEU_NHAT_KY",
 } as const;
 
 const range = ["from", "toExclusive", "tz"];
-const txQuery = ["from", "toExclusive", "type", "accountId", "categoryId", "q", "page", "pageSize", "tz"];
+const txQuery = ["from", "toExclusive", "allTime", "type", "accountId", "categoryId", "categoryGroup", "hasImages", "q", "page", "pageSize", "tz"];
+const trendQuery = ["end", "count", "tz"];
 const txBody = ["type", "amount", "accountId", "categoryId", "occurredAt", "note"];
 const data = "/admin/data/users/:userId";
 
@@ -38,10 +44,13 @@ export const routes: BffRoute[] = [
   { method: "GET", pattern: "/me" },
   { method: "GET", pattern: "/me/web-features" },
   { method: "GET", pattern: "/me/finance/summary", perms: [P.giaoDich], query: range },
+  { method: "GET", pattern: "/me/finance/trends", perms: [P.giaoDich], query: trendQuery },
   { method: "GET", pattern: "/me/finance/lookups", perms: [P.giaoDich] },
   { method: "GET", pattern: "/me/finance/accounts", perms: [P.taiKhoan], query: ["tz"] },
   { method: "GET", pattern: "/me/transactions", perms: [P.giaoDich], query: txQuery },
   { method: "GET", pattern: "/me/transactions/:id", perms: [P.giaoDich] },
+  { method: "GET", pattern: "/me/transactions/:id/images", perms: [P.giaoDich] },
+  { method: "GET", pattern: "/me/transactions/:id/images/:attachmentId", perms: [P.giaoDich], binary: true },
   { method: "POST", pattern: "/me/transactions", perms: [P.giaoDich], body: ["id", ...txBody] },
   { method: "PATCH", pattern: "/me/transactions/:id", perms: [P.giaoDich], body: ["version", ...txBody] },
   { method: "DELETE", pattern: "/me/transactions/:id", perms: [P.giaoDich], query: ["version"] },
@@ -54,10 +63,16 @@ export const routes: BffRoute[] = [
   { method: "POST", pattern: `${data}/access`, perms: [P.duLieuXem], body: ["reason", "mode", "module"] },
   { method: "DELETE", pattern: `${data}/access/:accessId` },
   { method: "GET", pattern: `${data}/finance/summary`, perms: [P.duLieuXem], query: range, accessHeader: true },
+  { method: "GET", pattern: `${data}/finance/trends`, perms: [P.duLieuXem], query: trendQuery, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/lookups`, perms: [P.duLieuXem], accessHeader: true },
   { method: "GET", pattern: `${data}/transactions`, perms: [P.duLieuXem], query: txQuery, accessHeader: true },
   { method: "GET", pattern: `${data}/transactions/:id`, perms: [P.duLieuXem], accessHeader: true },
+  { method: "GET", pattern: `${data}/transactions/:id/images`, perms: [P.duLieuAnh], accessHeader: true },
+  { method: "GET", pattern: `${data}/transactions/:id/images/:attachmentId`, perms: [P.duLieuAnh], accessHeader: true, binary: true },
+  { method: "POST", pattern: `${data}/transactions`, perms: [P.duLieuTao], body: ["id", ...txBody, "reason"], accessHeader: true },
   { method: "PATCH", pattern: `${data}/transactions/:id`, perms: [P.duLieuSua], body: ["version", ...txBody, "reason"], accessHeader: true },
+  // Lý do xoá đi trong BODY (không đưa lên URL / nhật ký truy cập)
+  { method: "DELETE", pattern: `${data}/transactions/:id`, perms: [P.duLieuXoa], body: ["version", "reason"], accessHeader: true },
   { method: "GET", pattern: "/admin/data/audits", perms: [P.duLieuNhatKy], query: ["ownerId", "actorId", "page", "pageSize"] },
 
   // ---- Quản trị hệ thống (API sẵn có)

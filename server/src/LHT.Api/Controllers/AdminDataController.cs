@@ -14,7 +14,8 @@ namespace LHT.Api.Controllers;
 /// mở bằng POST .../access với lý do). Không giả danh, không đổi /sync.
 /// </summary>
 [Route("api/v1/admin/data")]
-public class AdminDataController(DataAccessService access, FinanceQueryService finance, TransactionWriteService writer, IOptionsMonitor<WebDataOptions> options)
+public class AdminDataController(DataAccessService access, FinanceQueryService finance, TransactionWriteService writer, TransactionImageService images,
+    IPermissionService perms, IOptionsMonitor<WebDataOptions> options)
     : BaseApiController
 {
     public const string AccessHeader = "X-Data-Access-Id";
@@ -51,6 +52,13 @@ public class AdminDataController(DataAccessService access, FinanceQueryService f
         return OkResponse(await finance.SummaryAsync(userId, from, toExclusive, tz, true, ct));
     }
 
+    [HttpGet("users/{userId:guid}/finance/trends"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
+    public async Task<ActionResult<ApiResponse<FinanceTrendsDto>>> Trends(Guid userId, [FromQuery] string? end, [FromQuery] string? tz, CancellationToken ct, [FromQuery] int count = 6)
+    {
+        await access.RequireAsync(CurrentUserId, userId, AccessId, false, "view_summary", null, RequestId, ct);
+        return OkResponse(await finance.TrendsAsync(userId, end, count, tz, ct));
+    }
+
     [HttpGet("users/{userId:guid}/finance/lookups"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
     public async Task<ActionResult<ApiResponse<FinanceLookupsDto>>> Lookups(Guid userId, CancellationToken ct)
     {
@@ -62,14 +70,16 @@ public class AdminDataController(DataAccessService access, FinanceQueryService f
     public async Task<ActionResult<ApiResponse<TransactionPageDto>>> List(Guid userId, [FromQuery] TransactionQuery q, CancellationToken ct)
     {
         await access.RequireAsync(CurrentUserId, userId, AccessId, false, "list_transactions", null, RequestId, ct);
-        return OkResponse(await finance.ListAsync(userId, q, options.CurrentValue.EffectiveMaxPageSize, ct));
+        // Số ảnh / lọc "có ảnh" chỉ khi có thêm quyền xem ảnh
+        var withImages = await perms.HasAsync(CurrentUserId, Perm.QuanTriDuLieuGiaoDichAnh, ct);
+        return OkResponse(await finance.ListAsync(userId, q, options.CurrentValue.EffectiveMaxPageSize, withImages, ct));
     }
 
     [HttpGet("users/{userId:guid}/transactions/{id:guid}"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
     public async Task<ActionResult<ApiResponse<TransactionDto>>> Get(Guid userId, Guid id, CancellationToken ct)
     {
         var s = await access.RequireAsync(CurrentUserId, userId, AccessId, false, "view_transaction", id, RequestId, ct);
-        var dto = await finance.FindAsync(userId, id, ct);
+        var dto = await finance.FindAsync(userId, id, await perms.HasAsync(CurrentUserId, Perm.QuanTriDuLieuGiaoDichAnh, ct), ct);
         if (dto is null)
         {
             await access.RecordAsync(CurrentUserId, userId, s.Id, "view_transaction", "not_found", null, id, RequestId, ct);
@@ -78,7 +88,71 @@ public class AdminDataController(DataAccessService access, FinanceQueryService f
         return OkResponse(dto);
     }
 
-    /// <summary>Sửa giao dịch đơn giản: cần quyền xem + sửa, phiên chế độ sửa, cờ WebData:AdminWriteEnabled, version và lý do.</summary>
+    /// <summary>Ảnh của giao dịch (metadata): quyền xem + quyền xem ảnh + phiên hợp lệ; ghi nhật ký.</summary>
+    [HttpGet("users/{userId:guid}/transactions/{id:guid}/images"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuGiaoDichAnh)]
+    public async Task<ActionResult<ApiResponse<List<TransactionImageDto>>>> Images(Guid userId, Guid id, CancellationToken ct)
+    {
+        var s = await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuGiaoDichAnh, "list_images", id, RequestId, ct);
+        try { return OkResponse(await images.ListAsync(userId, id, ct)); }
+        catch (AppException ex) when (ex.StatusCode == 404)
+        {
+            await access.RecordAsync(CurrentUserId, userId, s.Id, "list_images", "not_found", null, id, RequestId, ct);
+            throw;
+        }
+    }
+
+    /// <summary>Nội dung một ảnh: kiểm tra lại chủ / giao dịch / đính kèm / phiên mỗi lần đọc, ghi nhật ký từng lượt xem.</summary>
+    [HttpGet("users/{userId:guid}/transactions/{id:guid}/images/{attachmentId:guid}"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuGiaoDichAnh)]
+    public async Task<IActionResult> Image(Guid userId, Guid id, Guid attachmentId, CancellationToken ct)
+    {
+        var s = await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuGiaoDichAnh, "view_image", id, RequestId, ct);
+        try
+        {
+            var (bytes, mime) = await images.OpenAsync(userId, id, attachmentId, ct);
+            return ImageResult.Create(Response, bytes, mime);
+        }
+        catch (AppException ex) when (ex.StatusCode is 404 or 410 or 422)
+        {
+            await access.RecordAsync(CurrentUserId, userId, s.Id, "view_image", ex.StatusCode == 404 ? "not_found" : "invalid", null, id, RequestId, ct);
+            throw;
+        }
+    }
+
+    /// <summary>Thêm khoản thu / chi thay người dùng: quyền xem + thêm, phiên chế độ ghi, cờ WebData:AdminWriteEnabled, lý do. Id do web sinh (gửi lại không tạo trùng).</summary>
+    [HttpPost("users/{userId:guid}/transactions"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuGiaoDichTao)]
+    public async Task<ActionResult<ApiResponse<TransactionDto>>> Create(Guid userId, CreateTransactionRequest req, CancellationToken ct)
+    {
+        var s = await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuGiaoDichTao, "create_transaction", req.Id, RequestId, ct);
+        try
+        {
+            return OkResponse(await writer.CreateAsync(userId, req, new WriteContext(CurrentUserId, s.Id, req.Reason, RequestId), ct));
+        }
+        catch (AppException ex) when (ex.StatusCode is 409 or 422)
+        {
+            await access.RecordAsync(CurrentUserId, userId, s.Id, "create_transaction", ex.StatusCode == 409 ? "conflict" : "invalid", req.Reason, req.Id, RequestId, ct);
+            throw;
+        }
+    }
+
+    /// <summary>Xoá mềm: quyền xem + xoá, phiên chế độ ghi, cờ bật; version + lý do trong BODY (không đưa lý do lên URL).</summary>
+    [HttpDelete("users/{userId:guid}/transactions/{id:guid}"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuGiaoDichXoa)]
+    public async Task<ActionResult<ApiResponse<bool>>> Delete(Guid userId, Guid id, [FromBody] DeleteTransactionRequest req, CancellationToken ct)
+    {
+        var s = await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuGiaoDichXoa, "delete_transaction", id, RequestId, ct);
+        try
+        {
+            await writer.DeleteAsync(userId, id, req, new WriteContext(CurrentUserId, s.Id, req.Reason, RequestId), ct);
+            return OkResponse(true);
+        }
+        catch (AppException ex) when (ex.StatusCode is 404 or 409 or 422)
+        {
+            var result = ex.StatusCode switch { 404 => "not_found", 409 => "conflict", _ => "invalid" };
+            await access.RecordAsync(CurrentUserId, userId, s.Id, "delete_transaction", result, req.Reason, id, RequestId, ct);
+            throw;
+        }
+    }
+
+    /// <summary>Sửa giao dịch đơn giản: cần quyền xem + sửa, phiên chế độ ghi, cờ WebData:AdminWriteEnabled, version và lý do.</summary>
     [HttpPatch("users/{userId:guid}/transactions/{id:guid}"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuGiaoDichSua)]
     public async Task<ActionResult<ApiResponse<TransactionDto>>> Update(Guid userId, Guid id, UpdateTransactionRequest req, CancellationToken ct)
     {

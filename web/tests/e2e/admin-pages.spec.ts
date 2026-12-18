@@ -8,7 +8,7 @@ test("trang quản trị hệ thống: người dùng, vai trò, ma trận quy�
   for (const [path, text, shot] of [
     ["/admin", "Bảng điều khiển", "07-admin-tong-quan"],
     ["/admin/users", state.users.a.username, "08-admin-nguoi-dung"],
-    ["/admin/roles", "E2E sửa dữ liệu", "09-admin-vai-tro"],
+    ["/admin/roles", "E2E quản lý thu chi đầy đủ", "09-admin-vai-tro"],
     ["/admin/operations", "QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "10-admin-chuc-nang"],
     ["/admin/logs", "Nhật ký API", "11-admin-nhat-ky"],
     ["/admin/streaks", "Chuỗi đăng bài", "12-admin-chuoi"],

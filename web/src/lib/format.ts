@@ -72,3 +72,28 @@ export function toLocalInput(iso: string): string {
 export function fromLocalInput(v: string): string {
   return new Date(v).toISOString();
 }
+
+/**
+ * Số gọn cho nhãn biểu đồ: "1,25 tỷ ₫", "12,3 tr ₫", "450 k ₫". Đơn vị luôn đi kèm; số đầy đủ có trong bảng số liệu / aria-label.
+ * Chỉ dùng để hiển thị (đã chuyển sang number) — không dùng để tính tiền.
+ */
+export function formatCompact(value: string | number, cur: CurrencyInfo): string {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  const units: [number, string][] = [
+    [1e9, " tỷ"],
+    [1e6, " tr"],
+    [1e3, " k"],
+  ];
+  const fmt = (x: number, d: number) => x.toLocaleString("vi-VN", { maximumFractionDigits: d });
+  let num = fmt(abs, cur.decimals > 0 && abs < 1000 ? 2 : 0);
+  for (const [k, u] of units)
+    if (abs >= k) {
+      const v = abs / k;
+      num = fmt(v, v >= 100 ? 0 : v >= 10 ? 1 : 2) + u;
+      break;
+    }
+  const sign = n < 0 ? "−" : "";
+  return cur.symbolBefore ? `${sign}${cur.symbol}${num}` : `${sign}${num} ${cur.symbol}`;
+}

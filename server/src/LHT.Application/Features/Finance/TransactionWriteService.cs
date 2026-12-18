@@ -92,7 +92,7 @@ public sealed class TransactionWriteService(IAppDbContext db, TimeProvider clock
     private static void RequireReason(WriteContext ctx)
     {
         if (ctx.IsAdmin && (ctx.Reason is null || ctx.Reason.Trim().Length < 5))
-            throw AppException.Validation(new { reason = "Nhập lý do sửa (tối thiểu 5 ký tự)" });
+            throw AppException.Validation(new { reason = "Nhập lý do (tối thiểu 5 ký tự)" });
         if (ctx.Reason is { Length: > 500 }) throw AppException.Validation(new { reason = "Lý do tối đa 500 ký tự" });
     }
 

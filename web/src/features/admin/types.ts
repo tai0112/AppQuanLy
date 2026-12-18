@@ -63,6 +63,9 @@ export interface DataAccess {
   expiresAt: string;
   canEdit: boolean;
   writeFeatureEnabled: boolean;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  canViewImages?: boolean;
 }
 export interface DataCapabilities {
   canView: boolean;
@@ -70,6 +73,10 @@ export interface DataCapabilities {
   canViewAudits: boolean;
   writeFeatureEnabled: boolean;
   accessMinutes: number;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  canViewImages?: boolean;
+  hasWritePermission?: boolean;
 }
 export interface DataAudit {
   id: string;

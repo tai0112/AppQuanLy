@@ -86,7 +86,7 @@ export function TransactionForm({
     setError(null);
     try {
       if (initial) await updateTransaction(scope, initial.id, ver, input, form.getValues("reason").trim());
-      else await createTransaction(scope, newId, input);
+      else await createTransaction(scope, newId, input, form.getValues("reason").trim());
       await qc.invalidateQueries({ queryKey: scopeKey(scope) });
       onClose();
     } catch (e) {
@@ -110,7 +110,7 @@ export function TransactionForm({
     if (!input) return;
     if (admin) {
       if (v.reason.trim().length < 5) {
-        setFieldError("reason", { message: "Nhập lý do sửa (tối thiểu 5 ký tự)" });
+        setFieldError("reason", { message: "Nhập lý do (tối thiểu 5 ký tự)" });
         return;
       }
       setReview(input);
@@ -132,7 +132,7 @@ export function TransactionForm({
     ["Ghi chú", before?.note ?? "—", after.note ?? "—"],
   ];
 
-  const title = initial ? (admin ? `Sửa giao dịch của ${ownerLabel ?? "người dùng"}` : "Sửa giao dịch") : "Thêm giao dịch";
+  const title = initial ? (admin ? `Sửa giao dịch của ${ownerLabel ?? "người dùng"}` : "Sửa giao dịch") : admin ? `Thêm thu / chi cho ${ownerLabel ?? "người dùng"}` : "Thêm giao dịch";
 
   if (conflict)
     return (
@@ -162,12 +162,12 @@ export function TransactionForm({
       </Drawer>
     );
 
-  if (review && initial)
+  if (review)
     return (
       <Drawer
         open={open}
         onClose={() => setReview(null)}
-        title="Xác nhận sửa dữ liệu người dùng"
+        title={initial ? "Xác nhận sửa dữ liệu người dùng" : "Xác nhận thêm giao dịch cho người dùng"}
         wide
         footer={
           <div className="flex justify-end gap-2">
@@ -182,7 +182,7 @@ export function TransactionForm({
       >
         <div className="flex flex-col gap-3 text-sm">
           <p>
-            Bạn đang sửa dữ liệu của <b>{ownerLabel}</b>. Thay đổi được ghi nhật ký kèm lý do và đồng bộ về điện thoại của họ.
+            Bạn đang {initial ? "sửa" : "thêm"} dữ liệu của <b>{ownerLabel}</b>. Thay đổi được ghi nhật ký kèm lý do và đồng bộ về điện thoại của họ.
           </p>
           <DiffTable rows={diffRows(initial, review)} headers={["", "Trước", "Sau"]} />
           <p>
@@ -209,7 +209,7 @@ export function TransactionForm({
             Huỷ
           </Button>
           <Button type="submit" form="txn-form" busy={busy || formState.isSubmitting}>
-            {admin ? "Xem lại thay đổi" : "Lưu"}
+            {admin ? "Xem lại" : "Lưu"}
           </Button>
         </div>
       }
@@ -274,7 +274,7 @@ export function TransactionForm({
           {(id, d) => <Textarea id={id} aria-describedby={d} rows={3} {...register("note")} />}
         </Field>
         {admin && (
-          <Field label="Lý do sửa (bắt buộc, ghi nhật ký)" error={formState.errors.reason?.message}>
+          <Field label={initial ? "Lý do sửa (bắt buộc, ghi nhật ký)" : "Lý do thêm (bắt buộc, ghi nhật ký)"} error={formState.errors.reason?.message}>
             {(id, d) => <Textarea id={id} aria-describedby={d} aria-invalid={!!formState.errors.reason} rows={2} {...register("reason")} />}
           </Field>
         )}

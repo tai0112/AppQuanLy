@@ -84,7 +84,7 @@ export default function RoleMatrix({ params }: { params: Promise<{ id: string }>
         </p>
       )}
       <Input className="mb-4 max-w-sm" placeholder="Lọc chức năng…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Lọc chức năng" />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {modules.data!.map((m) => {
           const list = ops.data!.filter((o) => o.moduleId === m.id && visible(o));
           if (!list.length) return null;

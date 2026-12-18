@@ -7,6 +7,12 @@ import { useSession } from "@/components/providers";
 import { Card, ErrorState, Skeleton } from "@/components/ui/states";
 import { bff } from "@/lib/bff";
 import { adminNav, hasAny } from "@/lib/perms";
+import { NAV_ICONS, type NavIconName } from "@/components/shell/icons";
+
+function NavIcon({ name, className }: { name: NavIconName; className?: string }) {
+  const I = NAV_ICONS[name];
+  return <I className={className} />;
+}
 
 interface Stats {
   totalRequests: number;
@@ -46,12 +52,10 @@ export default function AdminHome() {
           )}
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {links.map((l) => (
           <Link key={l.href} href={l.href} className="surface anim-in rounded-2xl p-5 transition-transform hover:-translate-y-0.5">
-            <span className="text-2xl" aria-hidden>
-              {l.icon}
-            </span>
+            <NavIcon name={l.icon} className="size-7 text-brand-600 dark:text-brand-100" />
             <p className="mt-2 font-semibold">{l.label}</p>
           </Link>
         ))}

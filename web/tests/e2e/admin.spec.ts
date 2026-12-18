@@ -16,10 +16,11 @@ test.describe("quản trị dữ liệu người dùng", () => {
     await page.getByLabel("Mục đích truy cập").fill(reason);
     await page.getByRole("button", { name: "Mở phiên" }).click();
     await expect(banner).toContainText("Chỉ xem");
-    await page.getByRole("tab", { name: "Giao dịch" }).click();
+    // Mở phiên → vào thẳng "Lịch sử thu chi", tất cả thời gian
+    await expect(page.getByRole("tab", { name: "Lịch sử thu chi" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Ăn trưa A").first()).toBeVisible();
     await expect(page.getByText("Bí mật của B")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Thêm giao dịch/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Thêm thu \/ chi/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Sửa giao dịch" })).toHaveCount(0);
     await page.screenshot({ path: "test-results/screenshots/04-admin-xem-du-lieu.png", fullPage: true, animations: "disabled" });
   });
@@ -64,7 +65,7 @@ test.describe("quản trị dữ liệu người dùng", () => {
     await expect(page.getByText(a.username).first()).toBeVisible();
     await page.screenshot({ path: "test-results/screenshots/05-quan-ly-tai-khoan.png", fullPage: true, animations: "disabled" });
     await page.goto(`/admin/users/${a.id}/data`);
-    await expect(page.getByText(/chưa được cấp quyền xem dữ liệu người dùng/)).toBeVisible();
+    await expect(page.getByText(/Cần quyền QUAN_TRI.DU_LIEU_GIAO_DICH_XEM/)).toBeVisible();
     const m = await Bff.login(await ctx(playwright), usermgr);
     expect((await m.call("POST", `/admin/data/users/${a.id}/access`, { body: { reason, mode: "view", module: "finance" } })).status).toBe(403);
   });

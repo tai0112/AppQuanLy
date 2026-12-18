@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddOptions<LHT.Application.Features.Finance.WebDataOptions>();
         services.AddScoped<LHT.Application.Features.Finance.FinanceQueryService>();
         services.AddScoped<LHT.Application.Features.Finance.TransactionWriteService>();
+        services.AddScoped<LHT.Application.Features.Finance.TransactionImageService>();
         services.AddScoped<LHT.Application.Features.DataAccess.DataAccessService>();
         return services;
     }

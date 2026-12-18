@@ -16,7 +16,7 @@ test.describe("web cá nhân", () => {
 
     await page.goto("/app/transactions");
     await expect(page.getByText("Ăn trưa A").first()).toBeVisible();
-    await page.getByRole("button", { name: /Thêm giao dịch/ }).first().click();
+    await page.getByRole("button", { name: /Thêm thu \/ chi/ }).first().click();
     const dlg = page.getByRole("dialog");
     await dlg.getByLabel("Số tiền").fill("45.000");
     await dlg.getByLabel("Danh mục").selectOption({ label: "Ăn uống" });

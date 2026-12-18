@@ -103,26 +103,30 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
             .Select(t => new { t.Type, t.Amount, t.CurrencyCode, t.OccurredAt, t.CategoryId }).ToListAsync(ct);
 
         decimal income = 0, expense = 0;
-        var byCat = new Dictionary<Guid, decimal>();
-        var uncategorized = 0m;
-        var parents = await db.Set<Category>().AsNoTracking().Where(c => c.UserId == owner)
-            .Select(c => new { c.Id, c.ParentId, c.Name, c.Color }).ToDictionaryAsync(c => c.Id, ct);
+        var parents = await CategoriesAsync(owner, ct);
+        var expenseGroups = new Dictionary<Guid, Agg>();
+        var uncategorized = new Agg();
+        var incomeGroups = new Dictionary<Guid, Agg>();
         foreach (var t in rows)
         {
             if (t.Type is not (TransactionType.Income or TransactionType.Expense)) continue;
             var v = ToBase(rates, t.Amount, t.CurrencyCode, settings.BaseCurrency, t.OccurredAt, zone, missing);
-            if (t.Type == TransactionType.Income) income += v;
+            var root = RootOf(t.CategoryId, parents);
+            if (t.Type == TransactionType.Income)
+            {
+                income += v;
+                if (root is { } ri) Bump(incomeGroups, ri, v);
+            }
             else
             {
                 expense += v;
-                var root = t.CategoryId is { } cid && parents.TryGetValue(cid, out var c) ? (c.ParentId is { } p && parents.ContainsKey(p) ? p : c.Id) : (Guid?)null;
-                if (root is { } r) byCat[r] = (byCat.TryGetValue(r, out var cur) ? cur : 0) + v;
-                else uncategorized += v;
+                if (root is { } r) Bump(expenseGroups, r, v);
+                else { uncategorized.Amount += v; uncategorized.Count++; }
             }
         }
-        var top = byCat.OrderByDescending(x => x.Value).Take(8)
-            .Select(x => new CategoryTotalDto(x.Key, parents[x.Key].Name, parents[x.Key].Color, Money.Format(x.Value))).ToList();
-        if (uncategorized > 0 && top.Count < 8) top.Add(new CategoryTotalDto(null, "Chưa phân loại", null, Money.Format(uncategorized)));
+        var top = Slices(expenseGroups, uncategorized, parents);
+        var stats = expenseGroups.Select(x => new CategoryStatDto(x.Key, 1, Money.Format(x.Value.Amount), x.Value.Count))
+            .Concat(incomeGroups.Select(x => new CategoryStatDto(x.Key, 2, Money.Format(x.Value.Amount), x.Value.Count))).ToList();
 
         List<AccountBalanceDto>? balances = null;
         string? total = null;
@@ -143,7 +147,102 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
 
         var count = rows.Count;
         return new FinanceSummaryDto(from, toExclusive, settings.BaseCurrency, Money.Format(income), Money.Format(expense), Money.Format(income - expense), count,
-            total, balances, top, [.. missing], clock.GetUtcNow());
+            total, balances, top, [.. missing], clock.GetUtcNow(), stats);
+    }
+
+    // ------------------------------------------------------------------ Cơ cấu chi (dùng chung cho tổng quan + bộ lọc "Khác")
+
+    /// <summary>Số lát tối đa của biểu đồ cơ cấu chi; nhiều nhóm hơn → (MaxSlices − 1) nhóm lớn nhất + "Khác".</summary>
+    public const int MaxSlices = 8;
+
+    private sealed class Agg { public decimal Amount; public int Count; }
+
+    private static void Bump(Dictionary<Guid, Agg> d, Guid k, decimal v)
+    {
+        if (!d.TryGetValue(k, out var a)) d[k] = a = new Agg();
+        a.Amount += v;
+        a.Count++;
+    }
+
+    internal sealed record CatInfo(Guid Id, Guid? ParentId, string Name, string? Color);
+
+    private Task<Dictionary<Guid, CatInfo>> CategoriesAsync(Guid owner, CancellationToken ct)
+        => db.Set<Category>().AsNoTracking().Where(c => c.UserId == owner)
+            .Select(c => new CatInfo(c.Id, c.ParentId, c.Name, c.Color)).ToDictionaryAsync(c => c.Id, ct);
+
+    /// <summary>Danh mục gốc (cha còn tồn tại → cha, không thì chính nó); không có / đã xoá → null = "chưa phân loại". Khớp bộ lọc categoryId.</summary>
+    private static Guid? RootOf(Guid? categoryId, Dictionary<Guid, CatInfo> cats)
+        => categoryId is { } cid && cats.TryGetValue(cid, out var c) ? (c.ParentId is { } p && cats.ContainsKey(p) ? p : c.Id) : null;
+
+    /// <summary>Khoá ổn định của nhóm: danh mục gốc hoặc Guid.Empty (chưa phân loại). Thứ tự: số tiền giảm dần, rồi khoá.</summary>
+    private static List<(Guid Key, decimal Amount, int Count)> Ranked(Dictionary<Guid, Agg> groups, Agg uncategorized)
+    {
+        var all = groups.Select(x => (x.Key, x.Value.Amount, x.Value.Count)).ToList();
+        if (uncategorized.Count > 0) all.Add((Guid.Empty, uncategorized.Amount, uncategorized.Count));
+        return all.OrderByDescending(x => x.Amount).ThenBy(x => x.Key).ToList();
+    }
+
+    private static List<Guid> TopKeys(List<(Guid Key, decimal Amount, int Count)> ranked)
+        => ranked.Count <= MaxSlices ? ranked.Select(x => x.Key).ToList() : ranked.Take(MaxSlices - 1).Select(x => x.Key).ToList();
+
+    private static List<CategoryTotalDto> Slices(Dictionary<Guid, Agg> groups, Agg uncategorized, Dictionary<Guid, CatInfo> cats)
+    {
+        var ranked = Ranked(groups, uncategorized);
+        var keys = TopKeys(ranked).ToHashSet();
+        var list = ranked.Where(x => keys.Contains(x.Key)).Select(x => x.Key == Guid.Empty
+            ? new CategoryTotalDto(null, "Chưa phân loại", null, Money.Format(x.Amount), "uncategorized", x.Count)
+            : new CategoryTotalDto(x.Key, cats[x.Key].Name, cats[x.Key].Color, Money.Format(x.Amount), "category", x.Count)).ToList();
+        var rest = ranked.Where(x => !keys.Contains(x.Key)).ToList();
+        if (rest.Count > 0) list.Add(new CategoryTotalDto(null, "Khác", null, Money.Format(rest.Sum(x => x.Amount)), "other", rest.Sum(x => x.Count)));
+        return list;
+    }
+
+    // ------------------------------------------------------------------ Xu hướng nhiều kỳ
+
+    /// <summary>Ranh giới kỳ "YYYY-MM" theo ngày bắt đầu kỳ, tại 00:00 giờ địa phương của <paramref name="zone"/> (khớp web: periodOf).</summary>
+    public static (DateTimeOffset From, DateTimeOffset ToExclusive) PeriodBounds(int year, int month, int startDay, TimeZoneInfo zone)
+    {
+        DateTimeOffset At(DateTime local) => new(local, zone.GetUtcOffset(local));
+        var first = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Unspecified);
+        return (At(first.AddDays(startDay - 1)), At(first.AddMonths(1).AddDays(startDay - 1)));
+    }
+
+    /// <summary>Thu / chi <paramref name="count"/> kỳ liên tiếp kết thúc ở kỳ <paramref name="end"/> ("YYYY-MM"), kể cả kỳ không phát sinh. Một truy vấn.</summary>
+    public async Task<FinanceTrendsDto> TrendsAsync(Guid owner, string? end, int count, string? tz, CancellationToken ct)
+    {
+        if (count is < 1 or > 24) throw AppException.Validation(new { count = "Số kỳ từ 1 đến 24" });
+        if (end is null || end.Length != 7 || end[4] != '-' || !int.TryParse(end[..4], out var y) || !int.TryParse(end[5..], out var m) || y is < 2000 or > 2100 || m is < 1 or > 12)
+            throw AppException.Validation(new { end = "Kỳ không hợp lệ (YYYY-MM)" });
+        var zone = Money.Zone(tz);
+        var settings = await SettingsAsync(owner, ct);
+        var rates = await RatesAsync(owner, ct);
+        var missing = new SortedSet<string>();
+        var periods = new List<(string Key, DateTimeOffset From, DateTimeOffset To)>();
+        var cursor = new DateTime(y, m, 1);
+        for (var i = count - 1; i >= 0; i--)
+        {
+            var d = cursor.AddMonths(-i);
+            var (f, t) = PeriodBounds(d.Year, d.Month, settings.MonthStartDay, zone);
+            periods.Add(($"{d.Year:D4}-{d.Month:D2}", f, t));
+        }
+        var from = periods[0].From;
+        var to = periods[^1].To;
+        var rows = await db.Set<Transaction>().AsNoTracking()
+            .Where(t => t.UserId == owner && t.OccurredAt >= from && t.OccurredAt < to && (t.Type == TransactionType.Income || t.Type == TransactionType.Expense))
+            .Select(t => new { t.Type, t.Amount, t.CurrencyCode, t.OccurredAt }).ToListAsync(ct);
+        var inc = new decimal[count];
+        var exp = new decimal[count];
+        var cnt = new int[count];
+        foreach (var r in rows)
+        {
+            var i = periods.FindIndex(p => r.OccurredAt >= p.From && r.OccurredAt < p.To);
+            if (i < 0) continue;
+            var v = ToBase(rates, r.Amount, r.CurrencyCode, settings.BaseCurrency, r.OccurredAt, zone, missing);
+            if (r.Type == TransactionType.Income) inc[i] += v; else exp[i] += v;
+            cnt[i]++;
+        }
+        var points = periods.Select((p, i) => new TrendPointDto(p.Key, p.From, p.To, Money.Format(inc[i]), Money.Format(exp[i]), Money.Format(inc[i] - exp[i]), cnt[i])).ToList();
+        return new FinanceTrendsDto(settings.BaseCurrency, settings.MonthStartDay, points, [.. missing], clock.GetUtcNow());
     }
 
     private static decimal ToBase(RateTable rates, decimal amount, string currency, string baseCurrency, DateTimeOffset at, TimeZoneInfo zone, ISet<string> missing)
@@ -159,11 +258,32 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         if (toExclusive - from > TimeSpan.FromDays(3700)) throw AppException.Validation(new { from = "Khoảng thời gian tối đa 10 năm" });
     }
 
-    private IQueryable<Transaction> Filtered(Guid owner, TransactionQuery q, List<Guid>? categoryIds)
+    /// <summary>Ảnh giao dịch còn hiệu lực: đính kèm loại giao dịch của chủ dữ liệu, tệp còn tồn tại, cùng chủ, MIME ảnh.</summary>
+    internal IQueryable<Attachment> TransactionImages(Guid owner)
+        => from a in db.Set<Attachment>().AsNoTracking()
+           join f in db.Set<StoredFile>().AsNoTracking() on a.FileId equals f.Id
+           where a.UserId == owner && a.OwnerType == AttachmentOwnerType.Transaction && f.UserId == owner && f.MimeType.StartsWith("image/")
+           select a;
+
+    private IQueryable<Transaction> Filtered(Guid owner, TransactionQuery q, List<Guid>? categoryIds, CategoryGroupFilter? group)
     {
         var x = db.Set<Transaction>().AsNoTracking().Where(t => t.UserId == owner);
-        if (q.From is { } f) x = x.Where(t => t.OccurredAt >= f);
-        if (q.ToExclusive is { } to) x = x.Where(t => t.OccurredAt < to);
+        if (!q.AllTime && q.From is { } f) x = x.Where(t => t.OccurredAt >= f);
+        if (!q.AllTime && q.ToExclusive is { } to) x = x.Where(t => t.OccurredAt < to);
+        if (q.HasImages)
+        {
+            var images = TransactionImages(owner);
+            x = x.Where(t => images.Any(a => a.OwnerId == t.Id));
+        }
+        if (group is { } g)
+        {
+            x = x.Where(t => t.Type == TransactionType.Expense);
+            var known = g.Known;
+            var allowed = g.Allowed;
+            x = g.IncludeUncategorized
+                ? x.Where(t => t.CategoryId == null || !known.Contains(t.CategoryId.Value) || allowed.Contains(t.CategoryId.Value))
+                : x.Where(t => t.CategoryId != null && allowed.Contains(t.CategoryId.Value));
+        }
         if (q.Type is { } type) { var tt = (TransactionType)type; x = x.Where(t => t.Type == tt); }
         if (q.AccountId is { } acc) x = x.Where(t => t.AccountId == acc || t.ToAccountId == acc);
         if (categoryIds is not null) x = x.Where(t => t.CategoryId != null && categoryIds.Contains(t.CategoryId.Value));
@@ -171,10 +291,48 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         return x;
     }
 
-    /// <summary>Danh sách giao dịch có phân trang; tổng thu / chi tính trên TOÀN BỘ phạm vi lọc (không chỉ trang hiện tại).</summary>
-    public async Task<TransactionPageDto> ListAsync(Guid owner, TransactionQuery q, int maxPageSize, CancellationToken ct)
+    /// <summary>Bộ lọc nhóm danh mục: Allowed = danh mục (gồm con) được nhận; IncludeUncategorized = nhận cả khoản chưa / mất danh mục.</summary>
+    private sealed record CategoryGroupFilter(List<Guid> Known, List<Guid> Allowed, bool IncludeUncategorized);
+
+    /// <summary>
+    /// "uncategorized": khoản chi không có / mất danh mục. "other": các nhóm ngoài top của cơ cấu chi CÙNG khoảng thời gian (tính lại đúng
+    /// như SummaryAsync, nên tổng danh sách = lát "Khác").
+    /// </summary>
+    private async Task<CategoryGroupFilter> GroupFilterAsync(Guid owner, TransactionQuery q, FinanceSettingsDto settings, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (q.From is { } f && q.ToExclusive is { } t0) ValidateRange(f, t0);
+        var cats = await CategoriesAsync(owner, ct);
+        var known = cats.Keys.ToList();
+        if (q.CategoryGroup == "uncategorized") return new CategoryGroupFilter(known, [], true);
+
+        var rows = await Filtered(owner, new TransactionQuery { From = q.From, ToExclusive = q.ToExclusive, AllTime = q.AllTime, Type = 1 }, null, null)
+            .Select(t => new { t.Amount, t.CurrencyCode, t.OccurredAt, t.CategoryId }).ToListAsync(ct);
+        var rates = await RatesAsync(owner, ct);
+        var groups = new Dictionary<Guid, Agg>();
+        var unc = new Agg();
+        var ignored = new SortedSet<string>();
+        foreach (var r in rows)
+        {
+            var v = ToBase(rates, r.Amount, r.CurrencyCode, settings.BaseCurrency, r.OccurredAt, zone, ignored);
+            if (RootOf(r.CategoryId, cats) is { } root) Bump(groups, root, v);
+            else { unc.Amount += v; unc.Count++; }
+        }
+        var ranked = Ranked(groups, unc);
+        var top = TopKeys(ranked).ToHashSet();
+        if (ranked.Count <= MaxSlices) return new CategoryGroupFilter(known, [], false); // không có nhóm "Khác"
+        var allowed = known.Where(id => RootOf(id, cats) is { } root && !top.Contains(root)).ToList();
+        return new CategoryGroupFilter(known, allowed, !top.Contains(Guid.Empty));
+    }
+
+    /// <summary>Danh sách giao dịch có phân trang; tổng thu / chi tính trên TOÀN BỘ phạm vi lọc (không chỉ trang hiện tại).</summary>
+    public Task<TransactionPageDto> ListAsync(Guid owner, TransactionQuery q, int maxPageSize, CancellationToken ct)
+        => ListAsync(owner, q, maxPageSize, true, ct);
+
+    /// <param name="withImages">Kèm số ảnh mỗi dòng (false → ImageCount null, bộ lọc "có ảnh" bị từ chối).</param>
+    public async Task<TransactionPageDto> ListAsync(Guid owner, TransactionQuery q, int maxPageSize, bool withImages, CancellationToken ct)
+    {
+        if (!q.AllTime && q.From is { } f && q.ToExclusive is { } t0) ValidateRange(f, t0);
+        if (q.CategoryGroup is not (null or "" or "uncategorized" or "other")) throw AppException.Validation(new { categoryGroup = "Nhóm danh mục không hợp lệ" });
+        if (q.HasImages && !withImages) throw AppException.Forbidden("Bạn chưa được cấp quyền xem ảnh giao dịch");
         if (q.Type is { } ty && ty is < 1 or > 3) throw AppException.Validation(new { type = "Loại giao dịch không hợp lệ" });
         if (q.Q is { Length: > 100 }) throw AppException.Validation(new { q = "Tối đa 100 ký tự" });
         var page = Math.Max(1, q.Page);
@@ -189,7 +347,8 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
             categoryIds = await db.Set<Category>().AsNoTracking().Where(c => c.UserId == owner && (c.Id == cid || c.ParentId == cid)).Select(c => c.Id).ToListAsync(ct);
             if (categoryIds.Count == 0) categoryIds = [Guid.Empty];
         }
-        var query = Filtered(owner, q, categoryIds);
+        var group = string.IsNullOrEmpty(q.CategoryGroup) ? null : await GroupFilterAsync(owner, q, settings, zone, ct);
+        var query = Filtered(owner, q, categoryIds, group);
         var total = await query.CountAsync(ct);
 
         var rates = await RatesAsync(owner, ct);
@@ -206,24 +365,26 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         var rows = await query.OrderByDescending(t => t.OccurredAt).ThenByDescending(t => t.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(t => new Row(t, EF.Property<long>(t, SyncService.SyncVersionProperty))).ToListAsync(ct);
-        var items = await ToDtosAsync(owner, rows, ct);
-        return new TransactionPageDto(items, total, page, pageSize, Money.Format(income), Money.Format(expense), settings.BaseCurrency, [.. missing]);
+        var items = await ToDtosAsync(owner, rows, withImages, ct);
+        return new TransactionPageDto(items, total, page, pageSize, Money.Format(income), Money.Format(expense), settings.BaseCurrency, [.. missing], Money.Format(income - expense));
     }
 
     public async Task<TransactionDto> GetAsync(Guid owner, Guid id, CancellationToken ct)
-        => await FindAsync(owner, id, ct) ?? throw AppException.NotFound("Không tìm thấy giao dịch");
+        => await FindAsync(owner, id, true, ct) ?? throw AppException.NotFound("Không tìm thấy giao dịch");
+
+    public Task<TransactionDto?> FindAsync(Guid owner, Guid id, CancellationToken ct) => FindAsync(owner, id, true, ct);
 
     /// <summary>Giao dịch của chủ dữ liệu (null nếu không có / thuộc người khác / đã xoá — không phân biệt để không lộ dữ liệu).</summary>
-    public async Task<TransactionDto?> FindAsync(Guid owner, Guid id, CancellationToken ct)
+    public async Task<TransactionDto?> FindAsync(Guid owner, Guid id, bool withImages, CancellationToken ct)
     {
         var row = await db.Set<Transaction>().AsNoTracking().Where(t => t.Id == id && t.UserId == owner)
             .Select(t => new Row(t, EF.Property<long>(t, SyncService.SyncVersionProperty))).FirstOrDefaultAsync(ct);
-        return row is null ? null : (await ToDtosAsync(owner, [row], ct))[0];
+        return row is null ? null : (await ToDtosAsync(owner, [row], withImages, ct))[0];
     }
 
     internal sealed record Row(Transaction T, long Version);
 
-    private async Task<List<TransactionDto>> ToDtosAsync(Guid owner, List<Row> rows, CancellationToken ct)
+    private async Task<List<TransactionDto>> ToDtosAsync(Guid owner, List<Row> rows, bool withImages, CancellationToken ct)
     {
         if (rows.Count == 0) return [];
         var ids = rows.Select(r => r.T.Id).ToList();
@@ -234,6 +395,10 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         var catNames = await db.Set<Category>().IgnoreQueryFilters().AsNoTracking().Where(c => c.UserId == owner && catIds.Contains(c.Id))
             .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
         var locks = await LinkedAsync(owner, ids, ct);
+        // Số ảnh: MỘT truy vấn nhóm cho cả trang (không truy vấn từng dòng, không nhúng nội dung ảnh)
+        var images = withImages
+            ? await TransactionImages(owner).Where(a => ids.Contains(a.OwnerId)).GroupBy(a => a.OwnerId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct)
+            : null;
         return rows.Select(r =>
         {
             var t = r.T;
@@ -241,7 +406,8 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
             return new TransactionDto(t.Id, (int)t.Type, Money.Format(t.Amount), t.CurrencyCode, t.AccountId, accNames.GetValueOrDefault(t.AccountId),
                 t.ToAccountId, t.ToAccountId is { } ta ? accNames.GetValueOrDefault(ta) : null, Money.Format(t.ToAmount),
                 t.CategoryId, t.CategoryId is { } c ? catNames.GetValueOrDefault(c) : null, t.OccurredAt, t.Note,
-                r.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), t.Revision, reason is null, reason, t.CreatedAt, t.UpdatedAt);
+                r.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), t.Revision, reason is null, reason, t.CreatedAt, t.UpdatedAt,
+                images is null ? null : images.GetValueOrDefault(t.Id));
         }).ToList();
     }
 

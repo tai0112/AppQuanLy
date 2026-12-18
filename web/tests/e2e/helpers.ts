@@ -12,8 +12,10 @@ export interface TestUser {
 export interface State {
   run: string;
   api: string;
-  users: Record<"a" | "b" | "admin" | "viewer" | "editor" | "usermgr", TestUser>;
-  finA: { accountId: string; catIn: string; catOut: string; txIds: string[] };
+  users: Record<"a" | "b" | "admin" | "viewer" | "editor" | "usermgr" | "creator" | "c" | "h", TestUser>;
+  finA: { accountId: string; catIn: string; catOut: string; txIds: string[]; archivedAccountId: string; outsideAccountId: string; imageIds: string[] };
+  finC: { accountId: string; categories: string[]; amounts: number[] };
+  finH: { count: number; income: string; expense: string; oldestNote: string; firstAt: string };
   finB: { accountId: string; catIn: string; catOut: string; txIds: string[] };
 }
 
@@ -62,3 +64,14 @@ export class Bff {
 }
 
 export const reason = "Người dùng nhờ kiểm tra số liệu (E2E)";
+
+/** Mở phiên truy cập trên trang dữ liệu người dùng (chế độ ghi nếu write). */
+export async function openAccess(page: Page, ownerId: string, write = false) {
+  await page.goto(`/admin/users/${ownerId}/data`);
+  await page.getByLabel("Mục đích truy cập").fill(reason);
+  if (write) await page.getByText("Xem và ghi thu / chi đơn giản").click();
+  await page.getByRole("button", { name: "Mở phiên" }).click();
+  await expect(page.getByRole("tab", { name: "Lịch sử thu chi" })).toHaveAttribute("aria-selected", "true");
+}
+
+export const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screenshots/${name}.png`, fullPage: true, animations: "disabled" });

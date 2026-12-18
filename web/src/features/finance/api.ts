@@ -1,9 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { bff } from "@/lib/bff";
+import { bff, bffBlob } from "@/lib/bff";
 import { userTimeZone } from "@/lib/format";
-import type { FinanceScope, Lookups, Summary, Txn, TxnPage } from "./types";
+import type { FinanceScope, Lookups, Summary, Trends, Txn, TxnImage, TxnPage } from "./types";
 
 export const basePath = (s: FinanceScope) => (s.kind === "me" ? "/me" : `/admin/data/users/${s.ownerId}`);
 const access = (s: FinanceScope) => (s.kind === "admin" ? s.accessId : null);
@@ -28,12 +28,42 @@ export function useSummary(scope: FinanceScope, from: Date, to: Date, enabled = 
   });
 }
 
+/** Thu / chi nhiều kỳ (biểu đồ cột), kỳ cuối = end ("YYYY-MM"). */
+export function useTrends(scope: FinanceScope, end: string, count = 6, enabled = true) {
+  return useQuery({
+    queryKey: [...scopeKey(scope), "trends", end, count],
+    queryFn: ({ signal }) => bff<Trends>(`${basePath(scope)}/finance/trends`, { query: { end, count, tz: userTimeZone() }, accessId: access(scope), signal }),
+    enabled,
+    refetchInterval: 120_000,
+  });
+}
+
+/** Số dư từng nguồn (cá nhân: quyền Tài khoản; quản trị: quyền xem dữ liệu, phiên truy cập). */
+export function useAccounts(scope: FinanceScope, enabled = true) {
+  return useQuery({
+    queryKey: [...scopeKey(scope), "accounts"],
+    queryFn: ({ signal }) => {
+      if (scope.kind === "me") return bff<Summary>("/me/finance/accounts", { query: { tz: userTimeZone() }, signal });
+      const now = new Date();
+      return bff<Summary>(`${basePath(scope)}/finance/summary`, {
+        query: { from: new Date(now.getTime() - 86_400_000).toISOString(), toExclusive: now.toISOString(), tz: userTimeZone() },
+        accessId: scope.accessId,
+        signal,
+      });
+    },
+    enabled,
+  });
+}
+
 export interface TxnFilter {
   from?: Date;
   to?: Date;
+  allTime?: boolean;
   type?: number;
   accountId?: string;
   categoryId?: string;
+  categoryGroup?: string;
+  hasImages?: boolean;
   q?: string;
   page: number;
   pageSize: number;
@@ -41,15 +71,18 @@ export interface TxnFilter {
 
 export function useTransactions(scope: FinanceScope, f: TxnFilter, enabled = true) {
   return useQuery({
-    queryKey: [...scopeKey(scope), "transactions", f.from?.toISOString(), f.to?.toISOString(), f.type, f.accountId, f.categoryId, f.q, f.page, f.pageSize],
+    queryKey: [...scopeKey(scope), "transactions", f.allTime ? "all" : `${f.from?.toISOString()}|${f.to?.toISOString()}`, f.type, f.accountId, f.categoryId, f.categoryGroup, f.hasImages, f.q, f.page, f.pageSize],
     queryFn: ({ signal }) =>
       bff<TxnPage>(`${basePath(scope)}/transactions`, {
         query: {
-          from: f.from?.toISOString(),
-          toExclusive: f.to?.toISOString(),
+          allTime: f.allTime ? "true" : undefined,
+          from: f.allTime ? undefined : f.from?.toISOString(),
+          toExclusive: f.allTime ? undefined : f.to?.toISOString(),
           type: f.type,
           accountId: f.accountId,
           categoryId: f.categoryId,
+          categoryGroup: f.categoryGroup,
+          hasImages: f.hasImages ? "true" : undefined,
           q: f.q,
           page: f.page,
           pageSize: f.pageSize,
@@ -66,6 +99,22 @@ export function useTransactions(scope: FinanceScope, f: TxnFilter, enabled = tru
 
 export const getTransaction = (scope: FinanceScope, id: string) => bff<Txn>(`${basePath(scope)}/transactions/${id}`, { accessId: access(scope) });
 
+/** Có được xem ảnh trong phạm vi này không (cá nhân: luôn; quản trị: quyền xem ảnh riêng). */
+export const canViewImages = (s: FinanceScope) => s.kind === "me" || s.canViewImages;
+
+export function useTxnImages(scope: FinanceScope, txnId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [...scopeKey(scope), "images", txnId],
+    queryFn: ({ signal }) => bff<TxnImage[]>(`${basePath(scope)}/transactions/${txnId}/images`, { accessId: access(scope), signal }),
+    enabled: enabled && !!txnId && canViewImages(scope),
+    staleTime: 30_000,
+  });
+}
+
+/** Nội dung một ảnh (Blob). KHÔNG cache qua React Query: người gọi tạo / thu hồi object URL theo vòng đời hiển thị. */
+export const fetchTxnImage = (scope: FinanceScope, txnId: string, imageId: string, signal?: AbortSignal) =>
+  bffBlob(`${basePath(scope)}/transactions/${txnId}/images/${imageId}`, { accessId: access(scope), signal });
+
 export interface TxnInput {
   type: number;
   amount: string;
@@ -75,12 +124,17 @@ export interface TxnInput {
   note: string | null;
 }
 
-export const createTransaction = (scope: FinanceScope, id: string, v: TxnInput) => bff<Txn>(`${basePath(scope)}/transactions`, { method: "POST", body: { id, ...v } });
+export const createTransaction = (scope: FinanceScope, id: string, v: TxnInput, reason?: string) =>
+  bff<Txn>(`${basePath(scope)}/transactions`, { method: "POST", body: { id, ...v, ...(scope.kind === "admin" ? { reason } : {}) }, accessId: access(scope) });
 
 export const updateTransaction = (scope: FinanceScope, id: string, version: string, v: TxnInput, reason?: string) =>
   bff<Txn>(`${basePath(scope)}/transactions/${id}`, { method: "PATCH", body: { version, ...v, ...(scope.kind === "admin" ? { reason } : {}) }, accessId: access(scope) });
 
-export const deleteTransaction = (scope: FinanceScope, id: string, version: string) => bff<boolean>(`${basePath(scope)}/transactions/${id}`, { method: "DELETE", query: { version } });
+/** Xoá mềm. Quản trị viên: version + lý do trong body (không đưa lý do lên URL). */
+export const deleteTransaction = (scope: FinanceScope, id: string, version: string, reason?: string) =>
+  scope.kind === "admin"
+    ? bff<boolean>(`${basePath(scope)}/transactions/${id}`, { method: "DELETE", body: { version, reason }, accessId: scope.accessId })
+    : bff<boolean>(`${basePath(scope)}/transactions/${id}`, { method: "DELETE", query: { version } });
 
 /** UUID v7 cho giao dịch mới (ổn định qua các lần gửi lại → máy chủ không tạo trùng). */
 export function uuidv7(): string {

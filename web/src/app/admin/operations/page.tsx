@@ -23,7 +23,7 @@ export default function OperationsPage() {
   return (
     <>
       <PageHeader title="Chức năng" subtitle={canWrite ? undefined : "Chỉ xem (cần quyền Chức năng để thêm / sửa)"} actions={canWrite && <Button onClick={() => setEdit("new")}>+ Thêm chức năng</Button>} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {modules.data.map((m) => (
           <Card key={m.id}>
             <h2 className="mb-2 font-semibold">{m.name}</h2>

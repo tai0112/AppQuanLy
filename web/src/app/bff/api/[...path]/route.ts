@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { runtime } from "@/server/runtime";
 import { buildPath, checkBody, filterQuery, hasAnyPerm, matchRoute } from "@/server/lintin/routes";
-import { UpstreamTimeoutError } from "@/server/lintin/upstream";
+import { IMAGE_TYPES, UpstreamTimeoutError } from "@/server/lintin/upstream";
 import { checkCsrf, checkOrigin, expired, fail, getSession, json } from "@/server/http";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +30,8 @@ async function handle(req: NextRequest, ctx: Ctx) {
   }
 
   let body: unknown = undefined;
-  if (req.method !== "GET" && req.method !== "DELETE") {
+  // DELETE chỉ nhận body khi route khai báo (vd lý do xoá của quản trị viên — không đưa lên URL)
+  if (req.method !== "GET" && (req.method !== "DELETE" || match.route.body)) {
     const text = await req.text();
     if (text.length > 64_000) return fail(413, "TOO_LARGE", "Dữ liệu quá lớn");
     try {
@@ -56,8 +57,21 @@ async function handle(req: NextRequest, ctx: Ctx) {
       query: filterQuery(match.route, req.nextUrl.searchParams),
       body: checked.value,
       headers,
+      binary: match.route.binary,
     });
     if ("expired" in r) return expired();
+    if (match.route.binary && r.bytes && r.contentType && IMAGE_TYPES.includes(r.contentType)) {
+      return new Response(r.bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": r.contentType,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "Content-Disposition": "inline",
+        },
+      });
+    }
     const extra: Record<string, string> = {};
     if (r.retryAfter) extra["Retry-After"] = r.retryAfter;
     return json(r.status, r.body ?? { success: r.status < 400, data: null, error: r.status < 400 ? null : { code: "HTTP_" + r.status, message: "Lỗi máy chủ" } }, extra);

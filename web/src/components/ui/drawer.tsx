@@ -7,7 +7,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
  * Mở / đóng có chuyển động (giữ DOM tới khi hết hiệu ứng).
  */
 export function Drawer({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
-  const [mounted, setMounted] = useState(open);
+  // "đang đóng" chỉ kéo dài tới hết hiệu ứng; DOM tồn tại khi mở HOẶC đang đóng.
+  // Hẹn giờ cũ chỉ tắt "đang đóng" nên không bao giờ gỡ được một ngăn đang mở.
+  const [closing, setClosing] = useState(false);
   const [shown, setShown] = useState(false);
   const [prevOpen, setPrevOpen] = useState(open);
   const panel = useRef<HTMLDivElement>(null);
@@ -15,8 +17,8 @@ export function Drawer({ open, onClose, title, children, footer, wide }: { open:
   // Trạng thái suy ra khi prop đổi (điều chỉnh trong lúc render, không qua effect)
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (open) setMounted(true);
-    else setShown(false);
+    setClosing(!open);
+    if (!open) setShown(false);
   }
 
   useEffect(() => {
@@ -25,12 +27,13 @@ export function Drawer({ open, onClose, title, children, footer, wide }: { open:
       const id = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
       return () => cancelAnimationFrame(id);
     }
+    if (!closing) return;
     const t = setTimeout(() => {
-      setMounted(false);
+      setClosing(false);
       restore.current?.focus?.();
     }, 220);
     return () => clearTimeout(t);
-  }, [open]);
+  }, [open, closing]);
 
   useEffect(() => {
     if (!shown) return;
@@ -56,7 +59,7 @@ export function Drawer({ open, onClose, title, children, footer, wide }: { open:
     return () => document.removeEventListener("keydown", onKey);
   }, [shown, onClose]);
 
-  if (!mounted) return null;
+  if (!open && !closing) return null;
   return (
     <div className="fixed inset-0 z-50">
       <div className={`absolute inset-0 bg-black/40 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`} onClick={onClose} aria-hidden />

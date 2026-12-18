@@ -13,8 +13,12 @@ public sealed record DataOwnerDto(Guid Id, string Username, string DisplayName, 
 
 public sealed record OpenDataAccessRequest(string Reason, string? Mode, string? Module);
 
+/// <summary>
+/// Phiên truy cập. Mode "edit" = phiên ghi (mở khi có quyền xem + ít nhất một quyền ghi + cờ bật). CanCreate / CanEdit / CanDelete là quyền
+/// ghi riêng từng thao tác tại thời điểm mở (API kiểm tra lại mỗi lần). CanViewImages = có quyền xem ảnh giao dịch.
+/// </summary>
 public sealed record DataAccessDto(Guid AccessId, Guid OwnerId, Guid ActorId, string ActorName, string Module, string Mode, string Reason,
-    DateTimeOffset ExpiresAt, bool CanEdit, bool WriteFeatureEnabled);
+    DateTimeOffset ExpiresAt, bool CanEdit, bool WriteFeatureEnabled, bool CanCreate = false, bool CanDelete = false, bool CanViewImages = false);
 
 public sealed record DataAuditDto(Guid Id, DateTimeOffset CreatedAt, Guid ActorUserId, string? ActorName, Guid OwnerUserId, string? OwnerName,
     Guid? AccessId, string Action, string? TargetType, Guid? TargetId, string? Reason, string Result, string? BeforeJson, string? AfterJson, string? RequestId);
@@ -23,7 +27,9 @@ public sealed record DataAuditDto(Guid Id, DateTimeOffset CreatedAt, Guid ActorU
 public sealed record MyDataAuditDto(Guid Id, DateTimeOffset CreatedAt, string ActorName, string Action, Guid? TargetId, string? Reason, string Result);
 
 /// <summary>Quyền dữ liệu hiện có của người gọi (để web ẩn / hiện thao tác; API vẫn kiểm tra lại mỗi lần).</summary>
-public sealed record DataCapabilitiesDto(bool CanView, bool CanEdit, bool CanViewAudits, bool WriteFeatureEnabled, int AccessMinutes);
+/// CanEdit / CanCreate / CanDelete đã tính cờ WebData:AdminWriteEnabled; HasWritePermission = có ít nhất một quyền ghi (kể cả khi cờ đang tắt).
+public sealed record DataCapabilitiesDto(bool CanView, bool CanEdit, bool CanViewAudits, bool WriteFeatureEnabled, int AccessMinutes,
+    bool CanCreate = false, bool CanDelete = false, bool CanViewImages = false, bool HasWritePermission = false);
 
 /// <summary>
 /// Quản trị viên truy cập dữ liệu của từng người dùng:
@@ -41,8 +47,13 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
     {
         var codes = await perms.GetCodesAsync(actor, ct);
         var view = codes.Contains(Perm.QuanTriDuLieuGiaoDichXem);
-        return new DataCapabilitiesDto(view, view && codes.Contains(Perm.QuanTriDuLieuGiaoDichSua) && Opts.AdminWriteEnabled,
-            codes.Contains(Perm.QuanTriDuLieuNhatKy), Opts.AdminWriteEnabled, Opts.EffectiveAccessMinutes);
+        var on = view && Opts.AdminWriteEnabled;
+        return new DataCapabilitiesDto(view, on && codes.Contains(Perm.QuanTriDuLieuGiaoDichSua), codes.Contains(Perm.QuanTriDuLieuNhatKy),
+            Opts.AdminWriteEnabled, Opts.EffectiveAccessMinutes,
+            CanCreate: on && codes.Contains(Perm.QuanTriDuLieuGiaoDichTao),
+            CanDelete: on && codes.Contains(Perm.QuanTriDuLieuGiaoDichXoa),
+            CanViewImages: view && codes.Contains(Perm.QuanTriDuLieuGiaoDichAnh),
+            HasWritePermission: view && Perm.DataWriteCodes.Any(codes.Contains));
     }
 
     private static string MaskEmail(string email)
@@ -90,7 +101,7 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>Mở phiên truy cập: cần quyền xem; chế độ sửa cần thêm quyền sửa + cờ AdminWriteEnabled.</summary>
+    /// <summary>Mở phiên truy cập: cần quyền xem; chế độ ghi ("edit") cần thêm ít nhất một quyền ghi (sửa / thêm / xoá) + cờ AdminWriteEnabled.</summary>
     public async Task<DataAccessDto> OpenAsync(Guid actor, Guid owner, OpenDataAccessRequest req, string? ip, string? requestId, CancellationToken ct)
     {
         var module = string.IsNullOrWhiteSpace(req.Module) ? FinanceModule : req.Module.Trim().ToLowerInvariant();
@@ -116,10 +127,10 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
                 await AuditAsync(actor, owner, null, "open_access", "disabled", reason, "finance", null, requestId, ct);
                 throw new AppException("FEATURE_DISABLED", "Chức năng sửa dữ liệu người dùng đang tắt trên máy chủ", 403);
             }
-            if (!codes.Contains(Perm.QuanTriDuLieuGiaoDichSua))
+            if (!Perm.DataWriteCodes.Any(codes.Contains))
             {
                 await AuditAsync(actor, owner, null, "open_access", "denied", reason, "finance", null, requestId, ct);
-                throw AppException.Forbidden("Bạn chưa được cấp quyền sửa dữ liệu người dùng");
+                throw AppException.Forbidden("Bạn chưa được cấp quyền ghi dữ liệu người dùng (thêm / sửa / xoá)");
             }
         }
         await GetOwnerAsync(owner, ct);
@@ -132,7 +143,12 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
         };
         db.Set<DataAccessSession>().Add(session);
         await AuditAsync(actor, owner, session.Id, "open_access", "ok", reason, "finance", null, requestId, ct);
-        return new DataAccessDto(session.Id, owner, actor, actorName, module, mode, reason, session.ExpiresAt, mode == "edit", Opts.AdminWriteEnabled);
+        var edit = mode == "edit";
+        return new DataAccessDto(session.Id, owner, actor, actorName, module, mode, reason, session.ExpiresAt,
+            edit && codes.Contains(Perm.QuanTriDuLieuGiaoDichSua), Opts.AdminWriteEnabled,
+            CanCreate: edit && codes.Contains(Perm.QuanTriDuLieuGiaoDichTao),
+            CanDelete: edit && codes.Contains(Perm.QuanTriDuLieuGiaoDichXoa),
+            CanViewImages: codes.Contains(Perm.QuanTriDuLieuGiaoDichAnh));
     }
 
     public async Task CloseAsync(Guid actor, Guid owner, Guid accessId, string? requestId, CancellationToken ct)
@@ -143,12 +159,18 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
         await AuditAsync(actor, owner, accessId, "close_access", "ok", null, "finance", null, requestId, ct);
     }
 
+    /// <summary>Tương thích: write = true nghĩa là cần quyền sửa.</summary>
+    public Task<DataAccessSession> RequireAsync(Guid actor, Guid owner, Guid? accessId, bool write, string action, Guid? targetId, string? requestId, CancellationToken ct)
+        => RequireAsync(actor, owner, accessId, write ? Perm.QuanTriDuLieuGiaoDichSua : null, action, targetId, requestId, ct);
+
     /// <summary>
     /// Kiểm tra một yêu cầu dữ liệu. Sai / hết hạn / thu hồi / mất quyền → ghi nhật ký "denied" rồi 403 ACCESS_REQUIRED hoặc FORBIDDEN.
-    /// Thành công (đọc) → ghi nhật ký xem. Ghi (write = true) do service ghi tự ghi nhật ký trong cùng transaction.
+    /// <paramref name="needPerm"/>: quyền ghi cần cho thao tác (sửa / thêm / xoá; cần phiên chế độ ghi + cờ bật) hoặc quyền đọc bổ sung (xem ảnh).
+    /// Thành công (đọc) → ghi nhật ký xem. Ghi do service ghi tự ghi nhật ký trong cùng transaction.
     /// </summary>
-    public async Task<DataAccessSession> RequireAsync(Guid actor, Guid owner, Guid? accessId, bool write, string action, Guid? targetId, string? requestId, CancellationToken ct)
+    public async Task<DataAccessSession> RequireAsync(Guid actor, Guid owner, Guid? accessId, string? needPerm, string action, Guid? targetId, string? requestId, CancellationToken ct)
     {
+        var write = needPerm is not null && Perm.DataWriteCodes.Contains(needPerm);
         var now = clock.GetUtcNow();
         DataAccessSession? s = accessId is { } aid
             ? await db.Set<DataAccessSession>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == aid, ct)
@@ -164,11 +186,15 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
         }
 
         var codes = await perms.GetCodesAsync(actor, ct);
-        var ok = codes.Contains(Perm.QuanTriDuLieuGiaoDichXem) && (!write || (codes.Contains(Perm.QuanTriDuLieuGiaoDichSua) && s!.Mode == "edit"));
+        var ok = codes.Contains(Perm.QuanTriDuLieuGiaoDichXem) && (needPerm is null || codes.Contains(needPerm)) && (!write || s!.Mode == "edit");
         if (!ok)
         {
             await AuditAsync(actor, owner, s!.Id, action, "denied", null, "transaction", targetId, requestId, ct);
-            throw AppException.Forbidden(write ? "Bạn không có quyền sửa dữ liệu người dùng (hoặc phiên chỉ xem)" : "Bạn không còn quyền xem dữ liệu người dùng");
+            throw AppException.Forbidden(!codes.Contains(Perm.QuanTriDuLieuGiaoDichXem) ? "Bạn không còn quyền xem dữ liệu người dùng"
+                : needPerm == Perm.QuanTriDuLieuGiaoDichAnh ? "Bạn chưa được cấp quyền xem ảnh giao dịch của người dùng"
+                : needPerm == Perm.QuanTriDuLieuGiaoDichTao ? "Bạn không có quyền thêm giao dịch cho người dùng (hoặc phiên chỉ xem)"
+                : needPerm == Perm.QuanTriDuLieuGiaoDichXoa ? "Bạn không có quyền xoá giao dịch của người dùng (hoặc phiên chỉ xem)"
+                : "Bạn không có quyền sửa dữ liệu người dùng (hoặc phiên chỉ xem)");
         }
         if (write && !Opts.AdminWriteEnabled)
         {

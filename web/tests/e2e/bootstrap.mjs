@@ -3,7 +3,7 @@
 // MSSQL_SA_PASSWORD (đọc từ môi trường, không in ra). Kết quả: tests/e2e/.state.json (đã gitignore).
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const API = process.env.E2E_API ?? "http://127.0.0.1:5099/api/v1";
 const DB = process.env.E2E_DB ?? "LHT_E2E_Web";
@@ -46,6 +46,11 @@ const users = {
   viewer: await user("viewer", "Admin chỉ xem"),
   editor: await user("editor", "Admin được sửa"),
   usermgr: await user("usermgr", "Quản lý tài khoản"),
+  creator: await user("creator", "Admin chỉ được thêm"),
+  // C: tên rất dài, kỳ bắt đầu ngày 15, hơn 9 danh mục chi, số tiền hàng tỷ
+  c: await user("c", "Nguyễn Thị Phương Thảo Người Dùng Có Tên Rất Dài Để Kiểm Tra Bố Cục"),
+  // H: 1.001 khoản thu chi trải 3 năm, tháng hiện tại trống
+  h: await user("h", "Người dùng lịch sử dài"),
 };
 
 // Bootstrap: gán vai trò ADMIN cho tài khoản quản trị gốc trực tiếp trong CSDL thử (ADMIN không có quyền dữ liệu người dùng)
@@ -69,7 +74,9 @@ const opId = (code) => ops.find((o) => o.code === code)?.id ?? (() => { throw ne
 const roles = {};
 for (const [code, name, codes] of [
   ["E2E_XEM_" + run, "E2E xem dữ liệu", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM"]],
-  ["E2E_SUA_" + run, "E2E sửa dữ liệu", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_GIAO_DICH_SUA", "QUAN_TRI.DU_LIEU_NHAT_KY"]],
+  // Quản trị tài chính đầy đủ: xem + ảnh + thêm + sửa + xoá + nhật ký
+  ["E2E_SUA_" + run, "E2E quản lý thu chi đầy đủ", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_GIAO_DICH_ANH", "QUAN_TRI.DU_LIEU_GIAO_DICH_TAO", "QUAN_TRI.DU_LIEU_GIAO_DICH_SUA", "QUAN_TRI.DU_LIEU_GIAO_DICH_XOA", "QUAN_TRI.DU_LIEU_NHAT_KY"]],
+  ["E2E_TAO_" + run, "E2E chỉ thêm kèm xem", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_GIAO_DICH_TAO"]],
   ["E2E_QLND_" + run, "E2E quản lý tài khoản", ["QUAN_TRI.NGUOI_DUNG"]],
 ]) {
   const id = await call("POST", "/admin/roles", { code, name, description: "Vai trò kiểm thử", isActive: true, isDefault: false }, admin.accessToken);
@@ -81,6 +88,7 @@ const rolesOf = (u) => all.items.find((x) => x.id === u.id).roleIds;
 await call("PUT", `/admin/users/${users.viewer.id}/roles`, { ids: [...rolesOf(users.viewer), roles.XEM] }, admin.accessToken);
 await call("PUT", `/admin/users/${users.editor.id}/roles`, { ids: [...rolesOf(users.editor), roles.SUA] }, admin.accessToken);
 await call("PUT", `/admin/users/${users.usermgr.id}/roles`, { ids: [...rolesOf(users.usermgr), roles.QLND] }, admin.accessToken);
+await call("PUT", `/admin/users/${users.creator.id}/roles`, { ids: [...rolesOf(users.creator), roles.TAO] }, admin.accessToken);
 
 // Dữ liệu tài chính qua /sync/push như app (tài khoản, danh mục, giao dịch tháng hiện tại)
 async function seedFinance(u, txns) {
@@ -112,6 +120,91 @@ const finA = await seedFinance(users.a, [
 ]);
 const finB = await seedFinance(users.b, [[1, 777000, "Bí mật của B", 1]]);
 
+const ts = new Date().toISOString();
+const meta = { createdAt: ts, updatedAt: ts };
+async function push(u, changes) {
+  for (let i = 0; i < changes.length; i += 200) {
+    const res = await call("POST", "/sync/push", { changes: changes.slice(i, i + 200) }, u.token);
+    if (res.rejected.length) throw new Error("Seed bị từ chối: " + JSON.stringify(res.rejected.slice(0, 3)));
+  }
+}
+
+// A: nguồn đã lưu trữ có giao dịch cũ + nguồn không tính vào tổng + chuyển khoản; 2 ảnh thật (dọc lớn + ngang) cho "Ăn trưa A"
+const archived = randomUUID();
+const outside = randomUUID();
+const lastYear = new Date(Date.now() - 400 * 86_400_000).toISOString();
+await push(users.a, [
+  { entity: "accounts", data: { id: archived, name: "Ví cũ đã lưu trữ", type: 1, currencyCode: "VND", openingBalance: 200000, includeInTotal: true, sortOrder: 1, isArchived: true, ...meta } },
+  { entity: "accounts", data: { id: outside, name: "Quỹ riêng ngoài tổng", type: 2, currencyCode: "VND", openingBalance: 3000000, includeInTotal: false, sortOrder: 2, isArchived: false, ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 1, amount: 45000, currencyCode: "VND", accountId: archived, categoryId: finA.catOut, occurredAt: lastYear, note: "Khoản cũ trên ví lưu trữ", ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 3, amount: 300000, currencyCode: "VND", accountId: finA.accountId, toAccountId: outside, occurredAt: new Date(Date.now() - 5 * 3_600_000).toISOString(), note: "Chuyển sang quỹ", ...meta } },
+]);
+const images = [];
+for (const [i, file] of ["receipt-tall.jpg", "photo-wide.jpg"].entries()) {
+  const fileId = randomUUID();
+  const form = new FormData();
+  form.append("id", fileId);
+  form.append("file", new Blob([readFileSync(new URL(`./fixtures/${file}`, import.meta.url))], { type: "image/jpeg" }), file);
+  const r = await fetch(API + "/files", { method: "POST", headers: { authorization: `Bearer ${users.a.token}` }, body: form });
+  if (!r.ok) throw new Error(`Tải ảnh thử thất bại ${r.status}`);
+  const att = randomUUID();
+  images.push(att);
+  await push(users.a, [{ entity: "attachments", data: { id: att, ownerType: 1, ownerId: finA.txIds[1], fileId, sortOrder: i, ...meta } }]);
+}
+finA.archivedAccountId = archived;
+finA.outsideAccountId = outside;
+finA.imageIds = images;
+
+// C: ngày bắt đầu kỳ 15, 10 danh mục chi + chưa phân loại, số tiền hàng tỷ
+const accC = randomUUID();
+const catsC = Array.from({ length: 10 }, (_, i) => ({ id: randomUUID(), name: i === 0 ? "Đầu tư bất động sản và các khoản chi lớn kéo dài" : `Danh mục chi ${i + 1}` }));
+const cChanges = [
+  { entity: "appSettings", data: { id: randomUUID(), baseCurrencyCode: "VND", financeMonthStartDay: 15, theme: "system", firstDayOfWeek: 1, ...meta } },
+  { entity: "accounts", data: { id: accC, name: "Tài khoản ngân hàng chính có tên rất dài", type: 2, currencyCode: "VND", openingBalance: 12345678900, includeInTotal: true, sortOrder: 0, isArchived: false, ...meta } },
+  ...catsC.map((c, i) => ({ entity: "categories", data: { id: c.id, name: c.name, type: 1, sortOrder: i, ...meta } })),
+];
+const amountsC = [1250000000, 450000000, 98000000, 45000000, 12000000, 8500000, 3200000, 1500000, 900000, 400000];
+amountsC.forEach((amount, i) =>
+  cChanges.push({ entity: "transactions", data: { id: randomUUID(), type: 1, amount, currencyCode: "VND", accountId: accC, categoryId: catsC[i].id, occurredAt: new Date(Date.now() - (i + 1) * 60_000).toISOString(), note: `Chi C ${i + 1}`, ...meta } }),
+);
+cChanges.push({ entity: "transactions", data: { id: randomUUID(), type: 1, amount: 250000, currencyCode: "VND", accountId: accC, categoryId: null, occurredAt: new Date(Date.now() - 20 * 60_000).toISOString(), note: "Chi C chưa phân loại", ...meta } });
+cChanges.push({ entity: "transactions", data: { id: randomUUID(), type: 2, amount: 2500000000, currencyCode: "VND", accountId: accC, categoryId: null, occurredAt: new Date(Date.now() - 30 * 60_000).toISOString(), note: "Thu C", ...meta } });
+await push(users.c, cChanges);
+const finC = { accountId: accC, categories: catsC.map((c) => c.id), amounts: amountsC };
+
+// H: 1.001 khoản thu chi trải 3 năm, kết thúc trước tháng hiện tại; nhiều dòng trùng thời điểm; một nguồn đã lưu trữ
+const accH = randomUUID();
+const accH2 = randomUUID();
+const inH = randomUUID();
+const outH = randomUUID();
+const hChanges = [
+  { entity: "accounts", data: { id: accH, name: "Ví H", type: 1, currencyCode: "VND", openingBalance: 0, includeInTotal: true, sortOrder: 0, isArchived: false, ...meta } },
+  { entity: "accounts", data: { id: accH2, name: "Ví H đã lưu trữ", type: 1, currencyCode: "VND", openingBalance: 0, includeInTotal: true, sortOrder: 1, isArchived: true, ...meta } },
+  { entity: "categories", data: { id: inH, name: "Thu H", type: 2, sortOrder: 0, ...meta } },
+  { entity: "categories", data: { id: outH, name: "Chi H", type: 1, sortOrder: 1, ...meta } },
+];
+const today = new Date();
+const endH = new Date(today.getFullYear(), today.getMonth(), 1).getTime() - 86_400_000; // trước tháng hiện tại
+const startH = endH - 3 * 365 * 86_400_000;
+let incomeH = 0;
+let expenseH = 0;
+const hIds = [];
+for (let i = 0; i < 1001; i++) {
+  const t = startH + Math.floor(i / 3) * Math.floor((endH - startH) / 334); // mỗi 3 dòng cùng thời điểm
+  const income = i % 4 === 0;
+  const amount = 1000 + i;
+  if (income) incomeH += amount;
+  else expenseH += amount;
+  const id = randomUUID();
+  hIds.push(id);
+  hChanges.push({
+    entity: "transactions",
+    data: { id, type: income ? 2 : 1, amount, currencyCode: "VND", accountId: i % 5 === 0 ? accH2 : accH, categoryId: income ? inH : outH, occurredAt: new Date(t).toISOString(), note: `H#${i}`, ...meta },
+  });
+}
+await push(users.h, hChanges);
+const finH = { count: 1001, income: String(incomeH), expense: String(expenseH), oldestNote: "H#0", firstAt: new Date(startH).toISOString() };
+
 for (const u of Object.values(users)) delete u.token;
-writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB }, null, 2));
+writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH }, null, 2));
 console.log(`Đã dựng dữ liệu thử (run ${run}): ${Object.keys(users).length} tài khoản, vai trò ${Object.keys(roles).join("/")}`);

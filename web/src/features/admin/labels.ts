@@ -8,6 +8,8 @@ export const ACTION_LABEL: Record<string, string> = {
   update_transaction: "Sửa giao dịch",
   create_transaction: "Thêm giao dịch",
   delete_transaction: "Xoá giao dịch",
+  list_images: "Xem danh sách ảnh giao dịch",
+  view_image: "Xem ảnh giao dịch",
 };
 
 export const RESULT_LABEL: Record<string, string> = {

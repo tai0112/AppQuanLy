@@ -36,7 +36,23 @@ public sealed record FinanceLookupsDto(FinanceSettingsDto Settings, List<Account
 public sealed record AccountBalanceDto(Guid Id, string Name, int Type, string CurrencyCode, string? Icon, string? Color, string OpeningBalance, string Balance,
     string? BalanceInBase, bool IncludeInTotal, bool IsArchived, int SortOrder);
 
-public sealed record CategoryTotalDto(Guid? CategoryId, string Name, string? Color, string Amount);
+/// <summary>
+/// Một lát cơ cấu chi theo danh mục gốc. Kind: "category" (CategoryId = danh mục gốc), "uncategorized" (chưa / mất danh mục),
+/// "other" (gộp các nhóm ngoài top — lọc danh sách bằng categoryGroup=other cùng khoảng thời gian). Tổng các lát = tổng chi kỳ.
+/// </summary>
+public sealed record CategoryTotalDto(Guid? CategoryId, string Name, string? Color, string Amount, string Kind = "category", int Count = 0);
+
+/// <summary>Thống kê từng danh mục gốc trong kỳ (cả thu và chi) cho màn Danh mục.</summary>
+public sealed record CategoryStatDto(Guid CategoryId, int Type, string Amount, int Count);
+
+/// <summary>Thu / chi / chênh lệch của một kỳ (kể cả kỳ không phát sinh).</summary>
+public sealed record TrendPointDto(string Key, DateTimeOffset From, DateTimeOffset ToExclusive, string Income, string Expense, string Net, int Count);
+
+/// <summary>Xu hướng nhiều kỳ liền nhau, kỳ cuối = <c>End</c> (khoá "YYYY-MM" theo ngày bắt đầu kỳ của chủ dữ liệu).</summary>
+public sealed record FinanceTrendsDto(string BaseCurrency, int MonthStartDay, List<TrendPointDto> Points, List<string> MissingRateCurrencies, DateTimeOffset ComputedAt);
+
+/// <summary>Ảnh đính kèm giao dịch (metadata). Không có đường dẫn ổ đĩa / id tệp; tải nội dung qua .../images/{id}.</summary>
+public sealed record TransactionImageDto(Guid Id, string MimeType, long Size, int SortOrder, string? Caption, bool Available);
 
 public sealed record FinanceSummaryDto(
     DateTimeOffset From,
@@ -50,7 +66,8 @@ public sealed record FinanceSummaryDto(
     List<AccountBalanceDto>? Accounts,
     List<CategoryTotalDto> TopExpenseCategories,
     List<string> MissingRateCurrencies,
-    DateTimeOffset ComputedAt);
+    DateTimeOffset ComputedAt,
+    List<CategoryStatDto>? CategoryStats = null);
 
 public sealed record TransactionDto(
     Guid Id,
@@ -71,7 +88,8 @@ public sealed record TransactionDto(
     bool Editable,
     string? LockedReason,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    int? ImageCount = null);
 
 public sealed record TransactionPageDto(
     List<TransactionDto> Items,
@@ -81,7 +99,8 @@ public sealed record TransactionPageDto(
     string Income,
     string Expense,
     string BaseCurrency,
-    List<string> MissingRateCurrencies);
+    List<string> MissingRateCurrencies,
+    string Net = "0");
 
 /// <summary>Bộ lọc danh sách giao dịch. Thời điểm có múi giờ (ISO 8601); khoảng [from, toExclusive).</summary>
 public sealed class TransactionQuery
@@ -95,13 +114,23 @@ public sealed class TransactionQuery
     public Guid? CategoryId { get; set; }
     /// <summary>Tìm trong ghi chú.</summary>
     public string? Q { get; set; }
+    /// <summary>Toàn bộ lịch sử: bỏ qua From / ToExclusive (không tự gán tháng hiện tại hay khoảng giả).</summary>
+    public bool AllTime { get; set; }
+    /// <summary>Chỉ giao dịch có ảnh đính kèm còn hiệu lực.</summary>
+    public bool HasImages { get; set; }
+    /// <summary>
+    /// Nhóm danh mục của biểu đồ cơ cấu chi: "uncategorized" (chưa / mất danh mục) hoặc "other" (các nhóm ngoài top của CÙNG khoảng
+    /// From / ToExclusive / AllTime). Chỉ áp dụng cho khoản chi.
+    /// </summary>
+    public string? CategoryGroup { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 30;
     /// <summary>Múi giờ IANA của người xem (vd Asia/Ho_Chi_Minh) — chọn tỷ giá theo ngày địa phương.</summary>
     public string? Tz { get; set; }
 }
 
-public sealed record CreateTransactionRequest(Guid? Id, int Type, string Amount, Guid AccountId, Guid CategoryId, DateTimeOffset OccurredAt, string? Note);
+/// <summary>Thêm giao dịch thu / chi đơn giản. Reason: bắt buộc khi quản trị viên thêm thay người dùng (bỏ qua với cá nhân).</summary>
+public sealed record CreateTransactionRequest(Guid? Id, int Type, string Amount, Guid AccountId, Guid CategoryId, DateTimeOffset OccurredAt, string? Note, string? Reason = null);
 
 /// <summary>Sửa giao dịch đơn giản: gửi đủ các trường sửa được + version đã đọc. Quản trị viên bắt buộc có lý do.</summary>
 public sealed record UpdateTransactionRequest(string Version, int Type, string Amount, Guid AccountId, Guid CategoryId, DateTimeOffset OccurredAt, string? Note, string? Reason);

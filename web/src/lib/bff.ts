@@ -68,3 +68,27 @@ export async function request<T>(url: string, opts: BffOptions = {}): Promise<T>
   }
   throw err;
 }
+
+/**
+ * Tải ảnh qua BFF (cùng cookie phiên, không token / accessId trên URL — accessId đi bằng header). Trả Blob;
+ * lỗi trả JSON như bff(). Người gọi tạo / thu hồi object URL.
+ */
+export async function bffBlob(path: string, opts: Pick<BffOptions, "accessId" | "signal"> = {}): Promise<Blob> {
+  const headers: Record<string, string> = { Accept: "image/*, application/json" };
+  if (opts.accessId) headers["X-Data-Access-Id"] = opts.accessId;
+  let res: Response;
+  try {
+    res = await fetch(new URL("/bff/api" + path, window.location.origin), { headers, signal: opts.signal, credentials: "same-origin", cache: "no-store" });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new BffError(0, "OFFLINE", "Mất kết nối mạng");
+  }
+  if (res.ok && (res.headers.get("content-type") ?? "").startsWith("image/")) return res.blob();
+  const env = (await res.json().catch(() => null)) as { error?: { code: string; message: string } } | null;
+  if (res.status === 401) {
+    const next = encodeURIComponent(window.location.pathname);
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.assign(`/login?expired=1&next=${next}`);
+  }
+  throw new BffError(res.status, env?.error?.code ?? `HTTP_${res.status}`, env?.error?.message ?? "Không tải được ảnh");
+}

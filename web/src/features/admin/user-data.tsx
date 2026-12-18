@@ -18,10 +18,14 @@ import { TransactionsView } from "@/features/finance/transactions-view";
 import { AccountsView } from "@/features/finance/accounts-view";
 import { CategoriesView } from "@/features/finance/categories-view";
 import type { FinanceScope } from "@/features/finance/types";
+import { useLookups } from "@/features/finance/api";
+import { currentPeriodKey } from "@/lib/period";
+import { ALL_TIME, type TxnFilters } from "@/lib/txn-filters";
+import { initials } from "@/components/shell/shell";
 import { AuditsList } from "./audits-list";
 import type { DataAccess, DataCapabilities, DataOwner } from "./types";
 
-type Tab = "overview" | "transactions" | "accounts" | "categories" | "audits";
+type Tab = "transactions" | "overview" | "accounts" | "categories" | "audits";
 
 /**
  * Quản lý dữ liệu của MỘT người dùng. Toàn bộ trạng thái (phiên truy cập, form, bộ lọc, cache) gắn với userId:
@@ -33,7 +37,11 @@ export function UserDataPage({ userId }: { userId: string }) {
   const qc = useQueryClient();
   const [access, setAccess] = useState<DataAccess | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("overview");
+  // Sau khi mở phiên: vào thẳng "Lịch sử thu chi" với "Tất cả thời gian". Kỳ / bộ lọc giữ ở cấp trang → đổi tab rồi quay lại vẫn đúng ngữ cảnh.
+  const [tab, setTab] = useState<Tab>("transactions");
+  const [filters, setFilters] = useState<TxnFilters>(ALL_TIME);
+  const [overviewM, setOverviewM] = useState<string | null>(null);
+  const [categoriesM, setCategoriesM] = useState<string | null>(null);
 
   const owner = useQuery({ queryKey: ["data-owner", userId], queryFn: ({ signal }) => bff<DataOwner>(`/admin/data/users/${userId}`, { signal }), retry: false });
   const caps = useQuery({ queryKey: ["data-caps", session.userId], queryFn: ({ signal }) => bff<DataCapabilities>("/admin/data/capabilities", { signal }) });
@@ -71,32 +79,50 @@ export function UserDataPage({ userId }: { userId: string }) {
     };
   }, [qc, userId]);
 
-  async function exit() {
+  async function exit(to: string) {
     if (access) await bff(`/admin/data/users/${userId}/access/${access.accessId}`, { method: "DELETE" }).catch(() => undefined);
     qc.removeQueries({ queryKey: ["admin", userId] });
     setAccess(null);
-    router.push("/admin/users");
+    router.push(to);
   }
 
-  if (!can("QUAN_TRI.DU_LIEU_GIAO_DICH_XEM")) return <ErrorState error={new BffError(403, "FORBIDDEN", "Bạn chưa được cấp quyền xem dữ liệu người dùng (QUAN_TRI.DU_LIEU_GIAO_DICH_XEM)")} />;
+  if (!can("QUAN_TRI.DU_LIEU_GIAO_DICH_XEM")) return <MissingViewPermission />;
   if (owner.isPending) return <LoadingBlock rows={4} />;
   if (owner.isError) return <ErrorState error={owner.error} onRetry={() => owner.refetch()} />;
   const o = owner.data;
   const ownerLabel = `${o.displayName} (@${o.username})`;
-  const scope: FinanceScope | null = access ? { kind: "admin", ownerId: userId, accessId: access.accessId, canEdit: access.canEdit && access.mode === "edit" } : null;
+  const edit = access?.mode === "edit";
+  const scope: FinanceScope | null = access
+    ? {
+        kind: "admin",
+        ownerId: userId,
+        accessId: access.accessId,
+        canEdit: edit && access.canEdit,
+        canCreate: edit && !!access.canCreate,
+        canDelete: edit && !!access.canDelete,
+        canViewImages: !!access.canViewImages,
+      }
+    : null;
+  const openList = (f: TxnFilters) => (setFilters(f), setTab("transactions"));
+  const writes = scope?.kind === "admin" ? [scope.canCreate && "thêm", scope.canEdit && "sửa", scope.canDelete && "xoá"].filter(Boolean).join(", ") : "";
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="surface sticky top-14 z-10 rounded-2xl border-l-4 border-l-amber-500 p-4 shadow-sm lg:top-2" role="region" aria-label="Đối tượng đang quản lý">
+      <div className="surface sticky top-16 z-10 rounded-2xl border-l-4 border-l-amber-500 p-4 shadow-sm lg:top-2" role="region" aria-label="Đối tượng đang quản lý">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm text-muted">Đang quản lý dữ liệu của</p>
-            <p className="truncate text-lg font-semibold">
-              {o.displayName} <span className="font-normal text-muted">@{o.username}</span>
-            </p>
-            <p className="text-xs text-muted">
-              ID {o.id} · {o.emailMasked} {o.isLocked && <Badge tone="red">Đã khoá</Badge>}
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300" aria-hidden>
+              {initials(o.displayName)}
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs text-muted">Đang xem thu chi của</p>
+              <p className="truncate text-lg font-semibold" data-testid="owner-name">
+                {o.displayName} <span className="font-normal text-muted">@{o.username}</span>
+              </p>
+              <p className="truncate text-xs text-muted">
+                ID {o.id} · {o.emailMasked} {o.isLocked && <Badge tone="red">Đã khoá</Badge>}
+              </p>
+            </div>
           </div>
           <div className="text-sm sm:text-right">
             <p>
@@ -105,7 +131,7 @@ export function UserDataPage({ userId }: { userId: string }) {
             {access ? (
               <>
                 <p>
-                  Chế độ: {access.mode === "edit" ? <Badge tone="amber">Xem & sửa</Badge> : <Badge tone="blue">Chỉ xem</Badge>} · hết hạn {formatDateTime(access.expiresAt)}
+                  Chế độ: {edit ? <Badge tone="amber">Xem & ghi ({writes || "—"})</Badge> : <Badge tone="blue">Chỉ xem</Badge>} · hết hạn {formatDateTime(access.expiresAt)}
                 </p>
                 <p className="max-w-md truncate text-muted" title={access.reason}>
                   Mục đích: {access.reason}
@@ -117,8 +143,11 @@ export function UserDataPage({ userId }: { userId: string }) {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" onClick={exit}>
-            ← Thoát về danh sách
+          <Button variant="secondary" size="sm" onClick={() => exit("/admin/finance")}>
+            ⇄ Đổi người
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => exit("/admin/users")}>
+            {access ? "Kết thúc phiên" : "← Về danh sách người dùng"}
           </Button>
           <Link href="/admin/users" className="sr-only">
             Danh sách người dùng
@@ -140,6 +169,8 @@ export function UserDataPage({ userId }: { userId: string }) {
           onOpened={(a) => {
             setNotice(null);
             setAccess(a);
+            setTab("transactions");
+            setFilters(ALL_TIME);
           }}
         />
       ) : (
@@ -147,23 +178,23 @@ export function UserDataPage({ userId }: { userId: string }) {
           <div role="tablist" aria-label="Dữ liệu" className="flex gap-1 overflow-x-auto rounded-xl surface-2 p-1 text-sm">
             {(
               [
+                ["transactions", "Lịch sử thu chi"],
                 ["overview", "Tổng quan"],
-                ["transactions", "Giao dịch"],
-                ["accounts", "Nguồn tiền"],
+                ["accounts", "Tài khoản / nguồn tiền"],
                 ["categories", "Danh mục"],
                 ...(can("QUAN_TRI.DU_LIEU_NHAT_KY") ? [["audits", "Nhật ký truy cập"]] : []),
               ] as [Tab, string][]
             ).map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === k ? "surface font-medium shadow-sm" : "text-muted"}`}>
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`min-h-10 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === k ? "surface font-medium shadow-sm" : "text-muted"}`}>
                 {label}
               </button>
             ))}
           </div>
           <div role="tabpanel">
-            {tab === "overview" && <OverviewView scope={scope} onOpenList={() => setTab("transactions")} />}
-            {tab === "transactions" && <TransactionsView scope={scope} urlSync={false} ownerLabel={ownerLabel} />}
-            {tab === "accounts" && <AccountsView scope={scope} />}
-            {tab === "categories" && <CategoriesView scope={scope} />}
+            {tab === "transactions" && <TransactionsView scope={scope} filters={filters} onFilters={setFilters} ownerLabel={ownerLabel} />}
+            {tab === "overview" && <PeriodState value={overviewM} onChange={setOverviewM} scope={scope}>{(m, setM) => <OverviewView scope={scope} period={m} onPeriod={setM} onOpen={openList} ownerLabel={ownerLabel} />}</PeriodState>}
+            {tab === "accounts" && <AccountsView scope={scope} onOpen={openList} />}
+            {tab === "categories" && <PeriodState value={categoriesM} onChange={setCategoriesM} scope={scope}>{(m, setM) => <CategoriesView scope={scope} period={m} onPeriod={setM} onOpen={openList} />}</PeriodState>}
             {tab === "audits" && (
               <Card>
                 <AuditsList ownerId={userId} />
@@ -181,7 +212,7 @@ const openSchema = z.object({ reason: z.string().trim().min(5, "Nhập mục đ�
 function OpenAccess({ userId, ownerLabel, caps, onOpened }: { userId: string; ownerLabel: string; caps?: DataCapabilities; onOpened: (a: DataAccess) => void }) {
   const { register, handleSubmit, formState, setError } = useForm<z.infer<typeof openSchema>>({ resolver: zodResolver(openSchema), defaultValues: { reason: "", mode: "view" } });
   const [err, setErr] = useState<string | null>(null);
-  const canEdit = !!caps?.canEdit;
+  const canEdit = !!caps?.writeFeatureEnabled && !!(caps?.canEdit || caps?.canCreate || caps?.canDelete);
   return (
     <Card className="max-w-xl">
       <form
@@ -217,8 +248,12 @@ function OpenAccess({ userId, ownerLabel, caps, onOpened }: { userId: string; ow
             <input type="radio" value="view" {...register("mode")} /> Chỉ xem
           </label>
           <label className={`flex items-center gap-2 ${canEdit ? "" : "text-muted"}`}>
-            <input type="radio" value="edit" disabled={!canEdit} {...register("mode")} /> Xem và sửa giao dịch đơn giản
-            {!caps?.writeFeatureEnabled ? " (đang tắt trên máy chủ)" : !canEdit ? " (chưa được cấp quyền sửa)" : ""}
+            <input type="radio" value="edit" disabled={!canEdit} {...register("mode")} /> Xem và ghi thu / chi đơn giản
+            {!caps?.writeFeatureEnabled
+              ? " (đang tắt trên máy chủ)"
+              : !canEdit
+                ? " (chưa được cấp quyền thêm / sửa / xoá)"
+                : ` (${[caps?.canCreate && "thêm", caps?.canEdit && "sửa", caps?.canDelete && "xoá"].filter(Boolean).join(", ")})`}
           </label>
         </fieldset>
         <div>
@@ -228,5 +263,28 @@ function OpenAccess({ userId, ownerLabel, caps, onOpened }: { userId: string; ow
         </div>
       </form>
     </Card>
+  );
+}
+
+/** Kỳ "YYYY-MM" giữ ở cấp trang (null = kỳ hiện tại theo ngày bắt đầu kỳ của CHỦ DỮ LIỆU, không lấy cài đặt của quản trị viên). */
+function PeriodState({ value, onChange, scope, children }: { value: string | null; onChange: (m: string) => void; scope: FinanceScope; children: (m: string, set: (m: string) => void) => React.ReactNode }) {
+  const lookups = useLookups(scope);
+  if (lookups.isPending) return <LoadingBlock rows={5} />;
+  if (lookups.isError) return <ErrorState error={lookups.error} onRetry={() => lookups.refetch()} />;
+  return <>{children(value ?? currentPeriodKey(lookups.data.settings.monthStartDay), onChange)}</>;
+}
+
+/** Thiếu quyền xem: giải thích đây là cấu hình phân quyền (vai trò ADMIN không tự có quyền dữ liệu người dùng). */
+export function MissingViewPermission() {
+  return (
+    <ErrorState
+      error={
+        new BffError(
+          403,
+          "FORBIDDEN",
+          "Cần quyền QUAN_TRI.DU_LIEU_GIAO_DICH_XEM. Vai trò ADMIN KHÔNG tự có quyền này — người sở hữu hệ thống gán qua Quản trị → Vai trò & phân quyền (thêm _SUA / _TAO / _XOA để ghi, _ANH để xem ảnh), rồi đăng nhập lại hoặc tải lại trang.",
+        )
+      }
+    />
   );
 }
