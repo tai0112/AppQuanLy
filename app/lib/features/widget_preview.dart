@@ -20,6 +20,7 @@ class WidgetPreviewCard extends StatelessWidget {
     this.onRegionTap,
     this.highlight,
     this.scale = 1,
+    this.dark,
   });
 
   final WidgetProfile profile;
@@ -34,6 +35,9 @@ class WidgetPreviewCard extends StatelessWidget {
   final String? highlight;
   final double scale;
 
+  /// Xem thử nền Sáng / Tối của chế độ Tự động (null = theo giao diện app).
+  final bool? dark;
+
   static Size sizeOf(WidgetSize s) => switch (s) {
     WidgetSize.small => const Size(160, 160),
     WidgetSize.medium => const Size(330, 160),
@@ -42,17 +46,24 @@ class WidgetPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = dark ?? Theme.of(context).brightness == Brightness.dark;
     final layout = resolveWidgetLayout(profile, size, data: data, isDark: isDark);
     final th = layout.theme;
     final dim = sizeOf(size);
     final fg = Color(th.fgHex);
-    final pal = _Palette.of(th);
+    final pal = _Palette.of(th, accent: layout.style.accent);
+    final style = layout.style;
+    final pad = (size == WidgetSize.medium ? 12.0 : 14.0) + style.density.extraPadding;
 
-    Widget body = _Body(layout: layout, profile: profile, data: data, pal: pal, region: _region);
+    // Cỡ chữ: nhân toàn bộ chữ của widget (Swift: fs * cỡ gốc + dynamicTypeSize) — "Vừa" giữ nguyên giao diện.
+    Widget body = MediaQuery.withClampedTextScaling(
+      minScaleFactor: style.font.factor,
+      maxScaleFactor: style.font.factor,
+      child: _Body(layout: layout, profile: profile, data: data, pal: pal, region: _region),
+    );
     return Center(
       child: Semantics(
-        label: 'Xem trước widget ${profile.kind.title} cỡ ${size.title}',
+        label: 'Xem trước widget ${layout.kind.title} cỡ ${size.title}',
         container: true,
         child: SizedBox(
           width: dim.width * scale,
@@ -77,9 +88,9 @@ class WidgetPreviewCard extends StatelessWidget {
                 Stack(
                   fit: StackFit.expand,
                   children: [
-                    _art(th),
+                    _art(th, layout),
                     Padding(
-                      padding: EdgeInsets.all(size == WidgetSize.medium ? 12 : 14),
+                      padding: EdgeInsets.all(pad),
                       child: DefaultTextStyle.merge(
                         style: TextStyle(color: fg, fontSize: 12, height: 1.2),
                         child: body,
@@ -122,7 +133,7 @@ class WidgetPreviewCard extends StatelessWidget {
     );
   }
 
-  Widget _art(WidgetThemeId theme) {
+  Widget _art(WidgetThemeId theme, ResolvedWidgetLayout layout) {
     final path = 'assets/widget_art/${theme.id}.jpg';
     final dark = theme == WidgetThemeId.midnight || theme == WidgetThemeId.nightCat;
     final cat = theme == WidgetThemeId.nightCat;
@@ -145,7 +156,9 @@ class WidgetPreviewCard extends StatelessWidget {
                     .createShader(bounds),
             child: Image.asset(path, fit: cat ? BoxFit.contain : BoxFit.cover, alignment: Alignment.bottomRight),
           ),
-        if (profile.kind != WidgetKind.overview) ColoredBox(color: (dark ? Colors.black : Colors.white).withValues(alpha: 0.32)),
+        // Độ phủ nền: mặc định Tổng hợp 0, loại khác 32% (như trước); chỉnh trong Giao diện, giới hạn 0–60% để chữ luôn đọc được.
+        if (layout.style.overlayFor(layout.kind) > 0)
+          ColoredBox(color: (dark ? Colors.black : Colors.white).withValues(alpha: layout.style.overlayFor(layout.kind))),
         if (theme == WidgetThemeId.sakura)
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -162,10 +175,10 @@ class _Palette {
   final Color fg, muted, accent, tint, base, mint, peach;
   final bool dark;
 
-  static _Palette of(WidgetThemeId th) {
+  static _Palette of(WidgetThemeId th, {WidgetAccent? accent}) {
     final fg = Color(th.fgHex);
     final dark = th == WidgetThemeId.midnight || th == WidgetThemeId.nightCat;
-    final accent = switch (th) {
+    final themeAccent = switch (th) {
       WidgetThemeId.morning => const Color(0xff96401a),
       WidgetThemeId.minimal => const Color(0xff146e42),
       WidgetThemeId.sakura => const Color(0xffa31f52),
@@ -174,7 +187,7 @@ class _Palette {
     return _Palette(
       fg,
       fg.withValues(alpha: 0.72),
-      accent,
+      accent == null ? themeAccent : Color(accent.hexFor(darkTheme: dark)),
       Colors.white.withValues(alpha: dark ? 0.13 : 0.56),
       dark ? const Color(0xd10a1930) : const Color(0xd9ffffff),
       dark ? const Color(0xff61fae8) : const Color(0xff035452),
@@ -196,6 +209,9 @@ class _Body extends StatelessWidget {
 
   bool get small => layout.size == WidgetSize.small;
   bool get large => layout.size == WidgetSize.large;
+
+  /// Mật độ: hệ số khoảng cách giữa các khối (Swift `dn`).
+  double get dn => layout.style.density.spacing;
 
   Widget _fit(String value, double font, Color color, {FontWeight weight = FontWeight.w800}) => FittedBox(
     fit: BoxFit.scaleDown,
@@ -221,7 +237,7 @@ class _Body extends StatelessWidget {
             child: OverflowBox(alignment: Alignment.topLeft, minHeight: 0, maxHeight: double.infinity, child: main),
           ),
         ),
-        if (bundle != null) ...[SizedBox(height: large ? 8 : 4), bundle],
+        if (bundle != null) ...[SizedBox(height: (large ? 8 : 4) * dn), bundle],
       ],
     );
   }
@@ -241,7 +257,7 @@ class _Body extends StatelessWidget {
         if (layout.lunar != null) _lunarLine(10.5),
         if (layout.mainPlaceholder != null)
           Text(layout.mainPlaceholder!, maxLines: 2, style: TextStyle(fontSize: 10.5, color: pal.muted))
-        else if (profile.kind == WidgetKind.overview && profile.showLoveOnOverview && data.loveDays != null) ...[
+        else if (layout.kind == WidgetKind.overview && profile.showLoveOnOverview && data.loveDays != null) ...[
           const SizedBox(height: 6),
           _love(),
         ],
@@ -250,7 +266,7 @@ class _Body extends StatelessWidget {
           Text(metric.label, maxLines: 1, style: TextStyle(fontSize: 11, color: pal.muted)),
           Semantics(label: metric.a11y, excludeSemantics: true, child: _fit(metric.value, 20, metric.slot == WidgetSlot.income ? pal.accent : pal.fg)),
         ],
-        if (layout.config.showQuickActions || profile.kind == WidgetKind.quickActions) ...[const SizedBox(height: 6), _pill(layout.background)],
+        if (layout.config.showQuickActions || layout.kind == WidgetKind.quickActions) ...[const SizedBox(height: 6), _pill(layout.background)],
       ],
     );
   }
@@ -315,60 +331,75 @@ class _Body extends StatelessWidget {
   );
 
   // ───────── Vùng chính ─────────
+  /// Vùng con có đích RIÊNG đã gán (ngày / thời tiết / ngày yêu / lịch hẹn). Chưa gán → thuộc vùng chính, bố cục giữ nguyên;
+  /// khớp Swift: chỉ tách Link khi có gán riêng.
+  bool _own(WidgetSlot s) => layout.config.tapActionBySlot.containsKey(s.id) && layout.subTaps.containsKey(s);
+
+  Widget _sub(WidgetSlot slot, Widget child) => _own(slot) ? region(slot.id, layout.subTaps[slot]!, child, fill: false) : child;
+
   Widget _main() {
     final head = large ? 17.0 : (layout.compactMain ? 13.0 : 15.0);
     final children = <Widget>[];
-    if (profile.kind == WidgetKind.overview && !layout.compactMain) {
+    if (layout.kind == WidgetKind.overview && !layout.compactMain) {
       // Mẫu C: số ngày lớn + thứ/tháng + huy hiệu
       final n = data.now;
+      final dateBlock = <Widget>[
+        Text(
+          '${n.day}',
+          style: TextStyle(fontSize: large ? 40 : 28, fontWeight: FontWeight.w800, color: pal.fg, height: 1),
+        ),
+        Container(width: 1, height: large ? 32 : 22, margin: const EdgeInsets.symmetric(horizontal: 7), color: pal.fg.withValues(alpha: 0.35)),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(layout.headline.split(' · ').first, style: const TextStyle(fontWeight: FontWeight.w800)),
+              // Vừa: âm lịch cùng dòng tháng; lớn: dòng riêng (khớp overviewHeader bên Swift)
+              if (!large && layout.lunarShort != null) _scaleLine('Tháng ${n.month} · ${layout.lunarShort}') else Text('Tháng ${n.month}'),
+              if (large && layout.lunar != null) _lunarLine(12),
+            ],
+          ),
+        ),
+      ];
       children.add(
         Row(
           children: [
-            Text(
-              '${n.day}',
-              style: TextStyle(fontSize: large ? 40 : 28, fontWeight: FontWeight.w800, color: pal.fg, height: 1),
-            ),
-            Container(width: 1, height: large ? 32 : 22, margin: const EdgeInsets.symmetric(horizontal: 7), color: pal.fg.withValues(alpha: 0.35)),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(layout.headline.split(' · ').first, style: const TextStyle(fontWeight: FontWeight.w800)),
-                  // Vừa: âm lịch cùng dòng tháng; lớn: dòng riêng (khớp overviewHeader bên Swift)
-                  if (!large && layout.lunarShort != null) _scaleLine('Tháng ${n.month} · ${layout.lunarShort}') else Text('Tháng ${n.month}'),
-                  if (large && layout.lunar != null) _lunarLine(12),
-                ],
-              ),
-            ),
+            if (_own(WidgetSlot.date))
+              Flexible(
+                flex: 2,
+                child: _sub(WidgetSlot.date, Row(mainAxisSize: MainAxisSize.min, children: dateBlock)),
+              )
+            else
+              ...dateBlock,
             const Spacer(),
             Flexible(child: _badgeRow()),
           ],
         ),
       );
     } else {
+      final dated = layout.kind == WidgetKind.overview || layout.kind == WidgetKind.schedule;
+      final title = layout.compactMain && layout.lunarShort != null
+          ? _scaleLine(
+              '${layout.headline} · ${layout.lunarShort}',
+              style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
+            )
+          : Text(
+              layout.headline,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
+            );
       children.add(
         Row(
           children: [
-            Expanded(
-              // Cỡ vừa chật: âm lịch gọn nối cùng dòng ngày (khớp Swift); còn lại là dòng riêng bên dưới.
-              child: layout.compactMain && layout.lunarShort != null
-                  ? _scaleLine(
-                      '${layout.headline} · ${layout.lunarShort}',
-                      style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
-                    )
-                  : Text(
-                      layout.headline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
-                    ),
-            ),
-            if (profile.kind == WidgetKind.overview) Flexible(child: _badgeRow()),
+            // Cỡ vừa chật: âm lịch gọn nối cùng dòng ngày (khớp Swift); còn lại là dòng riêng bên dưới.
+            Expanded(child: dated ? _sub(WidgetSlot.date, title) : title),
+            if (layout.kind == WidgetKind.overview) Flexible(child: _badgeRow()),
           ],
         ),
       );
     }
-    if (layout.lunar != null && !layout.compactMain && profile.kind != WidgetKind.overview) children.add(_lunarLine(large ? 12 : 11));
+    if (layout.lunar != null && !layout.compactMain && layout.kind != WidgetKind.overview) children.add(_sub(WidgetSlot.date, _lunarLine(large ? 12 : 11)));
     if (layout.mainPlaceholder != null) {
       children.add(Text(layout.mainPlaceholder!, maxLines: 2, style: TextStyle(fontSize: 11, color: pal.muted)));
     } else {
@@ -383,20 +414,16 @@ class _Body extends StatelessWidget {
         );
       }
       if (layout.agenda.isNotEmpty) {
-        if (large && profile.kind == WidgetKind.overview) {
-          children.add(
+        final lines = <Widget>[
+          if (large && layout.kind == WidgetKind.overview)
             Text(
               'LỊCH HÔM NAY',
               style: TextStyle(fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w800, color: pal.mint),
             ),
-          );
-        }
-        for (var i = 0; i < layout.agenda.length; i++) {
-          final tint = i.isEven ? pal.mint : pal.peach;
-          children.add(
+          for (var i = 0; i < layout.agenda.length; i++)
             Row(
               children: [
-                Container(width: 3, height: 12, margin: const EdgeInsets.only(right: 6), color: tint),
+                Container(width: 3, height: 12, margin: const EdgeInsets.only(right: 6), color: i.isEven ? pal.mint : pal.peach),
                 Expanded(
                   child: Text(
                     layout.agenda[i],
@@ -407,11 +434,23 @@ class _Body extends StatelessWidget {
                 ),
               ],
             ),
-          );
-        }
+        ];
+        children.add(_sub(WidgetSlot.agenda, Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: lines)));
       }
-      if (profile.kind == WidgetKind.finance) children.addAll(_financeMain());
-      if (profile.kind == WidgetKind.jars && !layout.compactMain && data.jars.isNotEmpty) {
+      for (final e in layout.extras) {
+        children.add(
+          Text(
+            e,
+            key: const Key('wp-extra'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: pal.accent),
+          ),
+        );
+      }
+      if (layout.kind == WidgetKind.finance) children.addAll(_financeMain());
+      if (layout.showChart) children.add(_chart());
+      if (layout.kind == WidgetKind.jars && layout.showProgress && !layout.compactMain && data.jars.isNotEmpty) {
         final j = data.jars.where((x) => x.id == profile.jarId).firstOrNull ?? data.jars.first;
         children.add(
           Padding(
@@ -423,29 +462,41 @@ class _Body extends StatelessWidget {
           ),
         );
       }
-      if (profile.kind == WidgetKind.quickActions && layout.buttons.isEmpty && !layout.hasMoney) {
+      if (layout.kind == WidgetKind.quickActions && layout.buttons.isEmpty && !layout.hasMoney) {
         children.add(Text('Bật hàng nút trong mục Thao tác nhanh', style: TextStyle(fontSize: 11, color: pal.muted)));
       }
     }
-    if (layout.builtInButtons) {
-      // Nút có sẵn của mẫu chuyên biệt (chỉ khi hàng nút tắt — không vẽ hai lần)
-      final ids = profile.kind == WidgetKind.finance ? const ['income', 'expense'] : const ['jarDeposit'];
-      children.add(const SizedBox(height: 6));
-      children.add(
+    final content = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children);
+    final quickFill = layout.kind == WidgetKind.quickActions && !layout.hasMoney && layout.buttons.isNotEmpty;
+    if (quickFill) return const SizedBox.shrink(); // Thao tác nhanh: lưới nút lấp khung (vẽ ở _bundle)
+    final main = region('main', layout.mainTap, content, fill: false);
+    if (!layout.builtInButtons) return main;
+    // Nút có sẵn của mẫu chuyên biệt (chỉ khi hàng nút tắt — không vẽ hai lần); tách khỏi vùng chính như Swift (không lồng Link).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        main,
+        const SizedBox(height: 6),
         Row(
           children: [
-            for (final id in ids)
+            for (final b in layout.builtIns)
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: region(
-                    'builtin-$id',
-                    ResolvedTap(id, jarId: id == 'jarDeposit' ? layout.background.jarId : null),
+                    'builtin-${b.actionId}',
+                    b,
                     Container(
                       padding: const EdgeInsets.symmetric(vertical: 5),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(color: pal.accent.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(20)),
-                      child: Text(id == 'income' ? '+ Thu' : (id == 'expense' ? '− Chi' : '+ Nạp tiền'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      child: Text(switch (b.actionId) {
+                        'income' => '+ Thu',
+                        'expense' => '− Chi',
+                        'compose' => '✎ Soạn bài',
+                        _ => '+ Nạp tiền',
+                      }, style: const TextStyle(fontWeight: FontWeight.w700)),
                     ),
                     fill: false,
                   ),
@@ -453,12 +504,33 @@ class _Body extends StatelessWidget {
               ),
           ],
         ),
-      );
-    }
-    final quickFill = profile.kind == WidgetKind.quickActions && !layout.hasMoney && layout.buttons.isNotEmpty;
-    final content = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children);
-    if (quickFill) return const SizedBox.shrink(); // Thao tác nhanh: lưới nút lấp khung (vẽ ở _bundle)
-    return region('main', layout.mainTap, content, fill: false);
+      ],
+    );
+  }
+
+  /// Biểu đồ chi 7 ngày (Tài chính lớn) — dữ liệu minh hoạ cố định trong preview, Swift vẽ từ `finance.daily7`.
+  Widget _chart() {
+    const bars = [0.35, 0.6, 0.2, 0.8, 0.45, 1.0, 0.3];
+    return Padding(
+      key: const Key('wp-chart'),
+      padding: const EdgeInsets.only(top: 6),
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final v in bars)
+              Expanded(
+                child: Container(
+                  height: 40 * v,
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  decoration: BoxDecoration(color: pal.accent, borderRadius: BorderRadius.circular(3)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _badgeRow() => FittedBox(
@@ -469,16 +541,31 @@ class _Body extends StatelessWidget {
 
   List<Widget> _badges() => [
     if (profile.showWeatherOnOverview && data.weatherTemp != null) ...[
-      Icon(Icons.cloud_rounded, size: 13, color: pal.fg),
-      const SizedBox(width: 3),
-      Text(data.weatherTemp!, style: const TextStyle(fontWeight: FontWeight.w700)),
+      _sub(
+        WidgetSlot.weather,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_rounded, size: 13, color: pal.fg),
+            const SizedBox(width: 3),
+            Text(data.weatherTemp!, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+      ),
       const SizedBox(width: 6),
     ],
-    if (profile.showLoveOnOverview && data.loveDays != null) ...[
-      const Icon(Icons.favorite, size: 13, color: Color(0xffff5a82)),
-      const SizedBox(width: 3),
-      Text('${data.loveDays} ngày', style: const TextStyle(fontWeight: FontWeight.w700)),
-    ],
+    if (profile.showLoveOnOverview && data.loveDays != null)
+      _sub(
+        WidgetSlot.love,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.favorite, size: 13, color: Color(0xffff5a82)),
+            const SizedBox(width: 3),
+            Text('${data.loveDays} ngày', style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+      ),
   ];
 
   /// Tài chính: tiền LÀ nội dung chính (dùng lại thẻ có sẵn, không vẽ thêm cụm tiền).
@@ -538,7 +625,7 @@ class _Body extends StatelessWidget {
   // ───────── Cụm tiền + hàng nút ─────────
   Widget? _bundle() {
     final money = layout.hasMoney && !layout.moneyInMain ? _money() : null;
-    final quickFill = profile.kind == WidgetKind.quickActions && !layout.hasMoney && layout.buttons.isNotEmpty;
+    final quickFill = layout.kind == WidgetKind.quickActions && !layout.hasMoney && layout.buttons.isNotEmpty;
     final dock = layout.buttons.isEmpty ? null : _dock(fillTiles: quickFill);
     if (money == null && dock == null) return null;
     final parts = layout.buttonsAbove ? [?dock, ?money] : [?money, ?dock];
@@ -546,7 +633,7 @@ class _Body extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (var i = 0; i < parts.length; i++) ...[if (i > 0) SizedBox(height: large ? 8 : 4), parts[i]],
+        for (var i = 0; i < parts.length; i++) ...[if (i > 0) SizedBox(height: (large ? 8 : 4) * dn), parts[i]],
       ],
     );
   }
@@ -588,7 +675,7 @@ class _Body extends StatelessWidget {
       );
     }
     if (layout.cards.isNotEmpty) {
-      if (rows.isNotEmpty) rows.add(SizedBox(height: large ? 6 : 3));
+      if (rows.isNotEmpty) rows.add(SizedBox(height: (large ? 6 : 3) * dn));
       rows.add(
         Row(
           children: [
@@ -653,12 +740,12 @@ class _Body extends StatelessWidget {
     for (var i = 0; i < layout.buttons.length; i += cols) {
       rows.add([for (var j = i; j < i + cols && j < layout.buttons.length; j++) j]);
     }
-    final tall = fillTiles ? (large ? (rows.length == 1 ? 120.0 : 64.0) : 100.0) : null;
+    final tall = fillTiles ? (large ? (rows.length == 1 || cols == 2 ? 120.0 : 64.0) : 100.0) : null;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (var r = 0; r < rows.length; r++) ...[
-          if (r > 0) SizedBox(height: large ? 6 : 4),
+          if (r > 0) SizedBox(height: (large ? 6 : 4) * dn),
           Row(
             children: [
               for (var k = 0; k < cols; k++) ...[
@@ -675,6 +762,7 @@ class _Body extends StatelessWidget {
   Widget _tile(int index, double? height) {
     final tap = layout.buttons[index];
     final a = tap.action;
+    final label = layout.buttonLabel(index);
     return region(
       'button${index + 1}',
       tap,
@@ -690,16 +778,21 @@ class _Body extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(widgetActionIcon(a.id), size: height != null ? 24 : (large ? 16 : 14), color: pal.accent),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                a.label,
-                maxLines: 1,
-                style: TextStyle(fontSize: large ? 11 : 9.5, fontWeight: FontWeight.w700),
-              ),
+            Semantics(
+              label: a.a11y,
+              child: Icon(widgetActionIcon(a.id), size: height != null ? 24 : (large ? 16 : 14) * (layout.showButtonLabels ? 1 : 1.4), color: pal.accent),
             ),
+            if (layout.showButtonLabels) ...[
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: large ? 11 : 9.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
           ],
         ),
       ),

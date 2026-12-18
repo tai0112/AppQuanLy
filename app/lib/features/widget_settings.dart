@@ -118,6 +118,7 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
     final defaultId = WidgetConfigStore.defaultProfileId(store, profiles);
     final scheme = Theme.of(context).colorScheme;
     final activeProfile = profiles.firstWhere((p) => p.id == defaultId, orElse: () => profiles.first);
+    final sampleData = WidgetData.sample(lunarPrefs: ref.watch(lunarPrefsProvider));
 
     return Scaffold(
       appBar: AppBar(title: const Text('Widget màn hình chính')),
@@ -152,18 +153,10 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
                 onTap: () => _editProfile(p, isNew: false),
                 child: Row(
                   children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: [Color(p.theme.bgHex), Color(p.theme.bg2Hex)]),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: scheme.outlineVariant),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        p.theme.code,
-                        style: TextStyle(color: Color(p.theme.fgHex), fontWeight: FontWeight.w800),
+                    // Hình thu nhỏ: chính bản xem trước cỡ vừa của cấu hình (cùng nền, loại, số tiền và nút), không chạm được.
+                    ExcludeSemantics(
+                      child: IgnorePointer(
+                        child: WidgetPreviewCard(profile: p, size: WidgetSize.medium, data: sampleData, scale: 0.3),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -188,7 +181,7 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
                             ],
                           ),
                           Text(
-                            '${p.kind.title} · ${p.themeMode == WidgetThemeMode.auto ? 'Tự động Sáng/Tối' : p.theme.title}${p.hideMoney ? ' · Ẩn tiền' : ''}${p.privacyMode ? ' · Riêng tư' : ''}',
+                            '${{for (final s in WidgetSize.values) p.kindFor(s).title}.join(' / ')} · ${p.themeMode == WidgetThemeMode.auto ? 'Tự động Sáng/Tối' : p.theme.title}${p.hideMoney ? ' · Ẩn tiền' : ''}${p.privacyMode ? ' · Riêng tư' : ''}',
                             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                           ),
                         ],

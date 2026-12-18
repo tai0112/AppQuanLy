@@ -29,48 +29,259 @@
       "theme": "sakura",
       "schemaVersion": 3,
       "sizes": {
-        "small": { "showMoneyBlock": true, "moneyMetric": "balance", "defaultAction": "camera" },
+        "small": {
+          "showMoneyBlock": true,
+          "moneyMetric": "balance",
+          "defaultAction": "camera"
+        },
         "medium": {
           "showQuickActions": true,
-          "quickActionIds": ["expense", "camera", "income", "event"],
+          "quickActionIds": [
+            "expense",
+            "camera",
+            "income",
+            "event"
+          ],
           "showMoneyBlock": true,
           "showBalance": true,
           "moneyMetric": "both",
           "quickPlacement": "below",
-          "tapActionBySlot": { "expense": "transactions", "income": "stats" }
+          "tapActionBySlot": {
+            "expense": "transactions",
+            "income": "stats"
+          }
         },
         "large": {
           "showQuickActions": true,
-          "quickActionIds": ["expense", "income", "camera", "event", "chat", "grocery", "nope", "jarDetail"],
+          "quickActionIds": [
+            "expense",
+            "income",
+            "camera",
+            "event",
+            "chat",
+            "grocery",
+            "nope",
+            "jarDetail"
+          ],
           "showMoneyBlock": true,
           "showBalance": false,
           "moneyMetric": "expense",
           "quickPlacement": "above",
-          "tapActionBySlot": { "balance": "stats", "main": "schedule", "evil": "home" }
+          "tapActionBySlot": {
+            "balance": "stats",
+            "main": "schedule",
+            "evil": "home"
+          }
+        }
+      }
+    },
+    {
+      "id": "v3-gaps",
+      "name": "Loại theo cỡ · giao diện · vùng ngày",
+      "kind": "weather",
+      "theme": "morning",
+      "schemaVersion": 3,
+      "sizes": {
+        "small": {
+          "kind": "love",
+          "showMoneyBlock": false,
+          "moneyMetric": "expense"
+        },
+        "medium": {
+          "kind": "weather",
+          "showQuickActions": true,
+          "quickActionIds": [
+            "expense",
+            "income",
+            "camera",
+            "event"
+          ],
+          "showMoneyBlock": true,
+          "moneyMetric": "both",
+          "incomeFirst": true,
+          "compactMoney": true,
+          "style": {
+            "font": "large",
+            "density": "compact",
+            "accent": "sky",
+            "overlay": 15
+          },
+          "options": {
+            "weather.minMax": true
+          },
+          "buttonLabels": {
+            "camera": "Bill"
+          }
+        },
+        "large": {
+          "kind": "schedule",
+          "showQuickActions": false,
+          "showMoneyBlock": false,
+          "options": {
+            "schedule.lines": "5"
+          },
+          "tapActionBySlot": {
+            "date": "event",
+            "agenda": "schedule"
+          }
         }
       }
     }
   ],
   "expected": {
     "legacy-overview": {
-      "small": { "buttons": [], "money": ["expense"], "balance": false, "background": "home" },
-      "medium": { "buttons": [], "money": ["expense", "income"], "balance": false, "buttonsAbove": false, "background": "home" },
-      "large": { "buttons": [], "money": ["expense", "income"], "balance": false, "buttonsAbove": false, "background": "home" }
+      "small": {
+        "buttons": [],
+        "money": [
+          "expense"
+        ],
+        "balance": false,
+        "background": "home"
+      },
+      "medium": {
+        "buttons": [],
+        "money": [
+          "expense",
+          "income"
+        ],
+        "balance": false,
+        "buttonsAbove": false,
+        "background": "home"
+      },
+      "large": {
+        "buttons": [],
+        "money": [
+          "expense",
+          "income"
+        ],
+        "balance": false,
+        "buttonsAbove": false,
+        "background": "home"
+      }
     },
     "legacy-balance-only": {
-      "small": { "buttons": [], "money": [], "balance": true, "background": "weather" },
-      "medium": { "buttons": [], "money": [], "balance": true, "buttonsAbove": false, "background": "weather" },
-      "large": { "buttons": [], "money": [], "balance": true, "buttonsAbove": false, "background": "weather" }
+      "small": {
+        "buttons": [],
+        "money": [],
+        "balance": true,
+        "background": "weather"
+      },
+      "medium": {
+        "buttons": [],
+        "money": [],
+        "balance": true,
+        "buttonsAbove": false,
+        "background": "weather"
+      },
+      "large": {
+        "buttons": [],
+        "money": [],
+        "balance": true,
+        "buttonsAbove": false,
+        "background": "weather"
+      }
     },
     "legacy-quick": {
-      "small": { "buttons": [], "money": [], "balance": false, "background": "scan" },
-      "medium": { "buttons": ["income", "expense", "scan", "event"], "money": [], "balance": false, "buttonsAbove": false, "background": "home" },
-      "large": { "buttons": ["income", "expense", "scan", "event"], "money": [], "balance": false, "buttonsAbove": false, "background": "home" }
+      "small": {
+        "buttons": [],
+        "money": [],
+        "balance": false,
+        "background": "scan"
+      },
+      "medium": {
+        "buttons": [
+          "income",
+          "expense",
+          "scan",
+          "event"
+        ],
+        "money": [],
+        "balance": false,
+        "buttonsAbove": false,
+        "background": "home"
+      },
+      "large": {
+        "buttons": [
+          "income",
+          "expense",
+          "scan",
+          "event"
+        ],
+        "money": [],
+        "balance": false,
+        "buttonsAbove": false,
+        "background": "home"
+      }
     },
     "v3-proof": {
-      "small": { "buttons": [], "money": [], "balance": true, "background": "camera" },
-      "medium": { "buttons": ["expense", "camera", "income", "event"], "money": ["expense", "income"], "balance": true, "buttonsAbove": false, "background": "home" },
-      "large": { "buttons": ["expense", "income", "camera", "event", "chat", "grocery"], "money": ["expense"], "balance": false, "buttonsAbove": true, "background": "home" }
+      "small": {
+        "buttons": [],
+        "money": [],
+        "balance": true,
+        "background": "camera"
+      },
+      "medium": {
+        "buttons": [
+          "expense",
+          "camera",
+          "income",
+          "event"
+        ],
+        "money": [
+          "expense",
+          "income"
+        ],
+        "balance": true,
+        "buttonsAbove": false,
+        "background": "home"
+      },
+      "large": {
+        "buttons": [
+          "expense",
+          "income",
+          "camera",
+          "event",
+          "chat",
+          "grocery"
+        ],
+        "money": [
+          "expense"
+        ],
+        "balance": false,
+        "buttonsAbove": true,
+        "background": "home"
+      }
+    },
+    "v3-gaps": {
+      "small": {
+        "kind": "love",
+        "buttons": [],
+        "money": [],
+        "balance": false,
+        "background": "love"
+      },
+      "medium": {
+        "kind": "weather",
+        "buttons": [
+          "expense",
+          "income",
+          "camera",
+          "event"
+        ],
+        "money": [
+          "income",
+          "expense"
+        ],
+        "balance": false,
+        "background": "weather"
+      },
+      "large": {
+        "kind": "schedule",
+        "buttons": [],
+        "money": [],
+        "balance": false,
+        "background": "schedule"
+      }
     }
   },
   "uris": {
@@ -78,6 +289,9 @@
     "v3-proof.large.button2": "lhtmoney://tx/add?type=2&homeWidget",
     "v3-proof.medium.balance": "lhtmoney://accounts?homeWidget",
     "v3-proof.medium.expense": "lhtmoney://tx/list?homeWidget",
-    "v3-proof.large.main": "lhtmoney://schedule/open?homeWidget"
+    "v3-proof.large.main": "lhtmoney://schedule/open?homeWidget",
+    "v3-gaps.large.date": "lhtmoney://schedule/add?homeWidget",
+    "v3-gaps.large.agenda": "lhtmoney://schedule/open?homeWidget",
+    "v3-gaps.large.main": "lhtmoney://schedule/open?homeWidget"
   }
 }

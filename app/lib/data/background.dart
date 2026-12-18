@@ -141,6 +141,27 @@ class WidgetRuntimeCache {
 }
 
 /// Dữ liệu chuẩn bị ghi xuống Home Widget (tách hàm thuần để dễ kiểm thử trên mọi nền tảng).
+///
+/// ── Hợp đồng khoá cho widget Android (bước sau — Kotlin chưa đọc các khoá V3; KHÔNG đổi tên / xoá khoá đã phát hành) ──
+/// `widget_payload_v2` (JSON):
+///   v=2, profileSchema=3, updatedAt, expiresAt, loggedIn, globalHideMoney, defaultProfileId
+///   profiles[]: id, name, kind (loại chung = loại cỡ vừa), themeMode, theme, lightTheme, darkTheme, hideMoney, privacyMode,
+///     jarId?, quickAction (cỡ nhỏ cũ), showWeatherOnOverview, showLoveOnOverview, showLunar? (thiếu = kế thừa lunar.showHome/showSchedule)
+///     schemaVersion?, sizes? { small|medium|large: {
+///       kind?            loại riêng của cỡ (thiếu → profiles[].kind)
+///       showQuickActions, quickActionIds[] (ID WidgetActions, vừa ≤ 4, lớn ≤ 8), quickPlacement below|above,
+///       showMoneyBlock, showBalance, moneyMetric (vừa/lớn both|expense|income; nhỏ expense|income|balance),
+///       incomeFirst?, compactMoney?, buttonLabels? {id: nhãn ≤ 12 ký tự},
+///       tapActionBySlot { main|balance|expense|income|date|weather|love|agenda: ID } (thiếu → mặc định vùng),
+///       defaultAction? (đích nền / đích duy nhất cỡ nhỏ), templateId?,
+///       style? { font small|normal|large, density compact|normal|roomy, accent? mint|coral|gold|sky|rose|violet, overlay? 0–60 (%) },
+///       options? { "loại.trường": bool|chuỗi } — danh mục & mặc định: WidgetOptions.all (lib/data/widget_config.dart)
+///     } }  — thiếu `sizes` / thiếu cỡ = cấu hình cũ (WidgetSizeConfig.legacy), giữ nguyên giao diện & đích cũ.
+///   overview / finance: monthLabel, monthEnd, monthExpense, monthIncome, totalBalance, balanceKnown,
+///     monthExpenseShort, monthIncomeShort, totalBalanceShort, monthNet, monthNetShort (đã che khi globalHideMoney), daily7, balanceTrend
+///   schedule { todayIso, month, year, monthEventDays[], events "yyyy-MM-dd|HH:mm|tiêu đề\n…" }, love {…}, weather {…|null}, streak {…|null},
+///   jars[] { id, name, saved, savedText, target, targetText, remainingText, pct, pctInt, hasTarget }, lunar { v, from, days, showHome, showSchedule, byDate }
+/// URI chạm: WidgetActions.uriFor (iOS `lhtmoney://…?homeWidget`); Android giữ `lhtmoney://app/…` — WidgetActions.parse nhận cả hai.
 @visibleForTesting
 Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherForecast? weather, String? weatherLabel, PostStreakState? streak}) {
   final clock = now ?? DateTime.now();
@@ -213,6 +234,7 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
       'savedText': globalHideMoney ? '••••••' : f.money(saved, j.currencyCode),
       'target': globalHideMoney ? 0.0 : j.target,
       'targetText': globalHideMoney ? '••••••' : (j.target > 0 ? f.money(j.target, j.currencyCode) : ''),
+      'remainingText': globalHideMoney ? '••••••' : (j.target > 0 ? f.money((j.target - saved).clamp(0, double.infinity), j.currencyCode) : ''),
       'pct': pct,
       'pctInt': (pct * 100).round(),
       'hasTarget': j.target > 0,
@@ -274,6 +296,16 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
   // Số dư: cùng nguồn với Tổng quan (Finance.totalBalance). Chưa có tài khoản tính vào tổng → THIẾU (widget hiện "Chưa đồng bộ"),
   // không phải 0. Giữ chuỗi totalBalance cho Android / bản widget cũ.
   final balanceKnown = widgetBalanceKnown(f);
+  final net = t.income - t.expense;
+  String hideOr(String v) => globalHideMoney ? '••••••' : v;
+  // Số rút gọn + chênh lệch tháng (thu − chi của THÁNG, chỉ cho dòng "Chênh lệch" — không bao giờ dùng làm số dư).
+  final short = {
+    'monthExpenseShort': hideOr(Fmt.compact(t.expense)),
+    'monthIncomeShort': hideOr(Fmt.compact(t.income)),
+    'totalBalanceShort': hideOr(Fmt.compact(f.totalBalance)),
+    'monthNet': hideOr(f.money(net, null, true)),
+    'monthNetShort': hideOr('${net >= 0 ? '+' : ''}${Fmt.compact(net)}'),
+  };
 
   final payloadV2 = {
     'v': 2,
@@ -293,6 +325,7 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
       'balanceKnown': balanceKnown,
       'loveStart': love == null ? '' : day(love.startDate),
       'loveDays': love == null ? 0 : Love.days(love.startDate),
+      ...short,
     },
     'finance': {
       'totalBalance': globalHideMoney ? '••••••' : f.money(f.totalBalance),
@@ -301,6 +334,7 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
       'monthIncome': globalHideMoney ? '••••••' : f.money(t.income),
       'daily7': daily7,
       'balanceTrend': balanceTrend,
+      ...short,
     },
     'schedule': {'todayIso': day(today), 'month': today.month, 'year': today.year, 'monthEventDays': (monthEventDays.toList()..sort()), 'events': lines},
     'love': {

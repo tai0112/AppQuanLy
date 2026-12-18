@@ -234,6 +234,8 @@ void main() {
     expect(st(t).draft.sizeConfig(WidgetSize.large).quickActionIds[1], 'camera');
 
     // Đổi nền không đổi thứ tự nút
+    await t.ensureVisible(find.byKey(const Key('we-theme-sakura')));
+    await settle(t);
     await t.tap(find.byKey(const Key('we-theme-sakura')));
     await settle(t);
     expect(st(t).draft.theme, WidgetThemeId.sakura);
@@ -264,6 +266,59 @@ void main() {
     expect(find.descendant(of: find.byKey(const Key('we-preview')), matching: find.text(kWidgetNotSynced)), findsOneWidget);
     expect(find.byKey(const ValueKey('wp-button4')), findsOneWidget);
     expect(find.byType(WidgetPreviewCard), findsOneWidget);
+    await flushIo(t);
+  });
+
+  testWidgets('loại theo cỡ, giao diện, tuỳ chọn loại và vùng chạm ngày qua UI: preview cập nhật ngay, chỉ ghi kho khi Lưu', (t) async {
+    final p = WidgetProfile.fresh(id: 'g', name: 'G');
+    await t.runAsync(() async => WidgetConfigStore.save(store, [p]));
+    final before = store.meta('widgetProfilesV1');
+    await open(t, p);
+
+    // Cỡ vừa → Thời tiết; cỡ lớn vẫn Tổng hợp
+    await t.tap(find.byKey(const Key('we-kind-weather')));
+    await settle(t);
+    expect(st(t).draft.kindFor(WidgetSize.medium), WidgetKind.weather);
+    expect(st(t).draft.kindFor(WidgetSize.large), WidgetKind.overview);
+    expect(previewButtons(t), hasLength(4));
+
+    // Giao diện: cỡ chữ lớn + màu nhấn (preview vẽ lại, không ghi kho)
+    for (final k in ['we-font', 'we-accent-sky']) {
+      await t.ensureVisible(find.byKey(Key(k)));
+      await settle(t);
+    }
+    await t.tap(find.descendant(of: find.byKey(const Key('we-font')), matching: find.text('Lớn')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('we-accent-sky')));
+    await settle(t);
+    expect(st(t).cfg.style.font, WidgetFontScale.large);
+    expect(st(t).cfg.style.accent, WidgetAccent.sky);
+    expect(store.meta('widgetProfilesV1'), before, reason: 'không ghi kho khi đang chỉnh');
+
+    // Tuỳ chọn Thời tiết (Cao / thấp) và vùng chạm ngày ở cỡ lớn (Tổng hợp)
+    st(t).setOption('weather.minMax', true);
+    await t.tap(find.byKey(const Key('we-size-large')));
+    await settle(t);
+    st(t).updateSize(st(t).cfg.withSlot(WidgetSlot.date, 'schedule'));
+    await t.pump();
+    await t.tap(find.byKey(const Key('we-mode-try')));
+    await settle(t);
+    await t.tap(find.byKey(const ValueKey('wp-date')));
+    await settle(t);
+    expect(t.widget<Text>(find.byKey(const Key('we-hint'))).data, contains('/schedule'));
+    expect(store.meta('widgetProfilesV1'), before);
+
+    // Hoàn tác bước cuối (vùng ngày) rồi lưu
+    st(t).undo();
+    await t.pump();
+    expect(st(t).cfg.tapActionBySlot.containsKey('date'), isFalse);
+    await t.runAsync(() => st(t).save());
+    await settle(t);
+    final saved = WidgetConfigStore.load(store).single;
+    expect(saved.kindFor(WidgetSize.medium), WidgetKind.weather);
+    expect(saved.kindFor(WidgetSize.large), WidgetKind.overview);
+    expect(saved.sizeConfig(WidgetSize.medium).style.accent, WidgetAccent.sky);
+    expect(saved.sizeConfig(WidgetSize.medium).flag('weather.minMax'), isTrue);
     await flushIo(t);
   });
 }

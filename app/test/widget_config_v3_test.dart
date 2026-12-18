@@ -351,7 +351,7 @@ void main() {
       expect(swift, isNot(contains('?? "0 ₫"\n        var income')));
       // Giới hạn nút 4 / 8 và lưới tối đa 4 cột
       expect(swift, contains('max: large ? 8 : 4'));
-      expect(swift, contains('min(4, max(1, items.count))'));
+      expect(swift, contains('min(4, max(1, n))'));
       // Cỡ nhỏ: không Link (một đích chung)
       expect(swift, contains('if family == .systemSmall { return nil }'));
     });

@@ -21,7 +21,11 @@ bool widgetKindHasLunar(WidgetKind k) => k == WidgetKind.overview || k == Widget
 bool widgetLunarInherited(WidgetKind k, LunarPrefs prefs) => k == WidgetKind.schedule ? prefs.showSchedule : prefs.showHome;
 
 /// Bật dòng âm cho profile (null = kế thừa). Loại khác Tổng hợp / Lịch trình luôn tắt.
-bool widgetLunarEnabled(WidgetProfile p, LunarPrefs prefs) => widgetKindHasLunar(p.kind) && (p.showLunar ?? widgetLunarInherited(p.kind, prefs));
+/// [kind] = loại của cỡ đang vẽ (mỗi cỡ có thể chọn loại riêng); thiếu → loại chung của profile.
+bool widgetLunarEnabled(WidgetProfile p, LunarPrefs prefs, {WidgetKind? kind}) {
+  final k = kind ?? p.kind;
+  return widgetKindHasLunar(k) && (p.showLunar ?? widgetLunarInherited(k, prefs));
+}
 
 /// Nhãn gọn cho dòng chật (cỡ vừa một dòng): `6/11 ÂL`, `15/6 nhuận ÂL` — cùng ngày với [LunarCalendar.fullLabel].
 String widgetLunarShortOf(LunarDate l) => '${l.day}/${l.month}${l.leap ? ' nhuận' : ''} ÂL';

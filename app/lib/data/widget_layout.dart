@@ -49,6 +49,12 @@ class WidgetData {
     this.lunarLabel,
     this.lunarShort,
     this.lunarPrefs = const LunarPrefs(),
+    this.expenseShort,
+    this.incomeShort,
+    this.balanceShort,
+    this.net,
+    this.netShort,
+    this.weatherMinMax,
   });
 
   final DateTime now;
@@ -68,7 +74,7 @@ class WidgetData {
   final int? streakDays;
   final int? streakLongest;
   final bool streakPostedToday;
-  final List<({String id, String name, int pct, String saved})> jars;
+  final List<({String id, String name, int pct, String saved, String? target, String? remaining})> jars;
 
   /// Cài đặt ẩn tiền toàn app (Tổng quan) — che như hideMoney của profile.
   final bool globalHideMoney;
@@ -86,9 +92,26 @@ class WidgetData {
   /// Cài đặt Lịch âm của app (profile thiếu `showLunar` kế thừa showHome / showSchedule).
   final LunarPrefs lunarPrefs;
 
-  /// Dữ liệu mẫu cho chế độ "Mẫu" của trình chỉnh sửa. [scenario]: 0 nhiều lịch, 1 trống lịch, 2 số tiền dài, 3 thiếu dữ liệu.
+  /// Số tiền rút gọn (17,6tr) — dùng khi cỡ bật "Số rút gọn". null = không có → dùng số đầy đủ.
+  final String? expenseShort;
+  final String? incomeShort;
+  final String? balanceShort;
+
+  /// Chênh lệch tháng = thu − chi của THÁNG (chỉ là dòng "Chênh lệch", KHÔNG phải số dư).
+  final String? net;
+  final String? netShort;
+
+  /// Cao / thấp hôm nay (`16° / 13°`).
+  final String? weatherMinMax;
+
+  /// Kịch bản dữ liệu mẫu của trình chỉnh sửa (Thử nhanh tình huống — mục 5.3).
+  static const sampleScenarios = ['Nhiều lịch', 'Trống lịch', 'Số tiền dài', 'Thiếu dữ liệu', '1 lịch', 'Tháng âm nhuận'];
+
+  /// Dữ liệu mẫu cho chế độ "Mẫu" của trình chỉnh sửa. [scenario] theo [sampleScenarios]:
+  /// 0 nhiều lịch, 1 trống lịch, 2 số tiền dài, 3 thiếu dữ liệu (mất mạng / chưa đồng bộ / thiếu quyền), 4 một lịch, 5 ngày trong tháng âm nhuận.
   factory WidgetData.sample({DateTime? now, int scenario = 0, LunarPrefs lunarPrefs = const LunarPrefs()}) {
-    final n = now ?? DateTime(2026, 12, 14, 8, 30);
+    // 5: 10/8/2025 = 17/6 nhuận ÂL (năm Ất Tỵ có tháng 6 nhuận)
+    final n = now ?? (scenario == 5 ? DateTime(2025, 8, 10, 8, 30) : DateTime(2026, 12, 14, 8, 30));
     final long = scenario == 2;
     final missing = scenario == 3;
     return WidgetData(
@@ -98,7 +121,17 @@ class WidgetData {
       expense: missing ? null : (long ? '1.234.567.890.123 ₫' : '17.552.778 ₫'),
       income: missing ? null : (long ? '987.654.321.000 ₫' : '16.329.155 ₫'),
       balance: missing ? null : (long ? '-10.000.000.000.000 ₫' : '41.746.372 ₫'),
-      events: scenario == 1 || missing ? const [] : const [('09:00', 'Họp nhóm'), ('18:30', 'Tập gym'), ('20:00', 'Ăn tối'), ('21:00', 'Gọi mẹ')],
+      expenseShort: missing ? null : (long ? '1235tỷ' : '17.6tr'),
+      incomeShort: missing ? null : (long ? '988tỷ' : '16.3tr'),
+      balanceShort: missing ? null : (long ? '-10000tỷ' : '41.7tr'),
+      net: missing ? null : (long ? '-246.913.569.123 ₫' : '-1.223.623 ₫'),
+      netShort: missing ? null : (long ? '-247tỷ' : '-1.2tr'),
+      weatherMinMax: missing ? null : '16° / 13°',
+      events: switch (scenario) {
+        1 || 3 => const [],
+        4 => const [('09:00', 'Họp nhóm')],
+        _ => const [('09:00', 'Họp nhóm'), ('18:30', 'Tập gym'), ('20:00', 'Ăn tối'), ('21:00', 'Gọi mẹ')],
+      },
       loveDays: missing ? null : 978,
       coupleName: 'An & Bình',
       loveMilestone: '1000 ngày · còn 22 ngày',
@@ -107,7 +140,7 @@ class WidgetData {
       weatherCond: missing ? null : 'Nhiều mây',
       streakDays: missing ? null : 12,
       streakLongest: missing ? null : 24,
-      jars: missing ? const [] : const [(id: 'sample-jar', name: 'Mua SSD', pct: 62, saved: '3.100.000 ₫')],
+      jars: missing ? const [] : const [(id: 'sample-jar', name: 'Mua SSD', pct: 62, saved: '3.100.000 ₫', target: '5.000.000 ₫', remaining: '1.900.000 ₫')],
       lunarLabel: missing ? null : widgetLunarLabel(n),
       lunarShort: missing ? null : widgetLunarShort(n),
       lunarPrefs: lunarPrefs,
@@ -131,13 +164,21 @@ class WidgetData {
           ..sort((a, b) => a.$1.compareTo(b.$1));
     final love = store.all(E.loveCounters).map(LoveCounter.new).firstOrNull;
     final cur = weather?.current;
+    final today0 = weather?.daily.firstOrNull;
+    final net = t.income - t.expense;
     return WidgetData(
       now: clock,
       monthLabel: 'Tháng ${Fmt.month(from)}',
       expense: f.money(t.expense),
       income: f.money(t.income),
       balance: widgetBalanceKnown(f) ? f.money(f.totalBalance) : null,
-      events: [for (final e in events.take(8)) (e.$3 ? 'Cả ngày' : Fmt.time(e.$1), e.$2)],
+      expenseShort: Fmt.compact(t.expense),
+      incomeShort: Fmt.compact(t.income),
+      balanceShort: widgetBalanceKnown(f) ? Fmt.compact(f.totalBalance) : null,
+      net: f.money(net, null, true),
+      netShort: '${net >= 0 ? '+' : ''}${Fmt.compact(net)}',
+      weatherMinMax: today0?.max != null && today0?.min != null ? '${today0!.max!.round()}° / ${today0.min!.round()}°' : null,
+      events: [for (final e in events.take(12)) (e.$3 ? 'Cả ngày' : Fmt.time(e.$1), e.$2)],
       loveDays: love == null ? null : Love.days(love.startDate),
       coupleName: love?.partnerName,
       weatherLabel: cur == null ? null : weatherLabel,
@@ -153,6 +194,8 @@ class WidgetData {
             name: j.name,
             pct: j.target > 0 ? ((f.jarSaved(j.id) / j.target).clamp(0.0, 1.0) * 100).round() : 0,
             saved: f.money(f.jarSaved(j.id), j.currencyCode),
+            target: j.target > 0 ? f.money(j.target, j.currencyCode) : null,
+            remaining: j.target > 0 ? f.money((j.target - f.jarSaved(j.id)).clamp(0, double.infinity), j.currencyCode) : null,
           ),
       ],
       globalHideMoney: hide,
@@ -243,11 +286,18 @@ class ResolvedWidgetLayout {
     required this.buttons,
     required this.columns,
     required this.buttonsAbove,
-    required this.builtInButtons,
+    required this.builtIns,
     required this.hidden,
     required this.notices,
+    this.extras = const [],
+    this.subTaps = const {},
+    this.showProgress = false,
+    this.showChart = false,
+    this.showButtonLabels = true,
+    this.style = const WidgetStyle(),
   });
 
+  /// Loại nội dung chính CỦA CỠ NÀY (mỗi cỡ chọn riêng được).
   final WidgetKind kind;
   final WidgetSize size;
   final WidgetThemeId theme;
@@ -277,7 +327,7 @@ class ResolvedWidgetLayout {
   /// Dòng số dư toàn chiều ngang (vừa/lớn) hoặc chỉ số duy nhất (nhỏ, metric = balance).
   final ResolvedAmount? balance;
 
-  /// Thẻ chi/thu theo moneyMetric (nhỏ: tối đa 1 giá trị).
+  /// Thẻ chi/thu theo moneyMetric (nhỏ: tối đa 1 giá trị), đã theo thứ tự (Đổi vị trí thu/chi).
   final List<ResolvedAmount> cards;
 
   /// Tài chính: số dư + thu/chi LÀ nội dung chính (vẽ một lần trong vùng chính, không nhân đôi thẻ).
@@ -286,17 +336,35 @@ class ResolvedWidgetLayout {
   final int columns;
   final bool buttonsAbove;
 
-  /// Nút có sẵn của màn chuyên biệt (Tài chính: Thu/Chi, Hũ lớn: Nạp tiền) — chỉ hiện khi hàng nút tắt (không vẽ hai lần).
-  final bool builtInButtons;
+  /// Nút có sẵn của màn chuyên biệt (Tài chính: Thu/Chi, Hũ lớn: Nạp tiền, Chuỗi: Soạn bài) — chỉ hiện khi hàng nút tắt
+  /// (không vẽ hai lần).
+  final List<ResolvedTap> builtIns;
 
   /// Phần phụ đã ẩn để đủ chỗ (báo ngay trong preview, không âm thầm xoá nút / cắt số).
   final List<String> hidden;
   final List<String> notices;
 
+  /// Dòng phụ theo tuỳ chọn của loại (mốc ngày yêu, kỷ lục, mục tiêu hũ, chênh lệch tháng…), đã cắt theo cỡ.
+  final List<String> extras;
+
+  /// Đích của vùng con trong vùng chính (ngày, thời tiết, ngày yêu, lịch hẹn) — thiếu khoá → theo vùng chính.
+  final Map<WidgetSlot, ResolvedTap> subTaps;
+
+  /// Hũ: thanh tiến độ. Tài chính: biểu đồ. Thao tác nhanh: nhãn dưới biểu tượng.
+  final bool showProgress;
+  final bool showChart;
+  final bool showButtonLabels;
+  final WidgetStyle style;
+
+  bool get builtInButtons => builtIns.isNotEmpty;
+
   int get rows => buttons.isEmpty ? 0 : (buttons.length + columns - 1) ~/ columns;
 
   /// Có cụm tiền (số dư hoặc thẻ) không.
   bool get hasMoney => balance != null || cards.isNotEmpty;
+
+  /// Nhãn nút thứ [i] (nhãn ngắn tuỳ chỉnh hoặc nhãn mặc định).
+  String buttonLabel(int i) => config.buttonLabel(buttons[i].actionId);
 
   /// Mọi vùng chạm thực tế (cỡ nhỏ: một vùng).
   List<ResolvedRegion> get regions {
@@ -304,16 +372,25 @@ class ResolvedWidgetLayout {
     return [
       (region: 'background', label: 'Phần nền', tap: background),
       (region: 'main', label: 'Nội dung chính', tap: mainTap),
+      for (final e in subTaps.entries) (region: e.key.id, label: e.key.label, tap: e.value),
       if (balance != null) (region: 'balance', label: balance!.label, tap: balance!.tap),
       for (final c in cards) (region: c.slot.id, label: c.label, tap: c.tap),
       for (var i = 0; i < buttons.length; i++) (region: 'button${i + 1}', label: 'Nút ${i + 1}', tap: buttons[i]),
+      for (final b in builtIns) (region: 'builtin-${b.actionId}', label: b.action.label, tap: b),
     ];
   }
 }
 
-/// Đích mặc định của loại widget (khớp Swift `primaryURL`).
-ResolvedTap widgetKindPrimary(WidgetProfile p, WidgetSize size, {List<String> jarIds = const []}) {
-  switch (p.kind) {
+/// Vùng con có thể gán đích riêng của một loại ở cỡ vừa/lớn (khớp Swift `subSlots`).
+List<WidgetSlot> widgetSubSlots(WidgetKind kind) => switch (kind) {
+  WidgetKind.overview => const [WidgetSlot.date, WidgetSlot.weather, WidgetSlot.love, WidgetSlot.agenda],
+  WidgetKind.schedule => const [WidgetSlot.date, WidgetSlot.agenda],
+  _ => const [],
+};
+
+/// Đích mặc định của loại widget (khớp Swift `primaryURL`). [kind] = loại của cỡ (thiếu → loại chung).
+ResolvedTap widgetKindPrimary(WidgetProfile p, WidgetSize size, {List<String> jarIds = const [], WidgetKind? kind}) {
+  switch (kind ?? p.kindFor(size)) {
     case WidgetKind.overview:
       return const ResolvedTap('home');
     case WidgetKind.finance:
@@ -344,16 +421,25 @@ ResolvedTap _tapFor(String id, WidgetProfile p, List<String> jarIds) {
 
 const _weekdays = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật'];
 
+/// Phút trong ngày của nhãn giờ `HH:mm` (null = "Cả ngày" / không rõ).
+int? _minutes(String time) {
+  final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(time);
+  return m == null ? null : int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+}
+
 /// Giải quyết bố cục một cỡ. [isDark] chọn nền ở chế độ Tự động.
 ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {required WidgetData data, bool isDark = false}) {
   final c = p.sizeConfig(size);
+  final kind = p.kindFor(size);
   final small = size == WidgetSize.small;
+  final large = size == WidgetSize.large;
   final jarIds = [for (final j in data.jars) j.id];
   final masked = p.hideMoney || p.privacyMode || data.globalHideMoney;
   final hidden = <String>[];
   final notices = <String>[];
+  bool flag(String key) => c.flag(key);
 
-  final background = c.defaultAction != null ? _tapFor(c.defaultAction!, p, jarIds) : widgetKindPrimary(p, size, jarIds: jarIds);
+  final background = c.defaultAction != null ? _tapFor(c.defaultAction!, p, jarIds) : widgetKindPrimary(p, size, jarIds: jarIds, kind: kind);
   ResolvedTap slotTap(WidgetSlot s, ResolvedTap fallback) {
     if (small) return background;
     final id = c.tapActionBySlot[s.id];
@@ -362,28 +448,29 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
 
   final month = data.monthLabel ?? 'Tháng ${data.now.month}';
   ResolvedAmount amount(WidgetSlot s) {
-    final raw = switch (s) {
-      WidgetSlot.balance => data.balance,
-      WidgetSlot.expense => data.expense,
-      WidgetSlot.income => data.income,
-      WidgetSlot.main => null,
+    final (raw, short) = switch (s) {
+      WidgetSlot.balance => (data.balance, data.balanceShort),
+      WidgetSlot.expense => (data.expense, data.expenseShort),
+      WidgetSlot.income => (data.income, data.incomeShort),
+      _ => (null, null),
     };
     final label = switch (s) {
       WidgetSlot.balance => 'Số dư hiện tại',
       WidgetSlot.expense => 'Chi ${month.toLowerCase()}',
       _ => 'Thu ${month.toLowerCase()}',
     };
-    final value = masked ? kWidgetMasked : (raw ?? kWidgetNotSynced);
+    final shown = c.compactMoney && short != null ? short : raw;
+    final value = masked ? kWidgetMasked : (shown ?? kWidgetNotSynced);
     return ResolvedAmount(
       slot: s,
       label: label,
       value: value,
-      // Trợ năng cũng bị che khi ẩn tiền / riêng tư
+      // Trợ năng đọc số đầy đủ; cũng bị che khi ẩn tiền / riêng tư
       a11y: masked ? '$label: đã ẩn' : (raw == null ? '$label: chưa đồng bộ' : '$label: $raw'),
       missing: raw == null,
       masked: masked,
       // Dòng số dư mặc định mở Tài khoản; Tài chính (số dư là nội dung chính, cấu hình cũ) giữ đích nền cũ.
-      tap: slotTap(s, s == WidgetSlot.balance && p.kind != WidgetKind.finance ? const ResolvedTap('accounts') : background),
+      tap: slotTap(s, s == WidgetSlot.balance && kind != WidgetKind.finance ? const ResolvedTap('accounts') : background),
     );
   }
 
@@ -404,44 +491,75 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
     if (c.showMoneyBlock) {
       if (c.moneyMetric != MoneyMetric.income) cards.add(amount(WidgetSlot.expense));
       if (c.moneyMetric != MoneyMetric.expense) cards.add(amount(WidgetSlot.income));
+      if (c.incomeFirst && cards.length == 2) cards.insert(0, cards.removeLast());
     }
   }
 
-  // Hàng nút (lớn: 5–8 nút → 4 cột × 2 hàng)
+  // Hàng nút (lớn: 5–8 nút → 4 cột × 2 hàng). Thao tác nhanh: kiểu xếp Một hàng / Lưới.
   final buttons = [for (final id in c.visibleButtons(size)) _tapFor(id, p, jarIds)];
-  final columns = buttons.isEmpty ? 0 : (buttons.length <= 4 ? buttons.length : 4);
+  var columns = buttons.isEmpty ? 0 : (buttons.length <= 4 ? buttons.length : 4);
   final hasCluster = balance != null || cards.isNotEmpty;
-  final moneyInMain = p.kind == WidgetKind.finance;
+  // Khớp Swift: Thao tác nhanh lớn ≤ 4 nút lấp khung → lưới 2 cột ("Tự động" như mẫu cũ); "Lưới" → 2 cột; "Một hàng" → 1 hàng.
+  if (kind == WidgetKind.quickActions && large && buttons.length <= 4) {
+    final quickLayout = c.option('quick.layout');
+    if (quickLayout == 'grid' && buttons.length > 2) {
+      columns = 2;
+    } else if (quickLayout == 'auto' && !hasCluster) {
+      columns = buttons.length < 2 ? buttons.length : 2;
+    }
+  }
+  final moneyInMain = kind == WidgetKind.finance;
 
   // Vùng chính
   final privacy = p.privacyMode;
   String headline;
   String? detail;
   String? placeholder;
+  final extras = <String>[];
   var agenda = <String>[];
-  final eventLines = [for (final e in data.events) privacy ? '${e.$1} · Có lịch trình' : '${e.$1} · ${e.$2}'];
+  var events = data.events;
+  if (kind == WidgetKind.schedule) {
+    final nowMin = data.now.hour * 60 + data.now.minute;
+    bool past((String, String) e) => (_minutes(e.$1) ?? 24 * 60) < nowMin;
+    if (flag('schedule.hidePast')) events = events.where((e) => !past(e)).toList();
+    if (flag('schedule.upcoming')) events = [...events.where((e) => !past(e)), ...events.where(past)];
+  }
+  final showTime = kind != WidgetKind.schedule || flag('schedule.time');
+  final showTitle = !privacy && (kind != WidgetKind.schedule || flag('schedule.titles'));
+  final eventLines = [
+    for (final e in events) [if (showTime) e.$1, showTitle ? e.$2 : 'Có lịch trình'].join(' · '),
+  ];
   final dateLine = '${_weekdays[data.now.weekday - 1]} · ${data.now.day}/${data.now.month}';
-  switch (p.kind) {
+  switch (kind) {
     case WidgetKind.overview:
       headline = small ? '${data.now.day}/${data.now.month}' : dateLine;
-      agenda = eventLines.isEmpty ? ['Hôm nay trống lịch'] : eventLines;
+      if (flag('overview.agenda')) agenda = eventLines.isEmpty ? ['Hôm nay trống lịch'] : eventLines;
     case WidgetKind.finance:
       headline = 'Tài chính · $month';
+      if (!small && flag('finance.net')) {
+        extras.add('Chênh lệch tháng: ${masked ? kWidgetMasked : ((c.compactMoney ? data.netShort : null) ?? data.net ?? kWidgetNotSynced)}');
+      }
     case WidgetKind.schedule:
       headline = small ? dateLine : 'Lịch hôm nay · ${data.now.day}/${data.now.month}';
       agenda = eventLines.isEmpty ? ['Không có lịch trình hôm nay'] : eventLines;
     case WidgetKind.love:
       headline = data.loveDays == null ? 'Ngày yêu' : '♥ ${data.loveDays} ngày';
-      detail = privacy ? 'Bên nhau' : (data.coupleName?.isNotEmpty == true ? data.coupleName : 'Bên nhau');
+      detail = privacy || !flag('love.name') ? 'Bên nhau' : (data.coupleName?.isNotEmpty == true ? data.coupleName : 'Bên nhau');
+      if (large && flag('love.milestone') && data.loveMilestone != null) extras.add(data.loveMilestone!);
       if (data.loveDays == null) placeholder = 'Chưa đặt ngày bắt đầu';
     case WidgetKind.weather:
       final label = privacy ? 'Thời tiết' : (data.weatherLabel ?? 'Thời tiết');
-      headline = data.weatherTemp == null ? label : '${data.weatherTemp} · $label';
-      detail = data.weatherCond;
+      headline = data.weatherTemp == null || !flag('weather.temp') ? label : '${data.weatherTemp} · $label';
+      final parts = [
+        if (flag('weather.cond') && data.weatherCond != null) data.weatherCond!,
+        if (flag('weather.minMax') && data.weatherMinMax != null) data.weatherMinMax!,
+      ];
+      detail = parts.isEmpty ? null : parts.join(' · ');
       if (data.weatherTemp == null) placeholder = 'Chưa có thời tiết — mở LinTin để cập nhật';
     case WidgetKind.streak:
       headline = data.streakDays == null ? 'Chuỗi tin bài' : '🔥 ${data.streakDays} ngày liên tiếp';
-      detail = data.streakLongest == null ? null : 'Kỷ lục ${data.streakLongest} ngày';
+      detail = data.streakLongest == null || !flag('streak.longest') ? null : 'Kỷ lục ${data.streakLongest} ngày';
+      if (!small && flag('streak.today') && data.streakDays != null) extras.add(data.streakPostedToday ? '✓ Đã đăng hôm nay' : '• Hôm nay chưa đăng');
       if (data.streakDays == null) placeholder = 'Chưa đồng bộ chuỗi tin bài';
     case WidgetKind.jars:
       final jar = data.jars.where((j) => j.id == p.jarId).firstOrNull ?? (p.jarId == null ? data.jars.firstOrNull : null);
@@ -451,6 +569,8 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
       } else {
         headline = privacy ? 'Hũ tiết kiệm' : 'Hũ · ${jar.name}';
         detail = masked ? 'Đã đạt ${jar.pct}% mục tiêu' : '${jar.saved} · ${jar.pct}%';
+        if (!small && flag('jars.target') && jar.target != null) extras.add('Mục tiêu ${masked ? kWidgetMasked : jar.target}');
+        if (!small && flag('jars.remaining') && jar.remaining != null) extras.add('Còn thiếu ${masked ? kWidgetMasked : jar.remaining}');
       }
     case WidgetKind.quickActions:
       headline = 'Nhập nhanh';
@@ -460,16 +580,19 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
   final compact =
       size == WidgetSize.medium &&
       ((hasCluster && !moneyInMain && buttons.isNotEmpty) || (c.showMoneyBlock && c.showBalance) || (moneyInMain && buttons.isNotEmpty));
-  var agendaLimit = small ? 0 : (size == WidgetSize.large ? 3 : 1);
+  var agendaLimit = small ? 0 : (large ? (kind == WidgetKind.schedule ? int.parse(c.option('schedule.lines') as String) : 3) : 1);
+  var extraLimit = small ? 0 : (large ? 3 : 1);
   if (compact) {
     if (agenda.isNotEmpty) hidden.add('Lịch hẹn');
-    if (detail != null) hidden.add('Dòng phụ');
+    if (detail != null || extras.isNotEmpty) hidden.add('Dòng phụ');
     agendaLimit = 0;
+    extraLimit = 0;
     detail = null;
     notices.add('Cỡ vừa ưu tiên số tiền và phím tắt — đã ẩn ${hidden.isEmpty ? 'dòng phụ' : hidden.join(', ').toLowerCase()}. Đổi sang cỡ lớn để xem thêm.');
-  } else if (size == WidgetSize.large && buttons.length > 4 && hasCluster) {
-    if (agenda.length > 1) hidden.add('Lịch hẹn thứ 2–3');
+  } else if (large && buttons.length > 4 && hasCluster) {
+    if (agenda.length > 1) hidden.add('Lịch hẹn thứ 2–${agendaLimit.clamp(2, 5)}');
     agendaLimit = 1;
+    extraLimit = 1;
     notices.add('Cỡ lớn có ${buttons.length} nút — chỉ hiện 1 lịch hẹn để đủ chỗ.');
   }
   if (small) detail = null;
@@ -477,6 +600,7 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
     final extra = agenda.length - agendaLimit;
     agenda = agendaLimit == 0 ? <String>[] : [...agenda.take(agendaLimit - 1), '${agenda[agendaLimit - 1]}${extra > 0 ? ' · +$extra' : ''}'];
   }
+  final shownExtras = extras.take(extraLimit).toList();
   if (!small && c.showQuickActions && c.quickActionIds.length > size.maxButtons) {
     notices.add('Cỡ ${size.title.toLowerCase()} chỉ chứa ${size.maxButtons} nút — bớt nút hoặc đổi sang cỡ lớn.');
   }
@@ -484,28 +608,58 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
     notices.add('Cỡ nhỏ dùng một đích chung: ${background.action.label}.');
   }
 
+  // Nút có sẵn của mẫu chuyên biệt — chỉ khi hàng nút tắt (không vẽ hai lần)
+  final builtIns = <ResolvedTap>[];
+  if (buttons.isEmpty && !small) {
+    if (kind == WidgetKind.finance) builtIns.addAll(const [ResolvedTap('income'), ResolvedTap('expense')]);
+    if (kind == WidgetKind.jars && large && flag('jars.deposit') && placeholder == null) builtIns.add(_tapFor('jarDeposit', p, jarIds));
+    if (kind == WidgetKind.streak && flag('streak.compose')) builtIns.add(const ResolvedTap('compose'));
+  }
+
+  final mainTap = slotTap(WidgetSlot.main, background);
+  final lunarOn = widgetLunarEnabled(p, data.lunarPrefs, kind: kind);
+  // Vùng con của vùng chính (vừa/lớn): chỉ khi phần đó thật sự hiện.
+  final subTaps = <WidgetSlot, ResolvedTap>{};
+  if (!small) {
+    for (final s in widgetSubSlots(kind)) {
+      final visible = switch (s) {
+        WidgetSlot.weather => p.showWeatherOnOverview && data.weatherTemp != null,
+        WidgetSlot.love => p.showLoveOnOverview && data.loveDays != null,
+        WidgetSlot.agenda => agenda.isNotEmpty && placeholder == null,
+        _ => true,
+      };
+      if (visible) subTaps[s] = slotTap(s, mainTap);
+    }
+  }
+
   return ResolvedWidgetLayout(
-    kind: p.kind,
+    kind: kind,
     size: size,
     theme: p.resolveTheme(isDark: isDark),
     config: c,
     background: background,
-    mainTap: slotTap(WidgetSlot.main, background),
+    mainTap: mainTap,
     headline: headline,
     detail: detail,
     agenda: agenda,
     mainPlaceholder: placeholder,
     compactMain: compact,
-    lunar: widgetLunarEnabled(p, data.lunarPrefs) ? data.lunarLabel : null,
-    lunarShort: widgetLunarEnabled(p, data.lunarPrefs) && data.lunarLabel != null ? data.lunarShort : null,
+    lunar: lunarOn ? data.lunarLabel : null,
+    lunarShort: lunarOn && data.lunarLabel != null ? data.lunarShort : null,
     balance: balance,
     cards: cards,
     moneyInMain: moneyInMain,
     buttons: buttons,
     columns: columns,
     buttonsAbove: c.quickPlacement == QuickPlacement.above,
-    builtInButtons: buttons.isEmpty && !small && (p.kind == WidgetKind.finance || (p.kind == WidgetKind.jars && size == WidgetSize.large)),
+    builtIns: builtIns,
     hidden: hidden,
     notices: notices,
+    extras: shownExtras,
+    subTaps: subTaps,
+    showProgress: kind == WidgetKind.jars && flag('jars.progress'),
+    showChart: kind == WidgetKind.finance && large && flag('finance.chart'),
+    showButtonLabels: kind != WidgetKind.quickActions || flag('quick.labels'),
+    style: c.style,
   );
 }

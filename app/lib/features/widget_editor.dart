@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/format.dart';
 import '../data/background.dart';
 import '../data/local_store.dart';
 import '../data/lunar.dart';
@@ -67,6 +68,9 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   final _undo = <WidgetProfile>[];
   late WidgetSize size = widget.initialSize;
   WidgetPreviewMode mode = WidgetPreviewMode.edit;
+
+  /// Xem thử nền Sáng / Tối khi chủ đề Tự động (null = theo app).
+  bool? previewDark;
   bool sampleData = true;
   int scenario = 0;
   bool compare = false;
@@ -81,6 +85,9 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   bool get dirty => widget.isNew || _name.text.trim() != _saved.name || !_same(draft, _saved);
   bool get canUndo => _undo.isNotEmpty;
   WidgetSizeConfig get cfg => draft.sizeConfig(size);
+
+  /// Loại nội dung của cỡ đang sửa.
+  WidgetKind get kind => draft.kindFor(size);
 
   static bool _same(WidgetProfile a, WidgetProfile b) => a.toJson().toString() == b.toJson().toString();
 
@@ -113,7 +120,15 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     hint = null;
   });
 
-  void setKind(WidgetKind k) => update(draft.copyWith(kind: k)); // chỉ thay vùng chính; hai khối giữ nguyên
+  /// Đổi loại nội dung CHỈ cho cỡ đang sửa: chỉ thay vùng chính; hai khối, giao diện và tuỳ chọn của loại cũ giữ nguyên
+  /// (đổi lại loại cũ → khôi phục). Cỡ khác giữ loại của nó.
+  void setKind(WidgetKind k) => update(draft.withKind(size, k));
+
+  void setOption(String key, Object value) => updateSize(cfg.withOption(key, value));
+
+  void setStyle(WidgetStyle st) => updateSize(cfg.copyWith(style: st));
+
+  void applyTemplate(WidgetTemplate t) => updateSize(t.apply(cfg, size).copyWith(templateId: () => t.id));
 
   /// Đổi nút thứ [i]: chọn một nút đã có → hoán đổi vị trí (không trùng).
   void setButton(int i, String id) {
@@ -277,7 +292,8 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     final scheme = Theme.of(context).colorScheme;
     final data = dataFor();
     final shown = compare ? _saved : draft;
-    final layout = resolveWidgetLayout(shown, size, data: data, isDark: Theme.of(context).brightness == Brightness.dark);
+    final dark = previewDark ?? Theme.of(context).brightness == Brightness.dark;
+    final layout = resolveWidgetLayout(shown, size, data: data, isDark: dark);
     final scale = collapsed ? 0.55 : (size == WidgetSize.large ? 0.78 : 1.0);
 
     return PopScope(
@@ -337,6 +353,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
                         mode: mode,
                         highlight: highlight,
                         scale: scale,
+                        dark: dark,
                         onRegionTap: onRegion,
                       ),
                       const SizedBox(height: 6),
@@ -369,6 +386,13 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
                             selected: !sampleData,
                             onSelected: (_) => setState(() => sampleData = !sampleData),
                           ),
+                          if (draft.themeMode == WidgetThemeMode.auto)
+                            ChoiceChip(
+                              key: const Key('we-preview-dark'),
+                              label: Text(dark ? 'Xem: Tối' : 'Xem: Sáng'),
+                              selected: dark,
+                              onSelected: (_) => setState(() => previewDark = !dark),
+                            ),
                           FilterChip(
                             key: const Key('we-compare'),
                             label: Text(compare ? 'Đang xem: Trước' : 'Trước / Sau'),
@@ -492,9 +516,16 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       spacing: 6,
       runSpacing: 6,
       children: [
-        for (final k in WidgetKind.values)
-          ChoiceChip(key: Key('we-kind-${k.id}'), label: Text(k.title), selected: draft.kind == k, onSelected: (_) => setKind(k)),
+        for (final k in WidgetKind.values) ChoiceChip(key: Key('we-kind-${k.id}'), label: Text(k.title), selected: kind == k, onSelected: (_) => setKind(k)),
       ],
+    ),
+    Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        'Loại nội dung riêng cho cỡ ${size.title.toLowerCase()} — cỡ khác giữ loại của nó. '
+        '${WidgetSize.values.map((s) => '${s.title}: ${draft.kindFor(s).title}').join(' · ')}',
+        style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
     ),
     _label('Mẫu cho cỡ ${size.title.toLowerCase()}'),
     Wrap(
@@ -502,7 +533,13 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       runSpacing: 6,
       children: [
         for (final t in WidgetTemplate.all)
-          ActionChip(key: Key('we-tpl-${t.id}'), label: Text(t.title), tooltip: t.subtitle, onPressed: () => updateSize(t.apply(cfg, size))),
+          ChoiceChip(
+            key: Key('we-tpl-${t.id}'),
+            label: Text(t.title),
+            tooltip: t.subtitle,
+            selected: cfg.templateId == t.id,
+            onSelected: (_) => applyTemplate(t),
+          ),
       ],
     ),
     _label('Sao chép cấu hình cỡ này sang'),
@@ -526,11 +563,12 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
             selected: {c.moneyMetric},
             onSelectionChanged: (s) => updateSize(c.copyWith(moneyMetric: s.first)),
           ),
+        _compactMoneySwitch(c),
         _switch('we-hide', 'Ẩn giá trị', draft.hideMoney, (v) => update(draft.copyWith(hideMoney: v)), subtitle: 'Che số trên widget, xem trước và VoiceOver'),
       ];
     }
     return [
-      if (draft.kind == WidgetKind.finance)
+      if (kind == WidgetKind.finance)
         Text(
           'Tài chính dùng số dư và thu/chi làm nội dung chính — công tắc dưới đây chọn phần hiển thị, không vẽ thêm thẻ.',
           style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
@@ -549,8 +587,50 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           selected: {c.moneyMetric},
           onSelectionChanged: (s) => updateSize(c.copyWith(moneyMetric: s.first)),
         ),
+      if (c.showMoneyBlock && c.moneyMetric == MoneyMetric.both)
+        _switch('we-income-first', 'Đổi vị trí thu/chi', c.incomeFirst, (v) => updateSize(c.copyWith(incomeFirst: v)), subtitle: 'Thẻ thu đứng trước thẻ chi'),
+      _compactMoneySwitch(c),
       _switch('we-hide', 'Ẩn giá trị', draft.hideMoney, (v) => update(draft.copyWith(hideMoney: v)), subtitle: 'Che số trên widget, xem trước và VoiceOver'),
     ];
+  }
+
+  Widget _compactMoneySwitch(WidgetSizeConfig c) => _switch(
+    'we-compact-money',
+    'Số rút gọn',
+    c.compactMoney,
+    (v) => updateSize(c.copyWith(compactMoney: v)),
+    subtitle: c.compactMoney ? 'VD 17.6tr — VoiceOver vẫn đọc số đầy đủ' : 'Số đầy đủ, VD 17.552.778 ₫',
+  );
+
+  /// Chọn thao tác từ danh mục có tìm kiếm (theo nhóm). Trả ID hoặc null.
+  Future<String?> pickAction({String? current, String title = 'Chọn thao tác'}) => showDialog<String>(
+    context: context,
+    builder: (c) => _ActionPicker(title: title, current: current),
+  );
+
+  Future<void> editButtonLabel(String id) async {
+    final ctrl = TextEditingController(text: cfg.buttonLabels[id] ?? '');
+    final a = WidgetActions.byId(id)!;
+    final v = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Nhãn ngắn · ${a.label}'),
+        content: TextField(
+          key: const Key('we-label-field'),
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 12,
+          decoration: InputDecoration(hintText: a.label, helperText: 'Để trống = nhãn mặc định'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(key: const Key('we-label-ok'), onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Xong')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (v == null || !mounted) return;
+    updateSize(cfg.withButtonLabel(id, v));
   }
 
   List<Widget> _quickSection() {
@@ -566,7 +646,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           'we-small-action',
           'Khi chạm widget',
           c.defaultAction,
-          widgetKindPrimary(draft, size),
+          widgetKindPrimary(draft, size, kind: kind),
           (v) => updateSize(c.copyWith(defaultAction: () => v)),
         ),
       ];
@@ -614,7 +694,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
                         children: [
                           Icon(widgetActionIcon(a.id), size: 18),
                           const SizedBox(width: 8),
-                          Flexible(child: Text('${a.label} · ${a.group.label}', overflow: TextOverflow.ellipsis)),
+                          Flexible(child: Text('${a.id == ids[i] ? c.buttonLabel(a.id) : a.label} · ${a.group.label}', overflow: TextOverflow.ellipsis)),
                         ],
                       ),
                     ),
@@ -624,6 +704,21 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  IconButton(
+                    key: Key('we-btn-search-$i'),
+                    tooltip: 'Tìm thao tác',
+                    onPressed: () async {
+                      final id = await pickAction(current: ids[i]);
+                      if (id != null) setButton(i, id);
+                    },
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                  ),
+                  IconButton(
+                    key: Key('we-btn-label-$i'),
+                    tooltip: 'Nhãn ngắn',
+                    onPressed: () => editButtonLabel(ids[i]),
+                    icon: Icon(c.buttonLabels.containsKey(ids[i]) ? Icons.label_rounded : Icons.label_outline_rounded, size: 18),
+                  ),
                   IconButton(tooltip: 'Lên', onPressed: i == 0 ? null : () => moveButton(i, i - 1), icon: const Icon(Icons.arrow_upward_rounded, size: 18)),
                   IconButton(tooltip: 'Bỏ nút', onPressed: ids.length <= 1 ? null : () => removeButton(i), icon: const Icon(Icons.close_rounded, size: 18)),
                 ],
@@ -632,7 +727,21 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         ],
       ),
       if (ids.length < size.maxButtons)
-        TextButton.icon(key: const Key('we-add-btn'), onPressed: addButton, icon: const Icon(Icons.add_rounded), label: const Text('Thêm nút')),
+        Wrap(
+          spacing: 6,
+          children: [
+            TextButton.icon(key: const Key('we-add-btn'), onPressed: addButton, icon: const Icon(Icons.add_rounded), label: const Text('Thêm nút')),
+            TextButton.icon(
+              key: const Key('we-add-search'),
+              onPressed: () async {
+                final id = await pickAction(title: 'Thêm nút');
+                if (id != null) addButton(id);
+              },
+              icon: const Icon(Icons.search_rounded),
+              label: const Text('Tìm & thêm'),
+            ),
+          ],
+        ),
     ];
   }
 
@@ -661,7 +770,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         ),
       ];
     }
-    final bg = widgetKindPrimary(draft, size);
+    final bg = widgetKindPrimary(draft, size, kind: kind);
     final resolvedBg = c.defaultAction == null ? bg : ResolvedTap(c.defaultAction!);
     return [
       _actionDropdown('we-tap-bg', 'Phần nền', c.defaultAction, bg, (v) => updateSize(c.copyWith(defaultAction: () => v))),
@@ -673,7 +782,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           'we-tap-balance',
           'Dòng số dư',
           c.tapActionBySlot['balance'],
-          draft.kind == WidgetKind.finance ? resolvedBg : const ResolvedTap('accounts'),
+          kind == WidgetKind.finance ? resolvedBg : const ResolvedTap('accounts'),
           (v) => updateSize(c.withSlot(WidgetSlot.balance, v)),
         ),
       ],
@@ -685,6 +794,25 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         const SizedBox(height: 6),
         _actionDropdown('we-tap-income', 'Thẻ thu', c.tapActionBySlot['income'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.income, v))),
       ],
+      // Vùng con trong nội dung chính — thiếu → theo đích "Nội dung chính" (giữ đích cũ)
+      for (final sub in widgetSubSlots(kind)) ...[
+        const SizedBox(height: 6),
+        _actionDropdown(
+          'we-tap-${sub.id}',
+          sub.label,
+          c.tapActionBySlot[sub.id],
+          c.tapActionBySlot['main'] != null ? ResolvedTap(c.tapActionBySlot['main']!) : resolvedBg,
+          (v) => updateSize(c.withSlot(sub, v)),
+        ),
+      ],
+      if (widgetSubSlots(kind).isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            '${kind.title}: nội dung chính là một vùng chạm (không tách ngày / thời tiết riêng).',
+            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+        ),
     ];
   }
 
@@ -693,12 +821,13 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     final jars = store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).toList();
     final jarMissing = draft.jarId != null && !jars.any((j) => j.id == draft.jarId);
     return [
-      if (widgetKindHasLunar(draft.kind)) ..._lunarControls(store),
-      if (draft.kind == WidgetKind.overview) ...[
+      if (widgetKindHasLunar(kind)) ..._lunarControls(store),
+      if (kind == WidgetKind.overview && size != WidgetSize.small) ...[
         _switch('we-love', 'Ngày yêu', draft.showLoveOnOverview, (v) => update(draft.copyWith(showLoveOnOverview: v))),
         _switch('we-weather', 'Thời tiết', draft.showWeatherOnOverview, (v) => update(draft.copyWith(showWeatherOnOverview: v))),
       ],
-      if (draft.kind == WidgetKind.jars) ...[
+      ..._kindOptions(),
+      if (kind == WidgetKind.jars) ...[
         if (jarMissing) Text('Hũ đã chọn không còn — chọn lại.', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error)),
         if (jars.isEmpty)
           const Text('Chưa có hũ tiết kiệm.')
@@ -725,7 +854,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         Wrap(
           spacing: 6,
           children: [
-            for (final (i, t) in const ['Nhiều lịch', 'Trống lịch', 'Số tiền dài', 'Thiếu dữ liệu'].indexed)
+            for (final (i, t) in WidgetData.sampleScenarios.indexed)
               ChoiceChip(key: Key('we-scenario-$i'), label: Text(t), selected: scenario == i, onSelected: (_) => setState(() => scenario = i)),
           ],
         ),
@@ -736,8 +865,8 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   /// Lịch âm theo profile: công tắc hiển thị giá trị HIỆU LỰC; chưa đặt riêng → kế thừa Cài đặt → Lịch âm của app.
   List<Widget> _lunarControls(LocalStore store) {
     final prefs = LunarPrefs.of(store);
-    final inherited = widgetLunarInherited(draft.kind, prefs);
-    final where = draft.kind == WidgetKind.schedule ? 'Lịch trình' : 'Trang chủ';
+    final inherited = widgetLunarInherited(kind, prefs);
+    final where = kind == WidgetKind.schedule ? 'Lịch trình' : 'Trang chủ';
     return [
       _switch(
         'we-lunar',
@@ -754,6 +883,96 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
             onPressed: () => update(draft.copyWith(showLunar: () => null)),
             child: const Text('Theo cài đặt Lịch âm của app'),
           ),
+        ),
+    ];
+  }
+
+  /// Tuỳ chọn riêng của loại đang chọn (bảng 5.2) — lưu theo cỡ, khoá có tiền tố loại nên đổi loại rồi đổi lại vẫn giữ.
+  List<Widget> _kindOptions() {
+    final c = cfg;
+    final specs = WidgetOptions.forKind(kind, size);
+    return [
+      for (final o in specs)
+        if (o.isBool)
+          _switch('we-opt-${o.key}', o.label, c.flag(o.key), (v) => setOption(o.key, v))
+        else ...[
+          _label(o.label),
+          SegmentedButton<String>(
+            key: Key('we-opt-${o.key}'),
+            showSelectedIcon: false,
+            segments: [for (var i = 0; i < o.choices!.length; i++) ButtonSegment(value: o.choices![i], label: Text(o.choiceLabels![i]))],
+            selected: {c.option(o.key) as String},
+            onSelectionChanged: (v) => setOption(o.key, v.first),
+          ),
+        ],
+    ];
+  }
+
+  List<Widget> _styleControls() {
+    final st = cfg.style;
+    final scheme = Theme.of(context).colorScheme;
+    return [
+      _label('Cỡ chữ · cỡ ${size.title.toLowerCase()}'),
+      SegmentedButton<WidgetFontScale>(
+        key: const Key('we-font'),
+        showSelectedIcon: false,
+        segments: [for (final f in WidgetFontScale.values) ButtonSegment(value: f, label: Text(f.label))],
+        selected: {st.font},
+        onSelectionChanged: (v) => setStyle(st.copyWith(font: v.first)),
+      ),
+      _label('Mật độ'),
+      SegmentedButton<WidgetDensity>(
+        key: const Key('we-density'),
+        showSelectedIcon: false,
+        segments: [for (final d in WidgetDensity.values) ButtonSegment(value: d, label: Text(d.label))],
+        selected: {st.density},
+        onSelectionChanged: (v) => setStyle(st.copyWith(density: v.first)),
+      ),
+      _label('Màu nhấn'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          ChoiceChip(
+            key: const Key('we-accent-theme'),
+            label: const Text('Theo nền'),
+            selected: st.accent == null,
+            onSelected: (_) => setStyle(st.copyWith(accent: () => null)),
+          ),
+          for (final a in WidgetAccent.values)
+            ChoiceChip(
+              key: Key('we-accent-${a.id}'),
+              avatar: CircleAvatar(backgroundColor: Color(a.hexFor(darkTheme: scheme.brightness == Brightness.dark))),
+              label: Text(a.label),
+              selected: st.accent == a,
+              onSelected: (_) => setStyle(st.copyWith(accent: () => a)),
+            ),
+        ],
+      ),
+      _label('Độ phủ nền'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          ChoiceChip(
+            key: const Key('we-overlay-default'),
+            label: Text('Mặc định (${(st.copyWith(overlay: () => null).overlayFor(kind) * 100).round()}%)'),
+            selected: st.overlay == null,
+            onSelected: (_) => setStyle(st.copyWith(overlay: () => null)),
+          ),
+          for (final o in WidgetStyle.overlayChoices)
+            ChoiceChip(
+              key: Key('we-overlay-$o'),
+              label: Text('$o%'),
+              selected: st.overlay == o,
+              onSelected: (_) => setStyle(st.copyWith(overlay: () => o)),
+            ),
+        ],
+      ),
+      if (!st.isDefault)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(key: const Key('we-style-reset'), onPressed: () => setStyle(const WidgetStyle()), child: const Text('Giao diện mặc định')),
         ),
     ];
   }
@@ -814,5 +1033,75 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         onChanged: (v) => update(draft.copyWith(darkTheme: v ?? draft.darkTheme)),
       ),
     ],
+    ..._styleControls(),
   ];
+}
+
+/// Danh mục thao tác có tìm kiếm (bỏ dấu), theo nhóm Tài chính / Đời sống / Kết nối / Chung.
+class _ActionPicker extends StatefulWidget {
+  const _ActionPicker({required this.title, this.current});
+  final String title;
+  final String? current;
+
+  @override
+  State<_ActionPicker> createState() => _ActionPickerState();
+}
+
+class _ActionPickerState extends State<_ActionPicker> {
+  String q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final needle = Fmt.fold(q.trim());
+    final items = [
+      for (final a in WidgetActions.buttons)
+        if (needle.isEmpty || Fmt.fold('${a.label} ${a.a11y} ${a.group.label}').contains(needle)) a,
+    ];
+    return AlertDialog(
+      title: Text(widget.title),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      content: SizedBox(
+        width: 360,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              key: const Key('we-pick-search'),
+              autofocus: true,
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Tìm: chụp, tin nhắn, hũ…'),
+              onChanged: (v) => setState(() => q = v),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: items.isEmpty
+                  ? const Center(child: Text('Không có thao tác phù hợp'))
+                  : ListView(
+                      children: [
+                        for (final g in WidgetActionGroup.values)
+                          if (items.any((a) => a.group == g)) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8, bottom: 2),
+                              child: Text(g.label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                            ),
+                            for (final a in items.where((a) => a.group == g))
+                              ListTile(
+                                key: Key('we-pick-${a.id}'),
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                selected: a.id == widget.current,
+                                leading: Icon(widgetActionIcon(a.id)),
+                                title: Text(a.label),
+                                subtitle: Text(a.a11y),
+                                onTap: () => Navigator.pop(context, a.id),
+                              ),
+                          ],
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
+    );
+  }
 }

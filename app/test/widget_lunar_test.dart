@@ -278,7 +278,10 @@ void main() {
       expect(day.containsKey('short'), isTrue);
       expect(swift, contains('day["label"]'));
       expect(swift, contains('field: "short"'));
-      expect(swift, contains('var lunarShort: String? = nil'));
+      // Nhãn âm tra theo ngày entry VÀ loại của cỡ (mỗi cỡ chọn loại riêng) — entry giữ khối lunar + khoá ngày.
+      expect(swift, contains('var lunarRoot: [String: Any]? = nil'));
+      expect(swift, contains('lunarRoot: json?["lunar"] as? [String: Any]'));
+      expect(swift, contains('kind: kind, dayKey: entry.dayKey, field: "short"'));
       expect(swift, contains('m["showLunar"] as? Bool'));
       expect(const WidgetProfile(id: 'a', name: 'A', kind: WidgetKind.overview, showLunar: true).toJson()['showLunar'], isTrue);
       // Khoá ngày: DateFormatter "yyyy-MM-dd" theo lịch máy ↔ widgetDayKey
@@ -294,7 +297,7 @@ void main() {
       final fn = swift.substring(swift.indexOf('static func timeline('), swift.indexOf('static func read(profileId'));
       expect(fn, contains('cal.date(byAdding: .day, value: i, to: start)'));
       expect(fn.contains('86400'), isFalse);
-      expect(swift, contains('var lunarLabel: String? = nil'));
+      expect(swift, contains('private var lunarLabel: String? {'));
     });
   });
 
