@@ -1,0 +1,83 @@
+{
+  "_comment": "Fixture dùng chung Dart ↔ Swift (lib/data/widget_layout.dart · ios/LHTWidget/LHTWidget.swift). expected = kết quả resolveWidgetLayout với dữ liệu mẫu; Swift áp dụng cùng quy tắc (cần Xcode để chạy bên iOS).",
+  "profiles": [
+    {
+      "id": "legacy-overview",
+      "name": "Tổng hợp cũ",
+      "kind": "overview",
+      "theme": "midnight",
+      "quickAction": "expense"
+    },
+    {
+      "id": "legacy-balance-only",
+      "name": "Chỉ số dư (bản trung gian)",
+      "kind": "weather",
+      "theme": "morning",
+      "moneyMetric": "balance"
+    },
+    {
+      "id": "legacy-quick",
+      "name": "Thao tác nhanh cũ",
+      "kind": "quickActions",
+      "theme": "minimal",
+      "quickAction": "scan"
+    },
+    {
+      "id": "v3-proof",
+      "name": "Chụp vừa · Thu lớn",
+      "kind": "overview",
+      "theme": "sakura",
+      "schemaVersion": 3,
+      "sizes": {
+        "small": { "showMoneyBlock": true, "moneyMetric": "balance", "defaultAction": "camera" },
+        "medium": {
+          "showQuickActions": true,
+          "quickActionIds": ["expense", "camera", "income", "event"],
+          "showMoneyBlock": true,
+          "showBalance": true,
+          "moneyMetric": "both",
+          "quickPlacement": "below",
+          "tapActionBySlot": { "expense": "transactions", "income": "stats" }
+        },
+        "large": {
+          "showQuickActions": true,
+          "quickActionIds": ["expense", "income", "camera", "event", "chat", "grocery", "nope", "jarDetail"],
+          "showMoneyBlock": true,
+          "showBalance": false,
+          "moneyMetric": "expense",
+          "quickPlacement": "above",
+          "tapActionBySlot": { "balance": "stats", "main": "schedule", "evil": "home" }
+        }
+      }
+    }
+  ],
+  "expected": {
+    "legacy-overview": {
+      "small": { "buttons": [], "money": ["expense"], "balance": false, "background": "home" },
+      "medium": { "buttons": [], "money": ["expense", "income"], "balance": false, "buttonsAbove": false, "background": "home" },
+      "large": { "buttons": [], "money": ["expense", "income"], "balance": false, "buttonsAbove": false, "background": "home" }
+    },
+    "legacy-balance-only": {
+      "small": { "buttons": [], "money": [], "balance": true, "background": "weather" },
+      "medium": { "buttons": [], "money": [], "balance": true, "buttonsAbove": false, "background": "weather" },
+      "large": { "buttons": [], "money": [], "balance": true, "buttonsAbove": false, "background": "weather" }
+    },
+    "legacy-quick": {
+      "small": { "buttons": [], "money": [], "balance": false, "background": "scan" },
+      "medium": { "buttons": ["income", "expense", "scan", "event"], "money": [], "balance": false, "buttonsAbove": false, "background": "home" },
+      "large": { "buttons": ["income", "expense", "scan", "event"], "money": [], "balance": false, "buttonsAbove": false, "background": "home" }
+    },
+    "v3-proof": {
+      "small": { "buttons": [], "money": [], "balance": true, "background": "camera" },
+      "medium": { "buttons": ["expense", "camera", "income", "event"], "money": ["expense", "income"], "balance": true, "buttonsAbove": false, "background": "home" },
+      "large": { "buttons": ["expense", "income", "camera", "event", "chat", "grocery"], "money": ["expense"], "balance": false, "buttonsAbove": true, "background": "home" }
+    }
+  },
+  "uris": {
+    "v3-proof.medium.button2": "lhtmoney://tx/camera?homeWidget",
+    "v3-proof.large.button2": "lhtmoney://tx/add?type=2&homeWidget",
+    "v3-proof.medium.balance": "lhtmoney://accounts?homeWidget",
+    "v3-proof.medium.expense": "lhtmoney://tx/list?homeWidget",
+    "v3-proof.large.main": "lhtmoney://schedule/open?homeWidget"
+  }
+}
