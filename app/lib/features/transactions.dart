@@ -37,6 +37,7 @@ import 'date_range_sheet.dart';
 import 'holidays_view.dart';
 import 'jars.dart' show JarLinkedTxnPage;
 import 'recent_photo_card.dart';
+import 'txn_conflicts.dart';
 import '../core/motion.dart';
 
 Color txColor(int type) => switch (type) {
@@ -164,16 +165,16 @@ class TxTile extends ConsumerWidget {
           const SizedBox(width: 8),
           _TxAmountBox(
             child: CountText(
-            values: [txn.amount],
-            text: (cv) =>
-                (txn.type == TxType.expense
-                    ? '-'
-                    : txn.type == TxType.income
-                    ? '+'
-                    : '') +
-                f.money(cv[0], txn.currencyCode),
-            style: TextStyle(fontWeight: FontWeight.w700, color: txColor(txn.type)),
-          ),
+              values: [txn.amount],
+              text: (cv) =>
+                  (txn.type == TxType.expense
+                      ? '-'
+                      : txn.type == TxType.income
+                      ? '+'
+                      : '') +
+                  f.money(cv[0], txn.currencyCode),
+              style: TextStyle(fontWeight: FontWeight.w700, color: txColor(txn.type)),
+            ),
           ),
         ],
       ),
@@ -505,6 +506,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                 ),
               ),
             ),
+            const TxnConflictBanner(),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
               child: Row(
@@ -527,7 +529,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                           transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
                           child: query.isEmpty
                               ? const SizedBox.shrink(key: ValueKey('none'))
-                              : IconButton(tooltip: 'Đóng', 
+                              : IconButton(
+                                  tooltip: 'Đóng',
                                   key: const ValueKey('clear'),
                                   icon: const Icon(Icons.close_rounded, size: 18),
                                   onPressed: () => setState(() {
@@ -740,7 +743,8 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     );
   }
 
-  int get _activeFilters => (type != null ? 1 : 0) + (source != MoneySource.all ? 1 : 0) + cats.length + (range != null ? 1 : 0) + (accountFilter != null ? 1 : 0);
+  int get _activeFilters =>
+      (type != null ? 1 : 0) + (source != MoneySource.all ? 1 : 0) + cats.length + (range != null ? 1 : 0) + (accountFilter != null ? 1 : 0);
 
   /// Khoảng đang xem [from, to): khoảng ngày tự chọn hoặc tháng tài chính.
   (DateTime, DateTime) _period(Finance f) {
@@ -1021,11 +1025,27 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                                 ('Tiền mặt', Icons.payments_rounded, MoneySource.cash),
                                 ('Tài khoản (NH, ví, thẻ)', Icons.account_balance_rounded, MoneySource.account),
                               ])
-                                ChoiceChip(avatar: Icon(icon, size: 16), label: Text(label), selected: source == v, onSelected: (_) => apply(() { source = v; accountFilter = null; })),
+                                ChoiceChip(
+                                  avatar: Icon(icon, size: 16),
+                                  label: Text(label),
+                                  selected: source == v,
+                                  onSelected: (_) => apply(() {
+                                    source = v;
+                                    accountFilter = null;
+                                  }),
+                                ),
                             ]),
                             group('Tài khoản cụ thể', [
                               ChoiceChip(label: const Text('Tất cả'), selected: accountFilter == null, onSelected: (_) => apply(() => accountFilter = null)),
-                              for (final a in f.accounts) ChoiceChip(label: Text(a.name), selected: accountFilter == a.id, onSelected: (_) => apply(() { accountFilter = a.id; source = MoneySource.all; })),
+                              for (final a in f.accounts)
+                                ChoiceChip(
+                                  label: Text(a.name),
+                                  selected: accountFilter == a.id,
+                                  onSelected: (_) => apply(() {
+                                    accountFilter = a.id;
+                                    source = MoneySource.all;
+                                  }),
+                                ),
                             ]),
                             if (showCats && roots.isNotEmpty)
                               Padding(
@@ -1081,7 +1101,15 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
   /// Áp các bộ lọc đang bật (nguồn tiền, danh mục, loại, tìm kiếm); không lọc gì thì trả nguyên danh sách.
   bool _matchesQuery(Finance f, Txn t, String q) {
     if (q.isEmpty) return true;
-    final values = [t.note ?? '', t.location ?? '', f.category(t.categoryId)?.name ?? t.categoryName ?? '', f.account(t.accountId)?.name ?? '', f.account(t.toAccountId)?.name ?? '', t.amount.toString(), f.money(t.amount, t.currencyCode)];
+    final values = [
+      t.note ?? '',
+      t.location ?? '',
+      f.category(t.categoryId)?.name ?? t.categoryName ?? '',
+      f.account(t.accountId)?.name ?? '',
+      f.account(t.toAccountId)?.name ?? '',
+      t.amount.toString(),
+      f.money(t.amount, t.currencyCode),
+    ];
     if (values.any((v) => Fmt.fold(v).contains(q))) return true;
     final digits = q.replaceAll(RegExp(r'[.,\s]'), '');
     return RegExp(r'^\d+$').hasMatch(digits) && t.amount == double.tryParse(digits);
@@ -1091,12 +1119,16 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     final q = Fmt.fold(query);
     final ty = withType ? type : null;
     if (source == MoneySource.all && accountFilter == null && cats.isEmpty && ty == null && q.isEmpty) return all;
-    return all.where((t) =>
-      (source == MoneySource.all || (f.account(t.accountId)?.matches(source) ?? false)) &&
-      (accountFilter == null || t.accountId == accountFilter || t.toAccountId == accountFilter) &&
-      (cats.isEmpty || _inCats(f, cats, t)) &&
-      (ty == null || t.type == ty) &&
-      _matchesQuery(f, t, q)).toList();
+    return all
+        .where(
+          (t) =>
+              (source == MoneySource.all || (f.account(t.accountId)?.matches(source) ?? false)) &&
+              (accountFilter == null || t.accountId == accountFilter || t.toAccountId == accountFilter) &&
+              (cats.isEmpty || _inCats(f, cats, t)) &&
+              (ty == null || t.type == ty) &&
+              _matchesQuery(f, t, q),
+        )
+        .toList();
   }
 
   void _goMonth(int delta) {
@@ -1469,7 +1501,10 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
                             ),
                             TextButton(
                               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                              onPressed: () => setState(() { calendar = false; ref.read(storeProvider).setMeta('transactionsView', 'list'); }),
+                              onPressed: () => setState(() {
+                                calendar = false;
+                                ref.read(storeProvider).setMeta('transactionsView', 'list');
+                              }),
                               child: Text('Xem tất cả (${recent.length})', maxLines: 1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                             ),
                           ],
@@ -2415,7 +2450,22 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   TxSaveTrace? _closePending;
   late String _initialDraft;
   int _locationGeneration = 0;
-  String _draft() => jsonEncode([type, amount.text, toAmount.text, note.text, location.text, latitude, longitude, category?.id, account?.id, toAccount?.id, at.toIso8601String(), eventId, repeatFreq, photos]);
+  String _draft() => jsonEncode([
+    type,
+    amount.text,
+    toAmount.text,
+    note.text,
+    location.text,
+    latitude,
+    longitude,
+    category?.id,
+    account?.id,
+    toAccount?.id,
+    at.toIso8601String(),
+    eventId,
+    repeatFreq,
+    photos,
+  ]);
   double? _calcLeft;
   String? _calcOp;
   String? _expandedParentId;
@@ -2588,11 +2638,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final generation = ++_locationGeneration;
     final asked = store.meta('txLocAsked') == '1';
     // Đợi màn trượt vào xong để hộp thoại xin quyền (nếu có) không chen giữa hiệu ứng.
-    _autoLocation = Future<void>.delayed(const Duration(milliseconds: 450))
-        .then((_) async {
-          if (!mounted || generation != _locationGeneration || store.meta('txAutoLocation') == 'off') return null;
-          return fetchLocationSilently(mayAsk: !asked, onAsked: () => store.setMeta('txLocAsked', '1'));
-        });
+    _autoLocation = Future<void>.delayed(const Duration(milliseconds: 450)).then((_) async {
+      if (!mounted || generation != _locationGeneration || store.meta('txAutoLocation') == 'off') return null;
+      return fetchLocationSilently(mayAsk: !asked, onAsked: () => store.setMeta('txLocAsked', '1'));
+    });
     _autoLocation!.then((r) {
       if (r == null || !mounted || generation != _locationGeneration || location.text.isNotEmpty) return;
       final clean = _draft() == _initialDraft;
@@ -3225,7 +3274,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                                   : 'Chưa rõ thu hay chi',
                             ),
                             title: Text(
-                              '${d.direction == MoneyDirection.inflow ? '+' : d.direction == MoneyDirection.outflow ? '−' : ''}${f.money(d.bestAmount!, d.currency ?? account?.currencyCode)}',
+                              '${d.direction == MoneyDirection.inflow
+                                  ? '+'
+                                  : d.direction == MoneyDirection.outflow
+                                  ? '−'
+                                  : ''}${f.money(d.bestAmount!, d.currency ?? account?.currencyCode)}',
                               style: const TextStyle(fontWeight: FontWeight.w800),
                             ),
                             subtitle: Text(
@@ -3256,7 +3309,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final ref = r.reference;
     for (final t in f.transactions) {
       if (t.id == widget.id) continue;
-      if (ref != null && ref.length >= 6 && (t.note ?? '').contains(ref)) return 'Đã có giao dịch mang mã $ref (${Fmt.dateShort(t.occurredAt)}) — kiểm tra trùng';
+      if (ref != null && ref.length >= 6 && (t.note ?? '').contains(ref))
+        return 'Đã có giao dịch mang mã $ref (${Fmt.dateShort(t.occurredAt)}) — kiểm tra trùng';
     }
     if (amt <= 0) return null;
     for (final t in f.transactions) {
@@ -3316,7 +3370,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         if (dupes > 0) {
           showToast(context, 'Ảnh này đã quét rồi');
         } else if (explicit) {
-          final msg = (lastRes == null || lastRes.rawText.trim().isEmpty) ? 'Không nhận diện được chữ/số trong ảnh' : 'Chưa đọc được số tiền — nhập tay hoặc chụp lại';
+          final msg = (lastRes == null || lastRes.rawText.trim().isEmpty)
+              ? 'Không nhận diện được chữ/số trong ảnh'
+              : 'Chưa đọc được số tiền — nhập tay hoặc chụp lại';
           showToast(context, msg, error: true);
         }
         return;
@@ -3342,7 +3398,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       }
 
       // Nhiều ảnh trong một lượt: cùng số tiền (hoá đơn + biên lai của một khoản) → dùng số đó; khác nhau → không tự điền.
-      final withAmount = [for (final (_, r) in results) if (r.bestAmount != null) r];
+      final withAmount = [
+        for (final (_, r) in results)
+          if (r.bestAmount != null) r,
+      ];
       final distinct = {for (final r in withAmount) r.bestAmount};
       final OcrResult? r = results.length == 1 ? results.first.$2 : (distinct.length == 1 ? withAmount.first : null);
       final f = ref.read(financeProvider);
@@ -3547,7 +3606,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         if (didPop || _saving || _exitConfirming) return;
         _exitConfirming = true;
         try {
-          if (_draft() != _initialDraft && !await confirm(context, 'Bỏ thay đổi?', message: 'Giao dịch chưa được lưu.', ok: 'Bỏ thay đổi', danger: true)) return;
+          if (_draft() != _initialDraft && !await confirm(context, 'Bỏ thay đổi?', message: 'Giao dịch chưa được lưu.', ok: 'Bỏ thay đổi', danger: true))
+            return;
           if (!mounted) return;
           setState(() => _allowExit = true);
           await WidgetsBinding.instance.endOfFrame;
@@ -3557,896 +3617,911 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(
-        title: Text(widget.id == null ? 'Thêm giao dịch' : 'Sửa giao dịch'),
-        actions: [
-          if (widget.id != null)
-            IconButton(
-              tooltip: 'Xoá',
-              icon: const Icon(Icons.delete_outline_rounded, color: AppColors.expense),
-              onPressed: _saving ? null : () async {
-                if (await confirm(context, 'Xoá giao dịch này?', danger: true, ok: 'Xoá')) {
-                  ref.read(storeProvider).remove(E.transactions, widget.id!);
-                  if (context.mounted) {
-                    setState(() => _allowExit = true);
-                    await WidgetsBinding.instance.endOfFrame;
-                    if (context.mounted) Navigator.of(context).maybePop();
-                  }
-                }
-              },
-            ),
-        ],
-      ),
-      // Nút lưu cố định dưới cùng, màu theo loại giao dịch (tự nổi lên trên bàn phím)
-      bottomNavigationBar: KeyboardAvoidBottomBar(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (widget.id == null)
-            TextButton(onPressed: _saving ? null : () => _save(again: true), child: const Text('Lưu và thêm tiếp')),
-          Pressable(
-          onTap: _saving ? null : () => _save(),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            height: 56,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              gradient: LinearGradient(
-                colors: [
-                  heroOf(color),
-                  accentOf(heroOf(color), hue: hue),
-                ],
+        appBar: AppBar(
+          title: Text(widget.id == null ? 'Thêm giao dịch' : 'Sửa giao dịch'),
+          actions: [
+            if (widget.id != null)
+              IconButton(
+                tooltip: 'Xoá',
+                icon: const Icon(Icons.delete_outline_rounded, color: AppColors.expense),
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        if (await confirm(context, 'Xoá giao dịch này?', danger: true, ok: 'Xoá')) {
+                          ref.read(storeProvider).remove(E.transactions, widget.id!);
+                          if (context.mounted) {
+                            setState(() => _allowExit = true);
+                            await WidgetsBinding.instance.endOfFrame;
+                            if (context.mounted) Navigator.of(context).maybePop();
+                          }
+                        }
+                      },
               ),
-              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))],
-            ),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.check_rounded, color: Colors.white),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: amount,
-                    builder: (_, v, _) {
-                      final value = parseAmount(v.text);
-                      return Text(
-                        value > 0 ? 'Lưu $typeName · ${f.money(value, account?.currencyCode)}' : 'Lưu $typeName',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
-                      );
-                    },
+          ],
+        ),
+        // Nút lưu cố định dưới cùng, màu theo loại giao dịch (tự nổi lên trên bàn phím)
+        bottomNavigationBar: KeyboardAvoidBottomBar(
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.id == null) TextButton(onPressed: _saving ? null : () => _save(again: true), child: const Text('Lưu và thêm tiếp')),
+              Pressable(
+                onTap: _saving ? null : () => _save(),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 300),
+                  height: 56,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    gradient: LinearGradient(
+                      colors: [
+                        heroOf(color),
+                        accentOf(heroOf(color), hue: hue),
+                      ],
+                    ),
+                    boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))],
+                  ),
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.check_rounded, color: Colors.white),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: amount,
+                          builder: (_, v, _) {
+                            final value = parseAmount(v.text);
+                            return Text(
+                              value > 0 ? 'Lưu $typeName · ${f.money(value, account?.currencyCode)}' : 'Lưu $typeName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ),]),
-      ),
-      // SingleChildScrollView (không phải ListView): các khối không bị huỷ khi cuộn khuất → cuộn lại không dựng lại,
-      // ô số tiền không tự bật bàn phím lần nữa, lưới danh mục không chạy lại hiệu ứng.
-      body: SingleChildScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _recentPhotoSlot(),
-            _TypeSwitch(
-              value: type,
-              onChanged: (v) => setState(() {
-                _typeUser = true;
-                _typeEdits++;
-                _setType(v);
-              }),
-            ),
-            const SizedBox(height: 10),
-            // Thẻ số tiền
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 350),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    heroOf(color),
-                    accentOf(heroOf(color), hue: hue),
-                  ],
-                ),
-                boxShadow: [BoxShadow(color: color.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 8))],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                'Số tiền $typeName',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 13),
-                              ),
-                            ),
-                            if (_calcOp != null && _calcLeft != null) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10)),
-                                child: Text(
-                                  '${f.money(_calcLeft!, account?.currencyCode)} $_calcOp',
-                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      if (OcrService.isSupported)
-                        Pressable(
-                          onTap: ocrBusy ? _stopScan : _pickAndScanReceipt,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(14)),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (ocrBusy)
-                                  const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                else
-                                  const Icon(Icons.document_scanner_rounded, size: 14, color: Colors.white),
-                                const SizedBox(width: 5),
-                                Text(
-                                  ocrBusy ? 'Đang đọc · Dừng' : 'Quét ảnh',
-                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: amount,
-                          focusNode: _amountFocus,
-                          autofocus: widget.id == null && !_cameraFirst,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          inputFormatters: const [ThousandsInputFormatter()],
-                          onChanged: (_) => _typed = true, // không setState: chỉ các phần nghe [amount] dựng lại
-                          cursorColor: Colors.white,
-                          style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.5),
-                          decoration: InputDecoration(
-                            hintText: '0',
-                            hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 38, fontWeight: FontWeight.w900),
-                            filled: false,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        symbol,
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 24, fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Hàng chip: gõ tay số nhỏ → gợi ý thêm số 0 (25 → 25.000…); còn lại → chip cộng nhanh. Chỉ phần này nghe [amount].
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: amount,
-                    builder: (_, v, _) {
-                      final value = parseAmount(v.text);
-                      final hints = wholeOnly && _typed && _calcOp == null ? zeroSuggestions(value) : const <double>[];
-                      return SizedBox(
-                        height: 32,
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (c, a) => FadeTransition(
-                            opacity: a,
-                            child: SlideTransition(
-                              position: Tween(begin: const Offset(0, 0.25), end: Offset.zero).animate(a),
-                              child: c,
-                            ),
-                          ),
-                          layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
-                          child: ListView(
-                            key: ValueKey(hints.isEmpty ? 'quick' : 'hints'),
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              if (hints.isNotEmpty)
-                                for (final h in hints)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: Pressable(
-                                      onTap: () {
-                                        Haptic.selectionClick();
-                                        _typed = false;
-                                        _setAmount(h);
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withValues(alpha: 0.26),
-                                          borderRadius: BorderRadius.circular(16),
-                                          border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
-                                        ),
-                                        child: Text(
-                                          amountText(h),
-                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                              else
-                                for (final v in const [10000.0, 50000.0, 100000.0, 200000.0, 500000.0])
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: Pressable(
-                                      onTap: () => _addAmount(v),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(16)),
-                                        child: Text(
-                                          '+${Fmt.compact(v)}',
-                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              if (value > 0 || _calcOp != null)
-                                Pressable(
-                                  onTap: () {
-                                    setState(() {
-                                      amount.clear();
-                                      _calcLeft = null;
-                                      _calcOp = null;
-                                    });
-                                    _syncKeyboardCalc();
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(16)),
-                                    child: const Icon(Icons.backspace_rounded, color: Colors.white, size: 16),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (_dirHint != null || _scanNotice != null) ...[
-              _ScanHints(
-                dirText: _dirHint?.text,
-                suggestLabel: _dirHint?.suggest == null ? null : (_dirHint!.suggest == TxType.income ? 'Đổi sang Thu' : 'Đổi sang Chi'),
-                onSuggest: () => setState(() {
+        ),
+        // SingleChildScrollView (không phải ListView): các khối không bị huỷ khi cuộn khuất → cuộn lại không dựng lại,
+        // ô số tiền không tự bật bàn phím lần nữa, lưới danh mục không chạy lại hiệu ứng.
+        body: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _recentPhotoSlot(),
+              _TypeSwitch(
+                value: type,
+                onChanged: (v) => setState(() {
                   _typeUser = true;
                   _typeEdits++;
-                  _setType(_dirHint!.suggest!);
-                  _dirHint = (text: _dirHint!.text, suggest: null);
+                  _setType(v);
                 }),
-                notice: _scanNotice,
-              ),
-              const SizedBox(height: 8),
-            ],
-            if (ocrCandidates.isNotEmpty || ocrSuggestedDate != null) ...[
-              Text(
-                'Thông tin đọc được từ ảnh (chạm để chọn):',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: scheme.primary),
-              ),
-              const SizedBox(height: 6),
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: amount,
-                builder: (_, cur, _) => Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final v in ocrCandidates)
-                      ChoiceChip(
-                        avatar: const Icon(Icons.document_scanner_rounded, size: 15),
-                        label: Text(f.money(v, account?.currencyCode)),
-                        selected: parseAmount(cur.text) == v,
-                        onSelected: (_) {
-                          _typed = false;
-                          _setAmount(v);
-                        },
-                      ),
-                    if (_ocrSum != null)
-                      ChoiceChip(
-                        avatar: const Icon(Icons.functions_rounded, size: 15),
-                        label: Text('Gộp ${photoOcr.values.where((r) => r.bestAmount != null).length} ảnh = ${f.money(_ocrSum!, account?.currencyCode)}'),
-                        tooltip: 'Cộng số tiền các ảnh thành một khoản',
-                        selected: parseAmount(cur.text) == _ocrSum,
-                        onSelected: (_) {
-                          _typed = false;
-                          _setAmount(_ocrSum!);
-                        },
-                      ),
-                    if (ocrSuggestedDate != null)
-                      ChoiceChip(
-                        avatar: const Icon(Icons.event_rounded, size: 15),
-                        label: Text('Ngày trên ảnh: ${_ocrDateHasTime ? Fmt.dateTime(ocrSuggestedDate!) : Fmt.dateShort(ocrSuggestedDate!)}'),
-                        selected: at.year == ocrSuggestedDate!.year &&
-                            at.month == ocrSuggestedDate!.month &&
-                            at.day == ocrSuggestedDate!.day,
-                        onSelected: (sel) => setState(() => _userSetDate(sel ? ocrSuggestedDate! : DateTime.now())),
-                      ),
-                  ],
-                ),
               ),
               const SizedBox(height: 10),
-            ],
-            // Ghi chú + Ảnh hoá đơn / kỷ niệm gộp gọn ngay dưới Số tiền
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: note,
-                    builder: (_, val, _) => TextField(
-                      controller: note,
-                      maxLines: 3,
-                      minLines: 1,
-                      textCapitalization: TextCapitalization.sentences,
-                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
-                      decoration: InputDecoration(
-                        hintText: 'Ghi chú (ăn gì, mua gì…)',
-                        hintStyle: TextStyle(color: scheme.onSurfaceVariant.withValues(alpha: 0.7), fontWeight: FontWeight.w400),
-                        prefixIcon: Padding(
-                          padding: const EdgeInsets.only(left: 12, right: 6),
-                          child: Icon(Icons.edit_note_rounded, size: 20, color: scheme.primary),
-                        ),
-                        prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 48),
-                        suffixIcon: val.text.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: 'Xoá ghi chú',
-                                icon: Icon(Icons.close_rounded, size: 18, color: scheme.onSurfaceVariant),
-                                onPressed: note.clear,
-                              ),
-                        filled: true,
-                        fillColor: scheme.surfaceContainerHigh,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: scheme.primary, width: 1.5),
-                        ),
-                      ),
-                    ),
+              // Thẻ số tiền
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOutCubic,
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      heroOf(color),
+                      accentOf(heroOf(color), hue: hue),
+                    ],
                   ),
+                  boxShadow: [BoxShadow(color: color.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 8))],
                 ),
-                // Một lối vào ảnh duy nhất: có nút "Quét ảnh" (đã đính kèm ảnh quét) → không cần nút này; có ảnh rồi → ô "+" trong dải ảnh.
-                // Chỉ hiện khi không quét được (web) hoặc ảnh quét không được đính kèm (cài đặt tắt).
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: photos.isNotEmpty || (OcrService.isSupported && TxEntry.attachScans(ref.read(storeProvider)))
-                      ? const SizedBox(height: 48)
-                      : Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Pressable(
-                            onTap: _addPhotos,
-                            child: Container(
-                              width: 48,
-                              height: 48,
-                              decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
-                              child: Semantics(
-                                button: true,
-                                label: 'Thêm ảnh',
-                                child: Icon(Icons.add_a_photo_rounded, size: 21, color: scheme.primary),
-                              ),
-                            ),
-                          ),
-                        ),
-                ),
-              ],
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: photos.isEmpty
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: PhotoGrid(fileIds: photos, size: 68, onAdd: _addPhotos, onRemove: _removePhoto),
-                    ),
-            ),
-            // Thời gian: đặt ngay dưới Ghi chú & Ảnh để khi quét ảnh thấy ngay thời gian tự điền và dễ sửa lại nếu sai
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Row(
-                children: [
-                  // Màn hẹp / chữ lớn: hai chip thu nhỏ vừa nửa hàng, ô ngày giờ luôn còn chỗ hiện đủ
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                        children: [
-                          for (final (label, d) in [('Hôm nay', today), ('Hôm qua', today.subtract(const Duration(days: 1)))])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text(label),
-                                selected: dateOnly(at) == d,
-                                onSelected: (_) => setState(() => _userSetDate(DateTime(d.year, d.month, d.day, at.hour, at.minute))),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Pressable(
-                      onTap: () async {
-                        final d = await pickDateTime(context, at);
-                        if (d != null) setState(() => _userSetDate(d));
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(14),
-                          border: ocrSuggestedDate != null &&
-                                  at.year == ocrSuggestedDate!.year &&
-                                  at.month == ocrSuggestedDate!.month &&
-                                  at.day == ocrSuggestedDate!.day
-                              ? Border.all(color: scheme.primary.withValues(alpha: 0.6))
-                              : null,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.event_rounded, size: 17, color: scheme.primary),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '${Fmt.time(at)} · ${at.year == today.year ? Fmt.dateShort(at) : Fmt.date(at)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Danh mục: đặt ngay dưới Ghi chú & Ảnh để thấy trọn vẹn trong màn đầu
-            if (type != TxType.transfer)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const Flexible(
-                          child: Text('Danh mục', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                        ),
-                        const SizedBox(width: 8),
-                        if (category == null)
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
-                              child: const Text(
-                                'Chưa chọn',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: AppColors.warning, fontSize: 11, fontWeight: FontWeight.w700),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  'Số tiền $typeName',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 13),
+                                ),
                               ),
-                            ),
-                          )
-                        else
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: hexColor(category!.color, color).withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                category!.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: hexColor(category!.color, color), fontSize: 11, fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ),
-                        const Spacer(),
-                        TextButton(
-                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                          onPressed: () async {
-                            final c = await pickCategory(context, ref, type);
-                            if (c != null) setState(() => category = c);
-                          },
-                          child: const Text('Tất cả'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Builder(
-                      builder: (_) {
-                        final cats = _frequentCached(f, 7);
-                        final hasChildren = {for (final x in f.categories) ?x.parentId};
-                        final parentIdForSub = _expandedParentId;
-                        final parentCat = parentIdForSub == null ? null : f.category(parentIdForSub);
-                        final subCats = parentCat == null ? const <Category>[] : (f.categories.where((x) => x.parentId == parentCat.id).toList());
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            GridView.count(
-                              crossAxisCount: 4,
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              mainAxisSpacing: 7,
-                              crossAxisSpacing: 7,
-                              // Chữ lớn → ô cao hơn để tên danh mục không bị tràn đáy
-                              childAspectRatio: 1.15 / (1 + (MediaQuery.textScalerOf(context).scale(12) / 12 - 1).clamp(0.0, 2.0) * 0.4),
-                              children: [
-                                for (final (i, c) in cats.indexed)
-                                  Builder(
-                                    builder: (_) {
-                                      final on = category?.id == c.id || category?.parentId == c.id;
-                                      final cc = hexColor(c.color, color);
-                                      final hasSub = hasChildren.contains(c.id);
-                                      return Pressable(
-                                        onTap: () {
-                                          Haptic.selectionClick();
-                                          setState(() {
-                                            // Nếu đang mở danh mục con của chính cha này và đang chọn cha -> thu gọn; nếu đang chọn con -> quay về cha
-                                            if (_expandedParentId == c.id && category?.id == c.id) {
-                                              _expandedParentId = null;
-                                            } else {
-                                              category = c;
-                                              _expandedParentId = hasSub ? c.id : null;
-                                            }
-                                          });
-                                        },
-                                        child: AnimatedContainer(
-                                          duration: const Duration(milliseconds: 220),
-                                          decoration: BoxDecoration(
-                                            color: on ? cc.withValues(alpha: 0.18) : scheme.surfaceContainerHigh,
-                                            borderRadius: BorderRadius.circular(16),
-                                            border: Border.all(
-                                              color: on ? cc : (category == null ? AppColors.warning.withValues(alpha: 0.35) : Colors.transparent),
-                                              width: on ? 1.8 : 1.0,
-                                            ),
-                                          ),
-                                          child: Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              AnimatedScale(
-                                                scale: on ? 1.1 : 1,
-                                                duration: const Duration(milliseconds: 220),
-                                                curve: Curves.easeOutBack,
-                                                child: CircleIcon(icon: c.icon, color: cc, size: 32),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Padding(
-                                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                                child: Text(
-                                                  c.name,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: TextStyle(fontSize: 11.5, fontWeight: on ? FontWeight.w800 : FontWeight.w500),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ).stagger(i);
-                                    },
-                                  ),
-                                Pressable(
-                                  onTap: () async {
-                                    final c = await pickCategory(context, ref, type);
-                                    if (c != null) {
-                                      setState(() {
-                                        category = c;
-                                        _expandedParentId = c.parentId ?? (f.categories.any((x) => x.parentId == c.id) ? c.id : null);
-                                      });
-                                    }
-                                  },
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(color: scheme.outlineVariant),
-                                    ),
-                                    padding: const EdgeInsets.all(4),
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.apps_rounded, color: scheme.onSurfaceVariant),
-                                          const SizedBox(height: 5),
-                                          Text('Xem thêm', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
-                                        ],
-                                      ),
-                                    ),
+                              if (_calcOp != null && _calcLeft != null) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(10)),
+                                  child: Text(
+                                    '${f.money(_calcLeft!, account?.currencyCode)} $_calcOp',
+                                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
                                   ),
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+                        if (OcrService.isSupported)
+                          Pressable(
+                            onTap: ocrBusy ? _stopScan : _pickAndScanReceipt,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(14)),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (ocrBusy)
+                                    const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                  else
+                                    const Icon(Icons.document_scanner_rounded, size: 14, color: Colors.white),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    ocrBusy ? 'Đang đọc · Dừng' : 'Quét ảnh',
+                                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
                             ),
-                            AnimatedSize(
-                              duration: const Duration(milliseconds: 240),
-                              curve: Curves.easeOutCubic,
-                              child: subCats.isEmpty
-                                  ? const SizedBox.shrink()
-                                  : Container(
-                                      margin: const EdgeInsets.only(top: 10),
-                                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainerLow,
-                                        borderRadius: BorderRadius.circular(16),
-                                        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.55)),
+                          ),
+                      ],
+                    ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: amount,
+                            focusNode: _amountFocus,
+                            autofocus: widget.id == null && !_cameraFirst,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: const [ThousandsInputFormatter()],
+                            onChanged: (_) => _typed = true, // không setState: chỉ các phần nghe [amount] dựng lại
+                            cursorColor: Colors.white,
+                            style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.5),
+                            decoration: InputDecoration(
+                              hintText: '0',
+                              hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 38, fontWeight: FontWeight.w900),
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          symbol,
+                          style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 24, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    // Hàng chip: gõ tay số nhỏ → gợi ý thêm số 0 (25 → 25.000…); còn lại → chip cộng nhanh. Chỉ phần này nghe [amount].
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: amount,
+                      builder: (_, v, _) {
+                        final value = parseAmount(v.text);
+                        final hints = wholeOnly && _typed && _calcOp == null ? zeroSuggestions(value) : const <double>[];
+                        return SizedBox(
+                          height: 32,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (c, a) => FadeTransition(
+                              opacity: a,
+                              child: SlideTransition(
+                                position: Tween(begin: const Offset(0, 0.25), end: Offset.zero).animate(a),
+                                child: c,
+                              ),
+                            ),
+                            layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
+                            child: ListView(
+                              key: ValueKey(hints.isEmpty ? 'quick' : 'hints'),
+                              scrollDirection: Axis.horizontal,
+                              children: [
+                                if (hints.isNotEmpty)
+                                  for (final h in hints)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: Pressable(
+                                        onTap: () {
+                                          Haptic.selectionClick();
+                                          _typed = false;
+                                          _setAmount(h);
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(alpha: 0.26),
+                                            borderRadius: BorderRadius.circular(16),
+                                            border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+                                          ),
+                                          child: Text(
+                                            amountText(h),
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
+                                          ),
+                                        ),
                                       ),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Container(
-                                                width: 7,
-                                                height: 7,
-                                                margin: const EdgeInsets.only(right: 6),
-                                                decoration: BoxDecoration(color: hexColor(parentCat?.color, color), shape: BoxShape.circle),
-                                              ),
-                                              Expanded(
-                                                child: Text(
-                                                  parentCat!.name,
-                                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: hexColor(parentCat.color, color)),
-                                                ),
-                                              ),
-                                              if (category?.parentId == parentCat.id)
-                                                GestureDetector(
-                                                  onTap: () {
-                                                    Haptic.selectionClick();
-                                                    setState(() => category = parentCat);
-                                                  },
-                                                  child: Padding(
-                                                    padding: const EdgeInsets.only(right: 8),
-                                                    child: Text(
-                                                      'Bỏ chọn con',
-                                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.primary),
-                                                    ),
-                                                  ),
-                                                ),
-                                              GestureDetector(
-                                                onTap: () => setState(() => _expandedParentId = null),
-                                                child: Icon(Icons.close_rounded, size: 16, color: scheme.onSurfaceVariant),
-                                              ),
-                                            ],
+                                    )
+                                else
+                                  for (final v in const [10000.0, 50000.0, 100000.0, 200000.0, 500000.0])
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: Pressable(
+                                        onTap: () => _addAmount(v),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(16)),
+                                          child: Text(
+                                            '+${Fmt.compact(v)}',
+                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
                                           ),
-                                          const SizedBox(height: 8),
-                                          Wrap(
-                                            spacing: 8,
-                                            runSpacing: 8,
-                                            children: [
-                                              for (final sub in subCats)
-                                                (() {
-                                                  final subOn = category?.id == sub.id;
-                                                  final sc = hexColor(sub.color, hexColor(parentCat.color, color));
-                                                  return Pressable(
-                                                    onTap: () {
-                                                      Haptic.selectionClick();
-                                                      setState(() => category = subOn ? parentCat : sub);
-                                                    },
-                                                    child: AnimatedContainer(
-                                                      duration: const Duration(milliseconds: 180),
-                                                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                                                      decoration: BoxDecoration(
-                                                        color: subOn ? sc.withValues(alpha: 0.16) : scheme.surfaceContainerLowest,
-                                                        borderRadius: BorderRadius.circular(999),
-                                                        border: Border.all(
-                                                          color: subOn ? sc : scheme.outlineVariant.withValues(alpha: 0.6),
-                                                          width: subOn ? 1.5 : 1,
-                                                        ),
-                                                      ),
-                                                      child: Row(
-                                                        mainAxisSize: MainAxisSize.min,
-                                                        children: [
-                                                          Icon(iconOf(sub.icon), size: 15, color: sc),
-                                                          const SizedBox(width: 6),
-                                                          Text(
-                                                            sub.name,
-                                                            style: TextStyle(
-                                                              fontSize: 12.5,
-                                                              fontWeight: subOn ? FontWeight.w700 : FontWeight.w500,
-                                                              color: subOn ? sc : scheme.onSurface,
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  );
-                                                })(),
-                                            ],
-                                          ),
-                                        ],
+                                        ),
                                       ),
                                     ),
+                                if (value > 0 || _calcOp != null)
+                                  Pressable(
+                                    onTap: () {
+                                      setState(() {
+                                        amount.clear();
+                                        _calcLeft = null;
+                                        _calcOp = null;
+                                      });
+                                      _syncKeyboardCalc();
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(16)),
+                                      child: const Icon(Icons.backspace_rounded, color: Colors.white, size: 16),
+                                    ),
+                                  ),
+                              ],
                             ),
-                          ],
+                          ),
                         );
                       },
                     ),
                   ],
                 ),
               ),
-            const SizedBox(height: 14),
-            if (_requiredCurrency != null && !f.accounts.any(_accountAllowed))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: AppCard(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
+              const SizedBox(height: 12),
+              if (_dirHint != null || _scanNotice != null) ...[
+                _ScanHints(
+                  dirText: _dirHint?.text,
+                  suggestLabel: _dirHint?.suggest == null ? null : (_dirHint!.suggest == TxType.income ? 'Đổi sang Thu' : 'Đổi sang Chi'),
+                  onSuggest: () => setState(() {
+                    _typeUser = true;
+                    _typeEdits++;
+                    _setType(_dirHint!.suggest!);
+                    _dirHint = (text: _dirHint!.text, suggest: null);
+                  }),
+                  notice: _scanNotice,
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (ocrCandidates.isNotEmpty || ocrSuggestedDate != null) ...[
+                Text(
+                  'Thông tin đọc được từ ảnh (chạm để chọn):',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: scheme.primary),
+                ),
+                const SizedBox(height: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: amount,
+                  builder: (_, cur, _) => Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
                     children: [
-                      const Icon(Icons.info_outline_rounded, color: AppColors.warning),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Chưa có tài khoản $_requiredCurrency đang dùng. Giỏ đi chợ tính bằng $_requiredCurrency — vào Tài khoản, thêm một tài khoản $_requiredCurrency rồi quay lại.',
-                          style: const TextStyle(fontSize: 13),
+                      for (final v in ocrCandidates)
+                        ChoiceChip(
+                          avatar: const Icon(Icons.document_scanner_rounded, size: 15),
+                          label: Text(f.money(v, account?.currencyCode)),
+                          selected: parseAmount(cur.text) == v,
+                          onSelected: (_) {
+                            _typed = false;
+                            _setAmount(v);
+                          },
                         ),
-                      ),
+                      if (_ocrSum != null)
+                        ChoiceChip(
+                          avatar: const Icon(Icons.functions_rounded, size: 15),
+                          label: Text('Gộp ${photoOcr.values.where((r) => r.bestAmount != null).length} ảnh = ${f.money(_ocrSum!, account?.currencyCode)}'),
+                          tooltip: 'Cộng số tiền các ảnh thành một khoản',
+                          selected: parseAmount(cur.text) == _ocrSum,
+                          onSelected: (_) {
+                            _typed = false;
+                            _setAmount(_ocrSum!);
+                          },
+                        ),
+                      if (ocrSuggestedDate != null)
+                        ChoiceChip(
+                          avatar: const Icon(Icons.event_rounded, size: 15),
+                          label: Text('Ngày trên ảnh: ${_ocrDateHasTime ? Fmt.dateTime(ocrSuggestedDate!) : Fmt.dateShort(ocrSuggestedDate!)}'),
+                          selected: at.year == ocrSuggestedDate!.year && at.month == ocrSuggestedDate!.month && at.day == ocrSuggestedDate!.day,
+                          onSelected: (sel) => setState(() => _userSetDate(sel ? ocrSuggestedDate! : DateTime.now())),
+                        ),
                     ],
                   ),
                 ),
-              ),
-            AccountChips(
-              label: type == TxType.transfer ? 'Từ tài khoản' : (type == TxType.income ? 'Nhận vào' : 'Trả bằng'),
-              currency: _requiredCurrency,
-              selected: account?.id,
-              onChanged: (a) => setState(() => _changeAccounts(from: a, clearTo: toAccount?.id == a.id)),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-              child: type == TxType.transfer
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Column(
-                        children: [
-                          AccountChips(label: 'Đến tài khoản', selected: toAccount?.id, exclude: account?.id, onChanged: (a) => setState(() => _changeAccounts(to: a))),
-                          if (toAccount != null && account != null && toAccount!.currencyCode != account!.currencyCode)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: TextField(
-                                controller: toAmount,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: const [ThousandsInputFormatter()],
-                                decoration: InputDecoration(
-                                  labelText: 'Số tiền nhận (${toAccount!.currencyCode})',
-                                  helperText: _toAmountHelper(),
-                                  helperMaxLines: 4,
-                                  prefixIcon: const Icon(Icons.currency_exchange_rounded),
+                const SizedBox(height: 10),
+              ],
+              // Ghi chú + Ảnh hoá đơn / kỷ niệm gộp gọn ngay dưới Số tiền
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: note,
+                      builder: (_, val, _) => TextField(
+                        controller: note,
+                        maxLines: 3,
+                        minLines: 1,
+                        textCapitalization: TextCapitalization.sentences,
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
+                        decoration: InputDecoration(
+                          hintText: 'Ghi chú (ăn gì, mua gì…)',
+                          hintStyle: TextStyle(color: scheme.onSurfaceVariant.withValues(alpha: 0.7), fontWeight: FontWeight.w400),
+                          prefixIcon: Padding(
+                            padding: const EdgeInsets.only(left: 12, right: 6),
+                            child: Icon(Icons.edit_note_rounded, size: 20, color: scheme.primary),
+                          ),
+                          prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 48),
+                          suffixIcon: val.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Xoá ghi chú',
+                                  icon: Icon(Icons.close_rounded, size: 18, color: scheme.onSurfaceVariant),
+                                  onPressed: note.clear,
+                                ),
+                          filled: true,
+                          fillColor: scheme.surfaceContainerHigh,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: scheme.primary, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Một lối vào ảnh duy nhất: có nút "Quét ảnh" (đã đính kèm ảnh quét) → không cần nút này; có ảnh rồi → ô "+" trong dải ảnh.
+                  // Chỉ hiện khi không quét được (web) hoặc ảnh quét không được đính kèm (cài đặt tắt).
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: photos.isNotEmpty || (OcrService.isSupported && TxEntry.attachScans(ref.read(storeProvider)))
+                        ? const SizedBox(height: 48)
+                        : Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Pressable(
+                              onTap: _addPhotos,
+                              child: Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
+                                child: Semantics(
+                                  button: true,
+                                  label: 'Thêm ảnh',
+                                  child: Icon(Icons.add_a_photo_rounded, size: 21, color: scheme.primary),
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-                    )
-                  : const SizedBox(width: double.infinity),
-            ),
-            if (event != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: AppCard(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.event_rounded, color: Color(0xFF0090FF)),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Lịch trình: ${event['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ),
-                      IconButton(tooltip: 'Bỏ liên kết', onPressed: () => setState(() => eventId = null), icon: const Icon(Icons.close_rounded)),
-                    ],
+                          ),
                   ),
-                ),
+                ],
               ),
-            // Vị trí: tự gắn khi tạo giao dịch mới (không có ô nhập); chỉ hiện để xem và bỏ đi nếu không muốn.
-            AnimatedSize(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: location.text.isEmpty
-                  ? const SizedBox(width: double.infinity)
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 10, left: 4),
-                      child: Row(
-                        children: [
-                          Icon(Icons.place_rounded, size: 16, color: scheme.primary),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              location.text,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Bỏ vị trí',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => setState(() {
-                              location.clear();
-                              latitude = null;
-                              longitude = null;
-                              ++_locationGeneration;
-                              _autoLocation = null; // không gắn lại vị trí sau khi người dùng đã bỏ
-                            }),
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                          ),
-                        ],
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: photos.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: PhotoGrid(fileIds: photos, size: 68, onAdd: _addPhotos, onRemove: _removePhoto),
+                      ),
+              ),
+              // Thời gian: đặt ngay dưới Ghi chú & Ảnh để khi quét ảnh thấy ngay thời gian tự điền và dễ sửa lại nếu sai
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  children: [
+                    // Màn hẹp / chữ lớn: hai chip thu nhỏ vừa nửa hàng, ô ngày giờ luôn còn chỗ hiện đủ
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          children: [
+                            for (final (label, d) in [('Hôm nay', today), ('Hôm qua', today.subtract(const Duration(days: 1)))])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(label),
+                                  selected: dateOnly(at) == d,
+                                  onSelected: (_) => setState(() => _userSetDate(DateTime(d.year, d.month, d.day, at.hour, at.minute))),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-            ),
-            if (widget.id == null)
-              section(
-                'Lặp lại định kỳ',
-                SizedBox(
-                  height: 38,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (final (code, label) in const [
-                        ('NONE', 'Không lặp'),
-                        ('DAILY', 'Hằng ngày'),
-                        ('WEEKLY', 'Hằng tuần'),
-                        ('MONTHLY', 'Hằng tháng'),
-                        ('YEARLY', 'Hằng năm'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(label: Text(label), selected: repeatFreq == code, onSelected: (_) => setState(() => repeatFreq = code)),
+                    Expanded(
+                      child: Pressable(
+                        onTap: () async {
+                          final d = await pickDateTime(context, at);
+                          if (d != null) setState(() => _userSetDate(d));
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(14),
+                            border:
+                                ocrSuggestedDate != null &&
+                                    at.year == ocrSuggestedDate!.year &&
+                                    at.month == ocrSuggestedDate!.month &&
+                                    at.day == ocrSuggestedDate!.day
+                                ? Border.all(color: scheme.primary.withValues(alpha: 0.6))
+                                : null,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.event_rounded, size: 17, color: scheme.primary),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '${Fmt.time(at)} · ${at.year == today.year ? Fmt.dateShort(at) : Fmt.date(at)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Danh mục: đặt ngay dưới Ghi chú & Ảnh để thấy trọn vẹn trong màn đầu
+              if (type != TxType.transfer)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Flexible(
+                            child: Text(
+                              'Danh mục',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (category == null)
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
+                                child: const Text(
+                                  'Chưa chọn',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: AppColors.warning, fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            )
+                          else
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: hexColor(category!.color, color).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  category!.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: hexColor(category!.color, color), fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          const Spacer(),
+                          TextButton(
+                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                            onPressed: () async {
+                              final c = await pickCategory(context, ref, type);
+                              if (c != null) setState(() => category = c);
+                            },
+                            child: const Text('Tất cả'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Builder(
+                        builder: (_) {
+                          final cats = _frequentCached(f, 7);
+                          final hasChildren = {for (final x in f.categories) ?x.parentId};
+                          final parentIdForSub = _expandedParentId;
+                          final parentCat = parentIdForSub == null ? null : f.category(parentIdForSub);
+                          final subCats = parentCat == null ? const <Category>[] : (f.categories.where((x) => x.parentId == parentCat.id).toList());
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              GridView.count(
+                                crossAxisCount: 4,
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                mainAxisSpacing: 7,
+                                crossAxisSpacing: 7,
+                                // Chữ lớn → ô cao hơn để tên danh mục không bị tràn đáy
+                                childAspectRatio: 1.15 / (1 + (MediaQuery.textScalerOf(context).scale(12) / 12 - 1).clamp(0.0, 2.0) * 0.4),
+                                children: [
+                                  for (final (i, c) in cats.indexed)
+                                    Builder(
+                                      builder: (_) {
+                                        final on = category?.id == c.id || category?.parentId == c.id;
+                                        final cc = hexColor(c.color, color);
+                                        final hasSub = hasChildren.contains(c.id);
+                                        return Pressable(
+                                          onTap: () {
+                                            Haptic.selectionClick();
+                                            setState(() {
+                                              // Nếu đang mở danh mục con của chính cha này và đang chọn cha -> thu gọn; nếu đang chọn con -> quay về cha
+                                              if (_expandedParentId == c.id && category?.id == c.id) {
+                                                _expandedParentId = null;
+                                              } else {
+                                                category = c;
+                                                _expandedParentId = hasSub ? c.id : null;
+                                              }
+                                            });
+                                          },
+                                          child: AnimatedContainer(
+                                            duration: const Duration(milliseconds: 220),
+                                            decoration: BoxDecoration(
+                                              color: on ? cc.withValues(alpha: 0.18) : scheme.surfaceContainerHigh,
+                                              borderRadius: BorderRadius.circular(16),
+                                              border: Border.all(
+                                                color: on ? cc : (category == null ? AppColors.warning.withValues(alpha: 0.35) : Colors.transparent),
+                                                width: on ? 1.8 : 1.0,
+                                              ),
+                                            ),
+                                            child: Column(
+                                              mainAxisAlignment: MainAxisAlignment.center,
+                                              children: [
+                                                AnimatedScale(
+                                                  scale: on ? 1.1 : 1,
+                                                  duration: const Duration(milliseconds: 220),
+                                                  curve: Curves.easeOutBack,
+                                                  child: CircleIcon(icon: c.icon, color: cc, size: 32),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Padding(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                                  child: Text(
+                                                    c.name,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(fontSize: 11.5, fontWeight: on ? FontWeight.w800 : FontWeight.w500),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ).stagger(i);
+                                      },
+                                    ),
+                                  Pressable(
+                                    onTap: () async {
+                                      final c = await pickCategory(context, ref, type);
+                                      if (c != null) {
+                                        setState(() {
+                                          category = c;
+                                          _expandedParentId = c.parentId ?? (f.categories.any((x) => x.parentId == c.id) ? c.id : null);
+                                        });
+                                      }
+                                    },
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(color: scheme.outlineVariant),
+                                      ),
+                                      padding: const EdgeInsets.all(4),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.apps_rounded, color: scheme.onSurfaceVariant),
+                                            const SizedBox(height: 5),
+                                            Text('Xem thêm', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                                child: subCats.isEmpty
+                                    ? const SizedBox.shrink()
+                                    : Container(
+                                        margin: const EdgeInsets.only(top: 10),
+                                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                                        decoration: BoxDecoration(
+                                          color: scheme.surfaceContainerLow,
+                                          borderRadius: BorderRadius.circular(16),
+                                          border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.55)),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Container(
+                                                  width: 7,
+                                                  height: 7,
+                                                  margin: const EdgeInsets.only(right: 6),
+                                                  decoration: BoxDecoration(color: hexColor(parentCat?.color, color), shape: BoxShape.circle),
+                                                ),
+                                                Expanded(
+                                                  child: Text(
+                                                    parentCat!.name,
+                                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: hexColor(parentCat.color, color)),
+                                                  ),
+                                                ),
+                                                if (category?.parentId == parentCat.id)
+                                                  GestureDetector(
+                                                    onTap: () {
+                                                      Haptic.selectionClick();
+                                                      setState(() => category = parentCat);
+                                                    },
+                                                    child: Padding(
+                                                      padding: const EdgeInsets.only(right: 8),
+                                                      child: Text(
+                                                        'Bỏ chọn con',
+                                                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.primary),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                GestureDetector(
+                                                  onTap: () => setState(() => _expandedParentId = null),
+                                                  child: Icon(Icons.close_rounded, size: 16, color: scheme.onSurfaceVariant),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 8,
+                                              children: [
+                                                for (final sub in subCats)
+                                                  (() {
+                                                    final subOn = category?.id == sub.id;
+                                                    final sc = hexColor(sub.color, hexColor(parentCat.color, color));
+                                                    return Pressable(
+                                                      onTap: () {
+                                                        Haptic.selectionClick();
+                                                        setState(() => category = subOn ? parentCat : sub);
+                                                      },
+                                                      child: AnimatedContainer(
+                                                        duration: const Duration(milliseconds: 180),
+                                                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                                                        decoration: BoxDecoration(
+                                                          color: subOn ? sc.withValues(alpha: 0.16) : scheme.surfaceContainerLowest,
+                                                          borderRadius: BorderRadius.circular(999),
+                                                          border: Border.all(
+                                                            color: subOn ? sc : scheme.outlineVariant.withValues(alpha: 0.6),
+                                                            width: subOn ? 1.5 : 1,
+                                                          ),
+                                                        ),
+                                                        child: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            Icon(iconOf(sub.icon), size: 15, color: sc),
+                                                            const SizedBox(width: 6),
+                                                            Text(
+                                                              sub.name,
+                                                              style: TextStyle(
+                                                                fontSize: 12.5,
+                                                                fontWeight: subOn ? FontWeight.w700 : FontWeight.w500,
+                                                                color: subOn ? sc : scheme.onSurface,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    );
+                                                  })(),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
+              const SizedBox(height: 14),
+              if (_requiredCurrency != null && !f.accounts.any(_accountAllowed))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: AppCard(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline_rounded, color: AppColors.warning),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Chưa có tài khoản $_requiredCurrency đang dùng. Giỏ đi chợ tính bằng $_requiredCurrency — vào Tài khoản, thêm một tài khoản $_requiredCurrency rồi quay lại.',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              AccountChips(
+                label: type == TxType.transfer ? 'Từ tài khoản' : (type == TxType.income ? 'Nhận vào' : 'Trả bằng'),
+                currency: _requiredCurrency,
+                selected: account?.id,
+                onChanged: (a) => setState(() => _changeAccounts(from: a, clearTo: toAccount?.id == a.id)),
               ),
-          ],
+              AnimatedSize(
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+                child: type == TxType.transfer
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Column(
+                          children: [
+                            AccountChips(
+                              label: 'Đến tài khoản',
+                              selected: toAccount?.id,
+                              exclude: account?.id,
+                              onChanged: (a) => setState(() => _changeAccounts(to: a)),
+                            ),
+                            if (toAccount != null && account != null && toAccount!.currencyCode != account!.currencyCode)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: TextField(
+                                  controller: toAmount,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: const [ThousandsInputFormatter()],
+                                  decoration: InputDecoration(
+                                    labelText: 'Số tiền nhận (${toAccount!.currencyCode})',
+                                    helperText: _toAmountHelper(),
+                                    helperMaxLines: 4,
+                                    prefixIcon: const Icon(Icons.currency_exchange_rounded),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      )
+                    : const SizedBox(width: double.infinity),
+              ),
+              if (event != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: AppCard(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.event_rounded, color: Color(0xFF0090FF)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text('Lịch trình: ${event['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                        IconButton(tooltip: 'Bỏ liên kết', onPressed: () => setState(() => eventId = null), icon: const Icon(Icons.close_rounded)),
+                      ],
+                    ),
+                  ),
+                ),
+              // Vị trí: tự gắn khi tạo giao dịch mới (không có ô nhập); chỉ hiện để xem và bỏ đi nếu không muốn.
+              AnimatedSize(
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: location.text.isEmpty
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 10, left: 4),
+                        child: Row(
+                          children: [
+                            Icon(Icons.place_rounded, size: 16, color: scheme.primary),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                location.text,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Bỏ vị trí',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(() {
+                                location.clear();
+                                latitude = null;
+                                longitude = null;
+                                ++_locationGeneration;
+                                _autoLocation = null; // không gắn lại vị trí sau khi người dùng đã bỏ
+                              }),
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+              if (widget.id == null)
+                section(
+                  'Lặp lại định kỳ',
+                  SizedBox(
+                    height: 38,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final (code, label) in const [
+                          ('NONE', 'Không lặp'),
+                          ('DAILY', 'Hằng ngày'),
+                          ('WEEKLY', 'Hằng tuần'),
+                          ('MONTHLY', 'Hằng tháng'),
+                          ('YEARLY', 'Hằng năm'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(label: Text(label), selected: repeatFreq == code, onSelected: (_) => setState(() => repeatFreq = code)),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -4609,7 +4684,10 @@ class _ScanHints extends StatelessWidget {
                   Icon(Icons.swap_vert_rounded, size: 18, color: scheme.onSecondaryContainer),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(dirText!, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSecondaryContainer)),
+                    child: Text(
+                      dirText!,
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSecondaryContainer),
+                    ),
                   ),
                   if (suggestLabel != null) TextButton(onPressed: onSuggest, child: Text(suggestLabel!)),
                 ],
@@ -4623,7 +4701,9 @@ class _ScanHints extends StatelessWidget {
                     children: [
                       Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSecondaryContainer),
                       const SizedBox(width: 8),
-                      Expanded(child: Text(line, style: TextStyle(fontSize: 12.5, color: scheme.onSecondaryContainer))),
+                      Expanded(
+                        child: Text(line, style: TextStyle(fontSize: 12.5, color: scheme.onSecondaryContainer)),
+                      ),
                     ],
                   ),
                 ),

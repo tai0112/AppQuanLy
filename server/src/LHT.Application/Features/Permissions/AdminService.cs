@@ -122,9 +122,33 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
             ur.Where(x => x.MemberUserId == u.Id).Select(x => x.RoleId).ToList(), u.CreatedAt, u.IsLocked, u.LastSeenAt, u.AvatarFileId)).ToList();
     }
 
-    /// <summary>Quản trị viên tạo tài khoản (không cần người dùng tự đăng ký).</summary>
-    public async Task<Guid> CreateUserAsync(CreateUserRequest req, CancellationToken ct)
+    /// <summary>
+    /// Danh sách người dùng có phân trang thật (web quản trị). Giữ nguyên <see cref="GetUsersAsync"/> cho app Flutter.
+    /// Thứ tự CreatedAt rồi Id; pageSize tối đa 100; trả totalCount theo bộ lọc.
+    /// </summary>
+    public async Task<PagedResult<AdminUserDto>> GetUsersPagedAsync(string? q, int page, int pageSize, CancellationToken ct)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+        var query = db.Set<User>().AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var s = q.Trim();
+            query = query.Where(u => u.Username.Contains(s) || u.Email.Contains(s) || u.DisplayName.Contains(s));
+        }
+        var total = await query.CountAsync(ct);
+        var users = await query.OrderBy(u => u.CreatedAt).ThenBy(u => u.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var ids = users.Select(u => u.Id).ToList();
+        var ur = await db.Set<UserRole>().AsNoTracking().Where(x => ids.Contains(x.MemberUserId)).ToListAsync(ct);
+        var items = users.Select(u => new AdminUserDto(u.Id, u.Email, u.Username, u.DisplayName,
+            ur.Where(x => x.MemberUserId == u.Id).Select(x => x.RoleId).ToList(), u.CreatedAt, u.IsLocked, u.LastSeenAt, u.AvatarFileId)).ToList();
+        return new PagedResult<AdminUserDto>(items, page, pageSize, total);
+    }
+
+    /// <summary>Quản trị viên tạo tài khoản (không cần người dùng tự đăng ký).</summary>
+    public async Task<Guid> CreateUserAsync(CreateUserRequest req, CancellationToken ct, Guid? actorId = null)
+    {
+        if (actorId is { } actor && req.RoleIds is { Count: > 0 } wanted) await EnsureCanAssignAsync(actor, wanted, [], ct);
         var user = await auth.CreateUserAsync(req.Email, req.Username, req.Password, req.DisplayName, req.RoleIds is { Count: > 0 } ? req.RoleIds : null, ct);
         await db.SaveChangesAsync(ct);
         permissions.InvalidateAll();
@@ -145,10 +169,27 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
     public async Task SetLockedAsync(Guid adminId, Guid userId, bool locked, CancellationToken ct)
     {
         if (locked && userId == adminId) throw AppException.Validation(new { userId = "Không thể tự khoá tài khoản của mình" });
-        var u = await db.Set<User>().FirstOrDefaultAsync(x => x.Id == userId, ct) ?? throw AppException.NotFound();
-        if (locked) await EnsureOtherAdminAsync(userId, ct);
-        u.IsLocked = locked;
-        await db.SaveChangesAsync(ct);
+        async Task Apply()
+        {
+            var u = await db.Set<User>().FirstOrDefaultAsync(x => x.Id == userId, ct) ?? throw AppException.NotFound();
+            if (locked) await EnsureOtherAdminAsync(userId, ct);
+            u.IsLocked = locked;
+            await db.SaveChangesAsync(ct);
+        }
+        // Hai quản trị viên khoá nhau cùng lúc: tuần tự hoá để không mất admin hoạt động cuối cùng.
+        if (db.IsRelationalDatabase)
+        {
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await db.AcquireAppLockAsync("admin:roles", ct);
+                await Apply();
+                await tx.CommitAsync(ct);
+            });
+        }
+        else await Apply();
         if (locked) await auth.RevokeSessionsAsync(userId, null, ct);
     }
 
@@ -171,21 +212,64 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
             throw new AppException(ErrorCodes.Conflict, "Hệ thống phải còn ít nhất một quản trị viên đang hoạt động", 409);
     }
 
-    public async Task SetUserRolesAsync(Guid userId, List<Guid> roleIds, CancellationToken ct)
+    /// <summary>
+    /// Gán lại toàn bộ vai trò. <paramref name="actorId"/> (web / API mới truyền): người không có quyền Vai trò chỉ gán được vai trò
+    /// mà mọi chức năng của nó người đó đều đang có (không tự nâng quyền / cấp vượt quyền mình). Luôn còn ít nhất một ADMIN đang hoạt động
+    /// (không tính tài khoản đã khoá); hai thay đổi đồng thời được tuần tự hoá bằng khoá ứng dụng.
+    /// </summary>
+    public async Task SetUserRolesAsync(Guid userId, List<Guid> roleIds, CancellationToken ct, Guid? actorId = null)
     {
         if (!await db.Set<User>().AnyAsync(u => u.Id == userId, ct)) throw AppException.NotFound();
-        // Luôn phải còn ít nhất 1 admin.
-        var adminRoleId = await db.Set<Role>().Where(r => r.Code == Perm.RoleAdmin).Select(r => r.Id).FirstAsync(ct);
-        if (!roleIds.Contains(adminRoleId) &&
-            !await db.Set<UserRole>().AnyAsync(x => x.RoleId == adminRoleId && x.MemberUserId != userId, ct))
-            throw new AppException(ErrorCodes.Conflict, "Hệ thống phải còn ít nhất một quản trị viên", 409);
+        roleIds = roleIds.Distinct().ToList();
+        if (await db.Set<Role>().CountAsync(r => roleIds.Contains(r.Id), ct) != roleIds.Count)
+            throw AppException.Validation(new { ids = "Vai trò không tồn tại" });
 
-        var current = await db.Set<UserRole>().Where(x => x.MemberUserId == userId).ToListAsync(ct);
-        db.Set<UserRole>().RemoveRange(current.Where(c => !roleIds.Contains(c.RoleId)));
-        foreach (var rid in roleIds.Distinct().Where(r => current.All(c => c.RoleId != r)))
-            db.Set<UserRole>().Add(new UserRole { Id = Guid.CreateVersion7(), MemberUserId = userId, RoleId = rid });
-        await db.SaveChangesAsync(ct);
+        async Task Apply()
+        {
+            var current = await db.Set<UserRole>().Where(x => x.MemberUserId == userId).ToListAsync(ct);
+            if (actorId is { } actor) await EnsureCanAssignAsync(actor, roleIds, current.Select(c => c.RoleId).ToList(), ct);
+            // Luôn phải còn ít nhất 1 admin đang hoạt động (đọc trong khoá → hai yêu cầu đồng thời không cùng bỏ admin cuối).
+            var adminRoleId = await db.Set<Role>().Where(r => r.Code == Perm.RoleAdmin).Select(r => r.Id).FirstAsync(ct);
+            if (!roleIds.Contains(adminRoleId) &&
+                !await db.Set<UserRole>().AnyAsync(x => x.RoleId == adminRoleId && x.MemberUserId != userId &&
+                    db.Set<User>().Any(u => u.Id == x.MemberUserId && !u.IsLocked), ct))
+                throw new AppException(ErrorCodes.Conflict, "Hệ thống phải còn ít nhất một quản trị viên đang hoạt động", 409);
+
+            db.Set<UserRole>().RemoveRange(current.Where(c => !roleIds.Contains(c.RoleId)));
+            foreach (var rid in roleIds.Where(r => current.All(c => c.RoleId != r)))
+                db.Set<UserRole>().Add(new UserRole { Id = Guid.CreateVersion7(), MemberUserId = userId, RoleId = rid });
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (db.IsRelationalDatabase)
+        {
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await db.AcquireAppLockAsync("admin:roles", ct);
+                await Apply();
+                await tx.CommitAsync(ct);
+            });
+        }
+        else await Apply();
         permissions.InvalidateAll();
+    }
+
+    /// <summary>Vai trò THÊM MỚI cho người dùng phải nằm trong quyền của người thao tác (trừ khi người đó có quyền Vai trò).</summary>
+    private async Task EnsureCanAssignAsync(Guid actor, List<Guid> wanted, List<Guid> current, CancellationToken ct)
+    {
+        var added = wanted.Except(current).ToList();
+        if (added.Count == 0) return;
+        var mine = await permissions.GetCodesAsync(actor, ct);
+        if (mine.Contains(Perm.QuanTriVaiTro)) return;
+        var needed = await (from ro in db.Set<RoleOperation>()
+                            join o in db.Set<Operation>() on ro.OperationId equals o.Id
+                            where added.Contains(ro.RoleId)
+                            select o.Code).Distinct().ToListAsync(ct);
+        if (needed.Any(c => !mine.Contains(c)))
+            throw AppException.Forbidden("Không thể gán vai trò có quyền vượt quá quyền của bạn");
     }
 
     // ----- Nhật ký hệ thống / API -----

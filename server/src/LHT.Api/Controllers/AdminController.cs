@@ -47,8 +47,13 @@ public class AdminController(AdminService admin, PostStreakService streaks) : Ba
     [HttpGet("users"), HasPermission(Perm.QuanTriNguoiDung)]
     public async Task<ActionResult<ApiResponse<List<AdminUserDto>>>> Users([FromQuery] string? q, CancellationToken ct) => OkResponse(await admin.GetUsersAsync(q, ct));
 
+    /// <summary>Phân trang thật cho web quản trị (giữ nguyên GET /admin/users cho app).</summary>
+    [HttpGet("users/paged"), HasPermission(Perm.QuanTriNguoiDung)]
+    public async Task<ActionResult<ApiResponse<PagedResult<AdminUserDto>>>> UsersPaged([FromQuery] string? q, [FromQuery] int page = 1, [FromQuery] int pageSize = 30, CancellationToken ct = default)
+        => OkResponse(await admin.GetUsersPagedAsync(q, page, pageSize, ct));
+
     [HttpPost("users"), HasPermission(Perm.QuanTriNguoiDung)]
-    public async Task<ActionResult<ApiResponse<Guid>>> CreateUser(CreateUserRequest req, CancellationToken ct) => OkResponse(await admin.CreateUserAsync(req, ct));
+    public async Task<ActionResult<ApiResponse<Guid>>> CreateUser(CreateUserRequest req, CancellationToken ct) => OkResponse(await admin.CreateUserAsync(req, ct, CurrentUserId));
 
     [HttpPost("users/{id:guid}/password"), HasPermission(Perm.QuanTriNguoiDung)]
     public async Task<ActionResult<ApiResponse<bool>>> ResetPassword(Guid id, ResetPasswordRequest req, CancellationToken ct)
@@ -74,7 +79,7 @@ public class AdminController(AdminService admin, PostStreakService streaks) : Ba
     [HttpPut("users/{id:guid}/roles"), HasPermission(Perm.QuanTriNguoiDung)]
     public async Task<ActionResult<ApiResponse<bool>>> SetUserRoles(Guid id, SetIdsRequest req, CancellationToken ct)
     {
-        await admin.SetUserRolesAsync(id, req.Ids, ct);
+        await admin.SetUserRolesAsync(id, req.Ids, ct, CurrentUserId);
         return OkResponse(true);
     }
 

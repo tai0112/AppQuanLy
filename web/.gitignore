@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+.env*.local
+.env
+next-env.d.ts
+playwright-report/
+test-results/
+*.tsbuildinfo
+tests/e2e/.state.json

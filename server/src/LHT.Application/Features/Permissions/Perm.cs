@@ -36,6 +36,22 @@ public static class Perm
     /// <summary>Đi chợ V3 — công bố: kích hoạt / quay lại phiên bản, bật hiển thị giá, duyệt giá, nhập CSV.</summary>
     public const string QuanTriDiChoCongBo = "QUAN_TRI.DI_CHO_CONG_BO";
 
+    // ----- Quản trị dữ liệu người dùng (web). KHÔNG tự cấp cho ADMIN hay USER: người sở hữu hệ thống gán qua vai trò riêng. -----
+    /// <summary>Xem tổng hợp + giao dịch của một người dùng (kèm tìm chủ dữ liệu, mở phiên truy cập có lý do).</summary>
+    public const string QuanTriDuLieuGiaoDichXem = "QUAN_TRI.DU_LIEU_GIAO_DICH_XEM";
+    /// <summary>Sửa giao dịch thu / chi đơn giản của người dùng (cần cả quyền xem + cờ WebData:AdminWriteEnabled).</summary>
+    public const string QuanTriDuLieuGiaoDichSua = "QUAN_TRI.DU_LIEU_GIAO_DICH_SUA";
+    /// <summary>Thêm giao dịch thay người dùng (đợt 2 — chưa có endpoint).</summary>
+    public const string QuanTriDuLieuGiaoDichTao = "QUAN_TRI.DU_LIEU_GIAO_DICH_TAO";
+    /// <summary>Xoá mềm / khôi phục giao dịch của người dùng (đợt 2 — chưa có endpoint).</summary>
+    public const string QuanTriDuLieuGiaoDichXoa = "QUAN_TRI.DU_LIEU_GIAO_DICH_XOA";
+    /// <summary>Xem nhật ký truy cập dữ liệu người dùng (ai xem / sửa gì, lúc nào, lý do).</summary>
+    public const string QuanTriDuLieuNhatKy = "QUAN_TRI.DU_LIEU_NHAT_KY";
+
+    /// <summary>Mã nhạy cảm: seeder không tự gán cho ADMIN (mặc định không ai có).</summary>
+    public static readonly HashSet<string> NotAutoGranted =
+        [QuanTriDuLieuGiaoDichXem, QuanTriDuLieuGiaoDichSua, QuanTriDuLieuGiaoDichTao, QuanTriDuLieuGiaoDichXoa, QuanTriDuLieuNhatKy];
+
     public const string RoleAdmin = "ADMIN";
     public const string RoleUser = "USER";
 }

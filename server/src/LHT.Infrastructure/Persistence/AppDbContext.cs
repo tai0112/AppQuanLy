@@ -117,6 +117,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ApiLog> ApiLogs => Set<ApiLog>();
     public DbSet<PushOutbox> PushOutbox => Set<PushOutbox>();
 
+    // Quản trị dữ liệu người dùng (web): phiên truy cập + nhật ký xem / sửa
+    public DbSet<DataAccessSession> DataAccessSessions => Set<DataAccessSession>();
+    public DbSet<DataAccessAudit> DataAccessAudits => Set<DataAccessAudit>();
+
     public bool IsRelationalDatabase => Database.IsRelational();
 
     public async Task<long?> MinActiveRowVersionAsync(CancellationToken ct = default)

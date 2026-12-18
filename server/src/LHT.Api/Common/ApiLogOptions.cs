@@ -30,12 +30,14 @@ public sealed class ApiLogOptions
         "/api/v1/devices",
         "/api/v1/files",
         "/api/v1/weather",
+        "/api/v1/admin/data",
     ];
 
     /// <summary>
-    /// Luôn không lưu nội dung, kể cả khi cấu hình máy chủ ghi đè NoBodyPaths: thời tiết (body là tọa độ người dùng).
+    /// Luôn không lưu nội dung, kể cả khi cấu hình máy chủ ghi đè NoBodyPaths: thời tiết (body là tọa độ người dùng),
+    /// quản trị dữ liệu người dùng (body / phản hồi là dữ liệu tài chính của người khác; đã có nhật ký riêng NhatKyTruyCapDuLieu).
     /// </summary>
-    public static readonly string[] AlwaysNoBodyPaths = ["/api/v1/weather"];
+    public static readonly string[] AlwaysNoBodyPaths = ["/api/v1/weather", "/api/v1/admin/data"];
 
     public IReadOnlyList<string> EffectiveNoBodyPaths => [.. NoBodyPaths is { Length: > 0 } p ? p : DefaultNoBodyPaths, .. AlwaysNoBodyPaths];
 

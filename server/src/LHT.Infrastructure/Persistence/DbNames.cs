@@ -99,6 +99,8 @@ internal static class DbNames
         ["GrocerySettings"] = "DiChoCaiDat",
         ["GroceryImage"] = "DiChoAnh",
         ["GroceryImageBlob"] = "DiChoAnhTep",
+        ["DataAccessSession"] = "PhienTruyCapDuLieu",
+        ["DataAccessAudit"] = "NhatKyTruyCapDuLieu",
     };
 
     /// <summary>Tên cột riêng cho từng bảng (ưu tiên hơn <see cref="Columns"/>).</summary>
@@ -148,6 +150,25 @@ internal static class DbNames
         ["PostStreakBackfillRun.Processed"] = "SoDaXuLy",
         ["PostStreakBackfillRun.Changed"] = "SoThayDoi",
         ["PostStreakBackfillRun.FinishedAt"] = "HoanTatLuc",
+        ["DataAccessSession.ActorUserId"] = "NguoiThucHienId",
+        ["DataAccessSession.OwnerUserId"] = "ChuDuLieuId",
+        ["DataAccessAudit.ActorUserId"] = "NguoiThucHienId",
+        ["DataAccessAudit.OwnerUserId"] = "ChuDuLieuId",
+        ["DataAccessAudit.AccessId"] = "PhienTruyCapId",
+        ["DataAccessAudit.Result"] = "KetQua",
+        ["DataAccessAudit.BeforeJson"] = "TruocJson",
+        ["DataAccessAudit.AfterJson"] = "SauJson",
+        ["DataAccessAudit.RequestId"] = "MaYeuCau",
+        ["DataAccessAudit.Action"] = "ThaoTac",
+        ["DataAccessAudit.TargetType"] = "LoaiDoiTuong",
+        ["DataAccessAudit.TargetId"] = "DoiTuongId",
+        ["DataAccessAudit.Reason"] = "LyDo",
+        ["DataAccessSession.Module"] = "PhanHe",
+        ["DataAccessSession.Mode"] = "CheDo",
+        ["DataAccessSession.Reason"] = "MucDich",
+        ["DataAccessSession.ExpiresAt"] = "HetHanLuc",
+        ["DataAccessSession.RevokedAt"] = "ThuHoiLuc",
+        ["DataAccessSession.IpAddress"] = "DiaChiIp",
     };
 
     /// <summary>Tên cột dùng chung theo tên thuộc tính.</summary>

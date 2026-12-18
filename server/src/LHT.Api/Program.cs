@@ -60,6 +60,8 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddHostedService<ExchangeRateWorker>();
 // Thị trường (giá công khai dùng chung, cấu hình tập trung ở mục MarketPrices) — xem Services/MarketPriceWorker.cs
 builder.Services.Configure<LHT.Application.Features.MarketPrices.MarketPricesOptions>(config.GetSection("MarketPrices"));
+// Web (Next.js): cờ ghi cá nhân / quản trị dữ liệu người dùng, hạn phiên truy cập — mục "WebData" (đọc nóng)
+builder.Services.Configure<LHT.Application.Features.Finance.WebDataOptions>(config.GetSection("WebData"));
 // Cấu hình nhắc chung cho mọi người dùng (đọc nóng, giữ bản hợp lệ gần nhất)
 builder.Services.Configure<LHT.Application.Features.Reminders.ReminderOptions>(config.GetSection("Reminders"));
 builder.Services.AddSingleton<LHT.Application.Features.Reminders.ReminderConfig>();

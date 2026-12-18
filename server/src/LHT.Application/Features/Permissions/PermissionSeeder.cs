@@ -6,7 +6,7 @@ namespace LHT.Application.Features.Permissions;
 
 /// <summary>
 /// Chạy mỗi lần khởi động: thêm phân hệ/chức năng/vai trò còn thiếu (không ghi đè chỉnh sửa của admin).
-/// ADMIN luôn có mọi chức năng; USER nhận các chức năng người dùng khi chức năng mới được tạo.
+/// ADMIN luôn có mọi chức năng (trừ quyền dữ liệu người dùng — Perm.NotAutoGranted); USER nhận các chức năng người dùng khi chức năng mới được tạo.
 /// </summary>
 public class PermissionSeeder(IAppDbContext db)
 {
@@ -48,7 +48,8 @@ public class PermissionSeeder(IAppDbContext db)
             }
         }
 
-        foreach (var op in ops) Grant(admin.Id, op.Id, roleOps);
+        // ADMIN có mọi chức năng, TRỪ quyền dữ liệu người dùng (Perm.NotAutoGranted): phải gán tường minh qua vai trò.
+        foreach (var op in ops.Where(o => !Perm.NotAutoGranted.Contains(o.Code))) Grant(admin.Id, op.Id, roleOps);
         await db.SaveChangesAsync(ct);
     }
 

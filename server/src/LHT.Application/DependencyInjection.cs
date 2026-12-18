@@ -28,6 +28,11 @@ public static class DependencyInjection
         services.AddScoped<EventShareService>();
         services.AddScoped<SyncService>();
         services.AddScoped<FileService>();
+        // Web: đọc / ghi tài chính theo chủ dữ liệu + quản trị dữ liệu người dùng (cờ ở mục "WebData")
+        services.AddOptions<LHT.Application.Features.Finance.WebDataOptions>();
+        services.AddScoped<LHT.Application.Features.Finance.FinanceQueryService>();
+        services.AddScoped<LHT.Application.Features.Finance.TransactionWriteService>();
+        services.AddScoped<LHT.Application.Features.DataAccess.DataAccessService>();
         return services;
     }
 }

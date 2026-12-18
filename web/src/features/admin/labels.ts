@@ -1,0 +1,20 @@
+export const ACTION_LABEL: Record<string, string> = {
+  open_access: "Mở phiên truy cập",
+  close_access: "Đóng phiên truy cập",
+  view_summary: "Xem tổng quan",
+  view_lookups: "Xem nguồn tiền / danh mục",
+  list_transactions: "Xem danh sách giao dịch",
+  view_transaction: "Xem chi tiết giao dịch",
+  update_transaction: "Sửa giao dịch",
+  create_transaction: "Thêm giao dịch",
+  delete_transaction: "Xoá giao dịch",
+};
+
+export const RESULT_LABEL: Record<string, string> = {
+  ok: "Thành công",
+  denied: "Bị từ chối",
+  conflict: "Xung đột phiên bản",
+  invalid: "Dữ liệu không hợp lệ",
+  not_found: "Không tìm thấy",
+  disabled: "Tính năng đang tắt",
+};

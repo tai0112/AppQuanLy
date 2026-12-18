@@ -434,6 +434,8 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
 
             case Transaction txn:
                 if (existing is Transaction exTxn && exTxn.UserId != me) return "forbidden";
+                var revErr = CheckTransactionRevision(txn, existing as Transaction, data);
+                if (revErr is not null) return revErr;
                 var txnErr = await PrepareTransactionLinkAsync(me, txn, existing as Transaction, data, ct);
                 if (txnErr is not null) return txnErr;
                 break;
@@ -1106,6 +1108,21 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         var localIds = local.Select(x => x.Id).Append(exceptId).ToList();
         var fromDb = await db.Set<JarTransaction>().Where(x => x.JarId == jarId && !localIds.Contains(x.Id)).SumAsync(x => (decimal?)x.Amount, ct) ?? 0;
         return fromDb + local.Where(x => x.DeletedAt == null).Sum(x => x.Amount);
+    }
+
+    /// <summary>
+    /// Chống thiết bị ghi đè bản đã sửa trên web (cá nhân / quản trị). Revision do máy chủ quản lý: web tăng mỗi lần ghi; app nhận
+    /// trường "revision" khi pull và gửi lại nguyên bản ghi khi sửa (LocalStore.put gộp bản cũ) — kể cả app cũ chưa biết trường này.
+    /// Bản gửi lên có revision nhỏ hơn bản máy chủ (thiết bị sửa offline TRƯỚC khi thấy bản web) → "revision_conflict", giữ bản máy chủ.
+    /// Thiếu trường (bản ghi tạo / kéo trước khi có cột) coi như 0. Thiết bị không tự tăng được revision.
+    /// </summary>
+    internal static string? CheckTransactionRevision(Transaction incoming, Transaction? existing, JsonElement data)
+    {
+        var sent = data.TryGetProperty("revision", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt32(out var v) ? v : 0;
+        var server = existing?.Revision ?? 0;
+        if (existing is not null && sent < server) return "revision_conflict";
+        incoming.Revision = server;
+        return null;
     }
 
     private async Task<string?> PrepareTransactionLinkAsync(Guid me, Transaction t, Transaction? existing, JsonElement data, CancellationToken ct)

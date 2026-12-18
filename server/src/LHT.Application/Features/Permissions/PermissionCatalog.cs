@@ -51,6 +51,11 @@ public static class PermissionCatalog
             new(Perm.QuanTriDiChoDuyetMien, "Đi chợ: duyệt miền website", "/admin/grocery", "verified_user", false),
             new(Perm.QuanTriDiChoVanHanh, "Đi chợ: vận hành lượt thu thập", "/admin/grocery", "play_circle", false),
             new(Perm.QuanTriDiChoCongBo, "Đi chợ: kích hoạt & công bố giá", "/admin/grocery", "publish", false),
+            new(Perm.QuanTriDuLieuGiaoDichXem, "Dữ liệu người dùng: xem giao dịch", "/admin/data", "visibility", false),
+            new(Perm.QuanTriDuLieuGiaoDichSua, "Dữ liệu người dùng: sửa giao dịch", "/admin/data", "edit", false),
+            new(Perm.QuanTriDuLieuGiaoDichTao, "Dữ liệu người dùng: thêm giao dịch (đợt 2)", "/admin/data", "add", false),
+            new(Perm.QuanTriDuLieuGiaoDichXoa, "Dữ liệu người dùng: xoá giao dịch (đợt 2)", "/admin/data", "delete", false),
+            new(Perm.QuanTriDuLieuNhatKy, "Dữ liệu người dùng: nhật ký truy cập", "/admin/data-audits", "policy", false),
         ]),
     ];
 }

@@ -18,5 +18,8 @@ public class TransactionConfig : IEntityTypeConfiguration<Transaction>
         b.HasIndex(x => x.EventId);
         b.HasIndex(x => x.OperationId);
         b.HasIndex(x => x.JarId);
+        // Phiên bản sửa phía máy chủ: là concurrency token → lần ghi từ /sync/push (đọc bản cũ trước khi web sửa) không ghi đè
+        // âm thầm bản web vừa lưu; EF ném DbUpdateConcurrencyException, SyncService xử lý lại từng bản ghi và trả revision_conflict.
+        b.Property(x => x.Revision).HasDefaultValue(0).IsConcurrencyToken();
     }
 }

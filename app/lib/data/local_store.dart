@@ -438,6 +438,51 @@ class LocalStore extends ChangeNotifier {
   /// Nhật ký thao tác hũ bị máy chủ từ chối (giữ để người dùng xem / xử lý, KHÔNG tự gửi lại). Tối đa 20 mục mới nhất.
   static const jarRejectionsKey = 'jarRejections';
 
+  /// Bản nháp giao dịch bị máy chủ từ chối vì bản web mới hơn (revision_conflict). Tối đa 20 mục mới nhất, giữ tới khi người dùng xử lý.
+  static const txnConflictsKey = 'txnConflicts';
+
+  void _logTxnConflict(Map<String, dynamic> draft) {
+    final list = txnConflicts()..removeWhere((e) => e['id'] == draft['id']);
+    list.insert(0, {
+      for (final e in draft.entries)
+        if (!e.key.startsWith('_')) e.key: e.value,
+      '_conflictAt': DateTime.now().toIso8601String(),
+    });
+    setMeta(txnConflictsKey, jsonEncode(list.take(20).toList()));
+  }
+
+  /// Danh sách bản nháp giao dịch xung đột (mới nhất trước).
+  List<Map<String, dynamic>> txnConflicts() {
+    try {
+      return (jsonDecode(meta(txnConflictsKey) ?? '[]') as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Bỏ bản nháp xung đột (giữ bản máy chủ).
+  void dismissTxnConflict(String id) {
+    final list = txnConflicts()..removeWhere((e) => e['id'] == id);
+    setMeta(txnConflictsKey, list.isEmpty ? null : jsonEncode(list));
+    notifyListeners();
+  }
+
+  /// Áp dụng lại bản nháp lên bản máy chủ HIỆN TẠI (giữ revision máy chủ → lần đẩy sau được chấp nhận như một lần sửa mới).
+  /// Trả false nếu máy chưa có bản máy chủ (chưa kéo xong) — thử lại sau khi đồng bộ.
+  bool reapplyTxnConflict(String id) {
+    final draft = txnConflicts().where((e) => e['id'] == id).firstOrNull;
+    final server = _cache[E.transactions]?[id];
+    if (draft == null || server == null) return false;
+    const editable = {'type', 'amount', 'currencyCode', 'accountId', 'categoryId', 'occurredAt', 'note', 'deletedAt', 'location', 'latitude', 'longitude'};
+    put(E.transactions, {
+      ...server,
+      for (final k in editable)
+        if (draft.containsKey(k)) k: draft[k],
+    });
+    dismissTxnConflict(id);
+    return true;
+  }
+
   void _logJarRejection(String entity, String id, String reason, Map<String, dynamic>? rec, String jarId) {
     List<dynamic> list;
     try {
@@ -488,6 +533,19 @@ class LocalStore extends ChangeNotifier {
         setMeta('jarSyncError', jsonEncode({'jarId': jarId, 'reason': reason, 'at': DateTime.now().toIso8601String()}));
         _logJarRejection(entity, id, reason, rec, jarId);
       }
+      setMeta('needFullPull', '1');
+      notifyListeners();
+      return;
+    }
+    // Giao dịch đã được sửa trên web (bởi chính mình hoặc quản trị viên) SAU lần máy này đồng bộ: máy chủ giữ bản web (revision mới hơn).
+    // Không ghi đè, không bỏ mất bản nháp: lưu bản nháp vào danh sách xung đột để người dùng đối chiếu / áp dụng lại, lấy bản máy chủ.
+    if (entity == E.transactions && reason == 'revision_conflict') {
+      final draft = _cache[entity]?[id];
+      _dirty.delete(key);
+      if (draft != null) _logTxnConflict(draft);
+      _cache[entity]?.remove(id);
+      _bump(entity);
+      _records.delete(key);
       setMeta('needFullPull', '1');
       notifyListeners();
       return;

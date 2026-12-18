@@ -55,6 +55,9 @@ public class Transaction : OwnedEntity
     [Description("Sinh ra từ giao dịch định kỳ")]
     public Guid? RecurringRuleId { get; set; }
 
+    [Description("Phiên bản sửa phía máy chủ (web cá nhân / quản trị). Máy chủ tự tăng; thiết bị gửi bản cũ hơn bị từ chối revision_conflict")]
+    public int Revision { get; set; }
+
     [System.Text.Json.Serialization.JsonIgnore] public Account? Account { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public Category? Category { get; set; }
 
