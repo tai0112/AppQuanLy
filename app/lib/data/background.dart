@@ -10,6 +10,7 @@ import '../providers.dart';
 import 'local_store.dart';
 import 'important_dates.dart';
 import 'logic.dart';
+import 'lunar.dart';
 import 'models.dart';
 import 'net_worth_snapshotter.dart';
 import 'notify_intent.dart';
@@ -20,6 +21,7 @@ import 'time_config.dart';
 import 'weather.dart';
 import 'widget_config.dart';
 import 'widget_layout.dart' show widgetBalanceKnown;
+import 'widget_lunar.dart';
 
 /// Việc chạy nền khi app mở:
 ///  - Nhận sự kiện realtime → hiện thông báo, kích hoạt đồng bộ
@@ -64,6 +66,10 @@ void startBackgroundTasks(Services s) {
   }
 
   s.store.addListener(() => refresh());
+  // Cài đặt Lịch âm lưu bằng setMeta (không báo store) → widget kế thừa showHome/showSchedule cần làm mới riêng.
+  LunarPrefs.addListener((store, _) {
+    if (identical(store, s.store)) refresh(immediate: true);
+  });
   s.session.addListener(() {
     final uid = s.session.userId;
     if (uid != lastUserId) {
@@ -308,6 +314,8 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
     'weather': wMap,
     'streak': streakMap,
     'jars': jars,
+    // Bảng ngày âm 45 ngày (widget tự đổi ngày lúc nửa đêm khi app không mở) + cài đặt Lịch âm để profile kế thừa.
+    'lunar': widgetLunarPayload(today, LunarPrefs.of(s.store)),
   };
 
   return {

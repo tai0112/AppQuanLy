@@ -238,6 +238,7 @@ class _Body extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: pal.fg),
         ),
+        if (layout.lunar != null) _lunarLine(10.5),
         if (layout.mainPlaceholder != null)
           Text(layout.mainPlaceholder!, maxLines: 2, style: TextStyle(fontSize: 10.5, color: pal.muted))
         else if (profile.kind == WidgetKind.overview && profile.showLoveOnOverview && data.loveDays != null) ...[
@@ -253,6 +254,25 @@ class _Body extends StatelessWidget {
       ],
     );
   }
+
+  /// Dòng âm lịch riêng: thu nhỏ chữ khi hẹp (như minimumScaleFactor bên Swift) — không cắt ngày thành "Mùn…".
+  Widget _lunarLine(double font) => FittedBox(
+    key: const Key('wp-lunar'),
+    fit: BoxFit.scaleDown,
+    alignment: Alignment.centerLeft,
+    child: Text(
+      layout.lunar!,
+      maxLines: 1,
+      style: TextStyle(fontSize: font, fontWeight: FontWeight.w600, color: pal.muted),
+    ),
+  );
+
+  /// Một dòng nối âm lịch gọn (cỡ vừa): thu nhỏ khi hẹp thay vì cắt.
+  Widget _scaleLine(String text, {TextStyle? style}) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: Alignment.centerLeft,
+    child: Text(text, maxLines: 1, style: style),
+  );
 
   Widget _pill(ResolvedTap tap) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -314,7 +334,9 @@ class _Body extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(layout.headline.split(' · ').first, style: const TextStyle(fontWeight: FontWeight.w800)),
-                  Text('Tháng ${n.month}'),
+                  // Vừa: âm lịch cùng dòng tháng; lớn: dòng riêng (khớp overviewHeader bên Swift)
+                  if (!large && layout.lunarShort != null) _scaleLine('Tháng ${n.month} · ${layout.lunarShort}') else Text('Tháng ${n.month}'),
+                  if (large && layout.lunar != null) _lunarLine(12),
                 ],
               ),
             ),
@@ -328,18 +350,25 @@ class _Body extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                layout.headline,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
-              ),
+              // Cỡ vừa chật: âm lịch gọn nối cùng dòng ngày (khớp Swift); còn lại là dòng riêng bên dưới.
+              child: layout.compactMain && layout.lunarShort != null
+                  ? _scaleLine(
+                      '${layout.headline} · ${layout.lunarShort}',
+                      style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
+                    )
+                  : Text(
+                      layout.headline,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
+                    ),
             ),
             if (profile.kind == WidgetKind.overview) Flexible(child: _badgeRow()),
           ],
         ),
       );
     }
+    if (layout.lunar != null && !layout.compactMain && profile.kind != WidgetKind.overview) children.add(_lunarLine(large ? 12 : 11));
     if (layout.mainPlaceholder != null) {
       children.add(Text(layout.mainPlaceholder!, maxLines: 2, style: TextStyle(fontSize: 11, color: pal.muted)));
     } else {

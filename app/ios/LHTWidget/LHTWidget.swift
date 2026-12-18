@@ -365,7 +365,7 @@ struct WidgetProfileData {
     let quickAction: String
     let showWeatherOnOverview: Bool
     let showLoveOnOverview: Bool
-    /// Lịch âm: nil = kế thừa cài đặt Lịch âm của app (bước lịch âm dùng sau).
+    /// Lịch âm: nil = kế thừa cài đặt Lịch âm của app (payload `lunar.showHome` / `lunar.showSchedule`).
     var showLunar: Bool? = nil
     /// "small" | "medium" | "large" → cấu hình đã lưu. Thiếu cỡ → legacy.
     var sizes: [String: WidgetSizeConfigData] = [:]
@@ -443,6 +443,10 @@ struct LHTEntry: TimelineEntry {
     let streakLongest: Int
     let streakPostedToday: Bool
     let jars: [JarItemData]
+    /// Nhãn âm lịch của NGÀY ENTRY (tra bảng `lunar.byDate` do app tính bằng LunarCalendar). nil = tắt / thiếu / quá hạn → ẩn dòng.
+    var lunarLabel: String? = nil
+    /// Nhãn âm gọn (`6/11 ÂL`) cho dòng chật cỡ vừa — cùng ngày với lunarLabel.
+    var lunarShort: String? = nil
 }
 
 // MARK: - Data Reader
@@ -495,6 +499,36 @@ private struct WidgetReader {
             showLunar: m["showLunar"] as? Bool,
             sizes: sizes
         )
+    }
+
+    /// Dòng âm lịch cho [dayKey] (yyyy-MM-dd theo lịch máy, cùng khoá Dart `widgetDayKey`).
+    /// Chỉ Tổng hợp / Lịch trình; profile thiếu showLunar kế thừa showHome / showSchedule. Không tự tính bằng lịch iOS.
+    static func lunarLabel(_ root: [String: Any]?, profile: WidgetProfileData, dayKey: String, field: String = "label") -> String? {
+        guard profile.kind == .overview || profile.kind == .schedule, let root = root else { return nil }
+        let inheritedKey = profile.kind == .schedule ? "showSchedule" : "showHome"
+        let enabled = profile.showLunar ?? ((root[inheritedKey] as? Bool) ?? true)
+        guard enabled,
+              let byDate = root["byDate"] as? [String: Any],
+              let day = byDate[dayKey] as? [String: Any],
+              let full = day["label"] as? String, !full.isEmpty else { return nil }
+        if field == "label" { return full }
+        if let text = day[field] as? String, !text.isEmpty { return text }
+        return full
+    }
+
+    /// Entry hiện tại + entry tại các mốc nửa đêm kế tiếp (cộng ngày theo Calendar, không cộng 86400 giây):
+    /// ngày dương/âm và lịch hôm nay vẫn đổi đúng khi app không mở qua đêm, kể cả khi iOS chưa cho tải lại timeline.
+    static func timeline(profileId: String?, now: Date, midnights: Int = 7) -> [LHTEntry] {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: now)
+        var out = [read(profileId: profileId, at: now)]
+        if midnights > 0 {
+            for i in 1...midnights {
+                guard let next = cal.date(byAdding: .day, value: i, to: start) else { break }
+                out.append(read(profileId: profileId, at: cal.startOfDay(for: next)))
+            }
+        }
+        return out
     }
 
     static func read(profileId: String?, at now: Date) -> LHTEntry {
@@ -638,7 +672,9 @@ private struct WidgetReader {
             streakDays: (sk?["currentDays"] as? Int) ?? 0,
             streakLongest: (sk?["longestDays"] as? Int) ?? 0,
             streakPostedToday: (sk?["postedToday"] as? Bool) ?? false,
-            jars: jars
+            jars: jars,
+            lunarLabel: lunarLabel(json?["lunar"] as? [String: Any], profile: profile, dayKey: todayStr),
+            lunarShort: lunarLabel(json?["lunar"] as? [String: Any], profile: profile, dayKey: todayStr, field: "short")
         )
     }
 }
@@ -939,8 +975,16 @@ struct LHTWidgetView: View {
                 switch entry.profile.kind {
                 case .schedule:
                     let cal = Calendar.current
-                    Text("Lịch hôm nay · \(cal.component(.day, from: entry.date))/\(cal.component(.month, from: entry.date))")
-                        .font(.system(size: headSize, weight: .bold, design: .rounded))
+                    let solar = "Lịch hôm nay · \(cal.component(.day, from: entry.date))/\(cal.component(.month, from: entry.date))"
+                    // Cỡ vừa chật: âm lịch nối cùng dòng; còn lại (kể cả cỡ nhỏ) là dòng riêng — khớp preview Flutter.
+                    if let lunar = entry.lunarShort, compact && family == .systemMedium {
+                        Text("\(solar) · \(lunar)").font(.system(size: headSize, weight: .bold, design: .rounded))
+                    } else {
+                        Text(solar).font(.system(size: headSize, weight: .bold, design: .rounded))
+                        if let lunar = entry.lunarLabel {
+                            Text(lunar).font(.caption2).fontWeight(.semibold).foregroundStyle(p.muted)
+                        }
+                    }
                     if agendaLimit > 0 {
                         if entry.todayEvents.isEmpty {
                             Text("Không có lịch trình hôm nay").font(.caption).foregroundStyle(p.muted)
@@ -1185,8 +1229,19 @@ struct LHTWidgetView: View {
         let cal = Calendar(identifier: .gregorian)
         let days = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
         let weekday = days[cal.component(.weekday, from: entry.date) - 1]
+        let solar = "\(weekday) · \(cal.component(.day, from: entry.date))/\(cal.component(.month, from: entry.date))"
         return HStack(spacing: 6) {
-            Text("\(weekday) · \(cal.component(.day, from: entry.date))/\(cal.component(.month, from: entry.date))").fontWeight(.bold)
+            if family == .systemSmall {
+                // Cỡ nhỏ: âm lịch là dòng riêng (không đủ ngang để nối)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(solar).fontWeight(.bold)
+                    if let lunar = entry.lunarLabel {
+                        Text(lunar).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(p.muted)
+                    }
+                }
+            } else {
+                Text(entry.lunarShort.map { "\(solar) · \($0)" } ?? solar).fontWeight(.bold)
+            }
             Spacer(minLength: 0)
             if family != .systemSmall { overviewBadges() }
         }
@@ -1205,7 +1260,15 @@ struct LHTWidgetView: View {
             Capsule().fill(p.fg.opacity(0.35)).frame(width: 1, height: large ? 35 : 24)
             VStack(alignment: .leading, spacing: 0) {
                 Text(weekday).fontWeight(.bold)
-                Text("Tháng \(cal.component(.month, from: entry.date))")
+                // Vừa: âm lịch cùng dòng tháng; lớn: dòng riêng (khớp preview Flutter)
+                if let lunar = entry.lunarShort, !large {
+                    Text("Tháng \(cal.component(.month, from: entry.date)) · \(lunar)")
+                } else {
+                    Text("Tháng \(cal.component(.month, from: entry.date))")
+                }
+                if let lunar = entry.lunarLabel, large {
+                    Text(lunar).font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(p.muted)
+                }
             }
             Spacer(minLength: 0)
             if large {
@@ -1442,6 +1505,9 @@ struct LHTWidgetView: View {
                 Text(dow).font(.caption2).bold().foregroundStyle(p.muted)
                 Text("\(dayNum)").font(.largeTitle).bold().foregroundStyle(p.accent)
                 Text("Tháng \(monthNum)").font(.caption2).bold()
+                if let lunar = entry.lunarLabel {
+                    Text(lunar).font(.caption2).foregroundStyle(p.muted).lineLimit(1).minimumScaleFactor(0.8)
+                }
                 Spacer(minLength: 0)
                 Text(entry.todayEvents.first.map { "\($0.0) \($0.1)" } ?? "Không có lịch").font(.caption2).lineLimit(1)
             }
@@ -1452,6 +1518,9 @@ struct LHTWidgetView: View {
                         Text(dow).font(.caption2).bold().foregroundStyle(p.muted)
                         Text("\(dayNum)").font(.largeTitle).bold().foregroundStyle(p.accent)
                         Text("Tháng \(monthNum)").font(.caption2).bold()
+                        if let lunar = entry.lunarLabel {
+                            Text(lunar).font(.caption2).foregroundStyle(p.muted).lineLimit(1).minimumScaleFactor(0.8)
+                        }
                     }
                     Divider().overlay(p.fg.opacity(0.18))
                     VStack(alignment: .leading, spacing: 4) {
@@ -1742,7 +1811,7 @@ struct LHTProvider: TimelineProvider {
         let cal = Calendar.current
         let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86400))
         let refreshAt = min(nextMidnight, now.addingTimeInterval(1800))
-        completion(Timeline(entries: [WidgetReader.read(profileId: nil, at: now)], policy: .after(refreshAt)))
+        completion(Timeline(entries: WidgetReader.timeline(profileId: nil, now: now), policy: .after(refreshAt)))
     }
 }
 
@@ -1797,7 +1866,7 @@ struct LHTIntentProvider: AppIntentTimelineProvider {
         let cal = Calendar.current
         let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86400))
         let refreshAt = min(nextMidnight, now.addingTimeInterval(1800))
-        return Timeline(entries: [WidgetReader.read(profileId: configuration.profile?.id, at: now)], policy: .after(refreshAt))
+        return Timeline(entries: WidgetReader.timeline(profileId: configuration.profile?.id, now: now), policy: .after(refreshAt))
     }
 }
 #endif

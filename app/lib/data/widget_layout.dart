@@ -4,11 +4,13 @@ import '../core/format.dart';
 import '../features/registry.dart' show HomeLayout;
 import 'local_store.dart';
 import 'logic.dart';
+import 'lunar.dart';
 import 'models.dart';
 import 'post_streak.dart';
 import 'weather.dart';
 import 'widget_actions.dart';
 import 'widget_config.dart';
+import 'widget_lunar.dart';
 
 /// Bố cục chung của widget màn hình chính (mục 0 + 5.3 của kế hoạch V3):
 ///   vùng chính (theo loại) + cụm số tiền (số dư + thẻ thu/chi) + hàng thao tác nhanh.
@@ -44,6 +46,9 @@ class WidgetData {
     this.globalHideMoney = false,
     this.sample = false,
     this.updatedAt,
+    this.lunarLabel,
+    this.lunarShort,
+    this.lunarPrefs = const LunarPrefs(),
   });
 
   final DateTime now;
@@ -72,8 +77,17 @@ class WidgetData {
   final bool sample;
   final DateTime? updatedAt;
 
+  /// Nhãn âm lịch của ngày [now] (đúng LunarCalendar.fullLabel như màn Lịch trình). null = THIẾU → ẩn dòng âm.
+  final String? lunarLabel;
+
+  /// Nhãn âm gọn (`6/11 ÂL`) cho dòng chật. null khi [lunarLabel] null.
+  final String? lunarShort;
+
+  /// Cài đặt Lịch âm của app (profile thiếu `showLunar` kế thừa showHome / showSchedule).
+  final LunarPrefs lunarPrefs;
+
   /// Dữ liệu mẫu cho chế độ "Mẫu" của trình chỉnh sửa. [scenario]: 0 nhiều lịch, 1 trống lịch, 2 số tiền dài, 3 thiếu dữ liệu.
-  factory WidgetData.sample({DateTime? now, int scenario = 0}) {
+  factory WidgetData.sample({DateTime? now, int scenario = 0, LunarPrefs lunarPrefs = const LunarPrefs()}) {
     final n = now ?? DateTime(2026, 12, 14, 8, 30);
     final long = scenario == 2;
     final missing = scenario == 3;
@@ -94,6 +108,9 @@ class WidgetData {
       streakDays: missing ? null : 12,
       streakLongest: missing ? null : 24,
       jars: missing ? const [] : const [(id: 'sample-jar', name: 'Mua SSD', pct: 62, saved: '3.100.000 ₫')],
+      lunarLabel: missing ? null : widgetLunarLabel(n),
+      lunarShort: missing ? null : widgetLunarShort(n),
+      lunarPrefs: lunarPrefs,
     );
   }
 
@@ -140,8 +157,23 @@ class WidgetData {
       ],
       globalHideMoney: hide,
       updatedAt: clock,
+      lunarLabel: widgetLunarLabel(clock),
+      lunarShort: widgetLunarShort(clock),
+      lunarPrefs: LunarPrefs.of(store),
     );
   }
+}
+
+/// Nhãn âm lịch đúng như màn Lịch trình (null khi ngoài phạm vi 1900–2100).
+String? widgetLunarLabel(DateTime d) {
+  final v = LunarCalendar.fullLabel(DateTime(d.year, d.month, d.day));
+  return v.isEmpty ? null : v;
+}
+
+/// Nhãn âm gọn (`6/11 ÂL`) — null khi ngoài phạm vi.
+String? widgetLunarShort(DateTime d) {
+  final l = LunarCalendar.fromSolarCached(DateTime(d.year, d.month, d.day));
+  return l == null ? null : widgetLunarShortOf(l);
 }
 
 /// Số dư "đã biết": có ít nhất một tài khoản tính vào tổng. Không có tài khoản → THIẾU (hiện "Chưa đồng bộ"), không phải 0.
@@ -203,6 +235,8 @@ class ResolvedWidgetLayout {
     required this.agenda,
     required this.mainPlaceholder,
     required this.compactMain,
+    this.lunar,
+    this.lunarShort,
     required this.balance,
     required this.cards,
     required this.moneyInMain,
@@ -233,6 +267,12 @@ class ResolvedWidgetLayout {
   /// Trạng thái thay thế của vùng chính khi thiếu dữ liệu (thời tiết, hũ bị xoá…) — KHÔNG chặn nút.
   final String? mainPlaceholder;
   final bool compactMain;
+
+  /// Dòng âm lịch dưới ngày dương (Tổng hợp / Lịch trình, đã bật và có dữ liệu). null = không hiện.
+  final String? lunar;
+
+  /// Nhãn âm gọn cho dòng chật (cỡ vừa nối cùng dòng ngày / dòng tháng). null khi [lunar] null.
+  final String? lunarShort;
 
   /// Dòng số dư toàn chiều ngang (vừa/lớn) hoặc chỉ số duy nhất (nhỏ, metric = balance).
   final ResolvedAmount? balance;
@@ -456,6 +496,8 @@ ResolvedWidgetLayout resolveWidgetLayout(WidgetProfile p, WidgetSize size, {requ
     agenda: agenda,
     mainPlaceholder: placeholder,
     compactMain: compact,
+    lunar: widgetLunarEnabled(p, data.lunarPrefs) ? data.lunarLabel : null,
+    lunarShort: widgetLunarEnabled(p, data.lunarPrefs) && data.lunarLabel != null ? data.lunarShort : null,
     balance: balance,
     cards: cards,
     moneyInMain: moneyInMain,

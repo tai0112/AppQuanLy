@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/background.dart';
 import '../data/local_store.dart';
+import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/widget_actions.dart';
 import '../data/widget_config.dart';
 import '../data/widget_layout.dart';
+import '../data/widget_lunar.dart';
 import '../providers.dart';
 import 'widget_preview.dart';
 
@@ -147,7 +149,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   }
 
   WidgetData dataFor() {
-    if (sampleData) return WidgetData.sample(scenario: scenario);
+    if (sampleData) return WidgetData.sample(scenario: scenario, lunarPrefs: LunarPrefs.of(ref.read(storeProvider)));
     final store = ref.read(storeProvider);
     return WidgetData.fromStore(store, weather: WidgetRuntimeCache.weather, weatherLabel: WidgetRuntimeCache.weatherLabel, streak: WidgetRuntimeCache.streak);
   }
@@ -215,6 +217,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       privacyMode: false,
       showWeatherOnOverview: true,
       showLoveOnOverview: true,
+      showLunar: () => null,
     ),
   );
 
@@ -690,6 +693,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     final jars = store.all(E.savingsJars).map(Jar.new).where((j) => !j.isClosed).toList();
     final jarMissing = draft.jarId != null && !jars.any((j) => j.id == draft.jarId);
     return [
+      if (widgetKindHasLunar(draft.kind)) ..._lunarControls(store),
       if (draft.kind == WidgetKind.overview) ...[
         _switch('we-love', 'Ngày yêu', draft.showLoveOnOverview, (v) => update(draft.copyWith(showLoveOnOverview: v))),
         _switch('we-weather', 'Thời tiết', draft.showWeatherOnOverview, (v) => update(draft.copyWith(showWeatherOnOverview: v))),
@@ -726,6 +730,31 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           ],
         ),
       ],
+    ];
+  }
+
+  /// Lịch âm theo profile: công tắc hiển thị giá trị HIỆU LỰC; chưa đặt riêng → kế thừa Cài đặt → Lịch âm của app.
+  List<Widget> _lunarControls(LocalStore store) {
+    final prefs = LunarPrefs.of(store);
+    final inherited = widgetLunarInherited(draft.kind, prefs);
+    final where = draft.kind == WidgetKind.schedule ? 'Lịch trình' : 'Trang chủ';
+    return [
+      _switch(
+        'we-lunar',
+        'Ngày âm lịch',
+        draft.showLunar ?? inherited,
+        (v) => update(draft.copyWith(showLunar: () => v)),
+        subtitle: draft.showLunar == null ? 'Theo cài đặt Lịch âm của app ($where: ${inherited ? 'bật' : 'tắt'})' : 'Đặt riêng cho cấu hình này',
+      ),
+      if (draft.showLunar != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('we-lunar-inherit'),
+            onPressed: () => update(draft.copyWith(showLunar: () => null)),
+            child: const Text('Theo cài đặt Lịch âm của app'),
+          ),
+        ),
     ];
   }
 

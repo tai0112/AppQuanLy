@@ -126,7 +126,11 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
           const SectionTitle('Xem trước mẫu mặc định'),
-          WidgetPreviewCard(profile: activeProfile, size: _previewSize, data: WidgetData.sample()),
+          WidgetPreviewCard(
+            profile: activeProfile,
+            size: _previewSize,
+            data: WidgetData.sample(lunarPrefs: ref.watch(lunarPrefsProvider)),
+          ),
           const SizedBox(height: 8),
           Center(
             child: SegmentedButton<WidgetSize>(
