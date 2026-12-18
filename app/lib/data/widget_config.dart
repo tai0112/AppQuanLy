@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'local_store.dart';
 import 'widget_actions.dart';
+import 'widget_icons.dart';
 
 /// 8 loại widget màn hình chính LinTin (không dùng C, E, F).
 enum WidgetKind {
@@ -330,6 +331,68 @@ abstract final class MoneyMetric {
   };
 }
 
+/// Kỳ của thẻ thu/chi (và chỉ số nhỏ, dòng chênh lệch, tiêu đề Tài chính). Số dư không theo kỳ.
+/// Số liệu tính CÙNG nguồn với Tổng quan (Finance.totalsIn): tháng = tháng tài chính (ngày bắt đầu cấu hình),
+/// tuần = tuần theo ngày đầu tuần cấu hình (TimeConfig), năm = năm dương lịch, hôm nay = ngày địa phương.
+abstract final class MoneyPeriod {
+  static const month = 'month';
+  static const week = 'week';
+  static const today = 'today';
+  static const year = 'year';
+
+  static const all = [month, week, today, year];
+
+  static String label(String p) => switch (p) {
+    week => 'Tuần này',
+    today => 'Hôm nay',
+    year => 'Năm nay',
+    _ => 'Tháng này',
+  };
+
+  static String of(Object? v) => all.contains(v) ? v as String : month;
+}
+
+/// Nhóm của Tổng hợp (cỡ vừa/lớn) có thể đổi thứ tự: dòng ngày (dương/âm), thời tiết, ngày yêu, lịch hẹn, cụm tiền, hàng nút.
+///
+/// Quy tắc vẽ (Flutter `widgetOverviewBlocks` ↔ Swift `overviewBlocks`, Android theo cùng thứ tự):
+///  - thời tiết / ngày yêu đứng NGAY SAU dòng ngày → huy hiệu trên cùng hàng ngày (như mẫu C); đứng chỗ khác → một dòng riêng;
+///  - khoảng trống co giãn nằm trước dãy cuối chỉ gồm tiền / nút (mặc định: giữa lịch hẹn và cụm tiền).
+abstract final class OverviewSection {
+  static const date = 'date';
+  static const weather = 'weather';
+  static const love = 'love';
+  static const agenda = 'agenda';
+  static const money = 'money';
+  static const quick = 'quick';
+
+  static const all = [date, weather, love, agenda, money, quick];
+
+  static String label(String id) => switch (id) {
+    date => 'Ngày dương / âm',
+    weather => 'Thời tiết',
+    love => 'Ngày yêu',
+    agenda => 'Lịch hẹn',
+    money => 'Số tiền (số dư, thu, chi)',
+    _ => 'Hàng phím tắt',
+  };
+
+  /// Thứ tự mặc định (= bố cục trước khi có tuỳ chọn): hàng nút trên/dưới cụm tiền theo [QuickPlacement].
+  static List<String> defaults(QuickPlacement q) => q == QuickPlacement.above ? const [date, weather, love, agenda, quick, money] : all;
+
+  /// Lọc thứ tự đã lưu: giữ ID hợp lệ không trùng theo thứ tự, thêm ID thiếu theo thứ tự mặc định. Không phải danh sách → null.
+  static List<String>? sanitize(Object? raw) {
+    if (raw is! List) return null;
+    final out = <String>[];
+    for (final v in raw) {
+      if (v is String && all.contains(v) && !out.contains(v)) out.add(v);
+    }
+    for (final v in all) {
+      if (!out.contains(v)) out.add(v);
+    }
+    return out;
+  }
+}
+
 /// Cấu hình hai khối dùng chung (hàng thao tác nhanh + số tiền) của MỘT cỡ — độc lập với loại nội dung chính.
 ///
 /// Đổi loại (Tổng hợp → Lịch trình → Thời tiết → Hũ…) chỉ thay vùng chính; khối này giữ nguyên.
@@ -351,6 +414,9 @@ class WidgetSizeConfig {
     this.compactMoney = false,
     this.buttonLabels = const {},
     this.templateId,
+    this.buttonIcons = const {},
+    this.moneyPeriod = MoneyPeriod.month,
+    this.sectionOrder,
   });
 
   /// Hiện hàng nút (cỡ nhỏ: một nút nhãn = [defaultAction]).
@@ -393,6 +459,56 @@ class WidgetSizeConfig {
 
   /// Mẫu đã áp dụng gần nhất (chỉ để hiển thị).
   final String? templateId;
+
+  /// Biểu tượng tuỳ chỉnh theo ID nút (giá trị = ID trong [WidgetIcons]). Thiếu → biểu tượng mặc định của thao tác.
+  final Map<String, String> buttonIcons;
+
+  /// Kỳ của thẻ thu/chi ([MoneyPeriod]); mặc định tháng (như trước).
+  final String moneyPeriod;
+
+  /// Thứ tự nhóm của Tổng hợp ([OverviewSection]); null = mặc định (theo [quickPlacement]).
+  final List<String>? sectionOrder;
+
+  /// Thứ tự nhóm hiệu lực của Tổng hợp.
+  List<String> get effectiveSectionOrder => sectionOrder ?? OverviewSection.defaults(quickPlacement);
+
+  /// Đã đổi thứ tự khác mặc định → vẽ theo thứ tự tuỳ chỉnh; còn lại giữ nguyên bố cục cũ.
+  bool get customSectionOrder => sectionOrder != null && sectionOrder!.join(',') != OverviewSection.defaults(quickPlacement).join(',');
+
+  /// Đặt thứ tự nhóm; vị trí hàng nút so với cụm tiền đồng bộ theo thứ tự mới (loại khác dùng [quickPlacement]).
+  WidgetSizeConfig withSectionOrder(List<String>? order) {
+    if (order == null) return copyWith(sectionOrder: () => null);
+    final o = OverviewSection.sanitize(order)!;
+    final q = o.indexOf(OverviewSection.quick) < o.indexOf(OverviewSection.money) ? QuickPlacement.above : QuickPlacement.below;
+    return copyWith(sectionOrder: () => o, quickPlacement: q);
+  }
+
+  /// Đổi vị trí hàng nút; nếu đã có thứ tự tuỳ chỉnh thì hoán đổi tiền ↔ nút trong thứ tự đó.
+  WidgetSizeConfig withQuickPlacement(QuickPlacement q) {
+    final o = sectionOrder;
+    if (o == null) return copyWith(quickPlacement: q);
+    final next = List<String>.of(o);
+    final mi = next.indexOf(OverviewSection.money), qi = next.indexOf(OverviewSection.quick);
+    final above = qi < mi;
+    if (above != (q == QuickPlacement.above)) {
+      next[mi] = OverviewSection.quick;
+      next[qi] = OverviewSection.money;
+    }
+    return copyWith(quickPlacement: q, sectionOrder: () => next);
+  }
+
+  /// ID biểu tượng hiệu lực của nút [id] (null = mặc định của thao tác).
+  String? buttonIcon(String id) => buttonIcons[id];
+
+  WidgetSizeConfig withButtonIcon(String id, String? iconId) {
+    final m = Map<String, String>.of(buttonIcons);
+    if (iconId == null || WidgetIcons.byId(iconId) == null) {
+      m.remove(id);
+    } else {
+      m[id] = iconId;
+    }
+    return copyWith(buttonIcons: m);
+  }
 
   /// Giá trị tuỳ chọn [key] (mặc định khi chưa đặt).
   Object option(String key) => options[key] ?? WidgetOptions.byKey(key)!.defaultValue;
@@ -461,6 +577,9 @@ class WidgetSizeConfig {
     bool? compactMoney,
     Map<String, String>? buttonLabels,
     String? Function()? templateId,
+    Map<String, String>? buttonIcons,
+    String? moneyPeriod,
+    List<String>? Function()? sectionOrder,
   }) => WidgetSizeConfig(
     showQuickActions: showQuickActions ?? this.showQuickActions,
     quickActionIds: quickActionIds ?? this.quickActionIds,
@@ -477,6 +596,9 @@ class WidgetSizeConfig {
     compactMoney: compactMoney ?? this.compactMoney,
     buttonLabels: buttonLabels ?? this.buttonLabels,
     templateId: templateId != null ? templateId() : this.templateId,
+    buttonIcons: buttonIcons ?? this.buttonIcons,
+    moneyPeriod: moneyPeriod ?? this.moneyPeriod,
+    sectionOrder: sectionOrder != null ? sectionOrder() : this.sectionOrder,
   );
 
   /// Đặt một tuỳ chọn theo loại (giá trị = mặc định → bỏ khoá để JSON gọn).
@@ -529,6 +651,10 @@ class WidgetSizeConfig {
     if (compactMoney) 'compactMoney': true,
     if (buttonLabels.isNotEmpty) 'buttonLabels': buttonLabels,
     if (templateId != null) 'templateId': templateId,
+    // Khoá mới chỉ ghi khi khác mặc định → cấu hình cũ giữ nguyên JSON.
+    if (buttonIcons.isNotEmpty) 'buttonIcons': buttonIcons,
+    if (moneyPeriod != MoneyPeriod.month) 'moneyPeriod': moneyPeriod,
+    if (sectionOrder != null) 'sectionOrder': sectionOrder,
   };
 
   /// Đọc một cỡ đã lưu. Thiếu khoá → lấy từ [base] (giữ nguyên kết quả hiển thị cũ).
@@ -566,6 +692,13 @@ class WidgetSizeConfig {
       }
     }
     final rawKind = j['kind'];
+    final icons = <String, String>{};
+    final rawIcons = j['buttonIcons'];
+    if (rawIcons is Map) {
+      for (final e in rawIcons.entries) {
+        if (e.key is String && WidgetActions.byId(e.key as String) != null && WidgetIcons.byId(e.value) != null) icons[e.key as String] = e.value as String;
+      }
+    }
     return WidgetSizeConfig(
       showQuickActions: j['showQuickActions'] is bool ? j['showQuickActions'] as bool : base.showQuickActions,
       quickActionIds: j['quickActionIds'] is List ? WidgetActions.sanitizeIds(j['quickActionIds'] as List, max: size.maxButtons) : base.quickActionIds,
@@ -583,6 +716,9 @@ class WidgetSizeConfig {
       compactMoney: j['compactMoney'] is bool ? j['compactMoney'] as bool : base.compactMoney,
       buttonLabels: rawLabels is Map ? labels : base.buttonLabels,
       templateId: j['templateId'] is String ? j['templateId'] as String : base.templateId,
+      buttonIcons: rawIcons is Map ? icons : base.buttonIcons,
+      moneyPeriod: j.containsKey('moneyPeriod') ? MoneyPeriod.of(j['moneyPeriod']) : base.moneyPeriod,
+      sectionOrder: j.containsKey('sectionOrder') ? OverviewSection.sanitize(j['sectionOrder']) : base.sectionOrder,
     );
   }
 

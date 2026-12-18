@@ -20,7 +20,8 @@ import 'reminder_coordinator.dart';
 import 'time_config.dart';
 import 'weather.dart';
 import 'widget_config.dart';
-import 'widget_layout.dart' show widgetBalanceKnown;
+import 'widget_actions.dart';
+import 'widget_layout.dart' show widgetBalanceKnown, widgetPeriodTotals;
 import 'widget_lunar.dart';
 
 /// Việc chạy nền khi app mở:
@@ -142,7 +143,7 @@ class WidgetRuntimeCache {
 
 /// Dữ liệu chuẩn bị ghi xuống Home Widget (tách hàm thuần để dễ kiểm thử trên mọi nền tảng).
 ///
-/// ── Hợp đồng khoá cho widget Android (bước sau — Kotlin chưa đọc các khoá V3; KHÔNG đổi tên / xoá khoá đã phát hành) ──
+/// ── Hợp đồng khoá cho widget Android (LHTWidgetProvider.kt đọc các khoá V3 dưới đây; KHÔNG đổi tên / xoá khoá đã phát hành) ──
 /// `widget_payload_v2` (JSON):
 ///   v=2, profileSchema=3, updatedAt, expiresAt, loggedIn, globalHideMoney, defaultProfileId
 ///   profiles[]: id, name, kind (loại chung = loại cỡ vừa), themeMode, theme, lightTheme, darkTheme, hideMoney, privacyMode,
@@ -156,12 +157,19 @@ class WidgetRuntimeCache {
 ///       defaultAction? (đích nền / đích duy nhất cỡ nhỏ), templateId?,
 ///       style? { font small|normal|large, density compact|normal|roomy, accent? mint|coral|gold|sky|rose|violet, overlay? 0–60 (%) },
 ///       options? { "loại.trường": bool|chuỗi } — danh mục & mặc định: WidgetOptions.all (lib/data/widget_config.dart)
+///       buttonIcons? {id thao tác: id biểu tượng WidgetIcons} (Android vẽ nút chữ, bỏ qua),
+///       moneyPeriod? month|week|today|year (thiếu = month; kỳ khác đọc `periods.<kỳ>`),
+///       sectionOrder? [date|weather|love|agenda|money|quick] thứ tự nhóm Tổng hợp vừa/lớn (thiếu = mặc định theo quickPlacement)
 ///     } }  — thiếu `sizes` / thiếu cỡ = cấu hình cũ (WidgetSizeConfig.legacy), giữ nguyên giao diện & đích cũ.
+///   disabledActions[] ID thao tác có chức năng tắt / không có quyền → bỏ nút, vùng chạm gán nó về đích mặc định (thiếu = không có)
+///   periods { week|today|year: { label, from, until (yyyy-MM-dd, until không gồm), expense, income, expenseShort, incomeShort,
+///     net, netShort } } — ngày hiện tại ngoài [from, until) hoặc thiếu kỳ → "Chưa đồng bộ" (không suy ra 0)
 ///   overview / finance: monthLabel, monthEnd, monthExpense, monthIncome, totalBalance, balanceKnown,
 ///     monthExpenseShort, monthIncomeShort, totalBalanceShort, monthNet, monthNetShort (đã che khi globalHideMoney), daily7, balanceTrend
 ///   schedule { todayIso, month, year, monthEventDays[], events "yyyy-MM-dd|HH:mm|tiêu đề\n…" }, love {…}, weather {…|null}, streak {…|null},
 ///   jars[] { id, name, saved, savedText, target, targetText, remainingText, pct, pctInt, hasTarget }, lunar { v, from, days, showHome, showSchedule, byDate }
-/// URI chạm: WidgetActions.uriFor (iOS `lhtmoney://…?homeWidget`); Android giữ `lhtmoney://app/…` — WidgetActions.parse nhận cả hai.
+/// URI chạm: WidgetActions.uriFor (`lhtmoney://…?homeWidget`) trên cả iOS và Android (Kotlin `WidgetActionCodes.uriFor`);
+/// URI cũ `lhtmoney://app/…` vẫn được WidgetActions.parse nhận.
 @visibleForTesting
 Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherForecast? weather, String? weatherLabel, PostStreakState? streak}) {
   final clock = now ?? DateTime.now();
@@ -307,6 +315,12 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
     'monthNetShort': hideOr('${net >= 0 ? '+' : ''}${Fmt.compact(net)}'),
   };
 
+  final periods = {
+    for (final period in [MoneyPeriod.week, MoneyPeriod.today, MoneyPeriod.year])
+      period: widgetPeriodTotals(f, tc, period, clock).toJson(day, hide: globalHideMoney),
+  };
+  final disabledActions = WidgetActions.disabledIds((fid) => featureById(fid)?.allowed(s.session) ?? true).toList()..sort();
+
   final payloadV2 = {
     'v': 2,
     'profileSchema': WidgetProfile.schemaVersion,
@@ -348,6 +362,8 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
     'weather': wMap,
     'streak': streakMap,
     'jars': jars,
+    'periods': periods,
+    'disabledActions': disabledActions,
     // Bảng ngày âm 45 ngày (widget tự đổi ngày lúc nửa đêm khi app không mở) + cài đặt Lịch âm để profile kế thừa.
     'lunar': widgetLunarPayload(today, LunarPrefs.of(s.store)),
   };

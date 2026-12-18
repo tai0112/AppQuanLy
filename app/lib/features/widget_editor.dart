@@ -10,9 +10,11 @@ import '../data/lunar.dart';
 import '../data/models.dart';
 import '../data/widget_actions.dart';
 import '../data/widget_config.dart';
+import '../data/widget_icons.dart';
 import '../data/widget_layout.dart';
 import '../data/widget_lunar.dart';
 import '../providers.dart';
+import 'registry.dart' show featureById;
 import 'widget_preview.dart';
 
 /// Mẫu bắt đầu nhanh cho một cỡ (áp vào bản nháp, hoàn tác được).
@@ -158,16 +160,41 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   void addButton([String? id]) {
     final ids = List<String>.of(cfg.quickActionIds);
     if (ids.length >= size.maxButtons) return;
-    final pick = id ?? WidgetActions.buttons.map((a) => a.id).firstWhere((x) => !ids.contains(x), orElse: () => '');
+    final off = disabledActions;
+    final pick = id ?? WidgetActions.buttons.map((a) => a.id).firstWhere((x) => !ids.contains(x) && !off.contains(x), orElse: () => '');
     if (pick.isEmpty || ids.contains(pick)) return;
     updateSize(cfg.copyWith(quickActionIds: [...ids, pick], showQuickActions: true));
   }
 
+  /// Thao tác của chức năng đang tắt / không có quyền với tài khoản hiện tại (cùng quy tắc với payload widget).
+  Set<String> get disabledActions {
+    final session = ref.read(sessionProvider);
+    return WidgetActions.disabledIds((fid) => featureById(fid)?.allowed(session) ?? true);
+  }
+
+  /// Dữ liệu xem trước. "Mẫu" minh hoạ đủ mọi nút; "Dữ liệu của tôi" áp dụng đúng quyền như widget thật (bỏ nút không chạy được).
   WidgetData dataFor() {
     if (sampleData) return WidgetData.sample(scenario: scenario, lunarPrefs: LunarPrefs.of(ref.read(storeProvider)));
     final store = ref.read(storeProvider);
-    return WidgetData.fromStore(store, weather: WidgetRuntimeCache.weather, weatherLabel: WidgetRuntimeCache.weatherLabel, streak: WidgetRuntimeCache.streak);
+    return WidgetData.fromStore(
+      store,
+      weather: WidgetRuntimeCache.weather,
+      weatherLabel: WidgetRuntimeCache.weatherLabel,
+      streak: WidgetRuntimeCache.streak,
+      disabledActions: disabledActions,
+    );
   }
+
+  /// Đổi thứ tự nhóm Tổng hợp (kéo thả / mũi tên).
+  void moveSection(int from, int to) {
+    final o = List<String>.of(cfg.effectiveSectionOrder);
+    if (from < 0 || from >= o.length) return;
+    final v = o.removeAt(from);
+    o.insert(to.clamp(0, o.length), v);
+    updateSize(cfg.withSectionOrder(o));
+  }
+
+  void setButtonIcon(String id, String? iconId) => updateSize(cfg.withButtonIcon(id, iconId));
 
   /// Chạm vùng trên preview. Thử chạm: tô vùng + báo màn sẽ mở. Chỉnh sửa: cuộn tới tuỳ chọn của vùng.
   void onRegion(String region, ResolvedTap tap) {
@@ -433,6 +460,8 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
               Expanded(
                 child: ListView(
                   key: const Key('we-list'),
+                  // Dựng sẵn thêm một đoạn ngoài màn để "chạm vùng → cuộn tới tuỳ chọn" (ensureVisible) tìm được mục ở cuối danh sách.
+                  cacheExtent: 1200,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
                     _section('layout', 'Bố cục', _layoutSection()),
@@ -563,6 +592,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
             selected: {c.moneyMetric},
             onSelectionChanged: (s) => updateSize(c.copyWith(moneyMetric: s.first)),
           ),
+        if (c.showMoneyBlock && c.moneyMetric != MoneyMetric.balance) _periodPicker(c),
         _compactMoneySwitch(c),
         _switch('we-hide', 'Ẩn giá trị', draft.hideMoney, (v) => update(draft.copyWith(hideMoney: v)), subtitle: 'Che số trên widget, xem trước và VoiceOver'),
       ];
@@ -587,12 +617,25 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           selected: {c.moneyMetric},
           onSelectionChanged: (s) => updateSize(c.copyWith(moneyMetric: s.first)),
         ),
+      if (c.showMoneyBlock || kind == WidgetKind.finance) _periodPicker(c),
       if (c.showMoneyBlock && c.moneyMetric == MoneyMetric.both)
         _switch('we-income-first', 'Đổi vị trí thu/chi', c.incomeFirst, (v) => updateSize(c.copyWith(incomeFirst: v)), subtitle: 'Thẻ thu đứng trước thẻ chi'),
       _compactMoneySwitch(c),
       _switch('we-hide', 'Ẩn giá trị', draft.hideMoney, (v) => update(draft.copyWith(hideMoney: v)), subtitle: 'Che số trên widget, xem trước và VoiceOver'),
     ];
   }
+
+  /// Kỳ của thu/chi: tháng / tuần / hôm nay / năm — cùng cách tính với Tổng quan; số dư không theo kỳ.
+  Widget _periodPicker(WidgetSizeConfig c) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: SegmentedButton<String>(
+      key: const Key('we-period'),
+      showSelectedIcon: false,
+      segments: [for (final m in MoneyPeriod.all) ButtonSegment(value: m, label: Text(MoneyPeriod.label(m)))],
+      selected: {c.moneyPeriod},
+      onSelectionChanged: (v) => updateSize(c.copyWith(moneyPeriod: v.first)),
+    ),
+  );
 
   Widget _compactMoneySwitch(WidgetSizeConfig c) => _switch(
     'we-compact-money',
@@ -605,8 +648,48 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   /// Chọn thao tác từ danh mục có tìm kiếm (theo nhóm). Trả ID hoặc null.
   Future<String?> pickAction({String? current, String title = 'Chọn thao tác'}) => showDialog<String>(
     context: context,
-    builder: (c) => _ActionPicker(title: title, current: current),
+    builder: (c) => _ActionPicker(title: title, current: current, disabled: disabledActions),
   );
+
+  /// Chọn biểu tượng cho nút [id] từ bộ tuyển chọn (khớp SF Symbol trên iPhone). "Mặc định" = biểu tượng của thao tác.
+  Future<void> editButtonIcon(String id) async {
+    final a = WidgetActions.byId(id)!;
+    final cur = cfg.buttonIcon(id);
+    final picked = await showDialog<(String?,)>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Biểu tượng · ${cfg.buttonLabel(id)}'),
+        content: SizedBox(
+          width: 340,
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                key: const Key('we-icon-default'),
+                avatar: Icon(widgetActionIcon(id), size: 18),
+                label: const Text('Mặc định'),
+                selected: cur == null,
+                onSelected: (_) => Navigator.pop(c, (null,)),
+              ),
+              for (final i in WidgetIcons.all)
+                ChoiceChip(
+                  key: Key('we-icon-${i.id}'),
+                  avatar: Icon(i.material, size: 18),
+                  label: Text(i.label),
+                  tooltip: '${i.label} · ${a.label}',
+                  selected: cur == i.id,
+                  onSelected: (_) => Navigator.pop(c, (i.id,)),
+                ),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ'))],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setButtonIcon(id, picked.$1);
+  }
 
   Future<void> editButtonLabel(String id) async {
     final ctrl = TextEditingController(text: cfg.buttonLabels[id] ?? '');
@@ -653,6 +736,11 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     }
     final ids = c.quickActionIds;
     final over = ids.length > size.maxButtons;
+    final off = disabledActions;
+    final offShown = [
+      for (final id in ids.take(size.maxButtons))
+        if (off.contains(id)) WidgetActions.byId(id)?.label ?? id,
+    ];
     return [
       _switch('we-quick', 'Hiện hàng nút', c.showQuickActions, (v) => updateSize(c.copyWith(showQuickActions: v)), subtitle: 'Tắt vẫn giữ danh sách nút'),
       _label('Vị trí hàng nút'),
@@ -660,12 +748,18 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         key: const Key('we-placement'),
         segments: [for (final q in QuickPlacement.values) ButtonSegment(value: q, label: Text(q.label))],
         selected: {c.quickPlacement},
-        onSelectionChanged: (s) => updateSize(c.copyWith(quickPlacement: s.first)),
+        onSelectionChanged: (s) => updateSize(c.withQuickPlacement(s.first)),
       ),
       _label('Nút · ${ids.length}/${size.maxButtons}${size == WidgetSize.large ? ' (tối đa 4 cột × 2 hàng)' : ''}'),
       if (over)
         Text(
           'Cỡ ${size.title.toLowerCase()} chỉ hiện ${size.maxButtons} nút đầu — bớt nút hoặc đổi sang cỡ lớn.',
+          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+        ),
+      if (offShown.isNotEmpty)
+        Text(
+          '${offShown.join(', ')}: chức năng đang tắt hoặc chưa có quyền — widget sẽ bỏ nút này (không mở màn trống).',
+          key: const Key('we-btn-off'),
           style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
         ),
       ReorderableListView(
@@ -690,11 +784,19 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
                   for (final a in WidgetActions.buttons)
                     DropdownMenuItem(
                       value: a.id,
+                      // Chức năng tắt / không có quyền: hiện mờ, không chọn được (giữ mục đang chọn để không mất cấu hình).
+                      enabled: !off.contains(a.id),
                       child: Row(
                         children: [
-                          Icon(widgetActionIcon(a.id), size: 18),
+                          Icon(a.id == ids[i] ? widgetButtonIcon(a.id, c.buttonIcon(a.id)) : widgetActionIcon(a.id), size: 18),
                           const SizedBox(width: 8),
-                          Flexible(child: Text('${a.id == ids[i] ? c.buttonLabel(a.id) : a.label} · ${a.group.label}', overflow: TextOverflow.ellipsis)),
+                          Flexible(
+                            child: Text(
+                              '${a.id == ids[i] ? c.buttonLabel(a.id) : a.label} · ${off.contains(a.id) ? 'không khả dụng' : a.group.label}',
+                              overflow: TextOverflow.ellipsis,
+                              style: off.contains(a.id) ? TextStyle(color: Theme.of(context).disabledColor) : null,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -712,6 +814,12 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
                       if (id != null) setButton(i, id);
                     },
                     icon: const Icon(Icons.search_rounded, size: 18),
+                  ),
+                  IconButton(
+                    key: Key('we-btn-icon-$i'),
+                    tooltip: 'Biểu tượng',
+                    onPressed: () => editButtonIcon(ids[i]),
+                    icon: Icon(widgetButtonIcon(ids[i], c.buttonIcon(ids[i])), size: 18),
                   ),
                   IconButton(
                     key: Key('we-btn-label-$i'),
@@ -747,14 +855,18 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
 
   Widget _actionDropdown(String key, String label, String? value, ResolvedTap fallback, ValueChanged<String?> onChanged) {
     final options = [...WidgetActions.buttons, WidgetActions.byId('home')!].fold(<WidgetAction>[], (l, a) => l.any((x) => x.id == a.id) ? l : (l..add(a)));
+    final off = disabledActions;
     return DropdownButtonFormField<String?>(
       key: Key(key),
       initialValue: value,
       isExpanded: true,
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(labelText: label, helperText: value != null && off.contains(value) ? 'Chức năng đang tắt — widget dùng đích mặc định' : null),
       items: [
         DropdownMenuItem<String?>(value: null, child: Text('Mặc định · ${fallback.action.label}')),
-        for (final a in options) DropdownMenuItem<String?>(value: a.id, child: Text(a.label)),
+        // Đích của chức năng tắt / không có quyền: không chọn mới được; mục đang lưu vẫn hiện (mờ) để không mất cấu hình.
+        for (final a in options)
+          if (!off.contains(a.id) || a.id == value)
+            DropdownMenuItem<String?>(value: a.id, enabled: !off.contains(a.id), child: Text(off.contains(a.id) ? '${a.label} · không khả dụng' : a.label)),
       ],
       onChanged: onChanged,
     );
@@ -825,6 +937,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       if (kind == WidgetKind.overview && size != WidgetSize.small) ...[
         _switch('we-love', 'Ngày yêu', draft.showLoveOnOverview, (v) => update(draft.copyWith(showLoveOnOverview: v))),
         _switch('we-weather', 'Thời tiết', draft.showWeatherOnOverview, (v) => update(draft.copyWith(showWeatherOnOverview: v))),
+        ..._orderControls(),
       ],
       ..._kindOptions(),
       if (kind == WidgetKind.jars) ...[
@@ -859,6 +972,80 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           ],
         ),
       ],
+    ];
+  }
+
+  /// Thứ tự nhóm Tổng hợp của cỡ đang sửa: kéo thả hoặc mũi tên; bật/tắt từng nhóm ở công tắc tương ứng.
+  List<Widget> _orderControls() {
+    final c = cfg;
+    final order = c.effectiveSectionOrder;
+    bool shown(String id) => switch (id) {
+      OverviewSection.weather => draft.showWeatherOnOverview,
+      OverviewSection.love => draft.showLoveOnOverview,
+      OverviewSection.agenda => c.flag('overview.agenda'),
+      OverviewSection.money => c.showMoneyBlock || c.showBalance,
+      OverviewSection.quick => c.showQuickActions,
+      _ => true,
+    };
+    return [
+      ExpansionTile(
+        key: const Key('we-order-tile'),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: EdgeInsets.zero,
+        initiallyExpanded: c.sectionOrder != null,
+        title: Text('Thứ tự nhóm · cỡ ${size.title.toLowerCase()}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+        subtitle: Text(c.customSectionOrder ? 'Đã đổi thứ tự' : 'Mặc định', style: const TextStyle(fontSize: 12)),
+        children: _orderList(c, order, shown),
+      ),
+    ];
+  }
+
+  List<Widget> _orderList(WidgetSizeConfig c, List<String> order, bool Function(String) shown) {
+    return [
+      Text(
+        'Thời tiết / ngày yêu đứng ngay sau dòng ngày → nằm cùng hàng ngày; đặt chỗ khác → thành dòng riêng.',
+        style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+      ReorderableListView(
+        key: const Key('we-order'),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        onReorder: (a, b) => moveSection(a, b > a ? b - 1 : b),
+        children: [
+          for (var i = 0; i < order.length; i++)
+            ListTile(
+              key: ValueKey('we-order-${order[i]}'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_indicator_rounded)),
+              title: Text(OverviewSection.label(order[i])),
+              subtitle: shown(order[i]) ? null : const Text('Đang tắt'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    key: Key('we-order-up-${order[i]}'),
+                    tooltip: 'Lên',
+                    onPressed: i == 0 ? null : () => moveSection(i, i - 1),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                  ),
+                  IconButton(
+                    key: Key('we-order-down-${order[i]}'),
+                    tooltip: 'Xuống',
+                    onPressed: i == order.length - 1 ? null : () => moveSection(i, i + 1),
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      if (c.sectionOrder != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(key: const Key('we-order-reset'), onPressed: () => updateSize(c.withSectionOrder(null)), child: const Text('Thứ tự mặc định')),
+        ),
     ];
   }
 
@@ -1039,9 +1226,12 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
 
 /// Danh mục thao tác có tìm kiếm (bỏ dấu), theo nhóm Tài chính / Đời sống / Kết nối / Chung.
 class _ActionPicker extends StatefulWidget {
-  const _ActionPicker({required this.title, this.current});
+  const _ActionPicker({required this.title, this.current, this.disabled = const {}});
   final String title;
   final String? current;
+
+  /// Chức năng tắt / không có quyền: hiện mờ kèm lý do, không chọn được.
+  final Set<String> disabled;
 
   @override
   State<_ActionPicker> createState() => _ActionPickerState();
@@ -1089,10 +1279,11 @@ class _ActionPickerState extends State<_ActionPicker> {
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
                                 selected: a.id == widget.current,
+                                enabled: !widget.disabled.contains(a.id),
                                 leading: Icon(widgetActionIcon(a.id)),
                                 title: Text(a.label),
-                                subtitle: Text(a.a11y),
-                                onTap: () => Navigator.pop(context, a.id),
+                                subtitle: Text(widget.disabled.contains(a.id) ? 'Chức năng đang tắt hoặc chưa có quyền' : a.a11y),
+                                onTap: widget.disabled.contains(a.id) ? null : () => Navigator.pop(context, a.id),
                               ),
                           ],
                       ],

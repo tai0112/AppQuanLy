@@ -234,7 +234,8 @@ void main() {
     expect(st(t).draft.sizeConfig(WidgetSize.large).quickActionIds[1], 'camera');
 
     // Đổi nền không đổi thứ tự nút
-    await t.ensureVisible(find.byKey(const Key('we-theme-sakura')));
+    // Danh sách tuỳ chọn dài hơn (thứ tự nhóm, kỳ thu/chi) → mục Giao diện có thể nằm ngoài màn: cuộn tới (đã dựng sẵn nhờ cacheExtent).
+    await t.ensureVisible(find.byKey(const Key('we-theme-sakura'), skipOffstage: false));
     await settle(t);
     await t.tap(find.byKey(const Key('we-theme-sakura')));
     await settle(t);

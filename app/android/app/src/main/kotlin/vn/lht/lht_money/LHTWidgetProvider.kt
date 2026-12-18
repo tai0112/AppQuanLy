@@ -57,9 +57,9 @@ class LHTWidgetProvider : AppWidgetProvider() {
     for (id in mgr.getAppWidgetIds(intent.component!!)) renderWidget(context, mgr, id, d)
   }
 
-  private enum class WSize { SMALL, MEDIUM, LARGE }
+  internal enum class WSize { SMALL, MEDIUM, LARGE }
 
-  private data class ThemeSpec(
+  internal data class ThemeSpec(
     val id: String,
     val bgTop: Int,
     val bgBottom: Int,
@@ -164,7 +164,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       renderV2(context, mgr, id, root)
     }
 
-    private fun resolveSize(mgr: AppWidgetManager, id: Int): Pair<WSize, Pair<Int, Int>> {
+    internal fun resolveSize(mgr: AppWidgetManager, id: Int): Pair<WSize, Pair<Int, Int>> {
       val opts = mgr.getAppWidgetOptions(id)
       val minW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250).coerceAtLeast(110)
       val maxH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceAtLeast(100)
@@ -240,8 +240,15 @@ class LHTWidgetProvider : AppWidgetProvider() {
       rv.setTextColor(R.id.right_body, theme.textColor)
       rv.setTextColor(R.id.footer_line, theme.subColor)
 
-      val openHome = launch(context, "lhtmoney://app/home", id * 100 + 1)
+      val openHome = launch(context, WidgetActionCodes.uriFor("home"), id * 100 + 1)
       rv.setOnClickPendingIntent(R.id.widget_root, openHome)
+
+      // Cấu hình V3 (profile có `sizes` / khoá phẳng của bản trung gian): bố cục ghép vùng chính + cụm tiền + hàng nút theo cỡ.
+      // Profile cũ chưa từng mở trình chỉnh sửa giữ nguyên giao diện cũ bên dưới.
+      if (root.optBoolean("loggedIn", true) && WidgetV3.applies(profile)) {
+        WidgetV3.render(context, mgr, id, root, profile, theme, wSize, dims)
+        return
+      }
 
       if (!root.optBoolean("loggedIn", true)) {
         rv.setTextViewText(R.id.title_top, "LinTin")
@@ -320,8 +327,8 @@ class LHTWidgetProvider : AppWidgetProvider() {
         rv.setViewVisibility(R.id.footer_line, View.VISIBLE)
         rv.setTextViewText(R.id.footer_line, "♥ $loveDays ngày bên nhau")
       }
-      rv.setOnClickPendingIntent(R.id.col_left, launch(context, "lhtmoney://app/tx/list", id * 100 + 2))
-      rv.setOnClickPendingIntent(R.id.col_right, launch(context, "lhtmoney://app/schedule/open", id * 100 + 3))
+      rv.setOnClickPendingIntent(R.id.col_left, launch(context, WidgetActionCodes.uriFor("transactions"), id * 100 + 2))
+      rv.setOnClickPendingIntent(R.id.col_right, launch(context, WidgetActionCodes.uriFor("schedule"), id * 100 + 3))
     }
 
     private fun renderFinance(
@@ -341,7 +348,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
 
       rv.setTextViewText(R.id.title_top, "Số dư")
       rv.setTextViewText(R.id.primary_value, bal)
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/tx/list", id * 100 + 1))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("transactions"), id * 100 + 1))
 
       if (wSize == WSize.SMALL) {
         val trend = fin.optJSONArray("balanceTrend")
@@ -383,8 +390,8 @@ class LHTWidgetProvider : AppWidgetProvider() {
         }
       }
 
-      setupActionButton(context, rv, R.id.btn_1, "+ Thu", theme.accentColor, theme.accentBg, "lhtmoney://app/tx/add?type=income", id * 100 + 4)
-      setupActionButton(context, rv, R.id.btn_2, "- Chi", theme.dangerColor, theme.dangerBg, "lhtmoney://app/tx/add?type=expense", id * 100 + 5)
+      setupActionButton(context, rv, R.id.btn_1, "+ Thu", theme.accentColor, theme.accentBg, WidgetActionCodes.uriFor("income"), id * 100 + 4)
+      setupActionButton(context, rv, R.id.btn_2, "- Chi", theme.dangerColor, theme.dangerBg, WidgetActionCodes.uriFor("expense"), id * 100 + 5)
       rv.setViewVisibility(R.id.actions_row, View.VISIBLE)
     }
 
@@ -410,7 +417,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
         DayOfWeek.SUNDAY -> "Chủ Nhật"
       }
       val events = sched.optString("events", "").split("\n").filter { it.isNotBlank() }
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/schedule/open", id * 100 + 1))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("schedule"), id * 100 + 1))
 
       when (wSize) {
         WSize.SMALL -> {
@@ -483,7 +490,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       val nextDays = love.optInt("nextMilestoneDays", 0)
       val titleNames = listOf(myName, partner).filter { it.isNotBlank() }.joinToString(" & ").ifBlank { "Ngày yêu" }
 
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/love", id * 100 + 1))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("love"), id * 100 + 1))
 
       if (days <= 0) {
         rv.setTextViewText(R.id.title_top, "Tình yêu")
@@ -536,7 +543,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       wSize: WSize,
     ) {
       val w = root.optJSONObject("weather")
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/weather", id * 100 + 1))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("weather"), id * 100 + 1))
 
       if (w == null) {
         rv.setTextViewText(R.id.title_top, "Thời tiết")
@@ -592,7 +599,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       dims: Pair<Int, Int>,
     ) {
       val st = root.optJSONObject("streak")
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/streak", id * 100 + 1))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("feed"), id * 100 + 1))
 
       if (st == null) {
         rv.setTextViewText(R.id.title_top, "Chuỗi tin bài")
@@ -646,7 +653,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       dims: Pair<Int, Int>,
     ) {
       val jars = root.optJSONArray("jars")
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/jars", id * 100 + 1))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("jars"), id * 100 + 1))
 
       if (jars == null || jars.length() == 0) {
         rv.setTextViewText(R.id.title_top, "Hũ tiết kiệm")
@@ -720,7 +727,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
           "+ Nạp tiền",
           theme.accentColor,
           theme.accentBg,
-          "lhtmoney://app/jars/deposit?id=${Uri.encode(jarId)}",
+          WidgetActionCodes.uriFor("jarDeposit", jarId),
           id * 100 + 6,
         )
         rv.setViewVisibility(R.id.btn_2, View.GONE)
@@ -741,10 +748,10 @@ class LHTWidgetProvider : AppWidgetProvider() {
 
       if (wSize == WSize.SMALL) {
         val (title, route, c, bg) = when (primary) {
-          "income" -> listOf("+ Thu", "lhtmoney://app/tx/add?type=income") to (theme.accentColor to theme.accentBg)
-          "scan" -> listOf("Quét đơn", "lhtmoney://app/tx/scan") to (theme.accentColor to theme.accentBg)
-          "schedule", "event" -> listOf("Thêm lịch", "lhtmoney://app/schedule/add") to (theme.accentColor to theme.accentBg)
-          else -> listOf("- Chi", "lhtmoney://app/tx/add?type=expense") to (theme.dangerColor to theme.dangerBg)
+          "income" -> listOf("+ Thu", WidgetActionCodes.uriFor("income")) to (theme.accentColor to theme.accentBg)
+          "scan" -> listOf("Quét đơn", WidgetActionCodes.uriFor("scan")) to (theme.accentColor to theme.accentBg)
+          "schedule", "event" -> listOf("Thêm lịch", WidgetActionCodes.uriFor("event")) to (theme.accentColor to theme.accentBg)
+          else -> listOf("- Chi", WidgetActionCodes.uriFor("expense")) to (theme.dangerColor to theme.dangerBg)
         }.let { (pair, colors) -> listOf(pair[0], pair[1], colors.first.toString(), colors.second.toString()) }
         rv.setTextViewText(R.id.primary_value, title)
         rv.setViewVisibility(R.id.footer_line, View.VISIBLE)
@@ -757,10 +764,10 @@ class LHTWidgetProvider : AppWidgetProvider() {
       rv.setViewVisibility(R.id.actions_row, View.VISIBLE)
       rv.setViewVisibility(R.id.btn_3, View.VISIBLE)
       rv.setViewVisibility(R.id.btn_4, View.VISIBLE)
-      setupActionButton(context, rv, R.id.btn_1, "+ Thu", theme.accentColor, theme.accentBg, "lhtmoney://app/tx/add?type=income", id * 100 + 2)
-      setupActionButton(context, rv, R.id.btn_2, "- Chi", theme.dangerColor, theme.dangerBg, "lhtmoney://app/tx/add?type=expense", id * 100 + 3)
-      setupActionButton(context, rv, R.id.btn_3, "Quét", theme.titleColor, theme.accentBg, "lhtmoney://app/tx/scan", id * 100 + 4)
-      setupActionButton(context, rv, R.id.btn_4, "Lịch", theme.titleColor, theme.accentBg, "lhtmoney://app/schedule/add", id * 100 + 5)
+      setupActionButton(context, rv, R.id.btn_1, "+ Thu", theme.accentColor, theme.accentBg, WidgetActionCodes.uriFor("income"), id * 100 + 2)
+      setupActionButton(context, rv, R.id.btn_2, "- Chi", theme.dangerColor, theme.dangerBg, WidgetActionCodes.uriFor("expense"), id * 100 + 3)
+      setupActionButton(context, rv, R.id.btn_3, "Quét", theme.titleColor, theme.accentBg, WidgetActionCodes.uriFor("scan"), id * 100 + 4)
+      setupActionButton(context, rv, R.id.btn_4, "Lịch", theme.titleColor, theme.accentBg, WidgetActionCodes.uriFor("event"), id * 100 + 5)
     }
 
     private fun setupActionButton(
@@ -780,7 +787,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       rv.setOnClickPendingIntent(viewId, launch(context, uri, reqCode))
     }
 
-    private fun drawThemeCanvas(w: Int, h: Int, theme: ThemeSpec, wSize: WSize): Bitmap {
+    internal fun drawThemeCanvas(w: Int, h: Int, theme: ThemeSpec, wSize: WSize): Bitmap {
       val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
       val c = Canvas(bmp)
       val r = min(w, h) * 0.08f
@@ -1050,9 +1057,9 @@ class LHTWidgetProvider : AppWidgetProvider() {
 
       rv.setOnClickPendingIntent(R.id.seg_week, periodIntent(context))
       rv.setOnClickPendingIntent(R.id.seg_month, periodIntent(context))
-      rv.setOnClickPendingIntent(R.id.add_expense, launch(context, "lhtmoney://app/tx/add?type=expense", 1))
-      rv.setOnClickPendingIntent(R.id.add_income, launch(context, "lhtmoney://app/tx/add?type=income", 2))
-      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, "lhtmoney://app/home", 3))
+      rv.setOnClickPendingIntent(R.id.add_expense, launch(context, WidgetActionCodes.uriFor("expense"), 1))
+      rv.setOnClickPendingIntent(R.id.add_income, launch(context, WidgetActionCodes.uriFor("income"), 2))
+      rv.setOnClickPendingIntent(R.id.widget_root, launch(context, WidgetActionCodes.uriFor("home"), 3))
       mgr.updateAppWidget(id, rv)
     }
 
@@ -1106,7 +1113,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
 
     // Action của plugin home_widget: chỉ intent mang action này mới tới Dart (initiallyLaunchedFromHomeWidget / widgetClicked).
     // ACTION_VIEW bị plugin bỏ qua (deep link mặc định của Flutter cũng đã tắt) → bấm widget chỉ mở trang chủ.
-    private fun launch(context: Context, uri: String, code: Int): PendingIntent {
+    internal fun launch(context: Context, uri: String, code: Int): PendingIntent {
       val i = Intent(HomeWidgetLaunchIntent.HOME_WIDGET_LAUNCH_ACTION, Uri.parse(uri), context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
       }
@@ -1118,7 +1125,7 @@ class LHTWidgetProvider : AppWidgetProvider() {
       return PendingIntent.getBroadcast(context, 4, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun dp(context: Context, v: Int) =
+    internal fun dp(context: Context, v: Int) =
       TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics).roundToInt()
 
     private fun weekRange(now: LocalDate, firstDow: DayOfWeek): Pair<LocalDate, LocalDate> {

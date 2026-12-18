@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Một dòng riêng (thời tiết / ngày yêu đặt ngoài dòng ngày, dòng phụ, lịch hẹn của Tổng hợp theo thứ tự tuỳ chỉnh). -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/l_text"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="2dp"
+    android:ellipsize="end"
+    android:maxLines="5"
+    android:paddingStart="8dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="2dp"
+    android:textSize="11.5sp"
+    android:textStyle="bold" />

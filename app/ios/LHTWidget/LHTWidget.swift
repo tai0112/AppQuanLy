@@ -191,6 +191,39 @@ enum WidgetActionCode: String, CaseIterable {
     }
 }
 
+// MARK: - Biểu tượng tuỳ chỉnh của nút (bản sao WidgetIcons trong lib/data/widget_icons.dart — test so khớp ID & SF Symbol)
+
+enum WidgetIconCode {
+    /// ID biểu tượng (lưu trong `buttonIcons`) → SF Symbol. Chỉ biểu tượng có từ iOS 15 trở xuống (tương thích iOS 15.5).
+    static let symbols: [String: String] = [
+        "plus": "plus.circle.fill",
+        "minus": "minus.circle.fill",
+        "wallet": "wallet.pass.fill",
+        "cash": "banknote.fill",
+        "card": "creditcard.fill",
+        "cart": "cart.fill",
+        "bag": "bag.fill",
+        "food": "fork.knife",
+        "coffee": "cup.and.saucer.fill",
+        "car": "car.fill",
+        "fuel": "fuelpump.fill",
+        "house": "house.fill",
+        "bolt": "bolt.fill",
+        "gift": "gift.fill",
+        "heart": "heart.fill",
+        "star": "star.fill",
+        "bell": "bell.fill",
+        "calendar": "calendar",
+        "camera": "camera.fill",
+        "doc": "doc.text.viewfinder",
+        "chart": "chart.pie.fill",
+        "book": "book.fill",
+        "pill": "pills.fill",
+        "plane": "airplane",
+        "chat": "bubble.left.and.bubble.right.fill"
+    ]
+}
+
 enum WidgetThemeCode: String {
     case midnight, morning, minimal, sakura, nightCat
 }
@@ -381,12 +414,37 @@ struct WidgetSizeConfigData: Equatable {
     var incomeFirst = false
     var compactMoney = false
     var buttonLabels: [String: String] = [:]
+    var buttonIcons: [String: String] = [:]   // ID thao tác → ID biểu tượng (WidgetIconCode)
+    var moneyPeriod = "month"                 // month | week | today | year (khớp MoneyPeriod)
+    var sectionOrder: [String]? = nil         // thứ tự nhóm Tổng hợp vừa/lớn (khớp OverviewSection); nil = mặc định
 
     static let slots = ["main", "balance", "expense", "income", "date", "weather", "love", "agenda"]
+    static let periods = ["month", "week", "today", "year"]
+    static let sections = ["date", "weather", "love", "agenda", "money", "quick"]
 
     func flag(_ key: String) -> Bool { optBools[key] ?? WidgetOptions.boolDefaults[key] ?? false }
     func choice(_ key: String) -> String { optChoices[key] ?? WidgetOptions.choiceDefaults[key]?.value ?? "" }
     func label(_ a: WidgetActionCode) -> String { buttonLabels[a.rawValue] ?? a.label }
+    /// Biểu tượng nút: tuỳ chỉnh (nếu hợp lệ) → mặc định của thao tác.
+    func symbol(_ a: WidgetActionCode) -> String { buttonIcons[a.rawValue].flatMap { WidgetIconCode.symbols[$0] } ?? a.symbol }
+
+    /// Thứ tự mặc định — khớp OverviewSection.defaults (hàng nút trên/dưới cụm tiền theo quickPlacement).
+    var defaultSectionOrder: [String] {
+        quickPlacement == "above" ? ["date", "weather", "love", "agenda", "quick", "money"] : WidgetSizeConfigData.sections
+    }
+    var effectiveSectionOrder: [String] { sectionOrder ?? defaultSectionOrder }
+    /// Đã đổi thứ tự khác mặc định → vẽ theo thứ tự; còn lại giữ nguyên bố cục cũ.
+    var customSectionOrder: Bool { sectionOrder != nil && sectionOrder! != defaultSectionOrder }
+
+    /// Lọc thứ tự: giữ ID hợp lệ không trùng, thêm ID thiếu theo thứ tự mặc định (khớp OverviewSection.sanitize).
+    static func sanitizeOrder(_ raw: [Any]) -> [String] {
+        var out: [String] = []
+        for v in raw {
+            if let id = v as? String, sections.contains(id), !out.contains(id) { out.append(id) }
+        }
+        for id in sections where !out.contains(id) { out.append(id) }
+        return out
+    }
 
     static let legacyIds = ["income", "expense", "scan", "event"]
 
@@ -466,6 +524,18 @@ struct WidgetSizeConfigData: Equatable {
             }
             c.buttonLabels = out
         }
+        if let icons = m["buttonIcons"] as? [String: Any] {
+            var out: [String: String] = [:]
+            for (k, v) in icons {
+                if WidgetActionCode(rawValue: k) != nil, let i = v as? String, WidgetIconCode.symbols[i] != nil { out[k] = i }
+            }
+            c.buttonIcons = out
+        }
+        if m.keys.contains("moneyPeriod") {
+            let v = (m["moneyPeriod"] as? String) ?? ""
+            c.moneyPeriod = periods.contains(v) ? v : "month"
+        }
+        if let o = m["sectionOrder"] as? [Any] { c.sectionOrder = sanitizeOrder(o) }
         return c
     }
 
@@ -591,6 +661,10 @@ struct LHTEntry: TimelineEntry {
     var totalBalanceShort: String = ""
     var monthNet: String = ""
     var monthNetShort: String = ""
+    /// Thu/chi theo kỳ (`periods.week|today|year` của payload). Thiếu / ngoài [from, until) → "Chưa đồng bộ" (không suy ra 0).
+    var periodsRoot: [String: Any]? = nil
+    /// Thao tác của chức năng tắt / không có quyền (`disabledActions`) — bỏ nút, vùng chạm về đích mặc định.
+    var disabledActions: Set<String> = []
 }
 
 // MARK: - Data Reader
@@ -826,7 +900,9 @@ private struct WidgetReader {
             monthIncomeShort: moneyMasked ? "••••••" : (monthRolled ? "" : ((ov?["monthIncomeShort"] as? String) ?? "")),
             totalBalanceShort: moneyMasked ? "••••••" : (balanceKnown ? ((fin?["totalBalanceShort"] as? String) ?? "") : ""),
             monthNet: moneyMasked ? "••••••" : (monthRolled ? "" : ((fin?["monthNet"] as? String) ?? "")),
-            monthNetShort: moneyMasked ? "••••••" : (monthRolled ? "" : ((fin?["monthNetShort"] as? String) ?? ""))
+            monthNetShort: moneyMasked ? "••••••" : (monthRolled ? "" : ((fin?["monthNetShort"] as? String) ?? "")),
+            periodsRoot: json?["periods"] as? [String: Any],
+            disabledActions: Set((json?["disabledActions"] as? [String]) ?? [])
         )
     }
 }
@@ -962,7 +1038,9 @@ struct LHTWidgetView: View {
     /// Đích chung của cả widget (cỡ nhỏ: mọi phần chỉ về đích này; vừa/lớn: phần không có Link riêng).
     /// defaultAction của cỡ (nếu có) thay đích mặc định theo loại.
     private var primaryURL: URL {
-        if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d) { return actionURL(a) }
+        if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d), enabled(a) { return actionURL(a) }
+        // Chức năng của loại bị tắt / không có quyền → Tổng quan (không mở màn trống).
+        if !enabled(kindPrimary) { return WidgetActionCode.home.url() }
         switch kind {
         case .overview: return WidgetActionCode.home.url()
         case .finance: return WidgetActionCode.transactions.url()
@@ -984,7 +1062,15 @@ struct LHTWidgetView: View {
 
     /// Thao tác của đích chung (cỡ nhỏ hiện biểu tượng + nhãn từ CÙNG ID với URL).
     private var primaryAction: WidgetActionCode {
-        if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d) { return a }
+        if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d), enabled(a) { return a }
+        return enabled(kindPrimary) ? kindPrimary : .home
+    }
+
+    /// Thao tác đúng ID được phép chạy (chức năng bật & có quyền) — khớp `disabledActions` của resolveWidgetLayout.
+    private func enabled(_ a: WidgetActionCode) -> Bool { !entry.disabledActions.contains(a.rawValue) }
+
+    /// Đích mặc định theo loại (chưa xét defaultAction) — khớp widgetKindPrimary.
+    private var kindPrimary: WidgetActionCode {
         switch kind {
         case .overview: return .home
         case .finance: return .transactions
@@ -1013,9 +1099,50 @@ struct LHTWidgetView: View {
     private var lunarShort: String? { WidgetReader.lunarLabel(entry.lunarRoot, profile: entry.profile, kind: kind, dayKey: entry.dayKey, field: "short") }
 
     /// Số tiền hiển thị: rút gọn nếu cỡ bật "Số rút gọn" và có số rút gọn; VoiceOver vẫn dùng chuỗi đầy đủ ở nhãn riêng.
-    private var expenseText: String { cfg.compactMoney && !entry.monthExpenseShort.isEmpty ? entry.monthExpenseShort : entry.monthExpense }
-    private var incomeText: String { cfg.compactMoney && !entry.monthIncomeShort.isEmpty ? entry.monthIncomeShort : entry.monthIncome }
+    private var expenseText: String {
+        if !isMonthPeriod { return cfg.compactMoney && !entry.moneyMasked ? (periodField("expenseShort") ?? expenseFull) : expenseFull }
+        return cfg.compactMoney && !entry.monthExpenseShort.isEmpty ? entry.monthExpenseShort : entry.monthExpense
+    }
+    private var incomeText: String {
+        if !isMonthPeriod { return cfg.compactMoney && !entry.moneyMasked ? (periodField("incomeShort") ?? incomeFull) : incomeFull }
+        return cfg.compactMoney && !entry.monthIncomeShort.isEmpty ? entry.monthIncomeShort : entry.monthIncome
+    }
     private var balanceText: String { cfg.compactMoney && !entry.totalBalanceShort.isEmpty ? entry.totalBalanceShort : entry.totalBalance }
+
+    // MARK: Kỳ thu/chi (tháng giữ nguyên số liệu cũ; tuần / hôm nay / năm đọc `periods`)
+
+    private var isMonthPeriod: Bool { cfg.moneyPeriod == "month" }
+    /// Số liệu kỳ còn hiệu lực cho ngày của entry; nil = thiếu / quá kỳ (hiện "Chưa đồng bộ", không suy ra 0).
+    private var periodData: [String: Any]? {
+        guard !isMonthPeriod, let pd = entry.periodsRoot?[cfg.moneyPeriod] as? [String: Any] else { return nil }
+        if let from = pd["from"] as? String, let until = pd["until"] as? String, !(entry.dayKey >= from && entry.dayKey < until) { return nil }
+        return pd
+    }
+    private func periodField(_ k: String) -> String? {
+        guard let v = periodData?[k] as? String, !v.isEmpty else { return nil }
+        return v
+    }
+    /// Nhãn kỳ — khớp `periodLabel` của resolveWidgetLayout.
+    private var periodLabel: String {
+        if isMonthPeriod { return entry.monthLabel }
+        if let l = periodData?["label"] as? String, !l.isEmpty { return l }
+        switch cfg.moneyPeriod {
+        case "week": return "Tuần này"
+        case "today": return "Hôm nay"
+        default: return "Năm nay"
+        }
+    }
+    /// Thu/chi kỳ đã có số liệu.
+    private var moneyKnown: Bool { isMonthPeriod ? entry.monthKnown : periodField("expense") != nil }
+    /// Chuỗi đầy đủ (VoiceOver đọc số đầy đủ kể cả khi hiển thị rút gọn).
+    private var expenseFull: String {
+        if isMonthPeriod { return entry.monthExpense }
+        return entry.moneyMasked ? "••••••" : (periodField("expense") ?? "Chưa đồng bộ")
+    }
+    private var incomeFull: String {
+        if isMonthPeriod { return entry.monthIncome }
+        return entry.moneyMasked ? "••••••" : (periodField("income") ?? "Chưa đồng bộ")
+    }
 
     // MARK: Vùng con trong vùng chính (ngày / thời tiết / ngày yêu / lịch hẹn)
 
@@ -1029,7 +1156,8 @@ struct LHTWidgetView: View {
     private func part<V: View>(_ slot: String, @ViewBuilder _ content: () -> V) -> some View {
         if splitMain { tappable(slotURL(slot) ?? slotURL("main")) { content() } } else { content() }
     }
-    private var buttons: [WidgetActionCode] { cfg.buttons(small: family == .systemSmall, large: family == .systemLarge) }
+    /// Nút hiển thị — bỏ nút của chức năng tắt / không có quyền (không vẽ đích chết).
+    private var buttons: [WidgetActionCode] { cfg.buttons(small: family == .systemSmall, large: family == .systemLarge).filter { enabled($0) } }
     /// Cụm tiền vẽ riêng (Tài chính: tiền LÀ nội dung chính, không vẽ thêm thẻ).
     private var hasCluster: Bool { (cfg.showBalance || cfg.showMoneyBlock) && kind != .finance }
 
@@ -1082,8 +1210,13 @@ struct LHTWidgetView: View {
         switch kind {
         case .finance:
             if cfg.flag("finance.net") {
-                let net = cfg.compactMoney && !entry.monthNetShort.isEmpty ? entry.monthNetShort : entry.monthNet
-                out.append("Chênh lệch tháng: " + (net.isEmpty ? "Chưa đồng bộ" : net))
+                if isMonthPeriod {
+                    let net = cfg.compactMoney && !entry.monthNetShort.isEmpty ? entry.monthNetShort : entry.monthNet
+                    out.append("Chênh lệch tháng: " + (net.isEmpty ? "Chưa đồng bộ" : net))
+                } else {
+                    let net = entry.moneyMasked ? "••••••" : ((cfg.compactMoney ? periodField("netShort") : nil) ?? periodField("net") ?? "Chưa đồng bộ")
+                    out.append("Chênh lệch \(periodLabel.lowercased()): " + net)
+                }
             }
         case .love:
             if family == .systemLarge && cfg.flag("love.milestone") && !entry.loveMilestone.isEmpty { out.append(entry.loveMilestone) }
@@ -1106,8 +1239,8 @@ struct LHTWidgetView: View {
     /// Nút có sẵn của mẫu chuyên biệt (Hũ lớn: Nạp tiền, Chuỗi: Soạn bài) — chỉ khi hàng nút tắt (không vẽ hai lần).
     @ViewBuilder
     private func builtInRow(_ p: ThemePalette) -> some View {
-        let jar = kind == .jars && family == .systemLarge && cfg.flag("jars.deposit") ? selectedJar : nil
-        let compose = kind == .streak && cfg.flag("streak.compose")
+        let jar = kind == .jars && family == .systemLarge && cfg.flag("jars.deposit") && enabled(.jarDeposit) ? selectedJar : nil
+        let compose = kind == .streak && cfg.flag("streak.compose") && enabled(.compose)
         if buttons.isEmpty && family != .systemSmall && (jar != nil || compose) {
             HStack(spacing: 8) {
                 if let j = jar {
@@ -1140,8 +1273,8 @@ struct LHTWidgetView: View {
     /// Đích riêng của vùng (vừa/lớn). nil = theo widgetURL (không gắn Link). Số dư mặc định mở Tài khoản.
     private func slotURL(_ slot: String) -> URL? {
         if family == .systemSmall { return nil }
-        if let id = cfg.tapActionBySlot[slot], let a = WidgetActionCode(rawValue: id) { return actionURL(a) }
-        return slot == "balance" ? WidgetActionCode.accounts.url() : nil
+        if let id = cfg.tapActionBySlot[slot], let a = WidgetActionCode(rawValue: id), enabled(a) { return actionURL(a) }
+        return slot == "balance" && enabled(.accounts) ? WidgetActionCode.accounts.url() : nil
     }
 
     /// Bọc Link khi vùng có đích riêng — không lồng Link (vùng chính, thẻ tiền và nút là các vùng tách rời).
@@ -1230,7 +1363,7 @@ struct LHTWidgetView: View {
     private func dockCell(_ act: WidgetActionCode, p: ThemePalette, large: Bool) -> some View {
         Link(destination: actionURL(act)) {
             VStack(spacing: 2) {
-                Image(systemName: act.symbol).font(.system(size: fs * (large ? 15 : 13) * (showButtonLabels ? 1 : 1.4), weight: .semibold)).foregroundStyle(p.accent)
+                Image(systemName: cfg.symbol(act)).font(.system(size: fs * (large ? 15 : 13) * (showButtonLabels ? 1 : 1.4), weight: .semibold)).foregroundStyle(p.accent)
                 if showButtonLabels {
                     Text(cfg.label(act)).font(.system(size: fs * (large ? 11 : 9.5), weight: .semibold, design: .rounded))
                         .lineLimit(1).minimumScaleFactor(0.7)
@@ -1359,14 +1492,14 @@ struct LHTWidgetView: View {
     // Cỡ nhỏ: một chỉ số + MỘT đích chạm chung (widgetURL) — không Link.
     private func smallMetric(_ p: ThemePalette) -> some View {
         let m = cfg.moneyMetric
-        let month = entry.monthLabel.lowercased()
+        let month = periodLabel.lowercased()
         let label: String
         let value: String
         let full: String   // VoiceOver đọc số đầy đủ kể cả khi hiển thị rút gọn
         switch m {
         case "balance": label = "Số dư hiện tại"; value = balanceText; full = entry.totalBalance
-        case "income": label = "Thu " + month; value = incomeText; full = entry.monthIncome
-        default: label = "Chi " + month; value = expenseText; full = entry.monthExpense
+        case "income": label = "Thu " + month; value = incomeText; full = incomeFull
+        default: label = "Chi " + month; value = expenseText; full = expenseFull
         }
         return VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.system(size: fs * (11), weight: .medium, design: .rounded)).foregroundStyle(p.muted).lineLimit(1)
@@ -1379,7 +1512,7 @@ struct LHTWidgetView: View {
 
     private func smallPill(_ p: ThemePalette) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: primaryAction.symbol).foregroundStyle(p.accent)
+            Image(systemName: cfg.symbol(primaryAction)).foregroundStyle(p.accent)
             Text(primaryAction.label).lineLimit(1).minimumScaleFactor(0.7)
         }
         .font(.system(size: fs * (12), weight: .semibold, design: .rounded))
@@ -1469,7 +1602,7 @@ struct LHTWidgetView: View {
     }
 
     private func money(_ p: ThemePalette, income: Bool, size: CGFloat) -> some View {
-        let month = entry.monthLabel.lowercased().components(separatedBy: "/").first ?? entry.monthLabel
+        let month = periodLabel.lowercased().components(separatedBy: "/").first ?? periodLabel
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text((income ? "Thu " : "Chi ") + month)
@@ -1519,6 +1652,8 @@ struct LHTWidgetView: View {
                     smallPill(p)
                 }
             }
+        } else if cfg.customSectionOrder {
+            overviewOrderedView(p)
         } else {
             GeometryReader { geo in
                 let large = family == .systemLarge
@@ -1540,8 +1675,124 @@ struct LHTWidgetView: View {
         }
     }
 
+    // MARK: Tổng hợp theo thứ tự nhóm tuỳ chỉnh (khớp widgetOverviewBlocks / widgetOverviewSpacerAt bên Dart)
+
+    /// Khối dọc: "date" mang theo huy hiệu thời tiết / ngày yêu đứng NGAY sau nó; đứng chỗ khác → dòng riêng.
+    static func overviewBlocks(_ order: [String]) -> [(id: String, badges: [String])] {
+        var out: [(id: String, badges: [String])] = []
+        var i = 0
+        while i < order.count {
+            let id = order[i]
+            if id == "date" {
+                var badges: [String] = []
+                var j = i + 1
+                while j < order.count && (order[j] == "weather" || order[j] == "love") {
+                    badges.append(order[j])
+                    j += 1
+                }
+                out.append((id: id, badges: badges))
+                i = j
+            } else {
+                out.append((id: id, badges: []))
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// Khoảng trống co giãn đứng trước dãy cuối chỉ gồm tiền / nút (không có → cuối).
+    static func overviewSpacerAt(_ blocks: [(id: String, badges: [String])]) -> Int {
+        var k = blocks.count
+        while k > 0 && (blocks[k - 1].id == "money" || blocks[k - 1].id == "quick") { k -= 1 }
+        return k
+    }
+
+    @ViewBuilder
+    private func overviewOrderedView(_ p: ThemePalette) -> some View {
+        GeometryReader { geo in
+            let large = family == .systemLarge
+            let tight = composedCompact
+            let compact = tight || (!large && geo.size.height < 125)
+            let gap: CGFloat = (large ? 12 : (compact ? 3 : 6)) * dn
+            let blocks = LHTWidgetView.overviewBlocks(cfg.effectiveSectionOrder)
+            let cut = LHTWidgetView.overviewSpacerAt(blocks)
+            VStack(alignment: .leading, spacing: gap) {
+                ForEach(0..<blocks.count, id: \.self) { i in
+                    if i == cut { Spacer(minLength: 0) }
+                    orderedBlock(blocks[i].id, badges: blocks[i].badges, p: p, large: large, tight: tight, compact: compact)
+                }
+                if cut == blocks.count { Spacer(minLength: 0) }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+    }
+
+    /// Một khối của Tổng hợp. Phần thuộc vùng chính bọc Link vùng chính riêng từng khối; tiền / nút có Link riêng — không lồng Link.
+    @ViewBuilder
+    private func orderedBlock(_ id: String, badges: [String], p: ThemePalette, large: Bool, tight: Bool, compact: Bool) -> some View {
+        switch id {
+        case "date":
+            tappable(mainURL) {
+                if tight { overviewHeaderCompact(p, badges: badges) } else { overviewHeader(p, large: large, badges: badges) }
+            }
+        case "weather", "love":
+            if badgeVisible(id) {
+                tappable(mainURL) {
+                    badge(id)
+                        .font(.system(size: fs * (large ? 13 : 11), weight: .semibold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 9).padding(.vertical, 3)
+                        .background(Capsule().fill(p.cardTint))
+                }
+            }
+        case "agenda":
+            if agendaLimit > 0 { tappable(mainURL) { part("agenda") { overviewAgenda(p, large: large, limit: agendaLimit) } } }
+        case "money":
+            if hasCluster { moneyCluster(p, large: large, compact: compact) }
+        default:
+            if !buttons.isEmpty { dock(p, large: large) }
+        }
+    }
+
+    private func badgeVisible(_ id: String) -> Bool {
+        if id == "weather" { return entry.profile.showWeatherOnOverview && !entry.weatherTemp.isEmpty && entry.weatherTemp != "--°" }
+        return entry.profile.showLoveOnOverview && entry.loveDays > 0
+    }
+
+    /// Huy hiệu thời tiết / ngày yêu (vùng con "weather" / "love").
+    @ViewBuilder
+    private func badge(_ id: String) -> some View {
+        if badgeVisible(id) {
+            if id == "weather" {
+                part("weather") {
+                    HStack(spacing: 4) {
+                        Image(systemName: weatherSymbol)
+                        Text(entry.weatherTemp)
+                    }
+                }
+            } else {
+                part("love") {
+                    HStack(spacing: 4) {
+                        Image(systemName: "heart.fill").foregroundStyle(Color(red: 0.98, green: 0.35, blue: 0.51))
+                        Text("\(entry.loveDays) ngày")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Huy hiệu trong hàng ngày: nil = như cũ (thời tiết rồi ngày yêu); có thứ tự → theo thứ tự đó.
+    @ViewBuilder
+    private func headerBadges(_ badges: [String]?) -> some View {
+        if let badges = badges {
+            ForEach(badges, id: \.self) { id in badge(id) }
+        } else {
+            overviewBadges()
+        }
+    }
+
     /// Dòng ngày một hàng (cỡ vừa khi ghép số dư/thẻ + nút, cỡ nhỏ khi tắt số tiền).
-    private func overviewHeaderCompact(_ p: ThemePalette) -> some View {
+    private func overviewHeaderCompact(_ p: ThemePalette, badges: [String]? = nil) -> some View {
         let cal = Calendar(identifier: .gregorian)
         let days = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
         let weekday = days[cal.component(.weekday, from: entry.date) - 1]
@@ -1559,14 +1810,14 @@ struct LHTWidgetView: View {
                 part("date") { Text(lunarShort.map { "\(solar) · \($0)" } ?? solar).fontWeight(.bold) }
             }
             Spacer(minLength: 0)
-            if family != .systemSmall { overviewBadges() }
+            if family != .systemSmall { headerBadges(badges) }
         }
         .padding(.trailing, p.code == .midnight && family != .systemSmall ? 15 : 0)
         .font(.system(size: fs * (family == .systemSmall ? 13 : 12), weight: .medium, design: .rounded))
         .lineLimit(1).minimumScaleFactor(0.72)
     }
 
-    private func overviewHeader(_ p: ThemePalette, large: Bool) -> some View {
+    private func overviewHeader(_ p: ThemePalette, large: Bool, badges: [String]? = nil) -> some View {
         let cal = Calendar(identifier: .gregorian)
         let days = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
         let weekday = days[cal.component(.weekday, from: entry.date) - 1]
@@ -1593,9 +1844,9 @@ struct LHTWidgetView: View {
             }
             Spacer(minLength: 0)
             if large {
-                VStack(alignment: .leading, spacing: 3) { overviewBadges() }
+                VStack(alignment: .leading, spacing: 3) { headerBadges(badges) }
             } else {
-                overviewBadges()
+                headerBadges(badges)
             }
         }
         .padding(.trailing, p.code == .midnight ? (large ? 32 : 15) : 0)
@@ -1682,7 +1933,7 @@ struct LHTWidgetView: View {
         let tint = income ? Color(red: 0.26, green: 0.96, blue: 0.85) : Color(red: 1, green: 0.56, blue: 0.43)
         let base = dark ? Color(red: 0.04, green: 0.10, blue: 0.19).opacity(0.82) : Color.white.opacity(0.85)
         let shape = RoundedRectangle(cornerRadius: large ? 15 : 12, style: .continuous)
-        let month = entry.monthLabel.lowercased().components(separatedBy: "/").first ?? entry.monthLabel
+        let month = periodLabel.lowercased().components(separatedBy: "/").first ?? periodLabel
         return VStack(alignment: .leading, spacing: large ? 4 : 2) {
             HStack(spacing: 5) {
                 Image(systemName: income ? "arrow.down.left" : "arrow.up.right")
@@ -1706,7 +1957,7 @@ struct LHTWidgetView: View {
         )
         .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.54), tint.opacity(0.38), .white.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel((income ? "Thu " : "Chi ") + month + (entry.moneyMasked ? ": đã ẩn" : (entry.monthKnown ? ": " + (income ? entry.monthIncome : entry.monthExpense) : ": chưa đồng bộ")))
+        .accessibilityLabel((income ? "Thu " : "Chi ") + month + (entry.moneyMasked ? ": đã ẩn" : (moneyKnown ? ": " + (income ? incomeFull : expenseFull) : ": chưa đồng bộ")))
     }
 
     private var weatherSymbol: String {
@@ -1737,7 +1988,7 @@ struct LHTWidgetView: View {
                         Text("Thu: \(incomeText)").font(.caption2).foregroundStyle(p.accent).lineLimit(1)
                     }
                 } else {
-                    Text("Tài chính · \(entry.monthLabel)").font(.caption2).bold().foregroundStyle(p.muted).lineLimit(1)
+                    Text("Tài chính · \(periodLabel)").font(.caption2).bold().foregroundStyle(p.muted).lineLimit(1)
                     Spacer(minLength: 0)
                     smallMetric(p)
                 }
@@ -1745,7 +1996,7 @@ struct LHTWidgetView: View {
             } else {
                 if above && !buttons.isEmpty { dock(p, large: family == .systemLarge) }
                 if cfg.showBalance {
-                    tappable(cfg.tapActionBySlot["balance"].flatMap { WidgetActionCode(rawValue: $0) }.map { actionURL($0) }) {
+                    tappable(cfg.tapActionBySlot["balance"].flatMap { WidgetActionCode(rawValue: $0) }.flatMap { enabled($0) ? actionURL($0) : nil }) {
                         if compact {
                             HStack(spacing: 6) {
                                 Label("Số dư", systemImage: "banknote.fill").font(.caption2).foregroundStyle(p.muted)
@@ -1774,7 +2025,7 @@ struct LHTWidgetView: View {
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(entry.moneyMasked ? (income ? "Thu: đã ẩn" : "Chi: đã ẩn")
-                                : (income ? "Thu: \(entry.monthIncome)" : "Chi: \(entry.monthExpense)"))
+                                : (income ? "Thu: \(incomeFull)" : "Chi: \(expenseFull)"))
                         }
                     }
                 }
@@ -1783,7 +2034,7 @@ struct LHTWidgetView: View {
                 }
                 if !cfg.showBalance && !cfg.showMoneyBlock {
                     tappable(slotURL("main")) {
-                        Text("Tài chính · \(entry.monthLabel)").font(.headline).lineLimit(1)
+                        Text("Tài chính · \(periodLabel)").font(.headline).lineLimit(1)
                     }
                 }
                 if family == .systemLarge && !entry.daily7.isEmpty && cfg.flag("finance.chart") {
@@ -1794,16 +2045,21 @@ struct LHTWidgetView: View {
                     // Nút Thu/Chi có sẵn của mẫu Tài chính — chỉ khi hàng nút tắt (không vẽ hai lần).
                     // Link có từ iOS 14 trên widget vừa/lớn — không chặn theo iOS 17 (trước đây iOS 15.5–16 thấy hàng nút trống).
                     HStack(spacing: 8) {
-                        Link(destination: WidgetActionCode.income.url()) {
-                            Label("Thu", systemImage: "plus").font(.caption.bold()).frame(maxWidth: .infinity).padding(.vertical, 6)
-                                .background(p.accent.opacity(0.22)).clipShape(Capsule())
+                        // Chức năng Giao dịch tắt / không có quyền → không vẽ nút (không đích chết).
+                        if enabled(.income) {
+                            Link(destination: WidgetActionCode.income.url()) {
+                                Label("Thu", systemImage: "plus").font(.caption.bold()).frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(p.accent.opacity(0.22)).clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Thêm khoản thu")
                         }
-                        .accessibilityLabel("Thêm khoản thu")
-                        Link(destination: WidgetActionCode.expense.url()) {
-                            Label("Chi", systemImage: "minus").font(.caption.bold()).frame(maxWidth: .infinity).padding(.vertical, 6)
-                                .background(Color.red.opacity(0.20)).clipShape(Capsule())
+                        if enabled(.expense) {
+                            Link(destination: WidgetActionCode.expense.url()) {
+                                Label("Chi", systemImage: "minus").font(.caption.bold()).frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(Color.red.opacity(0.20)).clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Thêm khoản chi")
                         }
-                        .accessibilityLabel("Thêm khoản chi")
                     }
                 } else if !above {
                     dock(p, large: family == .systemLarge)
@@ -1986,7 +2242,7 @@ struct LHTWidgetView: View {
                             }
                         }
                         Spacer(minLength: 0)
-                        if cfg.flag("jars.deposit") {
+                        if cfg.flag("jars.deposit") && enabled(.jarDeposit) {
                             Link(destination: WidgetActionCode.jarDeposit.url(jarId: j.id)) {
                                 Label("Nạp tiền", systemImage: "plus").font(.caption.bold()).frame(maxWidth: .infinity).padding(.vertical, 6)
                                     .background(p.accent.opacity(0.24)).clipShape(Capsule())
@@ -2005,12 +2261,12 @@ struct LHTWidgetView: View {
     @ViewBuilder
     private func quickActionsView(_ p: ThemePalette) -> some View {
         // Danh sách nút theo cỡ (cấu hình cũ = 4 ô cũ Thu · Chi · Từ ảnh · Thêm lịch); mỗi ô có ID ổn định cho biểu tượng, nhãn và URL.
-        let actions: [WidgetActionCode] = buttons.isEmpty ? [.income, .expense, .scan, .event] : buttons
+        let actions: [WidgetActionCode] = (buttons.isEmpty ? [.income, .expense, .scan, .event] : buttons).filter { enabled($0) }
         if family == .systemSmall {
             // Cỡ nhỏ: một đích chung (widgetURL) — biểu tượng / nhãn lấy cùng ID với URL, không đoán theo chuỗi URL.
             let pick = primaryAction
             VStack(spacing: 8) {
-                Image(systemName: pick.symbol).font(.largeTitle).foregroundStyle(p.accent)
+                Image(systemName: cfg.symbol(pick)).font(.largeTitle).foregroundStyle(p.accent)
                 Text(pick.label).font(.caption).bold()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2039,7 +2295,7 @@ struct LHTWidgetView: View {
     private func quickCell(_ act: WidgetActionCode, p: ThemePalette, compact: Bool) -> some View {
         Link(destination: actionURL(act)) {
             VStack(spacing: 6) {
-                Image(systemName: act.symbol).font(compact ? .title3 : .title2).foregroundStyle(p.accent)
+                Image(systemName: cfg.symbol(act)).font(compact ? .title3 : .title2).foregroundStyle(p.accent)
                 if showButtonLabels {
                     Text(cfg.label(act)).font(compact ? .caption2 : .caption).bold().lineLimit(1)
                 }

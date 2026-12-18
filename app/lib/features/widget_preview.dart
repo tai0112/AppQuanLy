@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/widget_actions.dart';
 import '../data/widget_config.dart';
+import '../data/widget_icons.dart';
 import '../data/widget_layout.dart';
 
 /// Chế độ của bản xem trước: Chỉnh sửa (chạm vùng → cuộn tới tuỳ chọn) / Thử chạm (tô vùng, báo đích, KHÔNG điều hướng).
@@ -226,6 +227,7 @@ class _Body extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (small) return _small();
+    if (layout.customOrder) return _ordered();
     final main = _main();
     final bundle = _bundle();
     // Vùng chính co lại (cắt gọn) trước; cụm tiền và nút luôn đủ chỗ.
@@ -296,7 +298,7 @@ class _Body extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(widgetActionIcon(tap.actionId), size: 14, color: pal.accent),
+        Icon(widgetButtonIcon(tap.actionId, layout.config.buttonIcon(tap.actionId)), size: 14, color: pal.accent),
         const SizedBox(width: 5),
         Flexible(
           child: Text(
@@ -622,6 +624,185 @@ class _Body extends StatelessWidget {
     return out;
   }
 
+  // ───────── Tổng hợp theo thứ tự nhóm tuỳ chỉnh (khớp Swift overviewOrderedView) ─────────
+  Widget _ordered() {
+    final blocks = widgetOverviewBlocks(layout.sections);
+    final spacerAt = widgetOverviewSpacerAt(blocks);
+    final gap = (large ? 8.0 : 4.0) * dn;
+    Widget? build(({String id, List<String> badges}) b) => switch (b.id) {
+      OverviewSection.date => _orderedHeader(b.badges),
+      OverviewSection.weather || OverviewSection.love => _badgeLine(b.id),
+      OverviewSection.agenda => layout.agenda.isEmpty || layout.mainPlaceholder != null ? null : _agenda(),
+      OverviewSection.money => layout.hasMoney ? _money() : null,
+      _ => layout.buttons.isEmpty ? null : _dock(fillTiles: false),
+    };
+    List<Widget> column(Iterable<({String id, List<String> badges})> list) {
+      final out = <Widget>[];
+      for (final b in list) {
+        final w = build(b);
+        if (w == null) continue;
+        if (out.isNotEmpty) out.add(SizedBox(height: gap));
+        out.add(w);
+      }
+      return out;
+    }
+
+    final top = column(blocks.take(spacerAt));
+    final bottom = column(blocks.skip(spacerAt));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minHeight: 0,
+              maxHeight: double.infinity,
+              // Phần trên là vùng chính (một vùng chạm); tiền / nút lẫn trong đó có vùng riêng nằm sâu hơn nên thắng khi chạm.
+              child: region(
+                'main',
+                layout.mainTap,
+                Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: top),
+                fill: false,
+              ),
+            ),
+          ),
+        ),
+        if (bottom.isNotEmpty) ...[
+          SizedBox(height: gap),
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: bottom),
+        ],
+      ],
+    );
+  }
+
+  /// Dòng ngày (dương + âm) kèm huy hiệu đứng ngay sau nó, theo thứ tự đã chọn.
+  Widget _orderedHeader(List<String> badges) {
+    final n = data.now;
+    final head = large ? 17.0 : 13.0;
+    final shown = [for (final id in badges) ?_badge(id)];
+    final title = layout.compactMain
+        ? _scaleLine(
+            layout.lunarShort != null ? '${layout.headline} · ${layout.lunarShort}' : layout.headline,
+            style: TextStyle(fontSize: head, fontWeight: FontWeight.w800, color: pal.fg),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${n.day}',
+                style: TextStyle(fontSize: large ? 40 : 28, fontWeight: FontWeight.w800, color: pal.fg, height: 1),
+              ),
+              Container(width: 1, height: large ? 32 : 22, margin: const EdgeInsets.symmetric(horizontal: 7), color: pal.fg.withValues(alpha: 0.35)),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(layout.headline.split(' · ').first, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    if (!large && layout.lunarShort != null) _scaleLine('Tháng ${n.month} · ${layout.lunarShort}') else Text('Tháng ${n.month}'),
+                    if (large && layout.lunar != null) _lunarLine(12),
+                  ],
+                ),
+              ),
+            ],
+          );
+    return Row(
+      children: [
+        Flexible(flex: 2, child: _sub(WidgetSlot.date, title)),
+        const Spacer(),
+        if (shown.isNotEmpty)
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < shown.length; i++) ...[if (i > 0) const SizedBox(width: 6), shown[i]],
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Huy hiệu thời tiết / ngày yêu (null khi tắt / thiếu dữ liệu — không vẽ ô trống).
+  Widget? _badge(String id) {
+    if (id == OverviewSection.weather) {
+      if (!profile.showWeatherOnOverview || data.weatherTemp == null) return null;
+      return _sub(
+        WidgetSlot.weather,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_rounded, size: 13, color: pal.fg),
+            const SizedBox(width: 3),
+            Text(data.weatherTemp!, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+      );
+    }
+    if (!profile.showLoveOnOverview || data.loveDays == null) return null;
+    return _sub(
+      WidgetSlot.love,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.favorite, size: 13, color: Color(0xffff5a82)),
+          const SizedBox(width: 3),
+          Text('${data.loveDays} ngày', style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+
+  /// Thời tiết / ngày yêu đứng riêng một dòng (không ngay sau dòng ngày).
+  Widget? _badgeLine(String id) {
+    final b = _badge(id);
+    if (b == null) return null;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        key: Key('wp-line-$id'),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(color: pal.tint, borderRadius: BorderRadius.circular(20)),
+        child: b,
+      ),
+    );
+  }
+
+  Widget _agenda() => _sub(
+    WidgetSlot.agenda,
+    Column(
+      key: const Key('wp-agenda'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (large)
+          Text(
+            'LỊCH HÔM NAY',
+            style: TextStyle(fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w800, color: pal.mint),
+          ),
+        for (var i = 0; i < layout.agenda.length; i++)
+          Row(
+            children: [
+              Container(width: 3, height: 12, margin: const EdgeInsets.only(right: 6), color: i.isEven ? pal.mint : pal.peach),
+              Expanded(
+                child: Text(
+                  layout.agenda[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: large ? 13 : 12),
+                ),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
+
   // ───────── Cụm tiền + hàng nút ─────────
   Widget? _bundle() {
     final money = layout.hasMoney && !layout.moneyInMain ? _money() : null;
@@ -780,7 +961,11 @@ class _Body extends StatelessWidget {
           children: [
             Semantics(
               label: a.a11y,
-              child: Icon(widgetActionIcon(a.id), size: height != null ? 24 : (large ? 16 : 14) * (layout.showButtonLabels ? 1 : 1.4), color: pal.accent),
+              child: Icon(
+                widgetButtonIcon(a.id, layout.buttonIcon(index)),
+                size: height != null ? 24 : (large ? 16 : 14) * (layout.showButtonLabels ? 1 : 1.4),
+                color: pal.accent,
+              ),
             ),
             if (layout.showButtonLabels) ...[
               const SizedBox(height: 2),
@@ -828,6 +1013,9 @@ IconData widgetActionIcon(String id) => switch (id) {
   'compose' => Icons.edit_square,
   _ => Icons.home_rounded,
 };
+
+/// Biểu tượng nút: biểu tượng tuỳ chỉnh (WidgetIcons) nếu có, không thì biểu tượng mặc định của thao tác.
+IconData widgetButtonIcon(String actionId, String? iconId) => WidgetIcons.byId(iconId)?.material ?? widgetActionIcon(actionId);
 
 /// Mô tả đích cho "Thử chạm": nhãn trợ năng + URI chuẩn (không điều hướng).
 String describeWidgetTap(ResolvedTap tap) {

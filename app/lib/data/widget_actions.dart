@@ -147,6 +147,13 @@ class WidgetActions {
     _ => 'expense',
   };
 
+  /// ID thao tác KHÔNG chạy được: chức năng (registry) đang tắt / không có quyền. [allowed] nhận featureId.
+  /// Widget bỏ nút này (không vẽ đích chết), vùng chạm gán nó quay về đích mặc định; trình chỉnh sửa ẩn khỏi danh mục.
+  static Set<String> disabledIds(bool Function(String featureId) allowed) => {
+    for (final a in all)
+      if (a.featureId != null && !allowed(a.featureId!)) a.id,
+  };
+
   /// Lọc danh sách ID đã lưu: bỏ ID lạ / trùng / không phải nút, giữ thứ tự; rỗng → [fallback].
   static List<String> sanitizeIds(Iterable<Object?>? ids, {List<String> fallback = legacyQuickIds, int? max}) {
     final out = <String>[];
