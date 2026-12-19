@@ -337,6 +337,7 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         if (q.Q is { Length: > 100 }) throw AppException.Validation(new { q = "Tối đa 100 ký tự" });
         var page = Math.Max(1, q.Page);
         var pageSize = Math.Clamp(q.PageSize, 1, maxPageSize);
+        var offset = Paging.Offset(page, pageSize); // kiểm tra trước mọi truy vấn
         var zone = Money.Zone(q.Tz);
         var settings = await SettingsAsync(owner, ct);
 
@@ -363,7 +364,7 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         }
 
         var rows = await query.OrderByDescending(t => t.OccurredAt).ThenByDescending(t => t.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(offset).Take(pageSize)
             .Select(t => new Row(t, EF.Property<long>(t, SyncService.SyncVersionProperty))).ToListAsync(ct);
         var items = await ToDtosAsync(owner, rows, withImages, ct);
         return new TransactionPageDto(items, total, page, pageSize, Money.Format(income), Money.Format(expense), settings.BaseCurrency, [.. missing], Money.Format(income - expense));

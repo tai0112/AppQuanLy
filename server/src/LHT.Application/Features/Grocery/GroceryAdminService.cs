@@ -688,13 +688,14 @@ public sealed class GroceryAdminService(IAppDbContext db, GroceryJobQueue queue,
         var ver = version ?? s.ActiveConfigVersion;
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 200);
+        var offset = Paging.Offset(page, pageSize);
         var q = db.Set<GroceryCrawlTarget>().AsNoTracking().Where(t => t.SourceId == id && (ver == null || t.ConfigVersion == ver)
             && (scope == null || t.ScopeKey == scope) && (status == null || t.Status == status));
         var total = await q.CountAsync(ct);
-        var items = await q.OrderBy(t => t.NextDueAt).ThenBy(t => t.Id).Skip((page - 1) * pageSize).Take(pageSize)
+        var items = await q.OrderBy(t => t.NextDueAt).ThenBy(t => t.Id).Skip(offset).Take(pageSize)
             .Select(t => new TargetDto(t.Id, t.ScopeKey, t.ConfigVersion, t.TargetKind, t.Url, t.Sku, t.Status, t.FirstSeenAt, t.LastSeenAt, t.LastSuccessAt, t.NextDueAt,
                 t.ErrorCount, t.LastErrorCode)).ToListAsync(ct);
-        return new PagedResult<TargetDto>(items, total, page, pageSize);
+        return new PagedResult<TargetDto>(items, page, pageSize, total);
     }
 
     /// <summary>Huỷ lượt: đang chờ → huỷ ngay; đang chạy → yêu cầu dừng (worker dừng trước yêu cầu mạng kế tiếp).</summary>

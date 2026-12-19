@@ -218,11 +218,12 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
+        var offset = Paging.Offset(page, pageSize);
         var q = db.Set<DataAccessAudit>().AsNoTracking();
         if (owner is { } o) q = q.Where(a => a.OwnerUserId == o);
         if (actor is { } ac) q = q.Where(a => a.ActorUserId == ac);
         var total = await q.CountAsync(ct);
-        var rows = await q.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var rows = await q.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip(offset).Take(pageSize).ToListAsync(ct);
         var names = await NamesAsync(rows.Select(r => r.ActorUserId).Concat(rows.Select(r => r.OwnerUserId)), ct);
         var items = rows.Select(a => new DataAuditDto(a.Id, a.CreatedAt, a.ActorUserId, names.GetValueOrDefault(a.ActorUserId), a.OwnerUserId,
             names.GetValueOrDefault(a.OwnerUserId), a.AccessId, a.Action, a.TargetType, a.TargetId, a.Reason, a.Result, a.BeforeJson, a.AfterJson, a.RequestId)).ToList();
@@ -234,9 +235,10 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
+        var offset = Paging.Offset(page, pageSize);
         var q = db.Set<DataAccessAudit>().AsNoTracking().Where(a => a.OwnerUserId == me && a.Result == "ok");
         var total = await q.CountAsync(ct);
-        var rows = await q.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var rows = await q.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip(offset).Take(pageSize).ToListAsync(ct);
         var names = await NamesAsync(rows.Select(r => r.ActorUserId), ct);
         return new PagedResult<MyDataAuditDto>(rows.Select(a => new MyDataAuditDto(a.Id, a.CreatedAt, names.GetValueOrDefault(a.ActorUserId) ?? "Quản trị viên",
             a.Action, a.TargetId, a.Reason, a.Result)).ToList(), page, pageSize, total);

@@ -307,6 +307,7 @@ public class PostStreakService(IAppDbContext db, IRealtimeNotifier realtime, ILo
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
+        var offset = Paging.Offset(page, pageSize);
         var month = StreakRules.MonthKey(Today);
         var users = db.Set<User>().AsNoTracking();
         if (!string.IsNullOrWhiteSpace(q))
@@ -320,7 +321,7 @@ public class PostStreakService(IAppDbContext db, IRealtimeNotifier realtime, ILo
                     select new { u.Id, u.DisplayName, u.Username, Cur = st == null ? 0 : st.CurrentDays, Long = st == null ? 0 : st.LongestDays, Last = st == null ? null : st.LastPostDay, At = st == null ? (DateTimeOffset?)null : st.ComputedAt };
         var total = await query.CountAsync(ct);
         var rows = await query.OrderByDescending(x => x.Cur).ThenByDescending(x => x.Long).ThenBy(x => x.DisplayName)
-            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+            .Skip(offset).Take(pageSize).ToListAsync(ct);
         var ids = rows.Select(r => r.Id).ToList();
         var used = await db.Set<PostStreakRecovery>().AsNoTracking().Where(r => ids.Contains(r.UserId) && r.MonthKey == month)
             .GroupBy(r => r.UserId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);

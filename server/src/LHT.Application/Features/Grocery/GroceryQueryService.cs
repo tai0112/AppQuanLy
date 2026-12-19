@@ -96,6 +96,7 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
+        var offset = Paging.Offset(page, pageSize);
         var now = clock.GetUtcNow();
         var q = Joined(includeHidden);
         if (storeId is { } sid) q = q.Where(x => x.Store.Id == sid);
@@ -104,7 +105,7 @@ public sealed class GroceryQueryService(IAppDbContext db, IOptionsMonitor<Grocer
         if (!string.IsNullOrWhiteSpace(productKey)) q = q.Where(x => x.Product.Key == productKey);
         if (maxAgeHours is { } h && h > 0) { var since = now.AddHours(-h); q = q.Where(x => x.Offer.ConfirmedAt >= since); }
         var total = await q.CountAsync(ct);
-        var rows = await q.OrderBy(x => x.Product.SortOrder).ThenBy(x => x.Offer.PriceVnd).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var rows = await q.OrderBy(x => x.Product.SortOrder).ThenBy(x => x.Offer.PriceVnd).ThenBy(x => x.Offer.Id).Skip(offset).Take(pageSize).ToListAsync(ct);
         var stale = TimeSpan.FromHours(await GrocerySettingsService.StaleHoursAsync(db, Opt.StaleHours, ct));
         var items = rows.Select(x => new GroceryOfferDto(x.Offer.Id, x.Store.Id, x.Store.Name, x.Source.Key, x.Source.Name, x.Product.Key, x.Product.Name, x.Listing.Name,
             x.Listing.Brand, x.Listing.PackQuantity, x.Listing.PackUnit, x.Listing.IsWeighed, x.Offer.PriceVnd, x.Offer.ListPriceVnd, x.Offer.Availability, x.Offer.PriceType,
