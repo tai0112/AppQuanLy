@@ -29,6 +29,7 @@ import 'shell.dart';
 import 'social.dart';
 import 'transactions.dart';
 import 'weather.dart';
+import 'balance_card.dart';
 import 'banner_settings.dart';
 import '../core/motion.dart';
 
@@ -55,8 +56,6 @@ class HomePage extends ConsumerWidget {
     final ownFrame = style.decorated && (previewing || !inherited);
     final styled = ownFrame || inherited;
     final scheme = theme.colorScheme;
-    final (from, to) = f.monthRange(DateTime.now());
-    final month = f.totalsIn(from, to);
     final layout = MenuLayout.of(store);
     final shortcuts = [
       for (final id in layout.shortcuts)
@@ -98,45 +97,16 @@ class HomePage extends ConsumerWidget {
 
     final blocks = <String, List<Widget>>{
       'balance': <Widget>[
-        // Thẻ số dư
-        AppCard(
-          onTap: () => context.push('/accounts'),
-          padding: EdgeInsets.all(homeLayout.compact ? 14 : 20),
-          gradient: banner.gradient,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Tổng số dư', style: TextStyle(color: banner.mutedForeground)),
-              const SizedBox(height: 4),
-              AnimatedAmount(
-                value: f.totalBalance,
-                format: (v) => money(v),
-                style: TextStyle(color: banner.foreground, fontSize: 30, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  _MiniStat(
-                    label: 'Thu tháng này',
-                    value: month.income,
-                    format: money,
-                    icon: Icons.south_west_rounded,
-                    color: banner.foreground,
-                    surface: banner.insetSurface,
-                  ),
-                  const SizedBox(width: 12),
-                  _MiniStat(
-                    label: 'Chi tháng này',
-                    value: month.expense,
-                    format: money,
-                    icon: Icons.north_east_rounded,
-                    color: banner.foreground,
-                    surface: banner.insetSurface,
-                  ),
-                ],
-              ),
-            ],
-          ),
+        // Thẻ số dư Tổng quan (số chính, dòng phụ, cách tính) — cùng widget với xem trước Tuỳ chỉnh.
+        BalanceOverviewCard(
+          f: f,
+          options: homeLayout.balanceCard,
+          hide: homeLayout.hideMoney,
+          banner: banner,
+          perms: BalanceCardPerms.of(session),
+          compact: homeLayout.compact,
+          interactive: previewLayout == null,
+          onCustomize: previewLayout == null ? () => showBalanceCardSettings(context) : null,
         ).fx().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
       ],
       'quick': <Widget>[
@@ -478,51 +448,6 @@ class HomePage extends ConsumerWidget {
     if (previewing) out = Theme(data: theme, child: out);
     return out;
   }
-}
-
-class _MiniStat extends StatelessWidget {
-  const _MiniStat({required this.label, required this.value, required this.format, required this.icon, required this.color, required this.surface});
-  final Color surface;
-  final String label;
-  final double value;
-  final String Function(double) format;
-  final IconData icon;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(16)),
-      child: Row(
-        children: [
-          Icon(icon, color: color, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: TextStyle(color: color.withValues(alpha: 0.8), fontSize: 11)),
-                SizedBox(
-                  height: 20,
-                  width: double.infinity,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: AnimatedAmount(
-                      value: value,
-                      format: format,
-                      style: TextStyle(color: color, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
 class _QA {
