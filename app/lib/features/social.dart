@@ -460,6 +460,9 @@ mixin PagedPosts<W extends ConsumerStatefulWidget> on ConsumerState<W> {
   static const pageSize = 10;
   List<Map<String, dynamic>> posts = [];
   String? cursor;
+
+  /// Con trỏ ổn định (thời điểm + Id) từ máy chủ mới — không bỏ sót bài trùng thời điểm; máy chủ cũ không trả thì chỉ dùng before.
+  String? cursorKey;
   bool loading = false;
   bool offline = false;
   bool error = false;
@@ -509,7 +512,11 @@ mixin PagedPosts<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       error = false;
     });
     try {
-      final r = await ref.read(apiProvider).get<Map<String, dynamic>>(postsPath, query: {if (!reset && cursor != null) 'before': cursor, 'limit': pageSize});
+      final r = await ref.read(apiProvider).get<Map<String, dynamic>>(postsPath, query: {
+        if (!reset && cursor != null) 'before': cursor,
+        if (!reset && cursor != null && cursorKey != null) 'cursor': cursorKey,
+        'limit': pageSize,
+      });
       // Trùng Id trong cùng trang (hiếm, khi bài mới chen giữa hai lần tải) → chỉ giữ một.
       final ids = <Object?>{};
       final items = (r['items'] as List).cast<Map<String, dynamic>>().where((p) => ids.add(p['id'])).toList();
@@ -526,6 +533,7 @@ mixin PagedPosts<W extends ConsumerStatefulWidget> on ConsumerState<W> {
           posts = [...posts, ...items.where((p) => !seen.contains(p['id']))];
         }
         cursor = r['nextCursor'] as String?;
+        cursorKey = cursor == null ? null : r['nextKey'] as String?;
         offline = false;
         loadedOnce = true;
       });

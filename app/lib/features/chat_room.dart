@@ -79,6 +79,9 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   List<Map<String, dynamic>>? _allCache;
 
   String? cursor;
+
+  /// Con trỏ ổn định (thời điểm + Id) từ máy chủ mới — không bỏ sót tin trùng thời điểm; máy chủ cũ không trả thì chỉ dùng before.
+  String? cursorKey;
   bool _loadingMore = false;
   final Set<String> typing = {};
   final Map<String, String> readBy = {}; // userId → messageId (chỉ từ sự kiện "đã xem" thật của máy chủ)
@@ -251,7 +254,12 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     if (more && (_loadingMore || cursor == null)) return;
     _loadingMore = more;
     try {
-      final r = await ref.read(apiProvider).get<Map<String, dynamic>>('/conversations/$id/messages', query: {if (more) 'before': cursor, 'limit': 30});
+      final r = await ref
+          .read(apiProvider)
+          .get<Map<String, dynamic>>(
+            '/conversations/$id/messages',
+            query: {if (more) 'before': cursor, if (more && cursorKey != null) 'cursor': cursorKey, 'limit': 30},
+          );
       final items = (r['items'] as List).cast<Map<String, dynamic>>();
       if (!mounted) return;
       setState(() {
@@ -264,6 +272,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           _older = mergeOutbox(items, _store.outbox(), conversationId: id, me: me).where((m) => !known.contains(m['id'])).toList();
         }
         cursor = r['nextCursor'] as String?;
+        cursorKey = cursor == null ? null : r['nextKey'] as String?;
         _changed();
       });
       // Chỉ đánh dấu đã đọc SAU KHI tải và hiển thị được tin (không đánh dấu khi chỉ nhận / bấm thông báo)
