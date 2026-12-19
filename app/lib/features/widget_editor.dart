@@ -646,10 +646,26 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   );
 
   /// Chọn thao tác từ danh mục có tìm kiếm (theo nhóm). Trả ID hoặc null.
-  Future<String?> pickAction({String? current, String title = 'Chọn thao tác'}) => showDialog<String>(
-    context: context,
-    builder: (c) => _ActionPicker(title: title, current: current, disabled: disabledActions),
-  );
+  Future<String?> pickAction({String? current, String title = 'Chọn thao tác'}) async {
+    final result = await _showActions(title, current);
+    return result?.$1;
+  }
+
+  // Đóng bảng trả null. Chọn mặc định trả bản ghi (null,).
+  Future<(String?,)?> _showActions(String title, String? current, {String? fallback}) =>
+      showModalBottomSheet<(String?,)>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+          child: FractionallySizedBox(
+            heightFactor: 0.88,
+            widthFactor: 1,
+            child: _ActionPicker(title: title, current: current, disabled: disabledActions, fallback: fallback),
+          ),
+        ),
+      );
 
   /// Chọn biểu tượng cho nút [id] từ bộ tuyển chọn (khớp SF Symbol trên iPhone). "Mặc định" = biểu tượng của thao tác.
   Future<void> editButtonIcon(String id) async {
@@ -725,7 +741,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         _switch('we-quick', 'Hiện nhãn hành động', c.showQuickActions, (v) => updateSize(c.copyWith(showQuickActions: v))),
-        _actionDropdown(
+        _actionField(
           'we-small-action',
           'Khi chạm widget',
           c.defaultAction,
@@ -770,67 +786,53 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         onReorder: (a, b) => moveButton(a, b > a ? b - 1 : b),
         children: [
           for (var i = 0; i < ids.length; i++)
-            ListTile(
+            Column(
               key: ValueKey('we-btn-$i-${ids[i]}'),
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              selected: highlight == 'button${i + 1}',
-              leading: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_indicator_rounded)),
-              title: DropdownButton<String>(
-                key: Key('we-btn-$i'),
-                isExpanded: true,
-                value: WidgetActions.byId(ids[i]) == null ? null : ids[i],
-                items: [
-                  for (final a in WidgetActions.buttons)
-                    DropdownMenuItem(
-                      value: a.id,
-                      // Chức năng tắt / không có quyền: hiện mờ, không chọn được (giữ mục đang chọn để không mất cấu hình).
-                      enabled: !off.contains(a.id),
-                      child: Row(
-                        children: [
-                          Icon(a.id == ids[i] ? widgetButtonIcon(a.id, c.buttonIcon(a.id)) : widgetActionIcon(a.id), size: 18),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              '${a.id == ids[i] ? c.buttonLabel(a.id) : a.label} · ${off.contains(a.id) ? 'không khả dụng' : a.group.label}',
-                              overflow: TextOverflow.ellipsis,
-                              style: off.contains(a.id) ? TextStyle(color: Theme.of(context).disabledColor) : null,
-                            ),
-                          ),
-                        ],
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    ReorderableDragStartListener(
+                      index: i,
+                      child: const SizedBox.square(dimension: 48, child: Icon(Icons.drag_indicator_rounded)),
+                    ),
+                    Expanded(
+                      child: ListTile(
+                        key: Key('we-btn-$i'),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        selected: highlight == 'button${i + 1}',
+                        title: Text(c.buttonLabel(ids[i])),
+                        subtitle: Text(off.contains(ids[i]) ? 'Không khả dụng' : WidgetActions.byId(ids[i])?.group.label ?? ids[i]),
+                        trailing: const Icon(Icons.expand_more_rounded),
+                        onTap: () async {
+                          final id = await pickAction(current: ids[i], title: 'Chọn thao tác · Nút ${i + 1}');
+                          if (mounted && id != null && id != ids[i]) setButton(i, id);
+                        },
                       ),
                     ),
-                ],
-                onChanged: (v) => v == null ? null : setButton(i, v),
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    key: Key('we-btn-search-$i'),
-                    tooltip: 'Tìm thao tác',
-                    onPressed: () async {
-                      final id = await pickAction(current: ids[i]);
-                      if (id != null) setButton(i, id);
-                    },
-                    icon: const Icon(Icons.search_rounded, size: 18),
-                  ),
-                  IconButton(
-                    key: Key('we-btn-icon-$i'),
-                    tooltip: 'Biểu tượng',
-                    onPressed: () => editButtonIcon(ids[i]),
-                    icon: Icon(widgetButtonIcon(ids[i], c.buttonIcon(ids[i])), size: 18),
-                  ),
-                  IconButton(
-                    key: Key('we-btn-label-$i'),
-                    tooltip: 'Nhãn ngắn',
-                    onPressed: () => editButtonLabel(ids[i]),
-                    icon: Icon(c.buttonLabels.containsKey(ids[i]) ? Icons.label_rounded : Icons.label_outline_rounded, size: 18),
-                  ),
-                  IconButton(tooltip: 'Lên', onPressed: i == 0 ? null : () => moveButton(i, i - 1), icon: const Icon(Icons.arrow_upward_rounded, size: 18)),
-                  IconButton(tooltip: 'Bỏ nút', onPressed: ids.length <= 1 ? null : () => removeButton(i), icon: const Icon(Icons.close_rounded, size: 18)),
-                ],
-              ),
+                  ],
+                ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    IconButton(
+                      key: Key('we-btn-icon-$i'),
+                      tooltip: 'Biểu tượng',
+                      onPressed: () => editButtonIcon(ids[i]),
+                      icon: Icon(widgetButtonIcon(ids[i], c.buttonIcon(ids[i])), size: 18),
+                    ),
+                    IconButton(
+                      key: Key('we-btn-label-$i'),
+                      tooltip: 'Nhãn ngắn',
+                      onPressed: () => editButtonLabel(ids[i]),
+                      icon: Icon(c.buttonLabels.containsKey(ids[i]) ? Icons.label_rounded : Icons.label_outline_rounded, size: 18),
+                    ),
+                    IconButton(tooltip: 'Lên', onPressed: i == 0 ? null : () => moveButton(i, i - 1), icon: const Icon(Icons.arrow_upward_rounded, size: 18)),
+                    IconButton(tooltip: 'Bỏ nút', onPressed: ids.length <= 1 ? null : () => removeButton(i), icon: const Icon(Icons.close_rounded, size: 18)),
+                  ],
+                ),
+                const Divider(height: 1),
+              ],
             ),
         ],
       ),
@@ -843,7 +845,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
               key: const Key('we-add-search'),
               onPressed: () async {
                 final id = await pickAction(title: 'Thêm nút');
-                if (id != null) addButton(id);
+                if (mounted && id != null) addButton(id);
               },
               icon: const Icon(Icons.search_rounded),
               label: const Text('Tìm & thêm'),
@@ -853,22 +855,26 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     ];
   }
 
-  Widget _actionDropdown(String key, String label, String? value, ResolvedTap fallback, ValueChanged<String?> onChanged) {
-    final options = [...WidgetActions.buttons, WidgetActions.byId('home')!].fold(<WidgetAction>[], (l, a) => l.any((x) => x.id == a.id) ? l : (l..add(a)));
-    final off = disabledActions;
-    return DropdownButtonFormField<String?>(
-      key: Key(key),
-      initialValue: value,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label, helperText: value != null && off.contains(value) ? 'Chức năng đang tắt — widget dùng đích mặc định' : null),
-      items: [
-        DropdownMenuItem<String?>(value: null, child: Text('Mặc định · ${fallback.action.label}')),
-        // Đích của chức năng tắt / không có quyền: không chọn mới được; mục đang lưu vẫn hiện (mờ) để không mất cấu hình.
-        for (final a in options)
-          if (!off.contains(a.id) || a.id == value)
-            DropdownMenuItem<String?>(value: a.id, enabled: !off.contains(a.id), child: Text(off.contains(a.id) ? '${a.label} · không khả dụng' : a.label)),
-      ],
-      onChanged: onChanged,
+  Widget _actionField(String key, String label, String? value, ResolvedTap fallback, ValueChanged<String?> onChanged) {
+    final unavailable = disabledActions.contains(value);
+    final name = value == null ? 'Mặc định · ${fallback.action.label}' : WidgetActions.byId(value)?.label ?? value;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: ListTile(
+        key: Key(key),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        tileColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+        title: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+        subtitle: Text(
+          unavailable ? '$name\nChức năng đang tắt — widget dùng đích mặc định' : name,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        trailing: const Icon(Icons.expand_more_rounded),
+        onTap: () async {
+          final result = await _showActions(label, value, fallback: fallback.action.label);
+          if (mounted && result != null && result.$1 != value) onChanged(result.$1);
+        },
+      ),
     );
   }
 
@@ -885,12 +891,12 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     final bg = widgetKindPrimary(draft, size, kind: kind);
     final resolvedBg = c.defaultAction == null ? bg : ResolvedTap(c.defaultAction!);
     return [
-      _actionDropdown('we-tap-bg', 'Phần nền', c.defaultAction, bg, (v) => updateSize(c.copyWith(defaultAction: () => v))),
+      _actionField('we-tap-bg', 'Phần nền', c.defaultAction, bg, (v) => updateSize(c.copyWith(defaultAction: () => v))),
       const SizedBox(height: 6),
-      _actionDropdown('we-tap-main', 'Nội dung chính', c.tapActionBySlot['main'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.main, v))),
+      _actionField('we-tap-main', 'Nội dung chính', c.tapActionBySlot['main'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.main, v))),
       if (c.showBalance) ...[
         const SizedBox(height: 6),
-        _actionDropdown(
+        _actionField(
           'we-tap-balance',
           'Dòng số dư',
           c.tapActionBySlot['balance'],
@@ -900,16 +906,16 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       ],
       if (c.showMoneyBlock && c.moneyMetric != MoneyMetric.income) ...[
         const SizedBox(height: 6),
-        _actionDropdown('we-tap-expense', 'Thẻ chi', c.tapActionBySlot['expense'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.expense, v))),
+        _actionField('we-tap-expense', 'Thẻ chi', c.tapActionBySlot['expense'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.expense, v))),
       ],
       if (c.showMoneyBlock && c.moneyMetric != MoneyMetric.expense) ...[
         const SizedBox(height: 6),
-        _actionDropdown('we-tap-income', 'Thẻ thu', c.tapActionBySlot['income'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.income, v))),
+        _actionField('we-tap-income', 'Thẻ thu', c.tapActionBySlot['income'], resolvedBg, (v) => updateSize(c.withSlot(WidgetSlot.income, v))),
       ],
       // Vùng con trong nội dung chính — thiếu → theo đích "Nội dung chính" (giữ đích cũ)
       for (final sub in widgetSubSlots(kind)) ...[
         const SizedBox(height: 6),
-        _actionDropdown(
+        _actionField(
           'we-tap-${sub.id}',
           sub.label,
           c.tapActionBySlot[sub.id],
@@ -946,6 +952,10 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
           const Text('Chưa có hũ tiết kiệm.')
         else
           DropdownButtonFormField<String?>(
+            isExpanded: true,
+            isDense: false,
+            itemHeight: null,
+            menuMaxHeight: MediaQuery.sizeOf(context).height * 0.6,
             initialValue: jars.any((j) => j.id == draft.jarId) ? draft.jarId : null,
             decoration: const InputDecoration(labelText: 'Hũ chính'),
             items: [
@@ -1207,6 +1217,10 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       )
     else ...[
       DropdownButtonFormField<WidgetThemeId>(
+        isExpanded: true,
+        isDense: false,
+        itemHeight: null,
+        menuMaxHeight: MediaQuery.sizeOf(context).height * 0.6,
         initialValue: draft.lightTheme,
         decoration: const InputDecoration(labelText: 'Nền ban ngày'),
         items: [for (final th in WidgetThemeId.values) DropdownMenuItem(value: th, child: Text('${th.code} · ${th.title}'))],
@@ -1214,6 +1228,10 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       ),
       const SizedBox(height: 8),
       DropdownButtonFormField<WidgetThemeId>(
+        isExpanded: true,
+        isDense: false,
+        itemHeight: null,
+        menuMaxHeight: MediaQuery.sizeOf(context).height * 0.6,
         initialValue: draft.darkTheme,
         decoration: const InputDecoration(labelText: 'Nền ban đêm'),
         items: [for (final th in WidgetThemeId.values) DropdownMenuItem(value: th, child: Text('${th.code} · ${th.title}'))],
@@ -1226,7 +1244,8 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
 
 /// Danh mục thao tác có tìm kiếm (bỏ dấu), theo nhóm Tài chính / Đời sống / Kết nối / Chung.
 class _ActionPicker extends StatefulWidget {
-  const _ActionPicker({required this.title, this.current, this.disabled = const {}});
+  const _ActionPicker({required this.title, this.current, this.disabled = const {}, this.fallback});
+  final String? fallback;
   final String title;
   final String? current;
 
@@ -1243,56 +1262,66 @@ class _ActionPickerState extends State<_ActionPicker> {
   @override
   Widget build(BuildContext context) {
     final needle = Fmt.fold(q.trim());
+    final options = WidgetActions.buttons;
+    if (widget.fallback != null && !options.any((a) => a.id == 'home')) {
+      options.add(WidgetActions.byId('home')!);
+    }
     final items = [
-      for (final a in WidgetActions.buttons)
-        if (needle.isEmpty || Fmt.fold('${a.label} ${a.a11y} ${a.group.label}').contains(needle)) a,
+      for (final a in options)
+        if ((widget.fallback == null || !widget.disabled.contains(a.id) || a.id == widget.current) &&
+            Fmt.fold('${a.label} ${a.a11y} ${a.group.label}').contains(needle)) a,
     ];
-    return AlertDialog(
-      title: Text(widget.title),
-      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      content: SizedBox(
-        width: 360,
-        height: 420,
-        child: Column(
-          children: [
-            TextField(
-              key: const Key('we-pick-search'),
-              autofocus: true,
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Tìm: chụp, tin nhắn, hũ…'),
-              onChanged: (v) => setState(() => q = v),
+    final showDefault = widget.fallback != null && Fmt.fold('Mặc định · ${widget.fallback}').contains(needle);
+    return SafeArea(
+      top: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(widget.title, style: Theme.of(context).textTheme.titleLarge)),
+              IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
+            ],
+          ),
+          TextField(
+            key: const Key('we-pick-search'),
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Tìm thao tác'),
+            onChanged: (v) => setState(() => q = v),
+          ),
+          if (showDefault)
+            ListTile(
+              key: const Key('we-pick-default'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.restore_rounded),
+              title: Text('Mặc định · ${widget.fallback}'),
+              selected: widget.current == null,
+              trailing: widget.current == null ? const Icon(Icons.check_rounded) : null,
+              onTap: () => Navigator.pop<(String?,)>(context, (null,)),
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: items.isEmpty
-                  ? const Center(child: Text('Không có thao tác phù hợp'))
-                  : ListView(
-                      children: [
-                        for (final g in WidgetActionGroup.values)
-                          if (items.any((a) => a.group == g)) ...[
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8, bottom: 2),
-                              child: Text(g.label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                            ),
-                            for (final a in items.where((a) => a.group == g))
-                              ListTile(
-                                key: Key('we-pick-${a.id}'),
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                selected: a.id == widget.current,
-                                enabled: !widget.disabled.contains(a.id),
-                                leading: Icon(widgetActionIcon(a.id)),
-                                title: Text(a.label),
-                                subtitle: Text(widget.disabled.contains(a.id) ? 'Chức năng đang tắt hoặc chưa có quyền' : a.a11y),
-                                onTap: widget.disabled.contains(a.id) ? null : () => Navigator.pop(context, a.id),
-                              ),
-                          ],
-                      ],
-                    ),
-            ),
-          ],
-        ),
+          if (items.isEmpty && !showDefault)
+            const Padding(padding: EdgeInsets.all(16), child: Text('Không có thao tác phù hợp')),
+          for (final g in WidgetActionGroup.values)
+            if (items.any((a) => a.group == g)) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 4),
+                child: Text(g.label, style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              for (final a in items.where((a) => a.group == g))
+                ListTile(
+                  key: Key('we-pick-${a.id}'),
+                  contentPadding: EdgeInsets.zero,
+                  selected: a.id == widget.current,
+                  enabled: !widget.disabled.contains(a.id),
+                  leading: Icon(widgetActionIcon(a.id)),
+                  title: Text(a.label),
+                  subtitle: Text(widget.disabled.contains(a.id) ? 'Chức năng đang tắt hoặc chưa có quyền' : a.a11y),
+                  trailing: a.id == widget.current ? const Icon(Icons.check_rounded) : null,
+                  onTap: widget.disabled.contains(a.id) ? null : () => Navigator.pop<(String?,)>(context, (a.id,)),
+                ),
+            ],
+        ],
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
     );
   }
 }
