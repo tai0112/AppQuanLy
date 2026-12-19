@@ -4835,6 +4835,54 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("MauSac")
                         .HasComment("Màu");
 
+                    b.Property<string>("CostCurrency")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("TienTeGiaVon")
+                        .HasComment("Mã tiền tệ của giá vốn");
+
+                    b.Property<decimal?>("CostFee")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("PhiMua")
+                        .HasComment("Tiền công / phí mua chưa nằm trong đơn giá");
+
+                    b.Property<string>("CostMode")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("CachNhapGiaVon")
+                        .HasComment("Cách nhập giá vốn: total = tổng hoá đơn, unit = đơn giá + phí");
+
+                    b.Property<string>("CostPriceUnit")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("DonViDonGiaMua")
+                        .HasComment("Đơn vị của đơn giá mua: luong / chi / g");
+
+                    b.Property<decimal?>("CostQuantity")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("KhoiLuongMua")
+                        .HasComment("Khối lượng đã mua của lô");
+
+                    b.Property<decimal?>("CostTotal")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("GiaVonTong")
+                        .HasComment("Giá vốn: tổng tiền thực trả cho lô (đã gồm phí), NULL = chưa có giá mua");
+
+                    b.Property<string>("CostUnit")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasColumnName("DonViKhoiLuong")
+                        .HasComment("Đơn vị khối lượng: luong / chi / g");
+
+                    b.Property<decimal?>("CostUnitPrice")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("DonGiaMua")
+                        .HasComment("Đơn giá mua (khi nhập theo đơn giá)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("NgayTao")
@@ -4897,6 +4945,11 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("GhiChu")
                         .HasComment("Ghi chú");
+
+                    b.Property<DateOnly?>("PurchaseDate")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayMua")
+                        .HasComment("Ngày mua (nếu biết)");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("int")

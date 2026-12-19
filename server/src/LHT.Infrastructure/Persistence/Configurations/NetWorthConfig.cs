@@ -13,6 +13,10 @@ public class NetWorthItemConfig : IEntityTypeConfiguration<NetWorthItem>
         b.Property(x => x.Icon).HasMaxLength(50);
         b.Property(x => x.Color).HasMaxLength(20);
         b.Property(x => x.IncludeInTotal).HasDefaultValue(true);
+        b.Property(x => x.CostUnit).HasMaxLength(10);
+        b.Property(x => x.CostMode).HasMaxLength(10);
+        b.Property(x => x.CostPriceUnit).HasMaxLength(10);
+        b.Property(x => x.CostCurrency).HasMaxLength(10);
         b.HasIndex(x => x.UserId);
     }
 }

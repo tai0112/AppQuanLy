@@ -439,7 +439,9 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
 
             case NetWorthItem nwItem:
                 if (existing is NetWorthItem exItem && exItem.UserId != me) return "forbidden";
-                var itemErr = await ValidateNetWorthItemAsync(nwItem, existing as NetWorthItem, ct);
+                // App cũ không biết các trường giá vốn → giữ nguyên giá trị đã lưu khi gói thiếu khoá.
+                PreserveAbsent(nwItem, existing as NetWorthItem, data, GoldCostProps);
+                var itemErr = await ValidateNetWorthItemAsync(nwItem, existing as NetWorthItem, ct) ?? ValidateGoldCost(nwItem, existing as NetWorthItem, data);
                 if (itemErr is not null) return itemErr;
                 break;
 
@@ -979,6 +981,63 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         if (it.Name.Length is 0 or > 200) return "invalid";
         if (it.CurrencyCode.Length is 0 or > 10) return "invalid";
         if (it.InitialValue is < 0 or > MaxDebtAmount) return "invalid";
+        return null;
+    }
+
+    internal static readonly string[] GoldCostProps =
+    [
+        nameof(NetWorthItem.CostTotal), nameof(NetWorthItem.CostQuantity), nameof(NetWorthItem.CostUnit), nameof(NetWorthItem.CostMode),
+        nameof(NetWorthItem.CostUnitPrice), nameof(NetWorthItem.CostPriceUnit), nameof(NetWorthItem.CostFee), nameof(NetWorthItem.CostCurrency),
+        nameof(NetWorthItem.PurchaseDate),
+    ];
+
+    private static readonly Dictionary<string, decimal> GoldGrams = new() { ["luong"] = 37.5m, ["chi"] = 3.75m, ["g"] = 1m };
+    private const decimal MaxGoldQuantity = 1_000_000m;
+
+    /// <summary>
+    /// Giá vốn lô vàng. Hợp đồng mới (gói có khoá costTotal): tạo mới / đổi tài sản khác thành vàng bắt buộc có giá vốn &gt; 0,
+    /// khối lượng &gt; 0 và đơn vị hợp lệ. App cũ (không gửi khoá) vẫn tạo được như trước. Không suy vốn từ InitialValue.
+    /// </summary>
+    internal static string? ValidateGoldCost(NetWorthItem it, NetWorthItem? existing, JsonElement data)
+    {
+        if (it.DeletedAt is not null) return null;
+        var isGold = it.Kind == 1 && it.Group == 1;
+        var becameGold = isGold && (existing is null || existing.Kind != 1 || existing.Group != 1);
+        var newContract = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("costTotal", out _);
+        var any = it.CostTotal is not null || it.CostQuantity is not null || it.CostUnitPrice is not null || it.CostFee is not null;
+        if (!any)
+        {
+            if (becameGold && newContract) return "gold_cost_required";
+            it.CostUnit = it.CostMode = it.CostPriceUnit = it.CostCurrency = null;
+            return null;
+        }
+        if (!isGold) return "invalid";
+        if (it.CostTotal is not { } total || total <= 0 || total > MaxDebtAmount) return "gold_cost_required";
+        if (it.CostQuantity is not { } qty || qty <= 0 || qty > MaxGoldQuantity) return "gold_cost_required";
+        it.CostUnit = it.CostUnit?.Trim().ToLowerInvariant();
+        if (it.CostUnit is null || !GoldGrams.ContainsKey(it.CostUnit)) return "invalid";
+        it.CostMode = it.CostMode?.Trim().ToLowerInvariant() ?? "total";
+        it.CostCurrency = string.IsNullOrWhiteSpace(it.CostCurrency) ? it.CurrencyCode : it.CostCurrency.Trim().ToUpperInvariant();
+        if (it.CostCurrency.Length > 10) return "invalid";
+        if (it.CostFee is < 0 or > MaxDebtAmount) return "invalid";
+        if (it.PurchaseDate is { } pd && (pd.Year < 1900 || pd > DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1))) return "invalid_date";
+        switch (it.CostMode)
+        {
+            case "total":
+                it.CostUnitPrice = null;
+                it.CostPriceUnit = null;
+                it.CostFee = null; // tổng hoá đơn đã gồm phí
+                break;
+            case "unit":
+                if (it.CostUnitPrice is not { } price || price <= 0 || price > MaxDebtAmount) return "gold_cost_required";
+                it.CostPriceUnit = it.CostPriceUnit?.Trim().ToLowerInvariant() ?? it.CostUnit;
+                if (!GoldGrams.ContainsKey(it.CostPriceUnit)) return "invalid";
+                var expected = price * qty * GoldGrams[it.CostUnit] / GoldGrams[it.CostPriceUnit] + (it.CostFee ?? 0);
+                if (Math.Abs(expected - total) > 1m) return "invalid";
+                break;
+            default:
+                return "invalid";
+        }
         return null;
     }
 
