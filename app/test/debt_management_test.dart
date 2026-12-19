@@ -319,7 +319,7 @@ void main() {
       );
       await t.pump(const Duration(milliseconds: 600));
 
-      expect(find.text('Tổng số dư'), findsOneWidget);
+      expect(find.text('Số dư tài khoản'), findsOneWidget);
       expect(find.text('Công nợ'), findsOneWidget);
       expect(find.text('••••••'), findsWidgets);
       await t.tap(find.text('Phải thu'));

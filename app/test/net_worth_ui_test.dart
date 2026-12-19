@@ -232,10 +232,11 @@ void main() {
     await t.dragUntilVisible(find.text('Thêm tài sản / nghĩa vụ'), find.byType(Scrollable).first, const Offset(0, -300));
     await t.tap(find.text('Thêm tài sản / nghĩa vụ'));
     await frames(t);
+    // Nhóm mặc định là Vàng (bắt buộc giá mua) → chọn Xe cộ trước khi nhập giá trị hiện tại
+    await t.tap(find.text('Xe cộ'));
+    await frames(t, 20);
     await t.enterText(find.widgetWithText(TextField, 'Tên'), 'Xe máy Vision');
     await t.enterText(find.widgetWithText(TextField, 'Giá trị hiện tại'), '25000000');
-    await frames(t, 10);
-    await t.tap(find.text('Xe cộ'));
     await frames(t, 10);
     await t.tap(find.text('Thêm tài sản'));
     await frames(t);

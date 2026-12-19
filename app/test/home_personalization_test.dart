@@ -655,7 +655,7 @@ void main() {
     expect(glass(), 1, reason: 'thanh nổi trên nội dung → kính mờ');
     await t.drag(scroll, const Offset(0, 600));
     await frames(t, 60);
-    await t.tap(find.text('Tổng số dư'));
+    await t.tap(find.text('Số dư tài khoản'));
     await frames(t, 60);
     expect(find.text('TRANG TÀI KHOẢN'), findsOneWidget, reason: 'bấm thẻ vẫn mở trang');
     expect(t.takeException(), isNull);

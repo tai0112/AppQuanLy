@@ -557,9 +557,9 @@ void main() {
     GlobalBannerRepo.save(store, GlobalBannerStyle.pastelPink);
     await t.pumpWidget(app(Scaffold(body: HomePage(previewLayout: HomeLayout.defaults()))));
     await frames(t);
-    final card = t.widget<AppCard>(find.ancestor(of: find.text('Tổng số dư'), matching: find.byType(AppCard)).first);
+    final card = t.widget<AppCard>(find.ancestor(of: find.text('Số dư tài khoản'), matching: find.byType(AppCard)).first);
     expect((card.gradient as LinearGradient).colors.map(colorHex), ['#FADADD', '#F5B5D2']);
-    final label = t.widget<Text>(find.text('Tổng số dư'));
+    final label = t.widget<Text>(find.text('Số dư tài khoản'));
     expect(contrastRatio(label.style!.color!.withValues(alpha: 1), const Color(0xFFFADADD)), greaterThan(4.5));
   });
 }
