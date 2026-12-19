@@ -6,12 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../data/gold_holdings.dart';
 import '../data/market.dart';
 import '../data/net_worth.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'market.dart';
+import 'net_worth_gold.dart';
 import 'registry.dart';
 import '../core/motion.dart';
 
@@ -31,20 +33,22 @@ const nwItemIcons = <int, IconData>{
 IconData nwItemIcon(int group) => nwItemIcons[group] ?? Icons.category_rounded;
 
 /// Form thêm / sửa tài sản hoặc nghĩa vụ nhập tay. Trả Id đã lưu (null = huỷ).
-Future<String?> showNetWorthItemForm(BuildContext context, WidgetRef ref, {NwItem? item, int kind = NwItemKind.asset}) {
+Future<String?> showNetWorthItemForm(BuildContext context, WidgetRef ref, {NwItem? item, int kind = NwItemKind.asset, int? group, String? name}) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     sheetAnimationStyle: kSheetAnim,
-    builder: (_) => _ItemForm(item: item, kind: item?.kind ?? kind),
+    builder: (_) => _ItemForm(item: item, kind: item?.kind ?? kind, group: group, name: name),
   );
 }
 
 class _ItemForm extends ConsumerStatefulWidget {
-  const _ItemForm({required this.item, required this.kind});
+  const _ItemForm({required this.item, required this.kind, this.group, this.name});
   final NwItem? item;
   final int kind;
+  final int? group;
+  final String? name;
 
   @override
   ConsumerState<_ItemForm> createState() => _ItemFormState();
@@ -52,8 +56,12 @@ class _ItemForm extends ConsumerStatefulWidget {
 
 class _ItemFormState extends ConsumerState<_ItemForm> {
   late int _kind = widget.kind;
-  late int _group = widget.item?.group ?? NwItemGroup.forKind(widget.kind).first.code;
-  late final _name = TextEditingController(text: widget.item?.name ?? '');
+  late int _group = widget.item?.group ?? widget.group ?? NwItemGroup.forKind(widget.kind).first.code;
+  late final _name = TextEditingController(text: widget.item?.name ?? widget.name ?? '');
+  late final _cost = GoldCostDraft(currency: _currency);
+
+  /// Tạo vàng mới hoặc đổi tài sản khác thành vàng → bắt buộc giá vốn (món vàng đã có: bổ sung / sửa ở màn chi tiết).
+  bool get _needsCost => _kind == NwItemKind.asset && _group == NwItemGroup.gold && !(widget.item?.isGold ?? false);
   late final _value = TextEditingController(text: widget.item == null ? '' : amountText(widget.item!.initialValue));
   late final _note = TextEditingController(text: widget.item?.note ?? '');
   late String _currency = widget.item?.currencyCode ?? ref.read(financeProvider).baseCurrency;
@@ -71,6 +79,7 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
     _name.dispose();
     _value.dispose();
     _note.dispose();
+    _cost.dispose();
     super.dispose();
   }
 
@@ -84,6 +93,13 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
     final value = _value.text.trim().isEmpty ? null : parseAmount(_value.text);
     final err = NetWorthActions.validateItem(kind: _kind, group: _group, name: _name.text, currencyCode: _currency, initialValue: value);
     if (err != null) return showToast(context, err, error: true);
+    GoldCost? cost;
+    if (_needsCost) {
+      _cost.currency = _currency;
+      final cErr = _cost.validate();
+      if (cErr != null) return showToast(context, cErr, error: true);
+      cost = _cost.build();
+    }
     final rec = NetWorthActions.saveItem(
       store,
       id: widget.item?.id,
@@ -94,6 +110,8 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
       initialValue: value,
       includeInTotal: _include,
       note: _note.text,
+      cost: cost,
+      requireGoldCost: true,
     );
     Haptic.mediumImpact();
     Navigator.pop(context, rec['id'] as String);
@@ -106,8 +124,8 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
     final editing = widget.item != null;
     final isAsset = _kind == NwItemKind.asset;
     return FormSheetBody(
-      dirty: () => [_kind, _group, _name.text, _value.text, _note.text, _currency, _include].join('|'),
-      listen: [_name, _value, _note],
+      dirty: () => [_kind, _group, _name.text, _value.text, _note.text, _currency, _include, _cost.signature].join('|'),
+      listen: [_name, _value, _note, ..._cost.controllers],
       dirtyMessage: 'Khoản này chưa được lưu.',
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       action: FormSaveButton(label: editing ? 'Lưu thay đổi' : (isAsset ? 'Thêm tài sản' : 'Thêm nghĩa vụ'), onPressed: _save),
@@ -177,7 +195,10 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
         FieldPair(
           flex: (3, 2),
           crossAxisAlignment: CrossAxisAlignment.end,
-          first: AmountField(controller: _value, label: editing ? 'Giá trị ban đầu' : 'Giá trị hiện tại'),
+          first: AmountField(
+            controller: _value,
+            label: editing ? 'Giá trị ban đầu' : (_needsCost ? 'Giá cửa hàng mua lại hiện tại (tuỳ chọn)' : 'Giá trị hiện tại'),
+          ),
           second: DropdownButtonFormField<String>(
             initialValue: f.currencies.any((c) => c.code == _currency) ? _currency : null,
             hint: Text(_currency),
@@ -191,6 +212,32 @@ class _ItemFormState extends ConsumerState<_ItemForm> {
             padding: const EdgeInsets.only(top: 6),
             child: Text('Muốn đổi giá trị hiện tại? Dùng "Cập nhật giá trị" để giữ lịch sử.', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
           ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !_needsCost
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 14),
+                    const Text('Giá bạn đã mua', style: TextStyle(fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    GoldCostEditor(
+                      draft: _cost,
+                      onChanged: () => setState(() {}),
+                      money: (v) => HomeLayout.of(ref.read(storeProvider)).hideMoney ? '••••••' : f.money(v, _currency),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Để trống giá mua lại thì tạm tính theo giá mua (chưa có lãi/lỗ). Mỗi lần mua khác giá nên thêm thành một lô riêng. '
+                      'Vàng vừa mua: kiểm tra khoản tiền đã chi ở tài khoản để không giữ cả tiền và vàng. Thêm tài sản không tạo thu chi.',
+                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+        ),
         const SizedBox(height: 12),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -278,9 +325,19 @@ Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem 
   final repo = ref.read(marketProvider);
   final insts = repo.config?.group(MarketKinds.gold)?.instruments.where((i) => i.active).toList() ?? const <MarketInstrument>[];
   var id = insts.firstOrNull?.id;
-  final qty = TextEditingController(text: '1');
-  var unit = 'chi';
+  // Mặc định dùng khối lượng đã lưu của lô (không so giá bán một phần với vốn cả lô).
+  final lotCost = item.cost;
+  final qty = TextEditingController(
+    text: lotCost == null
+        ? '1'
+        : (lotCost.quantity == lotCost.quantity.roundToDouble() ? lotCost.quantity.toStringAsFixed(0) : '${lotCost.quantity}'.replaceAll('.', ',')),
+  );
+  var unit = lotCost?.unit ?? 'chi';
   final hide = HomeLayout.of(ref.read(storeProvider)).hideMoney;
+  final recorded = NetWorthItems(ref.read(storeProvider)).currentValue(item);
+  final f = ref.read(financeProvider);
+  String money(double v) => hide ? '••••••' : f.money(v, item.currencyCode);
+  var saving = false;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -311,10 +368,23 @@ Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem 
             label: 'Thêm lần định giá này',
             onPressed: value == null
                 ? null
-                : () {
+                : () async {
+                    if (saving) return;
                     final v = value.roundToDouble();
                     final err = NetWorthActions.validateValuation(value: v, date: DateTime.now());
                     if (err != null) return showToast(ctx, err, error: true);
+                    final diff = v - recorded;
+                    // Xác nhận trước khi lưu — huỷ thì giữ nguyên định giá cũ.
+                    final ok = await confirm(
+                      ctx,
+                      'Lưu định giá mới?',
+                      message:
+                          'Giá trị ghi nhận đổi từ ${money(recorded)} thành ${money(v)} '
+                          '(${diff >= 0 ? '+' : '−'}${money(diff.abs())}). Không tạo giao dịch, không đổi số dư tài khoản hay giá vốn.',
+                      ok: 'Lưu',
+                    );
+                    if (!ok || saving || !ctx.mounted) return;
+                    saving = true;
                     NetWorthActions.addValuation(
                       ref.read(storeProvider),
                       itemId: item.id,
@@ -395,10 +465,31 @@ Future<void> showGoldValuationSheet(BuildContext context, WidgetRef ref, NwItem 
                         ),
                         if (q.stale) const Text('Giá này đã cũ — nguồn chưa cập nhật lại', style: TextStyle(fontSize: 12.5, color: AppColors.warning)),
                         const SizedBox(height: 6),
+                        Text('Giá trị ước tính mới', style: muted),
                         Text(
                           hide ? '••••••' : '${marketPrice(value!.roundToDouble())} ${item.currencyCode}',
                           style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, fontFeatures: [FontFeature.tabularFigures()]),
                         ),
+                        const SizedBox(height: 6),
+                        _PreviewRow('Giá trị đang ghi nhận', money(recorded)),
+                        _PreviewRow(
+                          'Chênh lệch so với lần định giá trước',
+                          hide
+                              ? '••••••'
+                              : '${value!.roundToDouble() - recorded >= 0 ? '+' : '−'}${f.money((value.roundToDouble() - recorded).abs(), item.currencyCode)}',
+                        ),
+                        if (lotCost != null && n != null && GoldMath.gramsPer[unit]! * n == GoldMath.gramsPer[lotCost.unit]! * lotCost.quantity)
+                          Builder(
+                            builder: (_) {
+                              final p = GoldPnl(cost: lotCost.total, value: value!.roundToDouble());
+                              return _PreviewRow(
+                                'Lãi/lỗ theo giá này (vốn ${money(lotCost.total)})',
+                                hide ? '••••••' : '${p.label} ${f.money(p.amount.abs(), item.currencyCode)} (${goldPercentText(p.percent)})',
+                              );
+                            },
+                          )
+                        else if (lotCost != null)
+                          Text('Khối lượng khác lô đã lưu — chưa so lãi/lỗ với vốn cả lô.', style: muted),
                       ],
                     ),
             ),
@@ -453,6 +544,7 @@ class NetWorthItemPage extends ConsumerWidget {
               tooltip: 'Tuỳ chọn',
               onSelected: (v) => _menu(context, ref, item, v),
               itemBuilder: (_) => [
+                if (item.isGold) const PopupMenuItem(value: 'newLot', child: Text('Thêm lô mua mới')),
                 PopupMenuItem(value: 'archive', child: Text(item.isArchived ? 'Bỏ lưu trữ' : 'Lưu trữ')),
                 PopupMenuItem(value: 'include', child: Text(item.includeInTotal ? 'Không tính vào tài sản ròng' : 'Tính vào tài sản ròng')),
                 const PopupMenuItem(
@@ -516,6 +608,7 @@ class NetWorthItemPage extends ConsumerWidget {
               ],
             ),
           ),
+          if (item.isGold) ...[const SizedBox(height: 12), GoldLotSection(item: item, canEdit: canEdit, hide: hide)],
           if (vals.length >= 2) ...[
             const SizedBox(height: 12),
             AppCard(
@@ -571,6 +664,9 @@ class NetWorthItemPage extends ConsumerWidget {
   Future<void> _menu(BuildContext context, WidgetRef ref, NwItem item, String v) async {
     final store = ref.read(storeProvider);
     switch (v) {
+      case 'newLot':
+        // Mỗi lần mua khác giá là một lô riêng — không ghi đè lô trước.
+        await showNetWorthItemForm(context, ref, group: NwItemGroup.gold, name: item.name);
       case 'archive':
         if (item.isArchived) {
           NetWorthActions.setArchived(store, item.id, archived: false, includeInTotal: item.includeInTotal);
@@ -671,4 +767,28 @@ class _ValuationChart extends StatelessWidget {
       curve: Curves.easeOutCubic,
     );
   }
+}
+
+class _PreviewRow extends StatelessWidget {
+  const _PreviewRow(this.label, this.value);
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    ),
+  );
 }

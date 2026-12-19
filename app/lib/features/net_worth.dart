@@ -8,6 +8,7 @@ import 'banner_settings.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../data/gold_holdings.dart';
 import '../data/logic.dart';
 import '../data/net_worth.dart';
 import '../data/session.dart';
@@ -15,6 +16,7 @@ import '../providers.dart';
 import 'accounts.dart';
 import 'debts.dart';
 import 'jars.dart';
+import 'net_worth_gold.dart';
 import 'net_worth_items.dart';
 import 'registry.dart';
 import '../core/motion.dart';
@@ -88,7 +90,14 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
       onOpen: (g) => _openGroup(g, r, f, hide),
     );
     final lists = <Widget>[
-      _GroupSection(title: 'Tài sản', groups: NwGroup.assets, result: r, money: money, onOpen: (g) => _openGroup(g, r, f, hide)),
+      _GroupSection(
+        title: 'Tài sản',
+        groups: NwGroup.assets,
+        result: r,
+        money: money,
+        onOpen: (g) => _openGroup(g, r, f, hide),
+        gold: GoldHoldings.of(f, result: r),
+      ),
       const SizedBox(height: 12),
       _GroupSection(title: 'Nợ phải trả', groups: NwGroup.liabilities, result: r, money: money, onOpen: (g) => _openGroup(g, r, f, hide)),
       if (r.excluded.isNotEmpty) ...[
@@ -119,6 +128,13 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
       appBar: AppBar(
         title: const Text('Tài sản ròng'),
         actions: [
+          if (canEdit)
+            PopupMenuButton<String>(
+              tooltip: 'Cài đặt',
+              icon: const Icon(Icons.settings_outlined),
+              onSelected: (_) => showGoldNetWorthSettings(context),
+              itemBuilder: (_) => const [PopupMenuItem(value: 'gold', child: Text('Vàng, trang sức'))],
+            ),
           IconButton(
             tooltip: hide ? 'Hiện số tiền' : 'Ẩn số tiền',
             icon: AnimatedSwitcher(
@@ -173,7 +189,9 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
       case NwExcludedKind.item:
         NetWorthActions.setIncluded(store, e.sourceId, true);
       case NwExcludedKind.gold:
-        o.copyWith(includeGoldInNetWorth: true).save(store);
+        // Bật lại cả nhóm vàng phải qua màn cài đặt (xem trước trước / sau, chỉ áp dụng khi Lưu).
+        showGoldNetWorthSettings(context);
+        return;
     }
     showToast(context, 'Đã tính "${e.name}" vào tài sản ròng');
   }
@@ -675,7 +693,8 @@ class _DonutCard extends StatelessWidget {
 }
 
 class _GroupSection extends StatelessWidget {
-  const _GroupSection({required this.title, required this.groups, required this.result, required this.money, required this.onOpen});
+  const _GroupSection({required this.title, required this.groups, required this.result, required this.money, required this.onOpen, this.gold});
+  final GoldHoldings? gold;
   final String title;
   final List<NwGroup> groups;
   final NetWorthResult result;
@@ -709,7 +728,9 @@ class _GroupSection extends StatelessWidget {
                     ),
                     title: Text(g.label, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
-                      '${result.linesOf(g).length} khoản${result.linesOf(g).any((l) => l.base == null) ? ' · có khoản thiếu tỷ giá' : ''}',
+                      '${result.linesOf(g).length} khoản${result.linesOf(g).any((l) => l.base == null) ? ' · có khoản thiếu tỷ giá' : ''}'
+                      // Vàng đã nằm trong nhóm này: chỉ tách số để xem, không cộng thêm.
+                      '${g == NwGroup.otherAssets && (gold?.countedLots.isNotEmpty ?? false) ? ' · trong đó vàng ${money(gold!.counted)}' : ''}',
                       style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                     ),
                     trailing: Row(
