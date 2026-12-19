@@ -27,7 +27,7 @@ internal sealed class NoopFileStorage : IFileStorage
     public Task DeleteAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
 }
 
-public sealed class DebtSyncIntegrationTests : IAsyncLifetime
+public sealed partial class DebtSyncIntegrationTests : IAsyncLifetime
 {
     private readonly string _dbName = $"LHT_DebtTest_{Guid.NewGuid():N}";
     private static string ConnStr(string db) => TestDb.ConnStr(db);
