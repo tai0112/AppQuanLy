@@ -108,12 +108,32 @@ extension type Txn(Map<String, dynamic> m) {
   String? get recurringRuleId => m['recurringRuleId'];
 }
 
+/// Loại chủ của ảnh đính kèm — khớp AttachmentOwnerType phía server. Mọi tra cứu / xoá / đếm ảnh theo CẶP (loại, id chủ):
+/// cùng một GUID có thể là giao dịch và khoản nợ.
+abstract final class AttachmentOwner {
+  static const transaction = 1;
+  static const event = 2;
+  static const post = 3;
+  static const message = 4;
+  static const electricityBill = 5;
+  static const savingsJar = 6;
+  static const debt = 7;
+  static const debtPayment = 8;
+
+  /// Loại ảnh của bản ghi [m] (bản cũ thiếu trường = ảnh giao dịch).
+  static int of(Map<String, dynamic> m) => (m['ownerType'] as num?)?.toInt() ?? transaction;
+  static String key(int ownerType, String ownerId) => '$ownerType|$ownerId';
+}
+
 extension type Attachment(Map<String, dynamic> m) {
   String get id => m['id'];
-  int get ownerType => (m['ownerType'] as num?)?.toInt() ?? 1;
+  int get ownerType => AttachmentOwner.of(m);
   String get ownerId => m['ownerId'];
   String get fileId => m['fileId'];
   int get sortOrder => (m['sortOrder'] as num?)?.toInt() ?? 0;
+
+  /// Máy chủ từ chối liên kết ảnh (vd thanh toán cha bị từ chối, file lỗi) — ảnh vẫn giữ trên máy chờ người dùng xử lý.
+  String? get syncError => m['_syncError'] as String?;
 }
 
 extension type Budget(Map<String, dynamic> m) {

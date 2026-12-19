@@ -45,5 +45,11 @@ class AppConfig {
   static bool get updateAllowsHttp => !kReleaseMode;
 
   static const syncInterval = Duration(seconds: 60);
+
+  /// Ảnh chứng từ gợi ý tối đa cho mỗi bản ghi (khoản nợ / lần thu trả).
+  static const maxPhotosPerRecord = 10;
+
+  /// Giới hạn mỗi ảnh — khớp FileService.MaxSize phía server (15 MiB).
+  static const maxPhotoBytes = 15 * 1024 * 1024;
   static const appName = 'LinTin';
 }

@@ -1960,7 +1960,7 @@ class _DaySheetState extends ConsumerState<_DaySheet> {
     final ids = {for (final t in items) t.id};
     final photoOf = <String, ({String file, int order})>{};
     for (final a in store.all(E.attachments).map(Attachment.new)) {
-      if (!ids.contains(a.ownerId)) continue;
+      if (a.ownerType != AttachmentOwner.transaction || !ids.contains(a.ownerId)) continue;
       final cur = photoOf[a.ownerId];
       if (cur == null || a.sortOrder < cur.order) photoOf[a.ownerId] = (file: a.fileId, order: a.sortOrder);
     }
@@ -2544,7 +2544,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       toAccount = f.account(t.toAccountId);
       at = t.occurredAt;
       eventId = t.eventId;
-      photos = store.all(E.attachments).map(Attachment.new).where((a) => a.ownerId == t.id).map((a) => a.fileId).toList();
+      photos = store
+          .all(E.attachments)
+          .map(Attachment.new)
+          .where((a) => a.ownerType == AttachmentOwner.transaction && a.ownerId == t.id)
+          .map((a) => a.fileId)
+          .toList();
     } else {
       account = f.defaultAccount();
       if (_requiredCurrency != null && !_accountAllowed(account)) account = f.accounts.where(_accountAllowed).firstOrNull;
@@ -2867,7 +2872,11 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     // Ảnh đính kèm
     final recent = widget.id == null ? _recentUse : null;
     final attached = _afterWrite(trace, 'attachments', () {
-      final existing = store.all(E.attachments).map(Attachment.new).where((a) => a.ownerId == saved['id']).toList();
+      final existing = store
+          .all(E.attachments)
+          .map(Attachment.new)
+          .where((a) => a.ownerType == AttachmentOwner.transaction && a.ownerId == saved['id'])
+          .toList();
       for (final a in existing.where((a) => !photos.contains(a.fileId))) {
         store.remove(E.attachments, a.id, notify: false);
       }

@@ -7,6 +7,7 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import 'file_store.dart';
+import 'models.dart' show AttachmentOwner;
 
 /// Tên bảng đồng bộ (khớp SyncService.Entities phía server).
 class E {
@@ -277,11 +278,23 @@ class LocalStore extends ChangeNotifier {
     final existing = _cache[entity]?[id];
     if (existing == null) return;
     put(entity, {...existing, 'deletedAt': DateTime.now().toUtc().toIso8601String()}, notify: notify);
-    // Tự động xoá mềm các bản ghi con đính kèm ảnh
-    if (entity == E.transactions) {
-      final atts = all(E.attachments).where((a) => a['ownerId'] == id).toList();
+    // Tự động xoá mềm các bản ghi con đính kèm ảnh — theo CẶP (loại chủ, id): GUID trùng ở loại khác không bị đụng.
+    final photoOwner = switch (entity) {
+      E.transactions => AttachmentOwner.transaction,
+      E.debts => AttachmentOwner.debt,
+      E.debtPayments => AttachmentOwner.debtPayment,
+      _ => null,
+    };
+    if (photoOwner != null) {
+      final atts = all(E.attachments).where((a) => a['ownerId'] == id && AttachmentOwner.of(a) == photoOwner).toList();
       for (final a in atts) {
         remove(E.attachments, a['id'] as String, notify: notify);
+      }
+      // Ảnh công nợ chưa kịp tải lên mà không còn ai dùng → huỷ tải lên (không đẩy ảnh của bản ghi đã xoá lên máy chủ).
+      if (photoOwner != AttachmentOwner.transaction) {
+        for (final a in atts) {
+          cancelPendingUpload(a['fileId'] as String?);
+        }
       }
     } else if (entity == E.savingsJars) {
       // Xoá hũ → xoá luôn lịch sử nạp / rút của hũ: tiền đã nạp quay về số dư tài khoản nguồn
@@ -343,6 +356,13 @@ class LocalStore extends ChangeNotifier {
     if (_changedSince(key, seq)) return;
     _dirty.delete(key);
     _editSeq.remove(key);
+    if (entity == E.attachments) {
+      final rec = _cache[entity]?[id];
+      if (rec != null && rec['_syncError'] != null) {
+        _write(entity, {...rec}..remove('_syncError'));
+        notifyListeners();
+      }
+    }
   }
 
   // ------------------------------------------------------------------ Chỉ lưu trên máy
@@ -400,6 +420,21 @@ class LocalStore extends ChangeNotifier {
     _cache[entity]?.remove(id);
     _bump(entity);
     _records.delete(key);
+    // Bản ghi công nợ bị bỏ (chưa từng được máy chủ nhận) → bỏ luôn liên kết ảnh của nó trên máy, huỷ ảnh chờ tải lên.
+    final photoOwner = entity == E.debts ? AttachmentOwner.debt : (entity == E.debtPayments ? AttachmentOwner.debtPayment : null);
+    if (photoOwner != null) {
+      for (final a
+          in (_cache[E.attachments]?.values ?? const <Map<String, dynamic>>[])
+              .where((a) => a['ownerId'] == id && AttachmentOwner.of(a) == photoOwner)
+              .toList()) {
+        final aKey = '${E.attachments}|${a['id']}';
+        _dirty.delete(aKey);
+        _cache[E.attachments]!.remove(a['id']);
+        _records.delete(aKey);
+        _bump(E.attachments);
+        cancelPendingUpload(a['fileId'] as String?);
+      }
+    }
     notifyListeners();
   }
 
@@ -433,6 +468,9 @@ class LocalStore extends ChangeNotifier {
     'rental_locked',
     'rental_deleted',
   };
+
+  /// Lý do máy chủ từ chối liên kết ảnh công nợ (xem SyncService.DebtPhotos phía server).
+  static const debtPhotoRejections = {'parent_missing', 'debt_deleted', 'payment_deleted', 'file_missing', 'file_invalid'};
   static const ledgerRejections = {'jar_insufficient', 'linked_operation', 'operation_rejected', 'currency_locked', 'currency_mismatch', 'account_invalid'};
 
   /// Nhật ký thao tác hũ bị máy chủ từ chối (giữ để người dùng xem / xử lý, KHÔNG tự gửi lại). Tối đa 20 mục mới nhất.
@@ -511,6 +549,25 @@ class LocalStore extends ChangeNotifier {
     // Bị từ chối là bản CŨ; người dùng đã sửa tiếp → giữ bản mới để lần sau gửi lại, không áp lỗi của bản cũ.
     if (_changedSince(key, seq)) return;
     const debtErrors = {'overpayment', 'locked_has_payments', 'amount_below_paid', 'currency_mismatch', 'debt_deleted', 'invalid_date', 'invalid_due_date'};
+    // Ảnh chứng từ công nợ bị từ chối: KHÔNG bỏ ảnh trên máy — gắn lỗi để người dùng thử lại / gỡ.
+    if (entity == E.attachments && debtPhotoRejections.contains(reason)) {
+      final existing = _cache[entity]?[id];
+      if (existing != null && AttachmentOwner.of(existing) >= AttachmentOwner.debt) {
+        final fid = existing['fileId'] as String?;
+        // Máy chủ chưa có file mà máy còn ảnh → xếp hàng tải lại, giữ liên kết chờ đồng bộ.
+        if (reason == 'file_missing' && fid != null && _localFiles.containsKey(fid)) queueUpload(fid);
+        final retry = reason == 'parent_missing' || (reason == 'file_missing' && fid != null && _fileMeta.containsKey(fid));
+        final tries = (_dirty.get(key) ?? 0) + 1;
+        if (!retry || tries >= 5) {
+          _dirty.delete(key);
+        } else {
+          _dirty.put(key, tries);
+        }
+        _write(entity, {...existing, '_syncError': reason});
+        notifyListeners();
+        return;
+      }
+    }
     if ((entity == E.debts || entity == E.debtPayments) && debtErrors.contains(reason)) {
       _dirty.delete(key);
       final existing = _cache[entity]?[id];
@@ -708,6 +765,42 @@ class LocalStore extends ChangeNotifier {
       if (jsonDecode(_fileMeta.get(id)!) as Map case final m) (id: id, mime: m['mime'] as String, name: m['name'] as String),
   ];
 
+  /// Ảnh [id] đang chờ tải lên (chưa lên máy chủ).
+  bool isPendingUpload(String? id) => id != null && _fileMeta.containsKey(id);
+
+  /// Lỗi tải lên gần nhất của ảnh (máy chủ từ chối: quá lớn / sai định dạng…), null = chưa lỗi.
+  String? uploadError(String? id) {
+    final raw = id == null ? null : _fileMeta.get(id);
+    return raw == null ? null : (jsonDecode(raw) as Map)['error'] as String?;
+  }
+
+  /// Ghi lỗi tải lên (không bỏ ảnh): lượt đồng bộ tự động bỏ qua ảnh này cho tới khi người dùng thử lại / đồng bộ thủ công.
+  void markUploadFailed(String id, String error) {
+    final raw = _fileMeta.get(id);
+    if (raw == null) return;
+    _fileMeta.put(id, jsonEncode({...(jsonDecode(raw) as Map), 'error': error}));
+    notifyListeners();
+  }
+
+  /// Bỏ lỗi tải lên để lượt đồng bộ sau thử lại. Trả true nếu ảnh còn trong hàng chờ.
+  bool clearUploadError(String id) {
+    final raw = _fileMeta.get(id);
+    if (raw == null) return false;
+    final m = Map<String, dynamic>.from(jsonDecode(raw) as Map)..remove('error');
+    _fileMeta.put(id, jsonEncode(m));
+    notifyListeners();
+    return true;
+  }
+
+  /// Huỷ tải lên ảnh [id] nếu không còn bản ghi nào dùng (ảnh vừa chọn rồi bỏ / bản ghi đã xoá trước khi kịp tải lên).
+  /// Tệp trên máy được dọn sau theo [pruneLocalFiles] (giữ thời gian chờ như mọi ảnh khác).
+  void cancelPendingUpload(String? id) {
+    if (id == null || !_fileMeta.containsKey(id) || referencedFileIds().contains(id)) return;
+    final m = _fileMeta.get(id);
+    _fileMeta.delete(id);
+    _localFiles.put(id, '${m == null ? 'image/jpeg' : (jsonDecode(m) as Map)['mime']}|${DateTime.now().millisecondsSinceEpoch}');
+  }
+
   /// Upload xong: bỏ khỏi hàng đợi nhưng GIỮ tệp trên máy (xem được khi không có mạng).
   /// [missing] = ảnh đã mất trên máy (không còn gì để tải) → chỉ bỏ khỏi hàng đợi, tránh kẹt mãi.
   Future<void> fileUploaded(String id, {bool missing = false}) async {
@@ -749,11 +842,13 @@ class LocalStore extends ChangeNotifier {
         if (rec['deletedAt'] != null) continue;
         if (entityName == E.attachments) {
           final ownerId = rec['ownerId'] as String?;
-          final ownerType = rec['ownerType'] as int?;
-          if (ownerType == 1 && ownerId != null) {
-            final tx = get(E.transactions, ownerId);
-            if (tx == null) continue;
-          }
+          final parentTable = switch (AttachmentOwner.of(rec)) {
+            AttachmentOwner.transaction => E.transactions,
+            AttachmentOwner.debt => E.debts,
+            AttachmentOwner.debtPayment => E.debtPayments,
+            _ => null,
+          };
+          if (parentTable != null && ownerId != null && get(parentTable, ownerId) == null) continue;
         } else if (entityName == E.eventPhotos) {
           final eventId = rec['eventId'] as String?;
           if (eventId != null) {
@@ -793,7 +888,7 @@ class LocalStore extends ChangeNotifier {
     // 1. Ảnh của các giao dịch gần đây (cho Lịch giao dịch)
     for (final a in all(E.attachments)) {
       final fid = a['fileId'] as String?;
-      if (fid != null && missing.contains(fid)) {
+      if (fid != null && missing.contains(fid) && AttachmentOwner.of(a) == AttachmentOwner.transaction) {
         final tx = get(E.transactions, a['ownerId'] as String? ?? '');
         if (tx != null) {
           final date = DateTime.tryParse(tx['occurredAt'] as String? ?? '');

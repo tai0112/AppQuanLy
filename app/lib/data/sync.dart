@@ -9,6 +9,7 @@ import '../core/config.dart';
 import 'api.dart';
 import 'local_store.dart';
 import 'logic.dart';
+import 'models.dart' show AttachmentOwner;
 import 'post_draft.dart';
 import 'seed.dart';
 
@@ -58,6 +59,9 @@ class SyncEngine extends ChangeNotifier {
 
   /// Ảnh tải về trong lần đồng bộ đang chạy: (đã xong, tổng).
   (int, int)? fileProgress;
+
+  /// Ảnh đang được tải lên (để từng ảnh hiện trạng thái "đang tải").
+  String? uploadingFileId;
 
   void start() {
     store.onLocalChange = schedule;
@@ -139,7 +143,7 @@ class SyncEngine extends ChangeNotifier {
     _setState(SyncState.syncing);
     try {
       runDueRecurringRules(store);
-      await _uploadFiles();
+      await _uploadFiles(retryFailed: manual);
       await _push();
       await _sendOutbox(respectBackoff: !manual);
       // Thao tác tiền bị từ chối → kéo lại toàn bộ để số dư hũ / tài khoản khớp server
@@ -368,13 +372,46 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  Future<void> _uploadFiles() async {
+  /// Tải lên từng ảnh chờ. Máy chủ từ chối MỘT ảnh (quá lớn / sai định dạng…) → ghi lỗi cho riêng ảnh đó rồi đi tiếp
+  /// (không chặn cả lượt đồng bộ); ảnh lỗi chỉ thử lại khi người dùng bấm thử lại hoặc đồng bộ thủ công ([retryFailed]).
+  /// Mất mạng / lỗi tạm thời → dừng như trước, lượt sau thử lại.
+  Future<void> _uploadFiles({bool retryFailed = false}) async {
     for (final f in store.pendingUploads()) {
+      if (!retryFailed && store.uploadError(f.id) != null) continue;
       // Đọc từng ảnh từ đĩa ngay lúc tải lên → mỗi lúc chỉ 1 ảnh nằm trong RAM.
       final bytes = await store.readFile(f.id);
-      if (bytes != null) await api.upload(f.id, bytes, f.mime, f.name);
+      if (!store.isPendingUpload(f.id)) continue; // đã huỷ trong lúc chờ (bản ghi bị xoá)
+      if (bytes != null) {
+        uploadingFileId = f.id;
+        notifyListeners();
+        try {
+          await api.upload(f.id, bytes, f.mime, f.name);
+        } on ApiException catch (e) {
+          if (e.transient) rethrow;
+          store.markUploadFailed(f.id, e.message);
+          continue;
+        } finally {
+          uploadingFileId = null;
+          notifyListeners();
+        }
+      }
       await store.fileUploaded(f.id, missing: bytes == null); // mất file cũng bỏ khỏi hàng đợi, tránh kẹt mãi
     }
+  }
+
+  /// Liên kết ảnh chưa nên gửi: file chưa lên máy chủ, hoặc bản ghi công nợ cha đang bị máy chủ từ chối (giữ chờ người dùng xử lý).
+  bool _holdBackAttachment(Map<String, dynamic> a) {
+    if (a['deletedAt'] != null) return false;
+    if (store.isPendingUpload(a['fileId'] as String?)) return true;
+    final owner = a['ownerId'] as String?;
+    switch (AttachmentOwner.of(a)) {
+      case AttachmentOwner.debt:
+        return store.getAny(E.debts, owner ?? '')?['_syncError'] != null;
+      case AttachmentOwner.debtPayment:
+        final pay = store.getAny(E.debtPayments, owner ?? '');
+        return pay?['_syncError'] != null || store.getAny(E.debts, pay?['debtId'] as String? ?? '')?['_syncError'] != null;
+    }
+    return false;
   }
 
   /// Chỉ tải lên các ảnh [ids] còn trong hàng đợi (lỗi mạng → ném lỗi để bài chờ lần sau, giữ nguyên thứ tự ảnh).
@@ -440,7 +477,10 @@ class SyncEngine extends ChangeNotifier {
 
   Future<void> _push() async {
     final cycleOk = _cycleSyncEnabled;
-    final dirty = store.dirtyRecords().where((r) => cycleOk || !r.entity.startsWith('cycle')).toList();
+    final dirty = store
+        .dirtyRecords()
+        .where((r) => (cycleOk || !r.entity.startsWith('cycle')) && !(r.entity == E.attachments && _holdBackAttachment(r.data)))
+        .toList();
     // Chụp phiên bản sửa CÙNG lúc với nội dung sẽ gửi (không có await ở giữa): người dùng sửa tiếp trong lúc request đang bay
     // thì phiên bản đổi → phản hồi không bỏ cờ chờ đồng bộ của bản mới (không mất thay đổi).
     final seqs = {for (final r in dirty) '${r.entity}|${r.data['id']}': store.editSeq(r.entity, r.data['id'] as String)};

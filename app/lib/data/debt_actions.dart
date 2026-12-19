@@ -184,3 +184,89 @@ class DebtActions {
     _ => 'Không thể đồng bộ bản ghi này ($code).',
   };
 }
+
+/// Trạng thái hiển thị của một ảnh chứng từ.
+enum DebtPhotoState { synced, pending, uploading, error }
+
+/// Ảnh chứng từ công nợ: ảnh gốc của khoản nợ (loại [AttachmentOwner.debt], chủ = Debt.id) và ảnh riêng từng lần thu / trả
+/// (loại [AttachmentOwner.debtPayment], chủ = DebtPayment.id — KHÔNG dùng debtId). Chỉ ghi liên kết ảnh, không đụng bản ghi tiền:
+/// thêm / gỡ / thử lại ảnh không bao giờ gửi lại thanh toán.
+class DebtPhotos {
+  DebtPhotos._();
+
+  /// Liên kết ảnh còn hiệu lực của một chủ (quét trực tiếp kho — dùng khi ghi; màn hình dùng chỉ mục [Finance.photosFor]).
+  static List<Attachment> linksOf(LocalStore store, int ownerType, String ownerId) =>
+      store.all(E.attachments).where((a) => a['ownerId'] == ownerId && AttachmentOwner.of(a) == ownerType).map(Attachment.new).toList()
+        ..sort((a, b) => a.sortOrder != b.sortOrder ? a.sortOrder.compareTo(b.sortOrder) : a.id.compareTo(b.id));
+
+  /// Đặt bộ ảnh của chủ theo đúng thứ tự [fileIds]: giữ nguyên ID liên kết cũ (chỉ ghi khi đổi thứ tự), gỡ (xoá mềm) ảnh bị bỏ,
+  /// thêm liên kết mới cho ảnh mới. Trả về số liên kết đã thay đổi.
+  static int setPhotos(LocalStore store, int ownerType, String ownerId, List<String> fileIds) {
+    final existing = linksOf(store, ownerType, ownerId);
+    final keep = fileIds.toSet();
+    var changed = 0;
+    for (final a in existing.where((a) => !keep.contains(a.fileId))) {
+      store.remove(E.attachments, a.id, notify: false);
+      store.cancelPendingUpload(a.fileId);
+      changed++;
+    }
+    final byFile = {for (final a in existing) a.fileId: a};
+    for (final (i, fid) in fileIds.indexed) {
+      final old = byFile[fid];
+      if (old == null) {
+        store.put(E.attachments, {'ownerType': ownerType, 'ownerId': ownerId, 'fileId': fid, 'sortOrder': i}, notify: false);
+        changed++;
+      } else if (old.sortOrder != i) {
+        store.put(E.attachments, {...old.m, 'sortOrder': i}, notify: false);
+        changed++;
+      }
+    }
+    if (changed > 0) store.commit();
+    return changed;
+  }
+
+  /// Thêm ảnh vào cuối bộ ảnh hiện có (bổ sung chứng từ cho bản ghi cũ / đã tất toán).
+  static void add(LocalStore store, int ownerType, String ownerId, List<String> fileIds) {
+    if (fileIds.isEmpty) return;
+    final cur = linksOf(store, ownerType, ownerId).map((a) => a.fileId).toList();
+    setPhotos(store, ownerType, ownerId, [...cur, ...fileIds.where((f) => !cur.contains(f))]);
+  }
+
+  /// Gỡ một ảnh: chỉ xoá mềm liên kết (không đổi tiền / ngày của bản ghi), huỷ tải lên nếu ảnh chưa kịp lên máy chủ.
+  static void remove(LocalStore store, Attachment link) {
+    store.remove(E.attachments, link.id);
+    store.cancelPendingUpload(link.fileId);
+  }
+
+  /// Thử lại MỘT ảnh: bỏ lỗi tải lên và đánh dấu liên kết chờ đồng bộ lại. Không đụng bản ghi thanh toán / khoản nợ.
+  static void retry(LocalStore store, Attachment link) {
+    store.clearUploadError(link.fileId);
+    final cur = store.get(E.attachments, link.id);
+    if (cur != null && (cur['_syncError'] != null || store.isDirty(E.attachments, link.id))) {
+      store.put(E.attachments, {...cur}..remove('_syncError'));
+    } else {
+      store.commit();
+    }
+  }
+
+  static DebtPhotoState stateOf(LocalStore store, Attachment link, {String? uploadingFileId}) {
+    if (link.syncError != null || store.uploadError(link.fileId) != null) return DebtPhotoState.error;
+    if (uploadingFileId == link.fileId) return DebtPhotoState.uploading;
+    if (store.isPendingUpload(link.fileId) || store.isDirty(E.attachments, link.id)) return DebtPhotoState.pending;
+    return DebtPhotoState.synced;
+  }
+
+  static String describeError(LocalStore store, Attachment link) {
+    final up = store.uploadError(link.fileId);
+    if (up != null) return 'Tải ảnh lên lỗi: $up';
+    return switch (link.syncError) {
+      'parent_missing' => 'Chờ bản ghi gốc được máy chủ nhận rồi mới gắn ảnh.',
+      'debt_deleted' => 'Khoản nợ đã bị xoá trên thiết bị khác.',
+      'payment_deleted' => 'Lần thanh toán đã bị xoá trên thiết bị khác.',
+      'file_missing' => 'Máy chủ chưa có ảnh này — thử lại để tải lên lại.',
+      'file_invalid' => 'Ảnh quá lớn hoặc không đúng định dạng ảnh.',
+      final r? => 'Không gắn được ảnh ($r).',
+      null => 'Ảnh chưa đồng bộ.',
+    };
+  }
+}

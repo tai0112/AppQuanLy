@@ -167,14 +167,32 @@ class Finance {
     return list;
   });
 
-  /// Danh sách fileId ảnh theo giao dịch (tra O(1) cho từng dòng).
-  late final Map<String, List<String>> _photosByTxn = _m('photosByTxn', [E.attachments], () {
+  /// Chỉ mục ảnh theo CẶP (loại chủ, id chủ) — dựng một lần mỗi khi bảng ảnh đổi, tra O(1) cho từng dòng.
+  /// Cùng GUID ở loại khác (giao dịch / khoản nợ / lần thu trả) không bao giờ lẫn ảnh của nhau.
+  late final Map<String, List<Attachment>> _photosByOwner = _m('photosByOwner', [E.attachments], () {
     final byOwner = <String, List<Attachment>>{};
     for (final raw in store.all(E.attachments)) {
       final a = Attachment(raw);
-      (byOwner[a.ownerId] ??= []).add(a);
+      final owner = raw['ownerId'];
+      if (owner is! String) continue;
+      (byOwner[AttachmentOwner.key(a.ownerType, owner)] ??= []).add(a);
     }
-    return {for (final e in byOwner.entries) e.key: (e.value..sort((a, b) => a.sortOrder.compareTo(b.sortOrder))).map((a) => a.fileId).toList()};
+    for (final l in byOwner.values) {
+      l.sort((a, b) => a.sortOrder != b.sortOrder ? a.sortOrder.compareTo(b.sortOrder) : a.id.compareTo(b.id));
+    }
+    return byOwner;
+  });
+
+  /// Liên kết ảnh còn hiệu lực của một chủ (đã sắp theo thứ tự hiển thị).
+  List<Attachment> photosFor(int ownerType, String ownerId) => _photosByOwner[AttachmentOwner.key(ownerType, ownerId)] ?? const [];
+
+  /// Danh sách fileId ảnh theo giao dịch (tra O(1) cho từng dòng). Chỉ ảnh loại giao dịch.
+  late final Map<String, List<String>> _photosByTxn = _m('photosByTxn', [E.attachments], () {
+    final prefix = '${AttachmentOwner.transaction}|';
+    return {
+      for (final e in _photosByOwner.entries)
+        if (e.key.startsWith(prefix)) e.key.substring(prefix.length): e.value.map((a) => a.fileId).toList(),
+    };
   });
   bool hasPhoto(String txnId) => _photosByTxn.containsKey(txnId);
   List<String> photosOf(String txnId) => _photosByTxn[txnId] ?? const [];

@@ -103,11 +103,15 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         var candidateFileIds = new HashSet<Guid>();
         var batchRejected = new List<SyncRejected>();
 
-        var hasDebtChanges = ordered.Any(v => v.Change.Entity is "debts" or "debtPayments");
+        // Ảnh chứng từ công nợ (loại 7 / 8 theo payload HOẶC theo liên kết đã lưu) cũng cần quyền Công nợ, kể cả lượt đẩy chỉ có ảnh.
+        var storedDebtPhotos = await StoredDebtPhotoIdsAsync(ordered, ct);
+        bool IsDebtItem((SyncChange Change, Guid Id) v) => v.Change.Entity is "debts" or "debtPayments"
+            || (v.Change.Entity == "attachments" && (IsDebtPhotoPayload(v.Change) || storedDebtPhotos.Contains(v.Id)));
+        var hasDebtChanges = ordered.Any(IsDebtItem);
         var canUseDebt = !hasDebtChanges || perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
         if (!canUseDebt)
         {
-            foreach (var item in ordered.Where(v => v.Change.Entity is "debts" or "debtPayments").ToList())
+            foreach (var item in ordered.Where(IsDebtItem).ToList())
             {
                 rejected.Add(new(item.Change.Entity, item.Id, "forbidden"));
                 ordered.Remove(item);
@@ -141,12 +145,22 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         // Nhà cho thuê: khoá tuần tự theo người dùng — xoá nhà / xoá kỳ kiểm tra phụ thuộc rồi lưu, không để thiết bị khác chen ghi giữa chừng.
         var needsRentalLock = ordered.Any(v => RentalEntityNames.Contains(v.Change.Entity));
 
+        // Bản ghi được chấp nhận: xoá thanh toán / khoản nợ kéo theo ảnh công nợ; gỡ ảnh công nợ → file thành ứng viên dọn (sau commit).
+        async Task AfterAcceptedAsync(SyncChange change, Guid id)
+        {
+            await CascadeDebtPhotosAsync(me, change, id, candidateFileIds, ct);
+            if (change.Entity == "attachments" && (IsDebtPhotoPayload(change) || storedDebtPhotos.Contains(id)) && IsDeletePayload(change)
+                && change.Data.TryGetProperty("fileId", out var dfEl) && dfEl.TryGetGuid(out var dfid))
+                candidateFileIds.Add(dfid);
+        }
+
         async Task ExecuteBatchAsync()
         {
             // Lượt 1: lưu cả lô. Nếu lỗi → lượt 2 lưu từng bản ghi để tách bản ghi lỗi.
             foreach (var (change, id) in ordered)
             {
-                if (change.Entity == "attachments" && change.Data.TryGetProperty("fileId", out var fidEl) && fidEl.TryGetGuid(out var fid))
+                if (change.Entity == "attachments" && !IsDebtPhotoPayload(change) && !storedDebtPhotos.Contains(id)
+                    && change.Data.TryGetProperty("fileId", out var fidEl) && fidEl.TryGetGuid(out var fid))
                 {
                     candidateFileIds.Add(fid);
                 }
@@ -156,7 +170,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 }
                 else if (change.Entity == "transactions" && change.Data.TryGetProperty("deletedAt", out var dAt) && dAt.ValueKind != JsonValueKind.Null)
                 {
-                    var atts = await db.Set<Attachment>().Where(a => a.OwnerId == id && a.OwnerType == AttachmentOwnerType.Transaction && a.DeletedAt == null).ToListAsync(ct);
+                    var atts = await db.Set<Attachment>().Where(a => a.UserId == me && a.OwnerId == id && a.OwnerType == AttachmentOwnerType.Transaction && a.DeletedAt == null).ToListAsync(ct);
                     var now = clock.GetUtcNow();
                     foreach (var a in atts)
                     {
@@ -176,7 +190,12 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 }
 
                 var reason = await RunUpsert(me, change, sharedEvents, ct);
-                if (reason is null) accepted.Add(id); else batchRejected.Add(new(change.Entity, id, reason));
+                if (reason is null)
+                {
+                    accepted.Add(id);
+                    await AfterAcceptedAsync(change, id);
+                }
+                else batchRejected.Add(new(change.Entity, id, reason));
             }
             try
             {
@@ -192,7 +211,12 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                     var reason = await RunUpsert(me, change, sharedEvents, ct);
                     if (reason is null)
                     {
-                        try { await db.SaveChangesAsync(ct); accepted.Add(id); }
+                        try
+                        {
+                            await AfterAcceptedAsync(change, id);
+                            await db.SaveChangesAsync(ct);
+                            accepted.Add(id);
+                        }
                         catch (DbUpdateException ex)
                         {
                             db.ChangeTracker.Clear();
@@ -239,7 +263,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         // Dọn dẹp các tệp ảnh mồ côi (không còn bản ghi nào tham chiếu)
         if (candidateFileIds.Count > 0)
         {
-            await CleanOrphanFilesAsync(candidateFileIds, ct);
+            await CleanOrphanFilesAsync(me, candidateFileIds, ct);
         }
 
         // Báo cho những người cùng lịch trình chung để họ pull lại.
@@ -319,6 +343,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         var result = new Dictionary<string, List<JsonElement>>();
         var canPullDebt = perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
         var canPullNetWorth = perms is null || await perms.HasAsync(me, Perm.TaiSanRong, ct);
+        _hideDebtPhotos = !canPullDebt;
         foreach (var (name, type, _) in Entities)
         {
             if (!canPullDebt && (type == typeof(Debt) || type == typeof(DebtPayment))) continue;
@@ -457,6 +482,16 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 if (rentalErr is not null) return rentalErr;
                 break;
 
+            case Attachment att:
+                if (existing is Attachment exAtt && exAtt.UserId != me) return "forbidden";
+                if (IsDebtPhoto(att.OwnerType) || (existing is Attachment oldAtt && IsDebtPhoto(oldAtt.OwnerType)))
+                {
+                    var attErr = await ValidateDebtPhotoAsync(me, att, existing as Attachment, ct);
+                    if (attErr == NoopReason) return null;
+                    if (attErr is not null) return attErr;
+                }
+                break;
+
             case OwnedEntity:
                 if (existing is OwnedEntity ex && ex.UserId != me) return "forbidden";
                 break;
@@ -498,6 +533,9 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 .Where(p => accessibleEvents.Contains(p.EventId)),
             _ => set.Where(OwnedBy<T>(me)),
         };
+        // Không có quyền Công nợ → không kéo ảnh chứng từ công nợ (kể cả dấu xoá).
+        if (_hideDebtPhotos && typeof(T) == typeof(Attachment))
+            q = (IQueryable<T>)((IQueryable<Attachment>)q).Where(a => a.OwnerType != AttachmentOwnerType.Debt && a.OwnerType != AttachmentOwnerType.DebtPayment);
 
         List<T> list;
         if (w.After is { } after)
@@ -740,7 +778,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
     /// <summary>
     /// Dọn dẹp các tệp ảnh mồ côi (không còn bất kỳ entity nào tham chiếu) khỏi ổ đĩa và CSDL.
     /// </summary>
-    private async Task CleanOrphanFilesAsync(IEnumerable<Guid> fileIds, CancellationToken ct)
+    private async Task CleanOrphanFilesAsync(Guid me, IEnumerable<Guid> fileIds, CancellationToken ct)
     {
         foreach (var fid in fileIds)
         {
@@ -758,23 +796,36 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
 
             if (!isReferenced)
             {
-                var storedFile = await db.Set<StoredFile>().FirstOrDefaultAsync(f => f.Id == fid, ct);
+                // Chỉ file của chính người đẩy (payload có thể mang fileId của người khác).
+                var storedFile = await db.Set<StoredFile>().FirstOrDefaultAsync(f => f.Id == fid && f.UserId == me, ct);
                 if (storedFile is not null)
                 {
+                    var (path, thumb) = (storedFile.Path, storedFile.ThumbPath);
                     try
                     {
-                        await storage.DeleteAsync(storedFile.Path, ct);
-                        if (!string.IsNullOrEmpty(storedFile.ThumbPath))
-                        {
-                            await storage.DeleteAsync(storedFile.ThumbPath, ct);
-                        }
-                        db.Set<StoredFile>().Remove(storedFile);
+                        // Ghi CSDL trước, xoá file vật lý sau: lỗi ghi thì file còn nguyên (không có dòng trỏ tới file đã mất).
+                        // Liên kết đã xoá mềm (dấu xoá để máy khác đồng bộ) vẫn trỏ khoá ngoại tới file → chỉ đánh dấu xoá mềm dòng file.
+                        var tombstones = await db.Set<Attachment>().IgnoreQueryFilters().AnyAsync(a => a.FileId == fid, ct)
+                                         || await db.Set<EventPhoto>().IgnoreQueryFilters().AnyAsync(p => p.FileId == fid, ct);
+                        if (tombstones) storedFile.DeletedAt = clock.GetUtcNow();
+                        else db.Set<StoredFile>().Remove(storedFile);
                         await db.SaveChangesAsync(ct);
-                        Console.WriteLine($"[Orphan Cleaned] FileId: {fid}, Path: {storedFile.Path}");
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[Orphan Cleanup Error] {storedFile.Path}: {ex.Message}");
+                        db.ChangeTracker.Clear();
+                        Console.WriteLine($"[Orphan Cleanup Error] FileId: {fid}: {ex.GetType().Name}");
+                        continue;
+                    }
+                    try
+                    {
+                        await storage.DeleteAsync(path, ct);
+                        if (!string.IsNullOrEmpty(thumb)) await storage.DeleteAsync(thumb, ct);
+                        Console.WriteLine($"[Orphan Cleaned] FileId: {fid}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Orphan Cleanup Error] FileId: {fid}: {ex.GetType().Name}");
                     }
                 }
             }
