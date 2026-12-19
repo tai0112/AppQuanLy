@@ -28,7 +28,16 @@ export 'pickers.dart';
 @visibleForTesting
 Future<List<(String, String?)>> Function()? debugPickPhotos;
 
-Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multiple = true, List<String>? outPaths, bool keep = true}) async {
+/// [maxBytes] / [limit]: bỏ ảnh vượt dung lượng, chỉ nhận tối đa [limit] ảnh (báo người dùng phần bị bỏ, không lưu / tải lên).
+Future<List<String>> pickPhotos(
+  BuildContext context,
+  WidgetRef ref, {
+  bool multiple = true,
+  List<String>? outPaths,
+  bool keep = true,
+  int? maxBytes,
+  int? limit,
+}) async {
   final fake = debugPickPhotos;
   if (fake != null) {
     final ids = <String>[];
@@ -36,7 +45,11 @@ Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multi
       outPaths?.add(path);
       if (keep && id != null) ids.add(id);
     }
-    return ids;
+    return limit == null || ids.length <= limit ? ids : ids.sublist(0, limit);
+  }
+  if (limit != null && limit <= 0) {
+    showToast(context, 'Đã đủ số ảnh tối đa cho mục này', error: true);
+    return [];
   }
   final source = await showModalBottomSheet<ImageSource>(
     sheetAnimationStyle: kSheetAnim,
@@ -80,6 +93,10 @@ Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multi
         return [];
       case CaptureDone(:final photo):
         outPaths?.add(photo.path);
+        if (maxBytes != null && photo.bytes.length > maxBytes) {
+          if (context.mounted) showToast(context, 'Ảnh vượt quá ${maxBytes ~/ (1024 * 1024)} MB nên không được thêm', error: true);
+          return [];
+        }
         return keep ? [store0.addFile(photo.bytes, 'image/jpeg', name: photo.name)] : [];
       case CaptureUseGallery():
         src = ImageSource.gallery;
@@ -91,7 +108,7 @@ Future<List<String>> pickPhotos(BuildContext context, WidgetRef ref, {bool multi
     }
   }
   if (!context.mounted) return [];
-  return _pickWith(context, ref, src, multiple: multiple, outPaths: outPaths, keep: keep);
+  return _pickWith(context, ref, src, multiple: multiple, outPaths: outPaths, keep: keep, maxBytes: maxBytes, limit: limit);
 }
 
 /// Chọn ảnh từ thư viện (không hỏi nguồn). Huỷ → danh sách rỗng.
@@ -105,6 +122,8 @@ Future<List<String>> _pickWith(
   required bool multiple,
   List<String>? outPaths,
   required bool keep,
+  int? maxBytes,
+  int? limit,
 }) async {
   final picker = ImagePicker();
   final files = <XFile>[];
@@ -136,12 +155,28 @@ Future<List<String>> _pickWith(
   }
   final store = ref.read(storeProvider);
   final ids = <String>[];
+  var tooBig = 0, overLimit = 0;
   for (final f in files) {
     outPaths?.add(f.path);
     if (!keep) continue;
+    if (limit != null && ids.length >= limit) {
+      overLimit++;
+      continue;
+    }
+    if (maxBytes != null && await f.length() > maxBytes) {
+      tooBig++;
+      continue;
+    }
     final bytes = await f.readAsBytes();
     final mime = f.mimeType ?? (f.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
     ids.add(store.addFile(bytes, mime, name: f.name));
+  }
+  if ((tooBig > 0 || overLimit > 0) && context.mounted) {
+    showToast(
+      context,
+      '${[if (tooBig > 0) '$tooBig ảnh vượt quá ${maxBytes! ~/ (1024 * 1024)} MB', if (overLimit > 0) '$overLimit ảnh vượt số lượng tối đa'].join(', ')} nên không được thêm',
+      error: true,
+    );
   }
   return ids;
 }

@@ -15,6 +15,7 @@ import '../data/session.dart';
 import '../data/sync.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'debt_photos.dart';
 import 'pickers.dart';
 import '../core/motion.dart';
 
@@ -325,6 +326,7 @@ class _DebtCard extends ConsumerWidget {
     final hasPaymentError = f.debtPaymentsOf(debt.id, includeErrors: true).any((p) => p.syncError != null);
     final hasError = debt.syncError != null || hasPaymentError;
     final kindColor = debt.isLend ? AppColors.income : AppColors.expense;
+    final photoCount = f.photosFor(AttachmentOwner.debt, debt.id).length; // chỉ ảnh gốc của khoản nợ
 
     final (statusLabel, statusColor) = hasError
         ? ('Lỗi đồng bộ', scheme.error)
@@ -370,9 +372,21 @@ class _DebtCard extends ConsumerWidget {
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      '${debt.isLend ? 'Cho vay' : 'Đi vay'}${debt.dueDate != null ? ' · Hạn ${Fmt.dateShort(debt.dueDate!)}' : ''}',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${debt.isLend ? 'Cho vay' : 'Đi vay'}${debt.dueDate != null ? ' · Hạn ${Fmt.dateShort(debt.dueDate!)}' : ''}',
+                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                        if (photoCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Icon(Icons.photo_outlined, size: 14, color: scheme.onSurfaceVariant, semanticLabel: '$photoCount ảnh'),
+                          const SizedBox(width: 2),
+                          Text('$photoCount', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                        ],
+                      ],
                     ),
                   ],
                 ),
@@ -445,14 +459,22 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
   bool _saved = false;
   bool _hasPayments = false;
   late String _initialSig;
+  late String _initialFieldsSig;
 
-  String _signature() =>
+  /// Ảnh khoản nợ đang chọn (theo thứ tự) và ảnh mới chọn trong lần mở form này (huỷ form → không tải lên).
+  List<String> _photos = [];
+  final _picked = <String>{};
+  late final LocalStore _store; // giữ để dọn ảnh chưa lưu lúc đóng form (không dùng ref trong dispose)
+
+  String _fieldsSignature() =>
       '$_kind|${_person.text}|${_amount.text}|$_currency|$_linkAccount|$_accountId|${_occurredAt.millisecondsSinceEpoch}|${_dueDate?.millisecondsSinceEpoch}|${_note.text}';
+  String _signature() => '${_fieldsSignature()}|${_photos.join(',')}';
 
   @override
   void initState() {
     super.initState();
     final f = ref.read(financeProvider);
+    _store = ref.read(storeProvider);
     _currency = f.baseCurrency;
     if (widget.id != null) {
       final raw = ref.read(storeProvider).get(E.debts, widget.id);
@@ -468,9 +490,11 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
         _occurredAt = d.occurredAt;
         _dueDate = d.dueDate;
         _hasPayments = f.debtPaidUnits(d.id) > 0;
+        _photos = [for (final a in f.photosFor(AttachmentOwner.debt, d.id)) a.fileId];
       }
     }
     _initialSig = _signature();
+    _initialFieldsSig = _fieldsSignature();
     // Gõ tên / ghi chú không rebuild trang → tự tính lại trạng thái "đang sửa" để back hỏi "Bỏ thay đổi?" đúng lúc
     for (final c in [_person, _note]) {
       c.addListener(_recheckDirty);
@@ -490,6 +514,7 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
     _personFocus.dispose();
     _amountFocus.dispose();
     _note.dispose();
+    discardUnsavedPhotos(_store, _picked);
     super.dispose();
   }
 
@@ -528,18 +553,25 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
         }
         return;
       }
-      DebtActions.saveDebt(
-        ref.read(storeProvider),
-        id: widget.id,
-        kind: _kind,
-        person: _person.text,
-        amount: val,
-        currencyCode: _currency,
-        accountId: accId,
-        occurredAt: _occurredAt,
-        dueDate: _dueDate,
-        note: _note.text,
-      );
+      final store = ref.read(storeProvider);
+      // Chỉ đổi ảnh → không ghi (gửi) lại khoản nợ, chỉ ghi liên kết ảnh.
+      final debtId = widget.id != null && _fieldsSignature() == _initialFieldsSig && store.get(E.debts, widget.id) != null
+          ? widget.id!
+          : DebtActions.saveDebt(
+                  store,
+                  id: widget.id,
+                  kind: _kind,
+                  person: _person.text,
+                  amount: val,
+                  currencyCode: _currency,
+                  accountId: accId,
+                  occurredAt: _occurredAt,
+                  dueDate: _dueDate,
+                  note: _note.text,
+                )['id']
+                as String;
+      DebtPhotos.setPhotos(store, AttachmentOwner.debt, debtId, _photos);
+      ref.read(syncProvider).schedule();
       Haptic.lightImpact();
       _saved = true;
       if (mounted) Navigator.of(context).pop();
@@ -777,6 +809,15 @@ class _DebtEditPageState extends ConsumerState<DebtEditPage> {
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(labelText: 'Ghi chú', hintText: 'Lý do vay, thoả thuận...', prefixIcon: Icon(Icons.edit_note_rounded)),
             ),
+            const SizedBox(height: FormTokens.sectionGap),
+            DebtPhotoField(
+              title: 'Ảnh khoản nợ',
+              fileIds: _photos,
+              onChanged: (ids) => setState(() {
+                _picked.addAll(ids.where((id) => !_photos.contains(id)));
+                _photos = ids;
+              }),
+            ),
           ],
         ),
       ),
@@ -965,6 +1006,8 @@ class DebtDetailPage extends ConsumerWidget {
                 _DetailRow(label: 'Hạn trả', value: debt.dueDate == null ? 'Không đặt hạn' : Fmt.date(debt.dueDate!)),
                 _DetailRow(label: 'Tài khoản gốc', value: originLabel),
                 if (debt.note?.isNotEmpty == true) _DetailRow(label: 'Ghi chú', value: debt.note!),
+                const Divider(height: 20),
+                DebtPhotoStrip(ownerType: AttachmentOwner.debt, ownerId: debt.id, title: 'Ảnh khoản nợ'),
               ],
             ),
           ),
@@ -1144,6 +1187,8 @@ class _PaymentTile extends ConsumerWidget {
               style: TextStyle(fontSize: 12, color: scheme.error, fontWeight: FontWeight.w600),
             ),
           ],
+          const SizedBox(height: 6),
+          DebtPhotoStrip(ownerType: AttachmentOwner.debtPayment, ownerId: payment.id, title: 'Ảnh thanh toán', paymentSaved: !isErr),
         ],
       ),
     );
@@ -1166,11 +1211,18 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
   String? _accountId;
   DateTime _occurredAt = DateTime.now();
   bool _saving = false;
+  List<String> _photos = [];
+  final _picked = <String>{};
+  late final LocalStore _store; // giữ để dọn ảnh chưa lưu lúc đóng form (không dùng ref trong dispose)
+  String? _initialFieldsSig;
+
+  String _fieldsSignature() => [_amount.text, _note.text, _linkAccount, _accountId, _occurredAt].join('|');
 
   @override
   void initState() {
     super.initState();
     final f = ref.read(financeProvider);
+    _store = ref.read(storeProvider);
     final ex = widget.existing;
     if (ex != null) {
       _amount.text = amountText(ex.amount);
@@ -1178,6 +1230,8 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
       _linkAccount = ex.accountId != null;
       _accountId = ex.accountId;
       _occurredAt = ex.occurredAt;
+      _photos = [for (final a in f.photosFor(AttachmentOwner.debtPayment, ex.id)) a.fileId];
+      _initialFieldsSig = _fieldsSignature();
     } else {
       final remain = f.debtRemaining(widget.debt);
       _amount.text = amountText(remain);
@@ -1190,6 +1244,7 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
   void dispose() {
     _amount.dispose();
     _note.dispose();
+    discardUnsavedPhotos(_store, _picked);
     super.dispose();
   }
 
@@ -1198,6 +1253,16 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
     setState(() => _saving = true);
     try {
       final f = ref.read(financeProvider);
+      final store = ref.read(storeProvider);
+      final ex = widget.existing;
+      // Sửa lần thu / trả mà chỉ đổi ảnh → chỉ ghi liên kết ảnh, KHÔNG ghi / gửi lại thanh toán (khoá tiền giữ nguyên).
+      if (ex != null && _fieldsSignature() == _initialFieldsSig && store.get(E.debtPayments, ex.id) != null) {
+        DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, ex.id, _photos);
+        ref.read(syncProvider).schedule();
+        Haptic.lightImpact();
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
       final val = parseAmount(_amount.text);
       final accId = _linkAccount ? _accountId : null;
       if (_linkAccount && accId == null) {
@@ -1216,8 +1281,8 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
         showToast(context, err, error: true);
         return;
       }
-      DebtActions.savePayment(
-        ref.read(storeProvider),
+      final saved = DebtActions.savePayment(
+        store,
         id: widget.existing?.id,
         debtId: widget.debt.id,
         amount: val,
@@ -1225,6 +1290,9 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
         occurredAt: _occurredAt,
         note: _note.text,
       );
+      // Ảnh gắn với CHÍNH lần thanh toán này (chủ = id thanh toán). Lưu trên máy xong là đóng form, tải lên chạy nền.
+      DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, saved['id'] as String, _photos);
+      ref.read(syncProvider).schedule();
       Haptic.lightImpact();
       if (mounted) Navigator.of(context).pop();
     } finally {
@@ -1246,7 +1314,7 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
     final val = parseAmount(_amount.text);
 
     return FormSheetBody(
-      dirty: () => [_amount.text, _note.text, _linkAccount, _accountId, _occurredAt].join('|'),
+      dirty: () => [_amount.text, _note.text, _linkAccount, _accountId, _occurredAt, _photos.join(',')].join('|'),
       listen: [_amount, _note],
       dirtyMessage: 'Khoản trả chưa được lưu.',
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1336,6 +1404,15 @@ class _DebtPaymentSheetState extends ConsumerState<_DebtPaymentSheet> {
           controller: _note,
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.edit_note_rounded)),
+        ),
+        const SizedBox(height: FormTokens.fieldGap),
+        DebtPhotoField(
+          title: 'Ảnh thanh toán',
+          fileIds: _photos,
+          onChanged: (ids) => setState(() {
+            _picked.addAll(ids.where((id) => !_photos.contains(id)));
+            _photos = ids;
+          }),
         ),
       ],
     );
