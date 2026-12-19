@@ -1,12 +1,13 @@
 using LHT.Application.Abstractions;
 using LHT.Application.Common;
+using LHT.Application.Features.Permissions;
 using LHT.Domain.Entities;
 using LHT.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Files;
 
-public class FileService(IAppDbContext db, IFileStorage storage)
+public class FileService(IAppDbContext db, IFileStorage storage, IPermissionService? perms = null)
 {
     public const long MaxSize = 15 * 1024 * 1024;
 
@@ -61,8 +62,22 @@ public class FileService(IAppDbContext db, IFileStorage storage)
         return (file, bytes, mime);
     }
 
+    /// <summary>
+    /// File chỉ dùng làm ảnh chứng từ công nợ (có liên kết loại 7 / 8, không còn liên kết hiệu lực loại khác): riêng tư hơn ảnh thường —
+    /// chỉ chủ file còn quyền Công nợ được xem / tải; không mở cho bạn bè, quản trị hay xem ẩn danh qua /files/{id}.
+    /// </summary>
+    public async Task<bool> IsDebtOnlyAsync(Guid fileId, CancellationToken ct)
+    {
+        var links = await db.Set<Attachment>().IgnoreQueryFilters().AsNoTracking().Where(a => a.FileId == fileId)
+            .Select(a => new { a.OwnerType, a.DeletedAt }).ToListAsync(ct);
+        return links.Any(a => a.OwnerType is AttachmentOwnerType.Debt or AttachmentOwnerType.DebtPayment)
+               && !links.Any(a => a.DeletedAt == null && a.OwnerType is not (AttachmentOwnerType.Debt or AttachmentOwnerType.DebtPayment));
+    }
+
     public async Task<bool> CanAccessAsync(Guid me, StoredFile file, CancellationToken ct)
     {
+        if (await IsDebtOnlyAsync(file.Id, ct))
+            return file.UserId == me && (perms is null || await perms.HasAsync(me, Perm.CongNo, ct));
         if (file.UserId == me) return true;
         var fid = file.Id;
         var text = fid.ToString();

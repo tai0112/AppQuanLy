@@ -23,6 +23,8 @@ public class PublicFilesController(FileService files, IConfiguration config) : C
         Guid? me = Guid.TryParse(User.FindFirst("sub")?.Value, out var uid) ? uid : null;
         if (me is null && config.GetValue("Files:RequireAuth", false)) return Unauthorized();
 
+        // Ảnh chứng từ công nợ không bao giờ xem ẩn danh (kể cả khi Files:RequireAuth = false cho app cũ).
+        if (me is null && await files.IsDebtOnlyAsync(id, ct)) return NotFound();
         var result = await files.OpenAsync(id, ct);
         if (result is null) return NotFound();
         var (file, content) = result.Value;
