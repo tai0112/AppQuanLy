@@ -298,7 +298,8 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
     /// "uncategorized": khoản chi không có / mất danh mục. "other": các nhóm ngoài top của cơ cấu chi CÙNG khoảng thời gian (tính lại đúng
     /// như SummaryAsync, nên tổng danh sách = lát "Khác").
     /// </summary>
-    private async Task<CategoryGroupFilter> GroupFilterAsync(Guid owner, TransactionQuery q, FinanceSettingsDto settings, TimeZoneInfo zone, CancellationToken ct)
+    /// <param name="rates">Bảng tỷ giá đã nạp cho CHÍNH request này (dùng chung với ListAsync — không nạp lần hai, không cache giữa người dùng).</param>
+    private async Task<CategoryGroupFilter> GroupFilterAsync(Guid owner, TransactionQuery q, FinanceSettingsDto settings, TimeZoneInfo zone, RateTable rates, CancellationToken ct)
     {
         var cats = await CategoriesAsync(owner, ct);
         var known = cats.Keys.ToList();
@@ -306,7 +307,6 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
 
         var rows = await Filtered(owner, new TransactionQuery { From = q.From, ToExclusive = q.ToExclusive, AllTime = q.AllTime, Type = 1 }, null, null)
             .Select(t => new { t.Amount, t.CurrencyCode, t.OccurredAt, t.CategoryId }).ToListAsync(ct);
-        var rates = await RatesAsync(owner, ct);
         var groups = new Dictionary<Guid, Agg>();
         var unc = new Agg();
         var ignored = new SortedSet<string>();
@@ -348,11 +348,12 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
             categoryIds = await db.Set<Category>().AsNoTracking().Where(c => c.UserId == owner && (c.Id == cid || c.ParentId == cid)).Select(c => c.Id).ToListAsync(ct);
             if (categoryIds.Count == 0) categoryIds = [Guid.Empty];
         }
-        var group = string.IsNullOrEmpty(q.CategoryGroup) ? null : await GroupFilterAsync(owner, q, settings, zone, ct);
+        // Một bảng tỷ giá cho cả request: lọc nhóm "Khác" và tổng thu / chi dùng chung (trước đây nạp hai lần khi có categoryGroup).
+        var rates = await RatesAsync(owner, ct);
+        var group = string.IsNullOrEmpty(q.CategoryGroup) ? null : await GroupFilterAsync(owner, q, settings, zone, rates, ct);
         var query = Filtered(owner, q, categoryIds, group);
         var total = await query.CountAsync(ct);
 
-        var rates = await RatesAsync(owner, ct);
         var missing = new SortedSet<string>();
         var sums = await query.Where(t => t.Type == TransactionType.Income || t.Type == TransactionType.Expense)
             .Select(t => new { t.Type, t.Amount, t.CurrencyCode, t.OccurredAt }).ToListAsync(ct);
