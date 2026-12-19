@@ -207,4 +207,59 @@ public sealed class SyncCursorTests : IAsyncLifetime
     [InlineData("rv1:abc")]
     [InlineData("xyz")]
     public void Invalid_cursor_is_ignored(string? cursor) => Assert.Null(SyncService.ParseCursor(cursor));
+
+    // ------------------------------------------------------------------ Đợt 1: biên since của app cũ
+
+    [Fact]
+    public void Legacy_since_floor_clamps_at_min_value_and_normalizes_utc()
+    {
+        Assert.Equal(DateTimeOffset.MinValue, SyncService.LegacySinceFloor(DateTimeOffset.MinValue));
+        Assert.Equal(DateTimeOffset.MinValue, SyncService.LegacySinceFloor(DateTimeOffset.MinValue.AddSeconds(10))); // sát biên
+        Assert.Equal(DateTimeOffset.MinValue, SyncService.LegacySinceFloor(DateTimeOffset.MinValue + SyncService.LegacySinceOverlap));
+        Assert.Equal(DateTimeOffset.MinValue.AddTicks(1), SyncService.LegacySinceFloor(DateTimeOffset.MinValue + SyncService.LegacySinceOverlap + TimeSpan.FromTicks(1)));
+        var vn = new DateTimeOffset(2026, 12, 1, 7, 0, 30, TimeSpan.FromHours(7));
+        var floor = SyncService.LegacySinceFloor(vn);
+        Assert.Equal(TimeSpan.Zero, floor.Offset);
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), floor);
+    }
+
+    [Fact]
+    public async Task Legacy_since_min_value_and_near_boundary_pull_everything_instead_of_500()
+    {
+        var me = await UserAsync("minsince");
+        var cat = NewCategory(me, "Biên");
+        await using (var db = CreateDb())
+        {
+            db.Add(cat);
+            await db.SaveChangesAsync();
+        }
+        Assert.Contains(cat.Id, Ids(await PullAsync(me, since: DateTimeOffset.MinValue), "categories"));
+        Assert.Contains(cat.Id, Ids(await PullAsync(me, since: DateTimeOffset.MinValue.AddSeconds(1)), "categories"));
+        // Mốc thường giữ nguyên hành vi lùi 30 giây
+        Assert.Contains(cat.Id, Ids(await PullAsync(me, since: cat.UpdatedAt.AddSeconds(5)), "categories"));
+    }
+
+    [Fact]
+    public async Task Valid_cursor_wins_over_min_value_since()
+    {
+        var me = await UserAsync("cursorwins");
+        var old = NewCategory(me, "Cũ");
+        await using (var db = CreateDb())
+        {
+            db.Add(old);
+            await db.SaveChangesAsync();
+        }
+        var c = (await PullAsync(me)).Cursor;
+        var fresh = NewCategory(me, "Mới");
+        await using (var db = CreateDb())
+        {
+            db.Add(fresh);
+            await db.SaveChangesAsync();
+        }
+        var r = await PullAsync(me, c, since: DateTimeOffset.MinValue);
+        var ids = Ids(r, "categories").ToList();
+        Assert.Contains(fresh.Id, ids);
+        Assert.DoesNotContain(old.Id, ids); // theo cursor, không kéo lại từ đầu
+        Assert.False(r.Reset);
+    }
 }

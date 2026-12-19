@@ -265,6 +265,16 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
     /// </summary>
     public static readonly TimeSpan LegacySinceOverlap = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// Mốc dưới cho app cũ chỉ gửi since: chuẩn hoá UTC rồi lùi <see cref="LegacySinceOverlap"/>, chặn tại DateTimeOffset.MinValue
+    /// (since = MinValue / sát biên không còn ném ArgumentOutOfRangeException → 500, mà kéo như từ đầu).
+    /// </summary>
+    public static DateTimeOffset LegacySinceFloor(DateTimeOffset since)
+    {
+        var utc = since.ToUniversalTime();
+        return utc.UtcTicks - DateTimeOffset.MinValue.UtcTicks <= LegacySinceOverlap.Ticks ? DateTimeOffset.MinValue : utc - LegacySinceOverlap;
+    }
+
     private const string CursorPrefix = "rv1:";
 
     /// <summary>Cửa sổ pull: theo rowversion (After, Upper) / theo mốc giờ (Since, app cũ) / đầy đủ (cả hai null).</summary>
@@ -302,7 +312,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
             if (after.Value < upper.Value) window = new(after, upper, null);
             else { window = new(null, null, null); reset = true; }
         }
-        else if (since is not null) window = new(null, null, since.Value - LegacySinceOverlap);
+        else if (since is not null) window = new(null, null, LegacySinceFloor(since.Value));
         else window = new(null, null, null);
 
         var granted = await GrantedEventsAsync(me, window, ct);
