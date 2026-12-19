@@ -4150,47 +4150,58 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                     children: [
                       Row(
                         children: [
-                          const Flexible(
-                            child: Text(
-                              'Danh mục',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                const Flexible(
+                                  child: Text(
+                                    'Danh mục',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                if (category == null)
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
+                                      child: const Text(
+                                        'Chưa chọn',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: AppColors.warning, fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: hexColor(category!.color, color).withValues(alpha: 0.15),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        category!.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: hexColor(category!.color, color), fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: 8),
-                          if (category == null)
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
-                                child: const Text(
-                                  'Chưa chọn',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: AppColors.warning, fontSize: 11, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            )
-                          else
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: hexColor(category!.color, color).withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  category!.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: hexColor(category!.color, color), fontSize: 11, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ),
-                          const Spacer(),
                           TextButton(
-                            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.only(left: 10, top: 6, bottom: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              alignment: Alignment.centerRight,
+                            ),
                             onPressed: () async {
                               final c = await pickCategory(context, ref, type);
                               if (c != null) setState(() => category = c);

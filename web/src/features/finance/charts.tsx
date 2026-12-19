@@ -392,15 +392,15 @@ export function DataTable({ caption, summaryLabel = "Xem bảng số liệu", he
           <thead>
             <tr className="text-left text-muted">
               {headers.map((h, i) => (
-                <th key={h} className={`px-2 py-1 font-medium ${i ? "text-right" : ""}`}>
+                <th key={`${i}-${h}`} className={`px-2 py-1 font-medium ${i ? "text-right" : ""}`}>
                   {h}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r[0]} className="border-t border-soft">
+            {rows.map((r, idx) => (
+              <tr key={`${idx}-${r[0] ?? ""}`} className="border-t border-soft">
                 {r.map((c, i) => (
                   <td key={i} className={`px-2 py-1 ${i ? "money" : ""}`}>
                     {c}
