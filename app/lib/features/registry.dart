@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
+import '../data/balance_overview.dart';
 import '../data/local_store.dart';
 import '../data/session.dart';
 
@@ -398,6 +399,7 @@ class HomeLayout {
     this.heroColor,
     this.unknownAfter = const {},
     this.unknownHidden = const [],
+    this.balanceCard = BalanceCardOptions.defaults,
   });
   final List<String> order;
   final Set<String> hidden;
@@ -413,6 +415,9 @@ class HomeLayout {
   final Map<String, List<String>> unknownAfter;
   final List<String> unknownHidden;
 
+  /// Tuỳ chỉnh thẻ số dư Tổng quan (số chính, dòng phụ, mở sẵn giải thích). Cấu hình cũ không có → mặc định.
+  final BalanceCardOptions balanceCard;
+
   HomeLayout copyWith({
     List<String>? order,
     Set<String>? hidden,
@@ -421,6 +426,7 @@ class HomeLayout {
     bool? hideMoney,
     int? recentCount,
     String? Function()? heroColor,
+    BalanceCardOptions? balanceCard,
   }) => HomeLayout(
     order: order ?? [...this.order],
     hidden: hidden ?? {...this.hidden},
@@ -431,6 +437,7 @@ class HomeLayout {
     heroColor: heroColor == null ? this.heroColor : heroColor(),
     unknownAfter: unknownAfter,
     unknownHidden: unknownHidden,
+    balanceCard: balanceCard ?? this.balanceCard,
   );
 
   static const groups = ['Tổng quan', 'Thị trường', 'Tài chính', 'Tiện ích'];
@@ -503,6 +510,7 @@ class HomeLayout {
       heroColor: raw['heroColor'] is String && RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(raw['heroColor'] as String) ? raw['heroColor'] as String : null,
       unknownAfter: unknownAfter,
       unknownHidden: rawHidden.where((id) => !labels.containsKey(id)).toList(),
+      balanceCard: BalanceCardOptions.fromJson(raw['balanceCard']),
     );
   }
 
@@ -528,6 +536,7 @@ class HomeLayout {
     'detailed': detailed,
     'hideMoney': hideMoney,
     'heroColor': heroColor,
+    'balanceCard': balanceCard.toJson(),
   };
   void save(LocalStore store) {
     final s = store.all(E.appSettings).firstOrNull ?? {};

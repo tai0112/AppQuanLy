@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../core/format.dart';
 import 'local_store.dart';
 import 'logic.dart';
+import 'market.dart' show GoldMath;
 import 'models.dart';
 
 /// Nhóm thành phần tài sản ròng. Tài sản: [accounts], [jars], [receivables], [otherAssets];
@@ -39,7 +40,8 @@ class NwLine {
 }
 
 /// Khoản đang KHÔNG tính vào tài sản ròng (kèm lý do) — để người dùng thấy và bật lại.
-enum NwExcludedKind { account, jarExternal, debt, item }
+/// [gold]: món thuộc nhóm Vàng, trang sức bị loại vì công tắc "Tính vàng vào tài sản ròng" đang tắt.
+enum NwExcludedKind { account, jarExternal, debt, item, gold }
 
 class NwExcluded {
   const NwExcluded({required this.kind, required this.sourceId, required this.name, required this.currency, required this.amount, required this.reason});
@@ -77,6 +79,9 @@ class NwItemGroup {
     NwItemGroup(19, 'Nghĩa vụ khác', NwItemKind.liability),
   ];
 
+  /// Nhóm "Vàng, trang sức" — xác định vàng CHỈ theo mã nhóm (không đoán từ tên / ghi chú).
+  static const gold = 1;
+
   static NwItemGroup of(int code) => all.firstWhere((g) => g.code == code, orElse: () => all.first);
   static List<NwItemGroup> forKind(int kind) => all.where((g) => g.kind == kind).toList();
 }
@@ -96,6 +101,101 @@ extension type NwItem(Map<String, dynamic> m) {
   String? get note => m['note'] as String?;
   int get sortOrder => (m['sortOrder'] as num?)?.toInt() ?? 0;
   String? get syncError => m['_syncError'] as String?;
+
+  /// Tài sản thuộc nhóm Vàng, trang sức (theo mã nhóm).
+  bool get isGold => isAsset && group == NwItemGroup.gold;
+
+  /// Giá vốn lô vàng (null = chưa có giá mua — KHÔNG coi là 0, không suy từ [initialValue]).
+  GoldCost? get cost => GoldCost.fromMap(m);
+}
+
+/// Giá vốn một lô vàng, lưu riêng khỏi giá trị định giá. [total] luôn là tổng tiền thực trả (đã gồm phí).
+class GoldCost {
+  const GoldCost({
+    required this.total,
+    required this.quantity,
+    required this.unit,
+    this.mode = GoldCost.modeTotal,
+    this.unitPrice,
+    this.priceUnit,
+    this.fee,
+    required this.currency,
+    this.purchaseDate,
+  });
+
+  static const modeTotal = 'total', modeUnit = 'unit';
+
+  final double total;
+  final double quantity;
+  final String unit;
+  final String mode;
+  final double? unitPrice;
+  final String? priceUnit;
+  final double? fee;
+  final String currency;
+  final DateTime? purchaseDate;
+
+  static double? _n(Object? v) => v is num && v.toDouble().isFinite ? v.toDouble() : (v is String ? double.tryParse(v) : null);
+
+  static GoldCost? fromMap(Map<String, dynamic> m) {
+    final total = _n(m['costTotal']), qty = _n(m['costQuantity']);
+    final unit = m['costUnit'] as String?;
+    if (total == null || total <= 0 || qty == null || qty <= 0 || unit == null || !GoldMath.gramsPer.containsKey(unit)) return null;
+    return GoldCost(
+      total: total,
+      quantity: qty,
+      unit: unit,
+      mode: m['costMode'] == modeUnit ? modeUnit : modeTotal,
+      unitPrice: _n(m['costUnitPrice']),
+      priceUnit: m['costPriceUnit'] as String?,
+      fee: _n(m['costFee']),
+      currency: (m['costCurrency'] as String?) ?? (m['currencyCode'] as String?) ?? 'VND',
+      purchaseDate: DateTime.tryParse(((m['purchaseDate'] as String?) ?? '').split('T').first),
+    );
+  }
+
+  /// Khoá đồng bộ (khớp cột máy chủ). Luôn gửi đủ khoá để máy chủ biết đây là hợp đồng mới.
+  Map<String, dynamic> toMap() => {
+    'costTotal': total,
+    'costQuantity': quantity,
+    'costUnit': unit,
+    'costMode': mode,
+    'costUnitPrice': mode == modeUnit ? unitPrice : null,
+    'costPriceUnit': mode == modeUnit ? (priceUnit ?? unit) : null,
+    'costFee': mode == modeUnit ? fee : null,
+    'costCurrency': currency,
+    'purchaseDate': purchaseDate == null ? null : Fmt.isoDate(purchaseDate!),
+  };
+
+  static const emptyMap = <String, dynamic>{
+    'costTotal': null,
+    'costQuantity': null,
+    'costUnit': null,
+    'costMode': null,
+    'costUnitPrice': null,
+    'costPriceUnit': null,
+    'costFee': null,
+    'costCurrency': null,
+    'purchaseDate': null,
+  };
+
+  /// Tổng vốn theo đơn giá: đơn giá × khối lượng (quy đổi đơn vị bằng GoldMath) + tiền công / phí chưa gồm trong giá — cộng MỘT lần.
+  /// Làm tròn ở kết quả cuối (10^-4 như tiền công nợ). null nếu thiếu / sai dữ liệu.
+  static double? totalFromUnit({required double unitPrice, required String priceUnit, required double quantity, required String qtyUnit, double fee = 0}) {
+    if (!fee.isFinite || fee < 0) return null;
+    final v = GoldMath.value(pricePerUnit: unitPrice, priceUnit: priceUnit, quantity: quantity, qtyUnit: qtyUnit);
+    return v == null ? null : Finance.fromDebtUnits(Finance.toDebtUnits(v + fee));
+  }
+
+  /// Kiểm tra giá vốn khi tạo vàng mới / bổ sung vốn. null = hợp lệ.
+  static String? validate({double? total, double? quantity, String? unit, DateTime? purchaseDate, DateTime? now}) {
+    if (quantity == null || !quantity.isFinite || quantity <= 0) return 'Nhập khối lượng lớn hơn 0';
+    if (unit == null || !GoldMath.gramsPer.containsKey(unit)) return 'Chọn đơn vị khối lượng';
+    if (total == null || !total.isFinite || total <= 0) return 'Nhập giá bạn đã mua lớn hơn 0';
+    if (total > Finance.maxDebtAmount) return 'Giá mua vượt quá giới hạn cho phép';
+    if (purchaseDate != null && dateOnly(purchaseDate).isAfter(dateOnly(now ?? DateTime.now()))) return 'Ngày mua không được ở tương lai';
+    return null;
+  }
 }
 
 extension type NwValuation(Map<String, dynamic> m) {
@@ -174,13 +274,25 @@ class NetWorthItems {
   NwValuation? latest(String itemId) => valuationsOf(itemId).lastOrNull;
 
   /// Giá trị hiện tại: lần định giá mới nhất, chưa có thì giá trị ban đầu.
+  /// Lô vàng mới chưa có định giá bán lại nào: tạm ghi nhận theo giá mua (initialValue được đặt = giá vốn lúc tạo).
   double currentValue(NwItem i) => latest(i.id)?.value ?? i.initialValue ?? 0;
+
+  /// Lô vàng đang "Tạm tính theo giá mua": có giá vốn, chưa có lần định giá bán lại độc lập nào.
+  bool isProvisional(NwItem i) {
+    final c = i.cost, init = i.initialValue;
+    return i.isGold && c != null && init != null && latest(i.id) == null && Finance.toDebtUnits(init) == Finance.toDebtUnits(c.total);
+  }
 }
 
 /// Tuỳ chọn phạm vi tài sản ròng — lưu trong AppSettings.menuLayoutJson['netWorth'] (đồng bộ giữa các máy),
 /// không đụng cờ "Tính vào tổng số dư" của tài khoản.
 class NetWorthOptions {
-  const NetWorthOptions({this.accountOverrides = const {}, this.jarExternalExcluded = const {}, this.excludedDebts = const {}});
+  const NetWorthOptions({
+    this.accountOverrides = const {},
+    this.jarExternalExcluded = const {},
+    this.excludedDebts = const {},
+    this.includeGoldInNetWorth = true,
+  });
 
   /// Ghi đè theo tài khoản: true = luôn tính, false = không tính. Không có = theo "Tính vào tổng số dư" & chưa lưu trữ.
   final Map<String, bool> accountOverrides;
@@ -190,6 +302,10 @@ class NetWorthOptions {
 
   /// Khoản công nợ người dùng loại khỏi tài sản ròng (VD đã ghi trùng ở nơi khác).
   final Set<String> excludedDebts;
+
+  /// "Tính vàng vào tài sản ròng" — tắt thì loại CẢ nhóm Vàng, trang sức (kể cả lô mới); bật thì theo includeInTotal từng món.
+  /// Mặc định bật (cấu hình cũ chưa có khoá → giữ nguyên tổng hiện tại).
+  final bool includeGoldInNetWorth;
 
   static const key = 'netWorth';
 
@@ -204,19 +320,30 @@ class NetWorthOptions {
         },
         jarExternalExcluded: ((raw['jarExternalExcluded'] as List?) ?? const []).whereType<String>().toSet(),
         excludedDebts: ((raw['excludedDebts'] as List?) ?? const []).whereType<String>().toSet(),
+        includeGoldInNetWorth: raw['includeGold'] != false,
       );
     } catch (_) {
       return const NetWorthOptions();
     }
   }
 
-  Map<String, dynamic> toJson() => {'accounts': accountOverrides, 'jarExternalExcluded': jarExternalExcluded.toList(), 'excludedDebts': excludedDebts.toList()};
+  Map<String, dynamic> toJson() => {
+    'accounts': accountOverrides,
+    'jarExternalExcluded': jarExternalExcluded.toList(),
+    'excludedDebts': excludedDebts.toList(),
+    'includeGold': includeGoldInNetWorth,
+  };
 
-  NetWorthOptions copyWith({Map<String, bool>? accountOverrides, Set<String>? jarExternalExcluded, Set<String>? excludedDebts}) => NetWorthOptions(
-    accountOverrides: accountOverrides ?? this.accountOverrides,
-    jarExternalExcluded: jarExternalExcluded ?? this.jarExternalExcluded,
-    excludedDebts: excludedDebts ?? this.excludedDebts,
-  );
+  /// Khoá so sánh / bộ nhớ đệm (Finance.netWorth tự tính lại khi appSettings đổi — khoá này dùng cho xem trước).
+  String get cacheKey => jsonEncode(toJson());
+
+  NetWorthOptions copyWith({Map<String, bool>? accountOverrides, Set<String>? jarExternalExcluded, Set<String>? excludedDebts, bool? includeGoldInNetWorth}) =>
+      NetWorthOptions(
+        accountOverrides: accountOverrides ?? this.accountOverrides,
+        jarExternalExcluded: jarExternalExcluded ?? this.jarExternalExcluded,
+        excludedDebts: excludedDebts ?? this.excludedDebts,
+        includeGoldInNetWorth: includeGoldInNetWorth ?? this.includeGoldInNetWorth,
+      );
 
   /// Lưu vào menuLayoutJson, giữ nguyên các khoá khác (menu, trang chủ…).
   void save(LocalStore store) {
@@ -227,7 +354,9 @@ class NetWorthOptions {
     } catch (_) {
       data = {};
     }
-    data[key] = toJson();
+    // Giữ khoá lạ do bản mới hơn ghi trong phần netWorth.
+    final old = data[key] is Map ? Map<String, dynamic>.from(data[key] as Map) : <String, dynamic>{};
+    data[key] = {...old, ...toJson()};
     store.put(E.appSettings, {...s, 'menuLayoutJson': jsonEncode(data)});
   }
 }
@@ -392,6 +521,22 @@ class NetWorthCalculator {
     final nw = NetWorthItems(f.store);
     for (final i in nw.items) {
       final value = nw.currentValue(i);
+      // Công tắc nhóm vàng: kiểm tra NGAY trước khi đưa vào otherAssets (giao diện không trừ thêm).
+      if (i.isGold && !o.includeGoldInNetWorth) {
+        if (Finance.toDebtUnits(value) != 0) {
+          excluded.add(
+            NwExcluded(
+              kind: NwExcludedKind.gold,
+              sourceId: i.id,
+              name: i.name,
+              currency: i.currencyCode,
+              amount: value,
+              reason: i.includeInTotal ? 'Đã tắt "Tính vàng vào tài sản ròng"' : 'Đã tắt "Tính vàng vào tài sản ròng" · món này cũng đang bỏ chọn riêng',
+            ),
+          );
+        }
+        continue;
+      }
       if (!i.includeInTotal) {
         if (Finance.toDebtUnits(value) != 0) {
           excluded.add(
@@ -469,11 +614,24 @@ class NetWorthActions {
     bool includeInTotal = true,
     String? note,
     DateTime? now,
+    GoldCost? cost,
+    bool requireGoldCost = false,
   }) {
     final err = validateItem(kind: kind, group: group, name: name, currencyCode: currencyCode, initialValue: initialValue);
     if (err != null) throw ArgumentError(err);
     final existing = id == null ? null : store.get(E.netWorthItems, id);
     final isNew = existing == null;
+    final isGold = kind == NwItemKind.asset && group == NwItemGroup.gold;
+    final becameGold = isGold && (existing == null || NwItem(existing).group != NwItemGroup.gold || NwItem(existing).kind != NwItemKind.asset);
+    final keptCost = isGold && cost == null && existing != null ? GoldCost.fromMap(existing) : null;
+    final effCost = cost ?? keptCost;
+    if (requireGoldCost && becameGold && effCost == null) throw ArgumentError('Nhập giá bạn đã mua và khối lượng cho vàng mới');
+    if (effCost != null && isGold) {
+      final cErr = GoldCost.validate(total: effCost.total, quantity: effCost.quantity, unit: effCost.unit, purchaseDate: effCost.purchaseDate, now: now);
+      if (cErr != null) throw ArgumentError(cErr);
+    }
+    // Lô vàng mới không nhập giá bán lại → tạm ghi nhận theo giá mua (không tạo bản định giá: chưa có định giá độc lập).
+    final provisional = isNew && isGold && initialValue == null && effCost != null;
     final rec = store.put(E.netWorthItems, {
       ...?existing,
       if (id != null) 'id': id,
@@ -481,10 +639,12 @@ class NetWorthActions {
       'group': group,
       'name': name.trim(),
       'currencyCode': currencyCode.trim().toUpperCase(),
-      'initialValue': initialValue,
+      'initialValue': provisional ? effCost.total : initialValue,
       'includeInTotal': includeInTotal,
       'isArchived': existing?['isArchived'] ?? false,
       'note': (note?.trim().isEmpty ?? true) ? null : note!.trim(),
+      // Chỉ gửi khoá giá vốn khi có vốn, hoặc để xoá vốn cũ khi món không còn là vàng (máy chủ chỉ bắt vốn khi gói có khoá costTotal).
+      if (isGold && effCost != null) ...effCost.toMap() else if (existing?.containsKey('costTotal') ?? false) ...GoldCost.emptyMap,
     });
     if (isNew && initialValue != null) {
       addValuation(store, itemId: rec['id'] as String, value: initialValue, date: now ?? DateTime.now(), note: 'Giá trị ban đầu', now: now);
@@ -511,6 +671,15 @@ class NetWorthActions {
   }
 
   static void deleteValuation(LocalStore store, String id) => store.remove(E.netWorthValuations, id);
+
+  /// Bổ sung / sửa giá vốn của một lô vàng — thao tác riêng (giao diện hỏi xác nhận). Không đụng định giá / initialValue / lịch sử.
+  static void setGoldCost(LocalStore store, String id, GoldCost cost, {DateTime? now}) {
+    final raw = store.get(E.netWorthItems, id);
+    if (raw == null || !NwItem(raw).isGold) throw ArgumentError('Chỉ tài sản nhóm Vàng, trang sức có giá vốn');
+    final err = GoldCost.validate(total: cost.total, quantity: cost.quantity, unit: cost.unit, purchaseDate: cost.purchaseDate, now: now);
+    if (err != null) throw ArgumentError(err);
+    store.put(E.netWorthItems, {...raw, ...cost.toMap()});
+  }
 
   /// Lưu trữ: ẩn khỏi danh sách đang dùng; [includeInTotal] cho biết có còn tính vào tổng không.
   static void setArchived(LocalStore store, String id, {required bool archived, required bool includeInTotal}) {

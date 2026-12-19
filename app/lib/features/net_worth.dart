@@ -172,6 +172,8 @@ class _NetWorthPageState extends ConsumerState<NetWorthPage> {
         o.copyWith(excludedDebts: {...o.excludedDebts}..remove(e.sourceId)).save(store);
       case NwExcludedKind.item:
         NetWorthActions.setIncluded(store, e.sourceId, true);
+      case NwExcludedKind.gold:
+        o.copyWith(includeGoldInNetWorth: true).save(store);
     }
     showToast(context, 'Đã tính "${e.name}" vào tài sản ròng');
   }
