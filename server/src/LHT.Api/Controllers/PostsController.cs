@@ -28,12 +28,12 @@ public class PostsController(PostService posts, PostStreakService streaks) : Bas
         => OkResponse(await streaks.BadgesAsync(CurrentUserId, req, ct));
 
     [HttpGet("feed")]
-    public async Task<ActionResult<ApiResponse<CursorPage<PostDto>>>> Feed([FromQuery] DateTimeOffset? before, [FromQuery] int limit = 20, CancellationToken ct = default)
-        => OkResponse(await posts.FeedAsync(CurrentUserId, before, limit, ct));
+    public async Task<ActionResult<ApiResponse<CursorPage<PostDto>>>> Feed([FromQuery] DateTimeOffset? before, [FromQuery] int limit = 20, [FromQuery] string? cursor = null, CancellationToken ct = default)
+        => OkResponse(await posts.FeedAsync(CurrentUserId, before, cursor, limit, ct));
 
     [HttpGet("user/{userId:guid}")]
-    public async Task<ActionResult<ApiResponse<CursorPage<PostDto>>>> ByUser(Guid userId, [FromQuery] DateTimeOffset? before, [FromQuery] int limit = 20, CancellationToken ct = default)
-        => OkResponse(await posts.ByUserAsync(CurrentUserId, userId, before, limit, ct));
+    public async Task<ActionResult<ApiResponse<CursorPage<PostDto>>>> ByUser(Guid userId, [FromQuery] DateTimeOffset? before, [FromQuery] int limit = 20, [FromQuery] string? cursor = null, CancellationToken ct = default)
+        => OkResponse(await posts.ByUserAsync(CurrentUserId, userId, before, cursor, limit, ct));
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<ApiResponse<PostDto>>> Get(Guid id, CancellationToken ct)

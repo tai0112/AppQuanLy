@@ -196,18 +196,22 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
     }
 
     /// <summary>Một trang tin (mới → cũ). Bỏ tin mình đã xoá phía mình và tin của người đã chặn; trích dẫn + cảm xúc nạp theo lô (không N+1).</summary>
-    public async Task<CursorPage<MessageDto>> MessagesAsync(Guid me, Guid conversationId, DateTimeOffset? before, int limit, CancellationToken ct)
+    public Task<CursorPage<MessageDto>> MessagesAsync(Guid me, Guid conversationId, DateTimeOffset? before, int limit, CancellationToken ct)
+        => MessagesAsync(me, conversationId, before, null, limit, ct);
+
+    /// <param name="cursor">Con trỏ ổn định (NextKey của trang trước) — ưu tiên hơn <paramref name="before"/>; sai định dạng → dùng before.</param>
+    public async Task<CursorPage<MessageDto>> MessagesAsync(Guid me, Guid conversationId, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         await EnsureMemberAsync(me, conversationId, ct);
         limit = Math.Clamp(limit, 1, 100);
         var q = Visible(me, db.Set<Message>().AsNoTracking()).Where(m => m.ConversationId == conversationId);
-        if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
-        var items = await q.OrderByDescending(m => m.ServerReceivedAt).Take(limit).ToListAsync(ct);
-        var next = items.Count == limit ? items[^1].ServerReceivedAt.ToString("O") : null;
-        return new CursorPage<MessageDto>(await MapAsync(me, items, ct), next);
+        return await PageAsync(me, q, before, cursor, limit, ct);
     }
 
-    public async Task<CursorPage<MessageDto>> SearchMessagesAsync(Guid me, Guid conversationId, string query, DateTimeOffset? before, int limit, CancellationToken ct)
+    public Task<CursorPage<MessageDto>> SearchMessagesAsync(Guid me, Guid conversationId, string query, DateTimeOffset? before, int limit, CancellationToken ct)
+        => SearchMessagesAsync(me, conversationId, query, before, null, limit, ct);
+
+    public async Task<CursorPage<MessageDto>> SearchMessagesAsync(Guid me, Guid conversationId, string query, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         await EnsureMemberAsync(me, conversationId, ct);
         var trimmed = query.Trim();
@@ -216,22 +220,34 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         limit = Math.Clamp(limit, 1, 50);
         var q = Visible(me, db.Set<Message>().AsNoTracking())
             .Where(m => m.ConversationId == conversationId && m.RecalledAt == null && m.Type == MessageType.Text && m.Content != null && m.Content.Contains(trimmed));
-        if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
-        var items = await q.OrderByDescending(m => m.ServerReceivedAt).Take(limit).ToListAsync(ct);
-        var next = items.Count == limit ? items[^1].ServerReceivedAt.ToString("O") : null;
-        return new CursorPage<MessageDto>(await MapAsync(me, items, ct), next);
+        return await PageAsync(me, q, before, cursor, limit, ct);
     }
 
-    public async Task<CursorPage<MessageDto>> MediaAsync(Guid me, Guid conversationId, DateTimeOffset? before, int limit, CancellationToken ct)
+    public Task<CursorPage<MessageDto>> MediaAsync(Guid me, Guid conversationId, DateTimeOffset? before, int limit, CancellationToken ct)
+        => MediaAsync(me, conversationId, before, null, limit, ct);
+
+    public async Task<CursorPage<MessageDto>> MediaAsync(Guid me, Guid conversationId, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         await EnsureMemberAsync(me, conversationId, ct);
         limit = Math.Clamp(limit, 1, 50);
         var q = Visible(me, db.Set<Message>().AsNoTracking())
             .Where(m => m.ConversationId == conversationId && m.RecalledAt == null && m.Type == MessageType.Image && m.Content != null);
-        if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
-        var items = await q.OrderByDescending(m => m.ServerReceivedAt).Take(limit).ToListAsync(ct);
-        var next = items.Count == limit ? items[^1].ServerReceivedAt.ToString("O") : null;
-        return new CursorPage<MessageDto>(await MapAsync(me, items, ct), next);
+        return await PageAsync(me, q, before, cursor, limit, ct);
+    }
+
+    /// <summary>
+    /// Một trang tin: thời điểm nhận giảm dần rồi Id giảm dần (thứ tự SQL Server). Con trỏ mới (thời điểm + Id) không bỏ sót tin cùng thời điểm;
+    /// <c>before</c> cũ giữ nguyên ngữ nghĩa cho app đã phát hành. NextCursor giữ định dạng ISO cũ, NextKey là con trỏ mới.
+    /// </summary>
+    private async Task<CursorPage<MessageDto>> PageAsync(Guid me, IQueryable<Message> q, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
+    {
+        if (TimeIdCursor.TryParse(cursor, out var at, out var lastId))
+            q = q.Where(m => m.ServerReceivedAt < at || (m.ServerReceivedAt == at && m.Id.CompareTo(lastId) < 0));
+        else if (before is not null) q = q.Where(m => m.ServerReceivedAt < before);
+        var items = await q.OrderByDescending(m => m.ServerReceivedAt).ThenByDescending(m => m.Id).Take(limit).ToListAsync(ct);
+        var full = items.Count == limit;
+        return new CursorPage<MessageDto>(await MapAsync(me, items, ct), full ? items[^1].ServerReceivedAt.ToString("O") : null,
+            full ? TimeIdCursor.Encode(items[^1].ServerReceivedAt, items[^1].Id) : null);
     }
 
     /// <summary>Gửi tin nhắn (kể cả trả lời / chuyển tiếp). Idempotent theo Id do app sinh: gửi lại / bấm hai lần / mất mạng giữa chừng không tạo bản trùng.</summary>

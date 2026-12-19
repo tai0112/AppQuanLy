@@ -11,7 +11,10 @@ namespace LHT.Application.Features.Social;
 public class PostService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime, PostStreakService streaks)
 {
     /// <summary>Bảng tin: bài của mình + bài bạn bè mình được phép xem (bỏ người chặn / bị chặn).</summary>
-    public async Task<CursorPage<PostDto>> FeedAsync(Guid me, DateTimeOffset? before, int limit, CancellationToken ct)
+    public Task<CursorPage<PostDto>> FeedAsync(Guid me, DateTimeOffset? before, int limit, CancellationToken ct) => FeedAsync(me, before, null, limit, ct);
+
+    /// <param name="cursor">Con trỏ ổn định (NextKey của trang trước) — ưu tiên hơn <paramref name="before"/>; sai định dạng → dùng before.</param>
+    public async Task<CursorPage<PostDto>> FeedAsync(Guid me, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         var blocked = await lookup.BlockedIdsAsync(me, ct);
         var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
@@ -20,16 +23,19 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
             p.AuthorId == me ||
             (friends.Contains(p.AuthorId) && (p.Visibility == PostVisibility.Friends ||
                 (p.Visibility == PostVisibility.Custom && db.Set<PostAudience>().Any(a => a.PostId == p.Id && a.ViewerUserId == me)))));
-        return await PageAsync(me, q, before, limit, ct);
+        return await PageAsync(me, q, before, cursor, limit, ct);
     }
 
-    public async Task<CursorPage<PostDto>> ByUserAsync(Guid me, Guid userId, DateTimeOffset? before, int limit, CancellationToken ct)
+    public Task<CursorPage<PostDto>> ByUserAsync(Guid me, Guid userId, DateTimeOffset? before, int limit, CancellationToken ct)
+        => ByUserAsync(me, userId, before, null, limit, ct);
+
+    public async Task<CursorPage<PostDto>> ByUserAsync(Guid me, Guid userId, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         var isFriend = userId == me || (await lookup.AreFriendsAsync(me, userId, ct) && !await lookup.IsBlockedEitherWayAsync(me, userId, ct));
         var q = db.Set<Post>().AsNoTracking().Where(p => p.AuthorId == userId && (userId == me ||
             (isFriend && (p.Visibility == PostVisibility.Friends ||
                 (p.Visibility == PostVisibility.Custom && db.Set<PostAudience>().Any(a => a.PostId == p.Id && a.ViewerUserId == me))))));
-        return await PageAsync(me, q, before, limit, ct);
+        return await PageAsync(me, q, before, cursor, limit, ct);
     }
 
     /// <summary>Một bài viết (mở từ thông báo); áp dụng cùng quyền xem như bảng tin.</summary>
@@ -312,26 +318,14 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
 
         var q = db.Set<Reaction>().AsNoTracking().Where(r => r.TargetType == ReactionTarget.Post && r.TargetId == postId && !blocked.Contains(r.ReactorUserId));
         if (kind is not null) q = q.Where(r => r.Kind == kind);
-        if (TryParseCursor(cursor, out var at, out var lastId))
+        if (TimeIdCursor.TryParse(cursor, out var at, out var lastId))
             q = q.Where(r => r.CreatedAt < at || (r.CreatedAt == at && r.Id.CompareTo(lastId) < 0));
         var rows = await q.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(limit)
             .Select(r => new { r.Id, r.ReactorUserId, r.Kind, r.CreatedAt }).ToListAsync(ct);
         var users = await lookup.UsersAsync(rows.Select(r => r.ReactorUserId), ct);
-        var next = rows.Count == limit ? $"{rows[^1].CreatedAt.UtcTicks.ToString(CultureInfo.InvariantCulture)}_{rows[^1].Id:N}" : null;
+        var next = rows.Count == limit ? TimeIdCursor.Encode(rows[^1].CreatedAt, rows[^1].Id) : null;
         return new CursorPage<ReactorItem>(rows.Where(r => users.ContainsKey(r.ReactorUserId))
             .Select(r => new ReactorItem(users[r.ReactorUserId], r.Kind, r.CreatedAt)).ToList(), next);
-    }
-
-    private static bool TryParseCursor(string? cursor, out DateTimeOffset at, out Guid id)
-    {
-        at = default;
-        id = default;
-        if (string.IsNullOrEmpty(cursor)) return false;
-        var parts = cursor.Split('_');
-        if (parts.Length != 2 || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) || !Guid.TryParse(parts[1], out id)) return false;
-        if (ticks < DateTimeOffset.MinValue.UtcTicks || ticks > DateTimeOffset.MaxValue.UtcTicks) return false;
-        at = new DateTimeOffset(ticks, TimeSpan.Zero);
-        return true;
     }
 
     public async Task<List<CommentDto>> CommentsAsync(Guid me, Guid postId, CancellationToken ct)
@@ -401,13 +395,16 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         return await CanViewAsync(me, post, ct) ? post : throw AppException.NotFound();
     }
 
-    private async Task<CursorPage<PostDto>> PageAsync(Guid me, IQueryable<Post> q, DateTimeOffset? before, int limit, CancellationToken ct)
+    private async Task<CursorPage<PostDto>> PageAsync(Guid me, IQueryable<Post> q, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 50);
-        if (before is not null) q = q.Where(p => p.CreatedAt < before);
-        var posts = await q.OrderByDescending(p => p.CreatedAt).Take(limit).ToListAsync(ct);
-        var next = posts.Count == limit ? posts[^1].CreatedAt.ToString("O") : null;
-        return new CursorPage<PostDto>(await MapAsync(me, posts, ct), next);
+        if (TimeIdCursor.TryParse(cursor, out var at, out var lastId))
+            q = q.Where(p => p.CreatedAt < at || (p.CreatedAt == at && p.Id.CompareTo(lastId) < 0));
+        else if (before is not null) q = q.Where(p => p.CreatedAt < before);
+        var posts = await q.OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id).Take(limit).ToListAsync(ct);
+        var full = posts.Count == limit;
+        return new CursorPage<PostDto>(await MapAsync(me, posts, ct), full ? posts[^1].CreatedAt.ToString("O") : null,
+            full ? TimeIdCursor.Encode(posts[^1].CreatedAt, posts[^1].Id) : null);
     }
 
     /// <summary>Dựng DTO cho cả trang bằng một số truy vấn cố định (không N+1): ảnh, thẻ, cảm xúc của mình, thống kê cảm xúc theo loại, lịch trình, người dùng.</summary>

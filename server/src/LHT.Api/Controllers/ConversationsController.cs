@@ -71,16 +71,16 @@ public class ConversationsController(ChatService chat) : BaseApiController
     }
 
     [HttpGet("{id:guid}/messages")]
-    public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> Messages(Guid id, [FromQuery] DateTimeOffset? before, [FromQuery] int limit = 30, CancellationToken ct = default)
-        => OkResponse(await chat.MessagesAsync(CurrentUserId, id, before, limit, ct));
+    public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> Messages(Guid id, [FromQuery] DateTimeOffset? before, [FromQuery] int limit = 30, [FromQuery] string? cursor = null, CancellationToken ct = default)
+        => OkResponse(await chat.MessagesAsync(CurrentUserId, id, before, cursor, limit, ct));
 
     [HttpGet("{id:guid}/messages/search")]
-    public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> SearchMessages(Guid id, [FromQuery] string q = "", [FromQuery] DateTimeOffset? before = null, [FromQuery] int limit = 30, CancellationToken ct = default)
-        => OkResponse(await chat.SearchMessagesAsync(CurrentUserId, id, q, before, limit, ct));
+    public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> SearchMessages(Guid id, [FromQuery] string q = "", [FromQuery] DateTimeOffset? before = null, [FromQuery] int limit = 30, [FromQuery] string? cursor = null, CancellationToken ct = default)
+        => OkResponse(await chat.SearchMessagesAsync(CurrentUserId, id, q, before, cursor, limit, ct));
 
     [HttpGet("{id:guid}/media")]
-    public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> Media(Guid id, [FromQuery] DateTimeOffset? before = null, [FromQuery] int limit = 30, CancellationToken ct = default)
-        => OkResponse(await chat.MediaAsync(CurrentUserId, id, before, limit, ct));
+    public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> Media(Guid id, [FromQuery] DateTimeOffset? before = null, [FromQuery] int limit = 30, [FromQuery] string? cursor = null, CancellationToken ct = default)
+        => OkResponse(await chat.MediaAsync(CurrentUserId, id, before, cursor, limit, ct));
 
     [HttpPost("{id:guid}/messages")]
     public async Task<ActionResult<ApiResponse<MessageDto>>> Send(Guid id, SendMessageRequest req, CancellationToken ct)
