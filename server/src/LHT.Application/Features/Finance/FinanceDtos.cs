@@ -54,6 +54,31 @@ public sealed record FinanceTrendsDto(string BaseCurrency, int MonthStartDay, Li
 /// <summary>Ảnh đính kèm giao dịch (metadata). Không có đường dẫn ổ đĩa / id tệp; tải nội dung qua .../images/{id}.</summary>
 public sealed record TransactionImageDto(Guid Id, string MimeType, long Size, int SortOrder, string? Caption, bool Available);
 
+/// <summary>
+/// Một đoạn 7 ngày của kỳ (đoạn cuối có thể ngắn hơn), tính từ mốc đầu kỳ theo giờ địa phương. FirstDay / LastDay: ngày địa phương (gồm cả hai đầu)
+/// để ghi nhãn và mở danh sách; From / ToExclusive: khoảng thời điểm thật [From, ToExclusive).
+/// </summary>
+public sealed record WeekBucketDto(DateOnly FirstDay, DateOnly LastDay, DateTimeOffset From, DateTimeOffset ToExclusive, string Income, string Expense, int Count);
+
+/// <summary>Thu / chi trong kỳ của một nguồn tiền (chuyển khoản nội bộ không tính). Nguồn đã lưu trữ / đã xoá chỉ có mặt khi có phát sinh.</summary>
+public sealed record AccountFlowDto(Guid AccountId, string Name, int Type, string? Icon, string? Color, bool IsArchived, bool IncludeInTotal, string Income, string Expense, int Count);
+
+/// <summary>Phân tích một kỳ [From, ToExclusive): theo tuần và theo nguồn tiền. Tổng Income / Expense khớp finance/summary cùng khoảng.</summary>
+public sealed record FinanceBreakdownDto(
+    DateTimeOffset From,
+    DateTimeOffset ToExclusive,
+    string BaseCurrency,
+    string Income,
+    string Expense,
+    string Net,
+    int Count,
+    List<WeekBucketDto> Weeks,
+    List<AccountFlowDto> Accounts,
+    List<string> MissingRateCurrencies,
+    DateTimeOffset ComputedAt,
+    int IncomeCount = 0,
+    int ExpenseCount = 0);
+
 public sealed record FinanceSummaryDto(
     DateTimeOffset From,
     DateTimeOffset ToExclusive,
@@ -123,6 +148,8 @@ public sealed class TransactionQuery
     /// From / ToExclusive / AllTime). Chỉ áp dụng cho khoản chi.
     /// </summary>
     public string? CategoryGroup { get; set; }
+    /// <summary>Bỏ chuyển khoản nội bộ (danh sách "toàn bộ thu và chi" của biểu đồ tỷ lệ còn lại). Mặc định false — tương thích ngược.</summary>
+    public bool ExcludeTransfers { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 30;
     /// <summary>Múi giờ IANA của người xem (vd Asia/Ho_Chi_Minh) — chọn tỷ giá theo ngày địa phương.</summary>

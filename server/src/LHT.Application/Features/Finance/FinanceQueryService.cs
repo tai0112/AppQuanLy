@@ -15,7 +15,7 @@ namespace LHT.Application.Features.Finance;
 /// - Chuyển khoản không tính thu / chi; cập nhật hai phía số dư (bên nhận dùng ToAmount, không có thì Amount).
 /// - Số dư = số dư đầu + giao dịch + nạp / rút hũ (hũ còn tồn tại) + công nợ + thanh toán công nợ (khoản nợ còn tồn tại).
 /// </summary>
-public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
+public sealed partial class FinanceQueryService(IAppDbContext db, TimeProvider clock)
 {
     public async Task<FinanceSettingsDto> SettingsAsync(Guid owner, CancellationToken ct)
     {
@@ -288,6 +288,7 @@ public sealed class FinanceQueryService(IAppDbContext db, TimeProvider clock)
         if (q.AccountId is { } acc) x = x.Where(t => t.AccountId == acc || t.ToAccountId == acc);
         if (categoryIds is not null) x = x.Where(t => t.CategoryId != null && categoryIds.Contains(t.CategoryId.Value));
         if (!string.IsNullOrWhiteSpace(q.Q)) { var s = q.Q.Trim(); x = x.Where(t => t.Note != null && t.Note.Contains(s)); }
+        if (q.ExcludeTransfers) x = x.Where(t => t.Type != TransactionType.Transfer);
         return x;
     }
 

@@ -59,6 +59,15 @@ public class AdminDataController(DataAccessService access, FinanceQueryService f
         return OkResponse(await finance.TrendsAsync(userId, end, count, tz, ct));
     }
 
+    /// <summary>Phân tích kỳ của người dùng (theo tuần, theo nguồn tiền): cần phiên truy cập hợp lệ, ghi nhật ký "view_breakdown".</summary>
+    [HttpGet("users/{userId:guid}/finance/breakdown"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
+    public async Task<ActionResult<ApiResponse<FinanceBreakdownDto>>> Breakdown(Guid userId, [FromQuery] DateTimeOffset from, [FromQuery] DateTimeOffset toExclusive,
+        [FromQuery] string? tz, CancellationToken ct)
+    {
+        await access.RequireAsync(CurrentUserId, userId, AccessId, false, "view_breakdown", null, RequestId, ct);
+        return OkResponse(await finance.BreakdownAsync(userId, from, toExclusive, tz, ct));
+    }
+
     [HttpGet("users/{userId:guid}/finance/lookups"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
     public async Task<ActionResult<ApiResponse<FinanceLookupsDto>>> Lookups(Guid userId, CancellationToken ct)
     {

@@ -38,6 +38,12 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
     public async Task<ActionResult<ApiResponse<FinanceTrendsDto>>> Trends([FromQuery] string? end, [FromQuery] string? tz, CancellationToken ct, [FromQuery] int count = 6)
         => OkResponse(await finance.TrendsAsync(CurrentUserId, end, count, tz, ct));
 
+    /// <summary>Phân tích một kỳ: thu / chi theo đoạn 7 ngày từ đầu kỳ và theo nguồn tiền (tối đa 93 ngày, [from, toExclusive)).</summary>
+    [HttpGet("finance/breakdown"), HasPermission(Perm.GiaoDich)]
+    public async Task<ActionResult<ApiResponse<FinanceBreakdownDto>>> Breakdown([FromQuery] DateTimeOffset from, [FromQuery] DateTimeOffset toExclusive,
+        [FromQuery] string? tz, CancellationToken ct)
+        => OkResponse(await finance.BreakdownAsync(CurrentUserId, from, toExclusive, tz, ct));
+
     [HttpGet("finance/lookups"), HasPermission(Perm.GiaoDich)]
     public async Task<ActionResult<ApiResponse<FinanceLookupsDto>>> Lookups(CancellationToken ct) => OkResponse(await finance.LookupsAsync(CurrentUserId, ct));
 
