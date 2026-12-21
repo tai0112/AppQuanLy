@@ -1,23 +1,28 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDebounced, usePageFor } from "@/lib/hooks";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/field";
 import { Confirm } from "@/components/ui/confirm";
-import { Badge, Card, EmptyState, ErrorState, LoadingBlock, Pagination, Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, LoadingBlock, Pagination } from "@/components/ui/states";
 import { Drawer } from "@/components/ui/drawer";
 import { BffError } from "@/lib/bff";
-import { formatDateTime } from "@/lib/format";
+import { currencyInfo, formatDateTime, formatMoney } from "@/lib/format";
+import { toCsv, downloadCsv } from "@/lib/csv";
+import { Icon } from "@/components/shell/icons";
+import { useMask } from "@/components/shell/shell";
 import { ALL_TIME, filtersKey, isFiltered, resolvePeriod, type TxnFilters } from "@/lib/txn-filters";
-import { canViewImages, deleteTransaction, scopeKey, useLookups, useTransactions } from "./api";
+import { canViewImages, deleteTransaction, fetchTransactionsPage, scopeKey, useLookups, useTransactions } from "./api";
 import { Money } from "./money";
 import { PeriodFilter } from "./period-picker";
 import { TransactionForm } from "./transaction-form";
 import { TransactionDetail } from "./transaction-detail";
-import { canCreateIn, canDeleteIn, canEditIn, TYPE_LABEL, type FinanceScope, type Lookups, type Txn } from "./types";
-import { IconImage } from "@/components/shell/icons";
+import { canCreateIn, TYPE_LABEL, type FinanceScope, type Lookups, type Txn } from "./types";
+import { FinanceHeader } from "./finance-header";
+import { TxnRow } from "./overview-view";
+import { MASK, Panel } from "./visual";
 
 const PAGE_SIZE = 30;
 
@@ -25,29 +30,38 @@ const PAGE_SIZE = 30;
  * Lịch sử thu chi dùng chung (cá nhân + quản trị). Bộ lọc do nơi dùng giữ (cá nhân: URL; quản trị: trang dữ liệu người dùng)
  * để quay lại từ biểu đồ / tab khác vẫn đúng ngữ cảnh. Tổng thu / chi / chênh lệch / số giao dịch tính trên TOÀN BỘ kết quả lọc (máy chủ).
  */
-export function TransactionsView(props: { scope: FinanceScope; filters: TxnFilters; onFilters: (f: TxnFilters) => void; ownerLabel?: string }) {
+export interface TransactionsProps {
+  scope: FinanceScope;
+  filters: TxnFilters;
+  onFilters: (f: TxnFilters) => void;
+  ownerLabel?: string;
+  /** Tiêu đề trang (cá nhân); không có → hàng công cụ gọn trong trang quản trị. */
+  title?: string;
+  subtitle?: ReactNode;
+  /** Danh sách mở từ biểu đồ / thẻ: nút Quay lại khôi phục chủ, kỳ, tab và vị trí cuộn. */
+  onBack?: () => void;
+  backLabel?: string;
+  /** Mở từ nút tìm kiếm trên thanh trên: đặt con trỏ vào ô tìm. */
+  autoFocusSearch?: boolean;
+}
+
+export function TransactionsView(props: TransactionsProps) {
   const lookups = useLookups(props.scope);
   if (lookups.isPending) return <LoadingBlock rows={6} />;
   if (lookups.isError) return <ErrorState error={lookups.error} onRetry={() => lookups.refetch()} />;
   return <Inner {...props} lookups={lookups.data} />;
 }
 
-const sign = (t: Txn, accountId?: string) =>
-  t.type === 1 ? "-" : t.type === 2 ? "+" : accountId ? (t.toAccountId === accountId ? "+" : t.accountId === accountId ? "-" : "") : "";
+const CSV_PAGE = 100;
 
-function Inner({
-  scope,
-  filters: f,
-  onFilters,
-  ownerLabel,
-  lookups,
-}: {
-  scope: FinanceScope;
-  filters: TxnFilters;
-  onFilters: (f: TxnFilters) => void;
-  ownerLabel?: string;
-  lookups: Lookups;
-}) {
+function Inner({ scope, filters: f, onFilters, ownerLabel, lookups, title, subtitle, onBack, backLabel, autoFocusSearch }: TransactionsProps & { lookups: Lookups }) {
+  const [hidden] = useMask();
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocusSearch) searchRef.current?.focus();
+  }, [autoFocusSearch]);
+  const [csvBusy, setCsvBusy] = useState(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const qDebounced = useDebounced(q.trim());
@@ -76,13 +90,56 @@ function Inner({
     categoryId: f.categoryId,
     categoryGroup: f.group,
     hasImages: images && f.hasImages ? true : undefined,
+    excludeTransfers: f.noTransfers,
     q: qDebounced || undefined,
     page,
     pageSize: PAGE_SIZE,
   });
   const base = lookups.settings.baseCurrency;
   const cats = lookups.categories;
-  const rowActions = canEditIn(scope) || canDeleteIn(scope);
+  const cur = currencyInfo(base, lookups.currencies);
+
+  /** Xuất CSV (chỉ dữ liệu của chính mình): đúng bộ lọc + từ khoá, đi qua TOÀN BỘ các trang. */
+  async function exportCsv() {
+    setCsvBusy(true);
+    setCsvError(null);
+    try {
+      const filter = {
+        from: range.from,
+        to: range.to,
+        allTime: range.allTime,
+        type: f.type,
+        accountId: f.accountId,
+        categoryId: f.categoryId,
+        categoryGroup: f.group,
+        hasImages: images && f.hasImages ? true : undefined,
+        excludeTransfers: f.noTransfers,
+        q: qDebounced || undefined,
+      };
+      const rows: Txn[] = [];
+      for (let p = 1; p <= 1000; p++) {
+        const res = await fetchTransactionsPage(scope, { ...filter, page: p, pageSize: CSV_PAGE });
+        rows.push(...res.items);
+        if (res.items.length < CSV_PAGE || rows.length >= res.totalCount) break;
+      }
+      const body = rows.map((t) => [
+        formatDateTime(t.occurredAt),
+        TYPE_LABEL[t.type] ?? t.type,
+        t.amount,
+        t.currencyCode,
+        t.type === 3 ? "" : (t.categoryName ?? "Chưa phân loại"),
+        t.accountName ?? "",
+        t.toAccountName ?? "",
+        t.note ?? "",
+      ]);
+      const stamp = range.allTime ? "TatCa" : range.label.replace(/[^0-9A-Za-z]+/g, "-").replace(/^-|-$/g, "");
+      downloadCsv(`LinTin_GiaoDich_${stamp || "Loc"}.csv`, toCsv([["Thời gian", "Loại", "Số tiền", "Tiền tệ", "Danh mục", "Nguồn tiền", "Đến nguồn", "Ghi chú"], ...body]));
+    } catch (e) {
+      setCsvError(e instanceof BffError ? e.message : "Không xuất được CSV");
+    } finally {
+      setCsvBusy(false);
+    }
+  }
 
   const openEdit = (t: Txn) => (setDetail(null), setEditing(t), setFormSeq((n) => n + 1));
   const openDelete = (t: Txn) => (setDetail(null), setDeleting(t), setDelReason(""), setDelError(null));
@@ -107,15 +164,16 @@ function Inner({
   const catValue = f.group ? `group:${f.group}` : (f.categoryId ?? "");
   const accountName = f.accountId ? lookups.accounts.find((a) => a.id === f.accountId)?.name : undefined;
 
+  const sel = "v4-select md:w-auto md:max-w-[230px]";
   const filterControls = (
     <>
-      <Select aria-label="Loại" value={f.type ?? ""} onChange={(e) => set({ type: e.target.value ? Number(e.target.value) : undefined })}>
+      <Select className={sel} aria-label="Loại" value={f.type ?? ""} onChange={(e) => set({ type: e.target.value ? Number(e.target.value) : undefined })}>
         <option value="">Thu, chi & chuyển khoản</option>
         <option value="1">Chỉ chi</option>
         <option value="2">Chỉ thu</option>
         <option value="3">Chuyển khoản</option>
       </Select>
-      <Select aria-label="Nguồn tiền" value={f.accountId ?? ""} onChange={(e) => set({ accountId: e.target.value || undefined })}>
+      <Select className={sel} aria-label="Nguồn tiền" value={f.accountId ?? ""} onChange={(e) => set({ accountId: e.target.value || undefined })}>
         <option value="">Mọi nguồn tiền</option>
         {lookups.accounts.map((a) => (
           <option key={a.id} value={a.id}>
@@ -125,6 +183,7 @@ function Inner({
         ))}
       </Select>
       <Select
+        className={sel}
         aria-label="Danh mục"
         value={catValue}
         onChange={(e) => {
@@ -140,9 +199,10 @@ function Inner({
         <option value="">Mọi danh mục</option>
         {cats
           .filter((c) => !c.parentId)
+          .flatMap((c) => [c, ...cats.filter((k) => k.parentId === c.id)])
           .map((c) => (
             <option key={c.id} value={c.id}>
-              {c.type === 2 ? "Thu · " : "Chi · "}
+              {c.parentId ? "\u00a0\u00a0\u00a0↳ " : c.type === 2 ? "Thu · " : "Chi · "}
               {c.name}
             </option>
           ))}
@@ -150,101 +210,105 @@ function Inner({
         {f.group === "other" && <option value="group:other">Chi · Khác (ngoài các nhóm lớn của kỳ)</option>}
       </Select>
       {images && (
-        <label className="flex min-h-10 items-center gap-2 rounded-xl border border-soft px-3 text-sm">
-          <input type="checkbox" checked={!!f.hasImages} onChange={(e) => set({ hasImages: e.target.checked || undefined })} />
-          Chỉ giao dịch có ảnh
+        <label className="flex min-h-[42px] items-center gap-2 rounded-[11px] border border-soft bg-[var(--surface)] px-3 text-sm">
+          <input type="checkbox" className="size-[17px] accent-[var(--brand-600)]" checked={!!f.hasImages} onChange={(e) => set({ hasImages: e.target.checked || undefined })} />
+          Có ảnh
         </label>
       )}
     </>
   );
 
   const d = list.data;
+  const chips = [
+    range.label,
+    f.type ? (f.type === 1 ? "Chi" : f.type === 2 ? "Thu" : "Chuyển khoản") : null,
+    f.noTransfers && !f.type ? "Thu & chi (không gồm chuyển khoản)" : null,
+    accountName ? `Nguồn: ${accountName}` : null,
+    f.categoryId ? `Danh mục: ${cats.find((c) => c.id === f.categoryId)?.name ?? "?"}` : null,
+    f.group ? (f.group === "other" ? "Nhóm Khác" : "Chưa phân loại") : null,
+    f.hasImages ? "Có ảnh" : null,
+    q ? `“${q}”` : null,
+  ].filter(Boolean) as string[];
+  const amt = (v?: string) => (v === undefined ? "…" : hidden ? MASK : formatMoney(v, cur));
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PeriodFilter value={f.period} startDay={lookups.settings.monthStartDay} onChange={(period) => set({ period })} />
-        <div className="flex gap-2">
-          <Button variant="secondary" className="md:hidden" onClick={() => setFiltersOpen(true)}>
-            Bộ lọc
-          </Button>
-          {canCreateIn(scope) && (
-            <Button onClick={() => (setCreating(true), setFormSeq((n) => n + 1))} disabled={!lookups.accounts.length}>
-              + Thêm thu / chi
-            </Button>
+    <div>
+      <FinanceHeader
+        title={title}
+        subtitle={subtitle}
+        onSearch={() => searchRef.current?.focus()}
+        onAdd={canCreateIn(scope) ? () => (setCreating(true), setFormSeq((n) => n + 1)) : undefined}
+        addDisabled={!lookups.accounts.length}
+      />
+      <Panel
+        title="Lịch sử thu chi"
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {onBack && (
+              <button type="button" className="v4-btn" onClick={onBack} data-testid="list-back">
+                <Icon name="left" />
+                {backLabel ? `Quay lại ${backLabel}` : "Quay lại"}
+              </button>
+            )}
+            {scope.kind === "me" && !hidden && (
+              <button type="button" className="v4-btn" onClick={exportCsv} disabled={csvBusy || !d?.totalCount} aria-busy={csvBusy || undefined} data-testid="export-csv">
+                <Icon name="download" />
+                {csvBusy ? "Đang xuất…" : "CSV"}
+              </button>
+            )}
+          </div>
+        }
+      >
+        <div className="mt-[18px] flex flex-wrap items-center gap-2">
+          <Input ref={searchRef} className="v4-select min-w-[170px] flex-1" placeholder="Tìm trong ghi chú…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm trong ghi chú" />
+          <PeriodFilter value={f.period} startDay={lookups.settings.monthStartDay} onChange={(period) => set({ period })} />
+          <div className="hidden flex-wrap items-center gap-2 md:flex">{filterControls}</div>
+          {/* .v4-btn (ngoài layer) thắng tiện ích md:hidden → ẩn bằng phần tử bọc */}
+          <span className="md:hidden">
+            <button type="button" className="v4-btn" onClick={() => setFiltersOpen(true)}>
+              Bộ lọc
+            </button>
+          </span>
+          {(isFiltered(f) || q) && (
+            <button type="button" className="v4-link" onClick={() => (onFilters(ALL_TIME), setQ(""))}>
+              <Icon name="close" size={16} />
+              Xóa lọc
+            </button>
           )}
         </div>
-      </div>
-      <div className={`hidden gap-2 md:grid ${images ? "md:grid-cols-5" : "md:grid-cols-4"}`}>
-        <Input placeholder="Tìm trong ghi chú…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm trong ghi chú" />
-        {filterControls}
-      </div>
-      <Input className="md:hidden" placeholder="Tìm trong ghi chú…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm trong ghi chú" />
-      <Drawer open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Bộ lọc">
-        <div className="flex flex-col gap-3">{filterControls}</div>
-      </Drawer>
+        <Drawer open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Bộ lọc">
+          <div className="flex flex-col gap-3">{filterControls}</div>
+        </Drawer>
+        {csvError && (
+          <p role="alert" className="mt-2 text-sm text-expense">
+            {csvError}
+          </p>
+        )}
 
-      {(isFiltered(f) || q) && (
-        <div className="flex flex-wrap items-center gap-2 text-sm" aria-label="Bộ lọc đang áp dụng">
-          <span className="text-muted">Đang xem:</span>
-          <Badge tone="blue">{range.label}</Badge>
-          {f.type && <Badge>{f.type === 1 ? "Chi" : f.type === 2 ? "Thu" : "Chuyển khoản"}</Badge>}
-          {accountName && <Badge>Nguồn: {accountName}</Badge>}
-          {f.categoryId && <Badge>Danh mục: {cats.find((c) => c.id === f.categoryId)?.name ?? "?"}</Badge>}
-          {f.group && <Badge>{f.group === "other" ? "Nhóm Khác" : "Chưa phân loại"}</Badge>}
-          {f.hasImages && <Badge>Có ảnh</Badge>}
-          <Button variant="ghost" size="sm" onClick={() => (onFilters(ALL_TIME), setQ(""))}>
-            ✕ Xoá lọc (toàn bộ lịch sử)
-          </Button>
+        <div className="mt-[18px] flex flex-wrap gap-1.5 text-xs" aria-label="Bộ lọc đang áp dụng" data-testid="active-filters">
+          {chips.map((c) => (
+            <span key={c} className="tag-soft rounded-lg px-2 py-1 font-semibold">
+              {c}
+            </span>
+          ))}
         </div>
-      )}
+        <div className="v4-banner mt-3" aria-live="polite" data-testid="list-totals">
+          <b data-testid="list-count">{d ? `${d.totalCount.toLocaleString("vi-VN")} giao dịch` : "…"}</b>
+          <b className="text-income" data-testid="list-income">
+            Thu {amt(d?.income)}
+          </b>
+          <b className="text-expense" data-testid="list-expense">
+            Chi {amt(d?.expense)}
+          </b>
+          <b data-testid="list-net">{d && Number(d.net) < 0 ? `Chi vượt thu ${hidden ? MASK : formatMoney(d.net.replace(/^-/, ""), cur)}` : `Còn lại ${amt(d?.net)}`}</b>
+        </div>
+        {d?.missingRateCurrencies.length ? <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">Thiếu tỷ giá {d.missingRateCurrencies.join(", ")} → cộng theo số gốc như ứng dụng.</p> : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-live="polite">
-        <SumCard label="Số giao dịch" loading={!d}>
-          <p className="text-xl font-semibold tabular-nums">{d?.totalCount.toLocaleString("vi-VN")}</p>
-        </SumCard>
-        <SumCard label="Tổng thu" loading={!d}>
-          <Money
-            value={d?.income}
-            code={base}
-            currencies={lookups.currencies}
-            tone="income"
-            sign
-            className="block text-left text-lg font-semibold [overflow-wrap:anywhere] sm:text-xl"
-          />
-        </SumCard>
-        <SumCard label="Tổng chi" loading={!d}>
-          <Money
-            value={d ? (d.expense === "0" ? "0" : `-${d.expense}`) : undefined}
-            code={base}
-            currencies={lookups.currencies}
-            tone="expense"
-            className="block text-left text-lg font-semibold [overflow-wrap:anywhere] sm:text-xl"
-          />
-        </SumCard>
-        <SumCard label="Chênh lệch" loading={!d}>
-          <Money
-            value={d?.net}
-            code={base}
-            currencies={lookups.currencies}
-            tone="auto"
-            sign
-            className="block text-left text-lg font-semibold [overflow-wrap:anywhere] sm:text-xl"
-          />
-        </SumCard>
-      </div>
-      {d?.missingRateCurrencies.length ? <p className="text-sm text-amber-600">Thiếu tỷ giá {d.missingRateCurrencies.join(", ")} → cộng theo số gốc như ứng dụng.</p> : null}
-
-      <Card className="p-0 sm:p-0">
-        {list.isPending ? (
-          <div className="p-4">
+        <div className={`mt-2.5 ${list.isFetching ? "opacity-70 transition-opacity" : "transition-opacity"}`}>
+          {list.isPending ? (
             <LoadingBlock rows={6} />
-          </div>
-        ) : list.isError ? (
-          <div className="p-4">
+          ) : list.isError ? (
             <ErrorState error={list.error} onRetry={() => list.refetch()} />
-          </div>
-        ) : list.data.items.length === 0 ? (
-          <div className="p-4">
+          ) : list.data.items.length === 0 ? (
             <EmptyState title={isFiltered(f) || q ? "Không có giao dịch khớp bộ lọc" : "Chưa có giao dịch nào"}>
               {isFiltered(f) || q ? (
                 <Button variant="secondary" size="sm" onClick={() => (onFilters(ALL_TIME), setQ(""))}>
@@ -254,96 +318,16 @@ function Inner({
                 "Dữ liệu chỉ có trên điện thoại hoặc chưa đồng bộ sẽ chưa xuất hiện ở đây."
               )}
             </EmptyState>
-          </div>
-        ) : (
-          <>
-            <div className="hidden overflow-x-auto lg:block">
-              <table className="w-full text-sm">
-                <thead className="surface-2 text-left">
-                  <tr>
-                    <th className="px-4 py-2.5 font-medium">Ngày</th>
-                    <th className="px-4 py-2.5 font-medium">Danh mục</th>
-                    <th className="px-4 py-2.5 font-medium">Ghi chú</th>
-                    <th className="px-4 py-2.5 font-medium">Nguồn tiền</th>
-                    {images && <th className="px-2 py-2.5 text-center font-medium">Ảnh</th>}
-                    <th className="px-4 py-2.5 text-right font-medium">Số tiền</th>
-                    {rowActions && <th className="px-4 py-2.5" aria-label="Thao tác" />}
-                  </tr>
-                </thead>
-                <tbody className={list.isFetching ? "opacity-70 transition-opacity" : "transition-opacity"}>
-                  {list.data.items.map((t) => (
-                    <tr key={t.id} className="cursor-pointer border-t border-soft hover:bg-black/[0.03] dark:hover:bg-white/[0.04]" onClick={() => setDetail(t)}>
-                      <td className="whitespace-nowrap px-4 py-2.5">
-                        <button
-                          type="button"
-                          className="text-left underline-offset-2 hover:underline"
-                          onClick={(e) => (e.stopPropagation(), setDetail(t))}
-                          aria-label={`Xem chi tiết giao dịch ${formatDateTime(t.occurredAt)}`}
-                        >
-                          {formatDateTime(t.occurredAt)}
-                        </button>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        {t.type === 3 ? <Badge tone="blue">Chuyển khoản</Badge> : (t.categoryName ?? <span className="text-muted">Chưa phân loại</span>)}
-                      </td>
-                      <td className="max-w-[240px] truncate px-4 py-2.5 text-muted" title={t.note ?? ""}>
-                        {t.note}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        {t.accountName}
-                        {t.toAccountName ? ` → ${t.toAccountName}` : ""}
-                      </td>
-                      {images && <td className="px-2 py-2.5 text-center">{t.imageCount ? <ImageCount n={t.imageCount} /> : null}</td>}
-                      <td className="px-4 py-2.5">
-                        <Money
-                          value={sign(t, f.accountId) + t.amount}
-                          code={t.currencyCode}
-                          currencies={lookups.currencies}
-                          tone={t.type === 1 ? "expense" : t.type === 2 ? "income" : undefined}
-                          className="block font-medium"
-                        />
-                      </td>
-                      {rowActions && (
-                        <td className="whitespace-nowrap px-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <RowActions t={t} scope={scope} onEdit={() => openEdit(t)} onDelete={() => openDelete(t)} />
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <ul className="divide-y divide-[var(--border)] lg:hidden">
+          ) : (
+            <>
               {list.data.items.map((t) => (
-                <li key={t.id}>
-                  <button type="button" className="flex min-h-14 w-full items-start justify-between gap-3 px-4 py-3 text-left" onClick={() => setDetail(t)}>
-                    <span className="min-w-0">
-                      <span className="block font-medium">
-                        {t.type === 3 ? "Chuyển khoản" : (t.categoryName ?? "Chưa phân loại")} {t.imageCount ? <ImageCount n={t.imageCount} /> : null}
-                      </span>
-                      <span className="block text-xs text-muted">
-                        {formatDateTime(t.occurredAt)} · {t.accountName}
-                        {t.toAccountName ? ` → ${t.toAccountName}` : ""}
-                      </span>
-                      {t.note && <span className="block truncate text-sm text-muted">{t.note}</span>}
-                    </span>
-                    <Money
-                      value={sign(t, f.accountId) + t.amount}
-                      code={t.currencyCode}
-                      currencies={lookups.currencies}
-                      tone={t.type === 1 ? "expense" : t.type === 2 ? "income" : undefined}
-                      className="font-semibold"
-                    />
-                  </button>
-                </li>
+                <TxnRow key={t.id} t={t} lookups={lookups} hidden={hidden} accountId={f.accountId} onClick={() => setDetail(t)} />
               ))}
-            </ul>
-            <div className="px-4 pb-3">
               <Pagination page={list.data.page} pageSize={list.data.pageSize} total={list.data.totalCount} onPage={setPage} />
-            </div>
-          </>
-        )}
-      </Card>
+            </>
+          )}
+        </div>
+      </Panel>
 
       <TransactionDetail scope={scope} lookups={lookups} txn={detail} ownerLabel={ownerLabel} onClose={() => setDetail(null)} onEdit={openEdit} onDelete={openDelete} />
       <TransactionForm
@@ -400,46 +384,5 @@ function Inner({
         )}
       </Confirm>
     </div>
-  );
-}
-
-function SumCard({ label, loading, children }: { label: string; loading: boolean; children: React.ReactNode }) {
-  return (
-    <section className="surface rounded-2xl p-4">
-      <p className="text-sm text-muted">{label}</p>
-      {loading ? <Skeleton className="mt-2 h-7 w-28" /> : <div className="mt-1 min-w-0 break-words">{children}</div>}
-    </section>
-  );
-}
-
-function ImageCount({ n }: { n: number }) {
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full surface-2 px-1.5 py-0.5 align-middle text-xs text-muted" title={`${n} ảnh`} aria-label={`${n} ảnh`}>
-      <IconImage className="size-3.5" />
-      {n}
-    </span>
-  );
-}
-
-function RowActions({ t, scope, onEdit, onDelete }: { t: Txn; scope: FinanceScope; onEdit: () => void; onDelete: () => void }) {
-  if (!t.editable)
-    return (
-      <span className="text-xs text-muted" title={t.lockedReason ?? ""}>
-        🔒 {t.lockedReason?.split(" — ")[0]}
-      </span>
-    );
-  return (
-    <span className="inline-flex gap-1">
-      {canEditIn(scope) && (
-        <Button variant="ghost" size="sm" onClick={onEdit} aria-label="Sửa giao dịch">
-          Sửa
-        </Button>
-      )}
-      {canDeleteIn(scope) && (
-        <Button variant="ghost" size="sm" onClick={onDelete} aria-label="Xoá giao dịch">
-          Xoá
-        </Button>
-      )}
-    </span>
   );
 }

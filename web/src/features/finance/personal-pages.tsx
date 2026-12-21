@@ -1,15 +1,18 @@
 "use client";
 
-import { Suspense } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useCallback } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "@/components/providers";
 import { ErrorState, LoadingBlock } from "@/components/ui/states";
-import { monthPeriod } from "@/lib/txn-filters";
+import { BffError } from "@/lib/bff";
+import { monthPeriod, type TxnFilters } from "@/lib/txn-filters";
 import { useLookups } from "./api";
 import { OverviewView } from "./overview-view";
+import { AnalysisView } from "./analysis-view";
 import { TransactionsView } from "./transactions-view";
 import { CategoriesView } from "./categories-view";
 import { AccountsView } from "./accounts-view";
+import { rememberBack, takeBack, useBackEntry } from "./back-nav";
 import { transactionsHref, useUrlFilters, useUrlPeriod } from "./url-state";
 import type { FinanceScope } from "./types";
 
@@ -25,43 +28,118 @@ function WithSettings({ children }: { children: (scope: FinanceScope, startDay: 
 
 const suspended = (node: React.ReactNode) => <Suspense fallback={<LoadingBlock rows={6} />}>{node}</Suspense>;
 
-export function PersonalOverview() {
-  const { can } = useSession();
+const PAGE_LABEL: Record<string, string> = { "/app": "Tổng quan", "/app/analysis": "Phân tích", "/app/accounts": "Tài khoản", "/app/categories": "Danh mục" };
+
+/** Điều hướng chung của màn cá nhân: mở danh sách (nhớ trang + cuộn để quay lại), tìm kiếm, sang tài khoản / danh mục. */
+function useNav() {
   const router = useRouter();
+  const { can } = useSession();
+  const open = useCallback(
+    (f: TxnFilters) => {
+      rememberBack(PAGE_LABEL[window.location.pathname] ?? "");
+      router.push(transactionsHref(f, true));
+    },
+    [router],
+  );
+  return {
+    open,
+    search: () => router.push("/app/transactions?p=all&focus=1"),
+    accounts: can("TAI_CHINH.TAI_KHOAN") ? () => router.push("/app/accounts") : undefined,
+    categories: (m: string) => router.push(`/app/categories?m=${m}`),
+  };
+}
+
+export function PersonalOverview() {
+  const { can, session } = useSession();
   return suspended(
     <WithSettings>
-      {(scope, startDay) => <OverviewInner scope={scope} startDay={startDay} showBalances={can("TAI_CHINH.TAI_KHOAN")} onOpen={(f) => router.push(transactionsHref(f))} />}
+      {(scope, startDay) => <OverviewInner scope={scope} startDay={startDay} name={session.displayName} showBalances={can("TAI_CHINH.TAI_KHOAN")} />}
     </WithSettings>,
   );
 }
 
-function OverviewInner({ scope, startDay, showBalances, onOpen }: { scope: FinanceScope; startDay: number; showBalances: boolean; onOpen: Parameters<typeof OverviewView>[0]["onOpen"] }) {
+function OverviewInner({ scope, startDay, showBalances, name }: { scope: FinanceScope; startDay: number; showBalances: boolean; name: string }) {
   const [m, setM] = useUrlPeriod(startDay);
-  return <OverviewView scope={scope} period={m} onPeriod={setM} onOpen={onOpen} showBalances={showBalances} />;
+  const nav = useNav();
+  return (
+    <OverviewView
+      scope={scope}
+      period={m}
+      onPeriod={setM}
+      onOpen={nav.open}
+      showBalances={showBalances}
+      title="Tổng quan"
+      subtitle={`Tài chính của ${name}`}
+      onSearch={nav.search}
+      onOpenAccounts={nav.accounts}
+      onOpenCategories={() => nav.categories(m)}
+    />
+  );
+}
+
+export function PersonalAnalysis() {
+  const { session } = useSession();
+  return suspended(<WithSettings>{(scope, startDay) => <AnalysisInner scope={scope} startDay={startDay} name={session.displayName} />}</WithSettings>);
+}
+
+function AnalysisInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
+  const [m, setM] = useUrlPeriod(startDay);
+  const nav = useNav();
+  return <AnalysisView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Phân tích" subtitle={name} onSearch={nav.search} onOpenCategories={() => nav.categories(m)} />;
 }
 
 export function PersonalTransactions() {
-  return suspended(<WithSettings>{(scope, startDay) => <TransactionsInner scope={scope} startDay={startDay} />}</WithSettings>);
+  const { session } = useSession();
+  return suspended(<WithSettings>{(scope, startDay) => <TransactionsInner scope={scope} startDay={startDay} name={session.displayName} />}</WithSettings>);
 }
 
-function TransactionsInner({ scope, startDay }: { scope: FinanceScope; startDay: number }) {
+function TransactionsInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
   // Mặc định cá nhân giữ như trước: kỳ hiện tại (xoá lọc → toàn bộ lịch sử)
   const [f, setF] = useUrlFilters(monthPeriod(startDay));
-  return <TransactionsView scope={scope} filters={f} onFilters={setF} />;
+  const sp = useSearchParams();
+  const router = useRouter();
+  const back = useBackEntry();
+  const fromChart = sp.get("back") === "1" && back;
+  return (
+    <TransactionsView
+      scope={scope}
+      filters={f}
+      onFilters={setF}
+      title="Giao dịch"
+      subtitle={name}
+      autoFocusSearch={sp.get("focus") === "1"}
+      backLabel={fromChart ? back.label : undefined}
+      onBack={
+        fromChart
+          ? () => {
+              const b = takeBack();
+              router.push(b?.href ?? "/app");
+            }
+          : undefined
+      }
+    />
+  );
 }
 
 export function PersonalCategories() {
-  const router = useRouter();
-  return suspended(<WithSettings>{(scope, startDay) => <CategoriesInner scope={scope} startDay={startDay} onOpen={(f) => router.push(transactionsHref(f))} />}</WithSettings>);
+  const { session } = useSession();
+  return suspended(<WithSettings>{(scope, startDay) => <CategoriesInner scope={scope} startDay={startDay} name={session.displayName} />}</WithSettings>);
 }
 
-function CategoriesInner({ scope, startDay, onOpen }: { scope: FinanceScope; startDay: number; onOpen: Parameters<typeof CategoriesView>[0]["onOpen"] }) {
+function CategoriesInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
   const [m, setM] = useUrlPeriod(startDay);
-  return <CategoriesView scope={scope} period={m} onPeriod={setM} onOpen={onOpen} />;
+  const nav = useNav();
+  return <CategoriesView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Danh mục" subtitle={name} />;
 }
 
 export function PersonalAccounts() {
-  const { session } = useSession();
-  const router = useRouter();
-  return <AccountsView scope={{ kind: "me", userId: session.userId }} onOpen={(f) => router.push(transactionsHref(f))} />;
+  const { session, can } = useSession();
+  if (!can("TAI_CHINH.TAI_KHOAN")) return <ErrorState error={new BffError(403, "FORBIDDEN", "Chức năng Tài khoản chưa được cấp")} />;
+  return suspended(<WithSettings>{(scope, startDay) => <AccountsInner scope={scope} startDay={startDay} name={session.displayName} />}</WithSettings>);
+}
+
+function AccountsInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
+  const [m, setM] = useUrlPeriod(startDay);
+  const nav = useNav();
+  return <AccountsView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Tài khoản" subtitle={name} />;
 }

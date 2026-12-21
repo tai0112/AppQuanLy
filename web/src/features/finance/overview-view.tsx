@@ -1,38 +1,44 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Card, EmptyState, ErrorState, LoadingBlock, Skeleton, Badge } from "@/components/ui/states";
-import { Button } from "@/components/ui/button";
-import { IconEye, IconEyeOff, IconImage, IconPlus, IconSwap } from "@/components/shell/icons";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { ErrorState, LoadingBlock, Skeleton } from "@/components/ui/states";
+import { Icon } from "@/components/shell/icons";
+import { MaskToggle, useMask } from "@/components/shell/shell";
 import { periodOf } from "@/lib/period";
-import { currencyInfo, formatDateTime } from "@/lib/format";
+import { currencyInfo, formatMoney, type CurrencyInfo } from "@/lib/format";
 import { ALL_TIME, type TxnFilters } from "@/lib/txn-filters";
-import { useLookups, useSummary, useTransactions, useTrends } from "./api";
-import { ExpenseDonut, TrendChart } from "./charts";
-import { Money } from "./money";
-import { PeriodPicker } from "./period-picker";
+import { useBreakdown, useSummary, useTransactions, useTrends, useLookups } from "./api";
+import { CashFlowChart, CashFlowLegend, cashFlowSub, ExpenseDonut } from "./charts";
+import { FinanceHeader, PeriodSelect } from "./finance-header";
 import { TransactionForm } from "./transaction-form";
 import { TransactionDetail } from "./transaction-detail";
-import { canCreateIn, type ExpenseSlice, type FinanceScope, type Lookups, type Txn } from "./types";
+import { useRestoreScroll } from "./back-nav";
+import { accountIcon, ACCOUNT_TYPE_LABEL, categoryIcon, IconBadge, LinkButton, MASK, money, Panel, SERIES } from "./visual";
+import { canCreateIn, type AccountBalance, type ExpenseSlice, type FinanceScope, type Lookups, type Txn } from "./types";
 
 export interface OverviewProps {
   scope: FinanceScope;
   /** Kỳ đang xem ("YYYY-MM") — nơi dùng giữ để quay lại vẫn đúng kỳ. */
   period: string;
   onPeriod: (m: string) => void;
-  /** Mở lịch sử thu chi với bộ lọc tương ứng (thẻ, cột, lát, nguồn tiền, "Toàn bộ lịch sử"). */
+  /** Mở danh sách giao dịch với bộ lọc tương ứng (thẻ, cột, lát, nguồn tiền, "Xem tất cả"). */
   onOpen: (f: TxnFilters) => void;
+  /** Có quyền số dư (Tài khoản). Thiếu quyền → lưới thu gọn, không thay số dư bằng 0. */
   showBalances?: boolean;
   ownerLabel?: string;
+  /** Tiêu đề trang (cá nhân). Không có → hàng công cụ gọn (trong trang quản trị). */
+  title?: string;
+  subtitle?: ReactNode;
+  onOpenAccounts?: () => void;
+  onOpenCategories?: () => void;
+  onSearch?: () => void;
 }
 
-const MASK_MONEY = "••••••••";
-
 /**
- * Tổng quan V3 dùng chung cá nhân + quản trị:
- * - Hàng 1: Số dư nổi bật (5/12) + Khối dòng tiền trong kỳ Thu / Chi / Còn lại (7/12)
- * - Hàng 2: Cột đôi 6 kỳ (7/12) + Vòng tròn cơ cấu chi (5/12)
- * - Hàng 3: 5 giao dịch gần đây (7/12) + Nguồn tiền (5/12)
+ * Tổng quan V4 dùng chung cá nhân + quản trị (FinanceScope):
+ * - Hàng 1: thẻ số dư có tranh núi hoàng hôn (liên kết nguồn tiền) + khối ba phần Tổng thu / Tổng chi / Còn lại (Chi vượt thu khi âm)
+ * - Hàng 2: Dòng tiền 6 kỳ + Cơ cấu chi (1,43 : 1)
+ * - Hàng 3: 5 giao dịch gần đây trong kỳ + Nguồn tiền
  */
 export function OverviewView(props: OverviewProps) {
   const lookups = useLookups(props.scope);
@@ -41,384 +47,214 @@ export function OverviewView(props: OverviewProps) {
   return <Inner {...props} showBalances={props.showBalances ?? true} lookups={lookups.data} />;
 }
 
-function Inner({ scope, period: m, onPeriod, onOpen, showBalances, ownerLabel, lookups }: OverviewProps & { showBalances: boolean; lookups: Lookups }) {
+/** Tranh núi hoàng hôn, mặt trời, chim (hàm art() của mẫu) — SVG nội bộ, id gradient riêng từng lần dùng. */
+export function SunsetArt() {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const sky = `sky-${uid}`;
+  const fog = `fog-${uid}`;
+  return (
+    <svg className="v4-art" viewBox="0 0 440 180" preserveAspectRatio="none" aria-hidden focusable="false">
+      <defs>
+        <linearGradient id={sky} x2="1" y2=".4">
+          <stop stopColor="#26204c" />
+          <stop offset=".7" stopColor="var(--hero)" />
+          <stop offset="1" stopColor="#eb99a5" />
+        </linearGradient>
+        <linearGradient id={fog}>
+          <stop stopColor="#211944" stopOpacity=".68" />
+          <stop offset=".8" stopColor="#392050" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${sky})`} d="M0 0H440V180H0Z" />
+      <circle cx="370" cy="66" r="30" fill="#ffdbb3" />
+      <path fill="#ffc2aa" opacity=".52" d="M200 137Q282 96 306 102T381 72L440 53V180H200Z" />
+      <path fill="#733b8a" opacity=".58" d="M30 158Q170 152 244 122T320 110T440 70V180H0Z" />
+      <path fill="#372867" opacity=".68" d="M0 150Q166 124 239 140T378 114L440 99V180H0Z" />
+      <path fill="#221e48" opacity=".72" d="M0 138Q90 119 195 157T440 119V180H0Z" />
+      <path fill={`url(#${fog})`} d="M0 0H440V180H0Z" />
+      <path d="M297 43q4-2 7 2 3-5 8-5m5-10q3-2 5 1 1-3 6-4" stroke="white" strokeWidth="1.6" fill="none" />
+    </svg>
+  );
+}
+
+const ddmm = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getDate()}/${d.getMonth() + 1}`;
+};
+
+/** Một dòng giao dịch (gần đây / danh sách): icon danh mục, tên, ảnh, ngày · nguồn, số tiền ±. */
+export function TxnRow({ t, lookups, hidden, onClick, accountId, extra }: { t: Txn; lookups: Lookups; hidden: boolean; onClick: () => void; accountId?: string; extra?: ReactNode }) {
+  const cat = t.categoryId ? lookups.categories.find((c) => c.id === t.categoryId) : undefined;
+  const parent = cat?.parentId ? lookups.categories.find((c) => c.id === cat.parentId) : undefined;
+  const color = t.type === 3 ? "var(--brand-600)" : (cat?.color ?? parent?.color ?? (t.type === 2 ? "var(--income)" : "var(--expense)"));
+  const icon = t.type === 3 ? "swap" : categoryIcon(cat?.icon ?? parent?.icon, t.type);
+  const sign = t.type === 1 ? "−" : t.type === 2 ? "+" : accountId ? (t.toAccountId === accountId ? "+" : t.accountId === accountId ? "−" : "") : "";
+  const cur = currencyInfo(t.currencyCode, lookups.currencies);
+  const title = t.note?.trim() || (t.type === 3 ? "Chuyển khoản" : (t.categoryName ?? "Chưa phân loại"));
+  const sub = [ddmm(t.occurredAt), t.type === 3 ? `${t.accountName ?? ""} → ${t.toAccountName ?? ""}` : t.accountName, t.note?.trim() ? (t.type === 3 ? null : (t.categoryName ?? "Chưa phân loại")) : null]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <button type="button" className="v4-item" onClick={onClick} data-testid="txn-row">
+      <IconBadge icon={icon} color={color} />
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <b>{title}</b>{" "}
+        {t.imageCount ? (
+          <span className="inline-flex items-center gap-0.5 align-middle text-muted" title={`${t.imageCount} ảnh`} aria-label={`${t.imageCount} ảnh`}>
+            <Icon name="photo" size={15} />
+            {t.imageCount > 1 && <span className="text-xs">{t.imageCount}</span>}
+          </span>
+        ) : null}
+        {!t.editable && (
+          <span className="ml-1 inline-flex align-middle text-muted" title={t.lockedReason ?? "Sửa trên ứng dụng"} aria-label={`Khoá: ${t.lockedReason ?? "sửa trên ứng dụng"}`}>
+            <Icon name="lock" size={14} />
+          </span>
+        )}
+        <small>{sub}</small>
+      </span>
+      {extra}
+      <strong className={t.type === 1 ? "text-expense" : t.type === 2 ? "text-income" : ""}>{hidden ? MASK : `${sign}${formatMoney(t.amount, cur)}`}</strong>
+      <Icon name="right" size={14} className="shrink-0 text-muted" />
+    </button>
+  );
+}
+
+function Inner({
+  scope,
+  period: m,
+  onPeriod,
+  onOpen,
+  showBalances,
+  ownerLabel,
+  lookups,
+  title,
+  subtitle,
+  onOpenAccounts,
+  onOpenCategories,
+  onSearch,
+}: OverviewProps & { showBalances: boolean; lookups: Lookups }) {
   const [adding, setAdding] = useState(false);
   const [formSeq, setFormSeq] = useState(0);
   const [detail, setDetail] = useState<Txn | null>(null);
   const [editing, setEditing] = useState<Txn | null>(null);
-  const [hideAmounts, setHideAmounts] = useState(false);
+  const [hidden] = useMask();
 
   const startDay = lookups.settings.monthStartDay;
   const period = useMemo(() => periodOf(m, startDay), [m, startDay]);
   const summary = useSummary(scope, period.from, period.toExclusive);
+  const breakdown = useBreakdown(scope, period.from, period.toExclusive);
   const trends = useTrends(scope, m, 6);
-  const recent = useTransactions(scope, { allTime: true, page: 1, pageSize: 5 });
+  const recent = useTransactions(scope, { from: period.from, to: period.toExclusive, page: 1, pageSize: 5 });
   const base = lookups.settings.baseCurrency;
   const cur = currencyInfo(base, lookups.currencies);
   const s = summary.data;
+  const b = breakdown.data;
   const month: TxnFilters["period"] = { kind: "month", key: m };
-
-  const catColorMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of lookups.categories) if (c.color) map.set(c.id, c.color);
-    return map;
-  }, [lookups.categories]);
-
-  // So sánh với kỳ liền trước (nếu có trong dữ liệu 6 kỳ và mẫu số > 0)
-  const prevDelta = useMemo(() => {
-    const pts = trends.data?.points;
-    if (!pts || pts.length < 2) return null;
-    const idx = pts.findIndex((p) => p.key === m);
-    if (idx <= 0) return null;
-    const prev = pts[idx - 1]!;
-    const curPt = pts[idx]!;
-    const calc = (nowStr: string, prevStr: string) => {
-      const p = Number(prevStr);
-      const n = Number(nowStr);
-      if (!(p > 0)) return null;
-      return ((n - p) / p) * 100;
-    };
-    return {
-      income: calc(curPt.income, prev.income),
-      expense: calc(curPt.expense, prev.expense),
-    };
-  }, [trends.data?.points, m]);
-
-  const includedCount = (s?.accounts ?? lookups.accounts).filter((a) => a.includeInTotal && !a.isArchived).length;
+  useRestoreScroll(!!s && !!trends.data && !!recent.data);
 
   const openSlice = (x: ExpenseSlice) =>
     onOpen(x.kind === "category" ? { period: month, type: 1, categoryId: x.categoryId ?? undefined } : { period: month, type: 1, group: x.kind === "other" ? "other" : "uncategorized" });
-
-  const netNegative = s ? Number(s.net) < 0 : false;
-  const recentItems = recent.data?.items.slice(0, 5) ?? [];
+  const net = s ? Number(s.net) : 0;
+  const accounts = (s?.accounts ?? []).filter((a) => !a.isArchived);
+  const add = canCreateIn(scope) ? () => (setAdding(true), setFormSeq((n) => n + 1)) : undefined;
+  const goAccounts = onOpenAccounts ?? (() => document.getElementById("ov-accounts")?.scrollIntoView({ behavior: "smooth", block: "start" }));
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Thanh điều khiển kỳ + nút ẩn số tiền (khi không có thẻ số dư) + thêm nhanh */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <PeriodPicker value={m} startDay={startDay} onChange={onPeriod} />
-          <span className="text-sm text-muted sm:hidden">{period.label}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {!showBalances && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setHideAmounts((v) => !v)}
-              aria-label={hideAmounts ? "Hiện số tiền" : "Ẩn số tiền"}
-              aria-pressed={hideAmounts}
-              data-testid="toggle-hide-amounts"
-              className="min-h-10"
-            >
-              {hideAmounts ? <IconEyeOff className="size-4" /> : <IconEye className="size-4" />}
-              <span className="hidden sm:inline">{hideAmounts ? "Hiện số" : "Ẩn số"}</span>
-            </Button>
-          )}
-          {canCreateIn(scope) && (
-            <Button onClick={() => (setAdding(true), setFormSeq((n) => n + 1))} disabled={!lookups.accounts.length} className="min-h-10">
-              <IconPlus className="size-4" />
-              <span>Thêm thu / chi</span>
-            </Button>
-          )}
-        </div>
-      </div>
+    <div>
+      <FinanceHeader
+        title={title}
+        subtitle={subtitle}
+        period={<PeriodSelect value={m} startDay={startDay} onChange={onPeriod} />}
+        onSearch={onSearch}
+        onAdd={add}
+        addDisabled={!lookups.accounts.length}
+      />
 
-      {/* Hàng 1: Số dư nổi bật (5/12) + Khối Thu / Chi / Còn lại theo kỳ (7/12) */}
       {summary.isError ? (
         <ErrorState error={summary.error} onRetry={() => summary.refetch()} />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className={`v4-grid ${showBalances ? "tops" : "single"}`}>
           {showBalances && (
-            <section
-              aria-label="Tổng số dư hiện tại"
-              className="anim-in relative flex min-h-[144px] flex-col justify-between overflow-hidden rounded-[20px] bg-gradient-to-br from-[var(--balance)] to-[var(--balance-end)] p-5 text-white shadow-sm lg:col-span-5"
-            >
-              {/* Nét cong trang trí mờ ở mép phải, không đè lên số dư */}
-              <svg viewBox="0 0 180 180" className="pointer-events-none absolute -right-8 -bottom-10 size-44 text-white/10" aria-hidden>
-                <circle cx="110" cy="110" r="76" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <circle cx="122" cy="122" r="54" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              </svg>
-
-              <div className="relative z-10 flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-white/85">Tổng số dư hiện tại</span>
-                <button
-                  type="button"
-                  onClick={() => setHideAmounts((v) => !v)}
-                  aria-label={hideAmounts ? "Hiện số tiền" : "Ẩn số tiền"}
-                  aria-pressed={hideAmounts}
-                  data-testid="toggle-hide-amounts"
-                  className="grid size-10 place-items-center rounded-xl bg-white/10 text-white transition-colors hover:bg-white/20"
-                  title={hideAmounts ? "Hiện số tiền" : "Ẩn số tiền"}
-                >
-                  {hideAmounts ? <IconEyeOff className="size-[18px]" /> : <IconEye className="size-[18px]" />}
+            <section className="panel v4-hero anim-in" aria-label="Tổng số dư hiện tại" data-testid="hero-balance">
+              <SunsetArt />
+              <div className="flex items-center gap-1.5 text-[15px] opacity-95">
+                Tổng số dư hiện tại
+                <MaskToggle className="v4-fold !ml-0 text-white" testId="toggle-hide-amounts-hero" />
+              </div>
+              <button type="button" className="mt-1 mb-[15px] min-w-0 text-left" onClick={goAccounts} aria-label="Xem các nguồn tiền">
+                {s === undefined ? <Skeleton className="h-10 w-52 bg-white/20" /> : <strong data-testid="total-balance">{money(s.totalBalance ?? null, cur, hidden)}</strong>}
+              </button>
+              <div>
+                <button type="button" className="v4-hero-link" onClick={goAccounts}>
+                  {accounts.length} nguồn tiền <Icon name="arrow" size={15} />
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => document.getElementById("ov-accounts")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                className="relative z-10 my-1 min-w-0 rounded-xl text-left transition-opacity hover:opacity-95"
-              >
-                <span className="sr-only">Tổng số dư hiện tại: </span>
-                <div className="min-w-0 break-words [&_.money]:whitespace-normal [&_.money]:[overflow-wrap:anywhere]">
-                  {s === undefined ? (
-                    <Skeleton className="h-9 w-44 bg-white/20" />
-                  ) : hideAmounts ? (
-                    <span className="money block text-left text-[28px] leading-tight font-semibold tracking-tight sm:text-[34px]">
-                      {MASK_MONEY} {cur.symbol}
-                    </span>
-                  ) : (
-                    <Money value={s.totalBalance ?? null} code={base} currencies={lookups.currencies} className="block text-left text-[28px] leading-tight font-semibold tracking-tight sm:text-[34px]" />
-                  )}
-                </div>
-                <p className="mt-1.5 text-xs text-white/75">
-                  {includedCount} nguồn tiền đang tính · Không phụ thuộc kỳ đang xem
-                </p>
-              </button>
             </section>
           )}
-
-          <div className={`surface anim-in flex flex-col justify-between rounded-[20px] p-5 shadow-sm ${showBalances ? "lg:col-span-7" : "lg:col-span-12"}`}>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">Dòng tiền trong kỳ</h2>
-              <span className="text-xs text-muted">
-                {period.label}
-                {s ? ` · ${s.transactionCount} giao dịch` : ""}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-[var(--border)]">
-              {/* Thu */}
-              <button
-                type="button"
-                onClick={() => onOpen({ period: month, type: 2 })}
-                className="group min-w-0 rounded-xl p-2 text-left transition-colors hover:bg-black/[0.03] sm:rounded-l-xl sm:rounded-r-none sm:pr-4 dark:hover:bg-white/[0.04]"
-              >
-                <span className="block text-xs text-muted">Thu trong kỳ</span>
-                <div className="mt-1 min-w-0 break-words [&_.money]:whitespace-normal [&_.money]:[overflow-wrap:anywhere]">
-                  {s === undefined ? (
-                    <Skeleton className="h-7 w-28" />
-                  ) : hideAmounts ? (
-                    <span className="money block text-left text-xl font-semibold text-income sm:text-[22px]">{MASK_MONEY}</span>
-                  ) : (
-                    <Money value={s.income} code={base} currencies={lookups.currencies} tone="income" sign className="block text-left text-xl font-semibold sm:text-[22px]" />
-                  )}
-                </div>
-                {prevDelta?.income != null && !hideAmounts && <DeltaText pct={prevDelta.income} />}
-              </button>
-
-              {/* Chi */}
-              <button
-                type="button"
-                onClick={() => onOpen({ period: month, type: 1 })}
-                className="group min-w-0 rounded-xl p-2 text-left transition-colors hover:bg-black/[0.03] sm:rounded-none sm:px-4 dark:hover:bg-white/[0.04]"
-              >
-                <span className="block text-xs text-muted">Chi trong kỳ</span>
-                <div className="mt-1 min-w-0 break-words [&_.money]:whitespace-normal [&_.money]:[overflow-wrap:anywhere]">
-                  {s === undefined ? (
-                    <Skeleton className="h-7 w-28" />
-                  ) : hideAmounts ? (
-                    <span className="money block text-left text-xl font-semibold text-expense sm:text-[22px]">{MASK_MONEY}</span>
-                  ) : (
-                    <Money value={s.expense === "0" ? "0" : `-${s.expense}`} code={base} currencies={lookups.currencies} tone="expense" className="block text-left text-xl font-semibold sm:text-[22px]" />
-                  )}
-                </div>
-                {prevDelta?.expense != null && !hideAmounts && <DeltaText pct={prevDelta.expense} />}
-              </button>
-
-              {/* Còn lại / Chi vượt thu */}
-              <button
-                type="button"
-                onClick={() => onOpen({ period: month })}
-                className="col-span-2 min-w-0 rounded-xl border-t border-soft p-2 pt-3 text-left transition-colors hover:bg-black/[0.03] sm:col-span-1 sm:rounded-l-none sm:rounded-r-xl sm:border-t-0 sm:pt-2 sm:pl-4 dark:hover:bg-white/[0.04]"
-              >
-                <span className={`block text-xs ${netNegative ? "font-medium text-expense" : "text-muted"}`}>
-                  {netNegative ? "Chi vượt thu" : "Còn lại"}
-                  <span className="sr-only"> (Chênh lệch)</span>
-                </span>
-                <div className="mt-1 min-w-0 break-words [&_.money]:whitespace-normal [&_.money]:[overflow-wrap:anywhere]">
-                  {s === undefined ? (
-                    <Skeleton className="h-7 w-28" />
-                  ) : hideAmounts ? (
-                    <span className="money block text-left text-xl font-semibold sm:text-[22px]">{MASK_MONEY}</span>
-                  ) : (
-                    <Money value={s.net} code={base} currencies={lookups.currencies} tone="auto" sign className="block text-left text-xl font-semibold sm:text-[22px]" />
-                  )}
-                </div>
-                <span className="mt-0.5 block text-[11px] text-muted">Thu, chi &amp; chuyển khoản</span>
-              </button>
-            </div>
-          </div>
+          <section className="panel v4-metrics anim-in" aria-label={`Thu chi ${period.label}`} data-testid="flow-metrics">
+            <Metric
+              label="Tổng thu"
+              icon="down"
+              color="var(--income)"
+              value={s ? money(s.income, cur, hidden) : undefined}
+              hint={b ? `${b.incomeCount} giao dịch` : " "}
+              onClick={() => onOpen({ period: month, type: 2 })}
+              testId="metric-income"
+            />
+            <Metric
+              label="Tổng chi"
+              icon="up"
+              color="var(--expense)"
+              value={s ? money(s.expense, cur, hidden) : undefined}
+              hint={b ? `${b.expenseCount} giao dịch` : " "}
+              onClick={() => onOpen({ period: month, type: 1 })}
+              testId="metric-expense"
+            />
+            <Metric
+              label={net < 0 ? "Chi vượt thu" : "Còn lại"}
+              icon="wallet"
+              color={net < 0 ? "var(--expense)" : "var(--brand-600)"}
+              value={s ? money(net < 0 ? s.net.replace(/^-/, "") : s.net, cur, hidden) : undefined}
+              hint="Thu trừ chi"
+              onClick={() => onOpen({ period: month, noTransfers: true })}
+              testId="metric-net"
+            />
+          </section>
         </div>
       )}
 
       {s?.missingRateCurrencies.length ? (
-        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+        <p className="mb-[19px] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" role="status">
           Chưa có tỷ giá cho {s.missingRateCurrencies.join(", ")} — các khoản này được cộng theo số gốc giống ứng dụng.
         </p>
       ) : null}
 
-      {/* Hàng 2: Cột đôi 6 kỳ (7/12) + Cơ cấu chi (5/12) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <Card className="rounded-[20px] lg:col-span-7">
-          <ChartHeader title="Thu chi 6 kỳ gần nhất" hint="Bấm cột hoặc tên kỳ để mở danh sách giao dịch" />
-          {trends.isPending ? (
-            <LoadingBlock rows={4} />
-          ) : trends.isError ? (
-            <ErrorState error={trends.error} onRetry={() => trends.refetch()} />
-          ) : (
-            <TrendChart
-              points={trends.data.points}
-              cur={cur}
-              activeKey={m}
-              hidden={hideAmounts}
-              onSelect={(key, type) => onOpen({ period: { kind: "month", key }, type })}
-            />
-          )}
-        </Card>
+      <div className="v4-grid">
+        <CashFlowPanel scope={scope} m={m} cur={cur} hidden={hidden} trends={trends} onOpen={onOpen} />
+        <DonutPanel s={s} cur={cur} hidden={hidden} label={period.label} onSlice={openSlice} onTotal={() => onOpen({ period: month, type: 1 })} onDetail={onOpenCategories} />
 
-        <Card className="rounded-[20px] lg:col-span-5">
-          <ChartHeader title="Cơ cấu chi trong kỳ" hint="Bấm lát, chú giải hoặc tâm để mở danh sách" />
-          {!s ? (
-            <LoadingBlock rows={4} />
-          ) : s.topExpenseCategories.length === 0 || s.expense === "0" ? (
-            <EmptyState title="Chưa có khoản chi trong kỳ này">Biểu đồ sẽ hiện khi có khoản chi.</EmptyState>
-          ) : (
-            <ExpenseDonut
-              slices={s.topExpenseCategories}
-              total={s.expense}
-              cur={cur}
-              hidden={hideAmounts}
-              onSelect={openSlice}
-              onSelectTotal={() => onOpen({ period: month, type: 1 })}
-            />
-          )}
-        </Card>
-      </div>
-
-      {/* Hàng 3: 5 giao dịch gần đây (7/12) + Các nguồn tiền (5/12) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <Card className={`rounded-[20px] ${showBalances ? "lg:col-span-7" : "lg:col-span-12"}`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">Giao dịch gần đây</h2>
-            <Button variant="secondary" size="sm" onClick={() => onOpen(ALL_TIME)}>
-              Toàn bộ lịch sử →
-            </Button>
+        <Panel title="Giao dịch gần đây" action={<LinkButton onClick={() => onOpen(ALL_TIME)}>Xem tất cả</LinkButton>} className={showBalances ? "" : "col-span-full"}>
+          <div className="mt-2.5">
+            {recent.isPending ? (
+              <LoadingBlock rows={4} />
+            ) : recent.isError ? (
+              <ErrorState error={recent.error} onRetry={() => recent.refetch()} />
+            ) : recent.data.items.length === 0 ? (
+              <div className="v4-empty">Chưa có giao dịch trong kỳ này</div>
+            ) : (
+              recent.data.items.map((t) => <TxnRow key={t.id} t={t} lookups={lookups} hidden={hidden} onClick={() => setDetail(t)} />)
+            )}
           </div>
-          {recent.isPending ? (
-            <LoadingBlock rows={4} />
-          ) : recent.isError ? (
-            <ErrorState error={recent.error} onRetry={() => recent.refetch()} />
-          ) : recentItems.length === 0 ? (
-            <EmptyState title="Chưa có giao dịch nào" />
-          ) : (
-            <ul className="divide-y divide-[var(--border)]">
-              {recentItems.map((t) => {
-                const catColor = t.categoryId ? catColorMap.get(t.categoryId) : undefined;
-                const dotColor = t.type === 3 ? "var(--color-brand-600)" : (catColor ?? (t.type === 2 ? "var(--income)" : "var(--expense)"));
-                return (
-                  <li key={t.id}>
-                    <button
-                      type="button"
-                      onClick={() => setDetail(t)}
-                      className="flex min-h-13 w-full items-center justify-between gap-3 rounded-lg px-1 py-2 text-left text-sm transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
-                    >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <span
-                          className="grid size-8 shrink-0 place-items-center rounded-xl surface-2 text-xs font-semibold"
-                          style={{ color: dotColor }}
-                          aria-hidden
-                        >
-                          {t.type === 3 ? (
-                            <IconSwap className="size-4" />
-                          ) : (
-                            <span className="size-2.5 rounded-full" style={{ background: dotColor }} />
-                          )}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="flex items-center gap-1.5">
-                            <span className="truncate font-medium">
-                              {t.type === 3 ? "Chuyển khoản" : (t.categoryName ?? "Chưa phân loại")}
-                            </span>
-                            {t.imageCount != null && t.imageCount > 0 && (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md surface-2 px-1.5 py-0.5 text-[11px] text-muted" title={`${t.imageCount} ảnh đính kèm`}>
-                                <IconImage className="size-3" />
-                                {t.imageCount}
-                              </span>
-                            )}
-                          </span>
-                          <span className="block truncate text-xs text-muted">
-                            {formatDateTime(t.occurredAt)} · {t.accountName}
-                            {t.type === 3 && t.toAccountName ? ` → ${t.toAccountName}` : ""}
-                          </span>
-                        </span>
-                      </span>
-                      {hideAmounts ? (
-                        <span className="money shrink-0 text-sm font-medium text-muted">{MASK_MONEY}</span>
-                      ) : (
-                        <Money
-                          value={(t.type === 1 ? "-" : t.type === 2 ? "+" : "") + t.amount}
-                          code={t.currencyCode}
-                          currencies={lookups.currencies}
-                          tone={t.type === 1 ? "expense" : t.type === 2 ? "income" : undefined}
-                          className="shrink-0 font-medium"
-                        />
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Card>
+        </Panel>
 
         {showBalances && (
-          <Card className="rounded-[20px] lg:col-span-5">
-            <h2 id="ov-accounts" className="mb-3 scroll-mt-20 font-semibold">
-              Nguồn tiền
-            </h2>
-            {!s ? (
-              <LoadingBlock rows={3} />
-            ) : !s.accounts?.length ? (
-              <EmptyState title="Chưa có nguồn tiền" />
-            ) : (
-              <ul className="divide-y divide-[var(--border)]">
-                {s.accounts.map((a) => (
-                  <li key={a.id}>
-                    <button
-                      type="button"
-                      onClick={() => onOpen({ period: { kind: "all" }, accountId: a.id })}
-                      className="flex min-h-13 w-full items-center justify-between gap-3 rounded-lg px-1 py-2 text-left text-sm transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
-                    >
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-2">
-                          <span className="size-2.5 shrink-0 rounded-full" style={{ background: a.color ?? "var(--muted)" }} aria-hidden />
-                          <span className="truncate font-medium">{a.name}</span>
-                        </span>
-                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-4 text-[11px] text-muted">
-                          <span>{a.currencyCode}</span>
-                          <span>·</span>
-                          <span>{a.includeInTotal ? "Tính vào tổng" : "Ngoài tổng"}</span>
-                          {a.isArchived && <Badge>Lưu trữ</Badge>}
-                        </span>
-                      </span>
-                      {hideAmounts ? (
-                        <span className="money shrink-0 font-medium text-muted">{MASK_MONEY}</span>
-                      ) : (
-                        <Money value={a.balance} code={a.currencyCode} currencies={lookups.currencies} className="shrink-0 font-medium" />
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
+          <Panel title="Nguồn tiền" sub="Số dư hiện tại" action={onOpenAccounts ? <LinkButton onClick={onOpenAccounts}>Tài khoản</LinkButton> : undefined} id="ov-accounts">
+            <SourcesList accounts={s ? accounts : undefined} total={s?.totalBalance} lookups={lookups} hidden={hidden} onOpen={(a) => onOpen({ period: { kind: "all" }, accountId: a.id })} />
+          </Panel>
         )}
       </div>
 
-      {s && <p className="text-xs text-muted">Số liệu trên máy chủ lúc {formatDateTime(s.computedAt)}. Dữ liệu chưa đồng bộ từ điện thoại sẽ chưa có ở đây.</p>}
+      {s && <p className="text-center text-xs text-muted">Số liệu trên máy chủ. Dữ liệu chưa đồng bộ từ điện thoại sẽ chưa có ở đây.</p>}
 
       <TransactionDetail scope={scope} lookups={lookups} txn={detail} ownerLabel={ownerLabel} onClose={() => setDetail(null)} onEdit={(t) => (setDetail(null), setEditing(t), setFormSeq((n) => n + 1))} />
       <TransactionForm key={formSeq} scope={scope} lookups={lookups} open={adding || !!editing} initial={editing} ownerLabel={ownerLabel} onClose={() => (setAdding(false), setEditing(null))} />
@@ -426,17 +262,130 @@ function Inner({ scope, period: m, onPeriod, onOpen, showBalances, ownerLabel, l
   );
 }
 
-function ChartHeader({ title, hint }: { title: string; hint: string }) {
+function Metric({ label, icon, color, value, hint, onClick, testId }: { label: string; icon: "down" | "up" | "wallet"; color: string; value?: string; hint: string; onClick: () => void; testId: string }) {
   return (
-    <div className="mb-3">
-      <h2 className="font-semibold">{title}</h2>
-      <p className="text-xs text-muted">{hint}</p>
+    <button type="button" className="v4-metric hov" onClick={onClick} data-testid={testId} aria-label={value ? `${label}: ${value} — mở danh sách` : label}>
+      <span className="v4-metric-label">
+        <IconBadge icon={icon} color={color} small />
+        {label}
+      </span>
+      {value === undefined ? <Skeleton className="h-7 w-28" /> : <b className="money !text-left">{value}</b>}
+      <small>{hint}</small>
+    </button>
+  );
+}
+
+/** Danh sách nguồn tiền + tổng cộng (dùng chung Tổng quan và Tài khoản). */
+export function SourcesList({
+  accounts,
+  total,
+  lookups,
+  hidden,
+  onOpen,
+  showOpening,
+}: {
+  accounts?: AccountBalance[];
+  total?: string | null;
+  lookups: Lookups;
+  hidden: boolean;
+  onOpen: (a: AccountBalance) => void;
+  /** Màn Tài khoản: thêm số dư ban đầu và quy đổi về tiền chính. */
+  showOpening?: boolean;
+}) {
+  if (!accounts) return <LoadingBlock rows={3} />;
+  if (!accounts.length) return <div className="v4-empty">Chưa có nguồn tiền</div>;
+  const base = currencyInfo(lookups.settings.baseCurrency, lookups.currencies);
+  return (
+    <div className="mt-2.5">
+      {accounts.map((a, i) => (
+        <button key={a.id} type="button" className="v4-item" onClick={() => onOpen(a)} data-testid="account-row">
+          <IconBadge icon={accountIcon(a.type, a.icon)} color={a.color ?? SERIES[i % SERIES.length]} />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <b>{a.name}</b>
+            <small>
+              {ACCOUNT_TYPE_LABEL[a.type] ?? "Khác"}
+              {a.currencyCode !== base.code ? ` · ${a.currencyCode}` : ""}
+              {!a.includeInTotal ? " · Ngoài tổng" : ""}
+              {a.isArchived ? " · Đã lưu trữ" : ""}
+              {showOpening ? ` · Ban đầu ${money(a.openingBalance, currencyInfo(a.currencyCode, lookups.currencies), hidden)}` : ""}
+            </small>
+          </span>
+          <span className="shrink-0 text-right">
+            <strong className={a.balance.startsWith("-") ? "text-expense" : ""}>{money(a.balance, currencyInfo(a.currencyCode, lookups.currencies), hidden)}</strong>
+            {showOpening && a.currencyCode !== base.code && a.balanceInBase && <small>≈ {money(a.balanceInBase, base, hidden)}</small>}
+          </span>
+          <Icon name="right" size={14} className="shrink-0 text-muted" />
+        </button>
+      ))}
+      {total != null && (
+        <div className="mt-[18px] flex items-center justify-between gap-3 font-bold">
+          <span>Tổng cộng</span>
+          <span className="money" data-testid="sources-total">
+            {money(total, base, hidden)}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
 
-function DeltaText({ pct }: { pct: number }) {
-  const sign = pct > 0 ? "+" : "";
-  const formatted = `${sign}${pct.toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
-  return <span className="mt-0.5 block text-[11px] text-muted">{formatted} so với kỳ trước</span>;
+export function CashFlowPanel({
+  m,
+  cur,
+  hidden,
+  trends,
+  onOpen,
+}: {
+  scope: FinanceScope;
+  m: string;
+  cur: CurrencyInfo;
+  hidden: boolean;
+  trends: ReturnType<typeof useTrends>;
+  onOpen: (f: TxnFilters) => void;
+}) {
+  return (
+    <Panel title="Dòng tiền" sub={trends.data ? cashFlowSub(trends.data.points, cur) : "6 tháng gần nhất"} action={<CashFlowLegend />}>
+      {trends.isPending ? (
+        <div className="mt-4">
+          <LoadingBlock rows={4} />
+        </div>
+      ) : trends.isError ? (
+        <ErrorState error={trends.error} onRetry={() => trends.refetch()} />
+      ) : (
+        <CashFlowChart points={trends.data.points} cur={cur} activeKey={m} hidden={hidden} onSelect={(key, type) => onOpen({ period: { kind: "month", key }, ...(type ? { type } : { noTransfers: true }) })} />
+      )}
+    </Panel>
+  );
+}
+
+export function DonutPanel({
+  s,
+  cur,
+  hidden,
+  label,
+  onSlice,
+  onTotal,
+  onDetail,
+}: {
+  s?: { topExpenseCategories: ExpenseSlice[]; expense: string };
+  cur: CurrencyInfo;
+  hidden: boolean;
+  label: string;
+  onSlice: (x: ExpenseSlice) => void;
+  onTotal: () => void;
+  onDetail?: () => void;
+}) {
+  return (
+    <Panel title="Cơ cấu chi" sub={label} action={onDetail ? <LinkButton onClick={onDetail}>Chi tiết</LinkButton> : undefined}>
+      {!s ? (
+        <div className="mt-4">
+          <LoadingBlock rows={4} />
+        </div>
+      ) : s.expense === "0" || s.topExpenseCategories.length === 0 ? (
+        <div className="v4-empty">Chưa có khoản chi trong kỳ này</div>
+      ) : (
+        <ExpenseDonut slices={s.topExpenseCategories} total={s.expense} cur={cur} hidden={hidden} onSelect={onSlice} onSelectTotal={onTotal} />
+      )}
+    </Panel>
+  );
 }
