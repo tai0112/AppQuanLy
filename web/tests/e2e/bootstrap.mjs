@@ -59,6 +59,9 @@ const users = {
   p: await user("p", "Người dùng hũ tiết kiệm"),
   planadmin: await user("planadmin", "Admin xem kế hoạch"),
   np: await user("np", "Người dùng không có kế hoạch"),
+  // Đợt D: BJ chỉ có quyền Định mức + Hũ (KHÔNG có Giao dịch); BIG số tiền 15 chữ số + tên nguồn dài
+  bj: await user("bj", "Người dùng chỉ có kế hoạch"),
+  big: await user("big", "Người dùng số tiền mười lăm chữ số có tên hiển thị rất dài để thử bố cục"),
 };
 
 // Bootstrap: gán vai trò ADMIN cho tài khoản quản trị gốc trực tiếp trong CSDL thử (ADMIN không có quyền dữ liệu người dùng)
@@ -88,6 +91,7 @@ for (const [code, name, codes] of [
   ["E2E_QLND_" + run, "E2E quản lý tài khoản", ["QUAN_TRI.NGUOI_DUNG"]],
   ["E2E_KH_" + run, "E2E xem kế hoạch người dùng", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_NGAN_SACH_XEM", "QUAN_TRI.DU_LIEU_HU_XEM"]],
   ["E2E_GD_" + run, "E2E chỉ giao dịch", ["TAI_CHINH.GIAO_DICH"]],
+  ["E2E_KHCN_" + run, "E2E chỉ kế hoạch cá nhân", ["TAI_CHINH.DINH_MUC", "TAI_CHINH.HU_TIET_KIEM"]],
 ]) {
   const id = await call("POST", "/admin/roles", { code, name, description: "Vai trò kiểm thử", isActive: true, isDefault: false }, admin.accessToken);
   await call("PUT", `/admin/roles/${id}/operations`, { ids: codes.map(opId) }, admin.accessToken);
@@ -102,6 +106,8 @@ await call("PUT", `/admin/users/${users.creator.id}/roles`, { ids: [...rolesOf(u
 await call("PUT", `/admin/users/${users.planadmin.id}/roles`, { ids: [...rolesOf(users.planadmin), roles.KH] }, admin.accessToken);
 // NP: bỏ vai trò USER mặc định, chỉ còn quyền Giao dịch (không có Định mức / Hũ)
 await call("PUT", `/admin/users/${users.np.id}/roles`, { ids: [roles.GD] }, admin.accessToken);
+// BJ: bỏ vai trò USER mặc định, chỉ còn Định mức + Hũ (không có Giao dịch / Tài khoản / Danh mục)
+await call("PUT", `/admin/users/${users.bj.id}/roles`, { ids: [roles.KHCN] }, admin.accessToken);
 
 // Dữ liệu tài chính qua /sync/push như app (tài khoản, danh mục, giao dịch tháng hiện tại)
 async function seedFinance(u, txns) {
@@ -327,6 +333,38 @@ await push(users.p, [
 ]);
 const finP = { accountId: accP, jarId: jarP };
 
+// FX: định mức tháng "Chi FX" 400.000 — đã chi 500.000 quy đổi được (≥ 100% → vượt), 20 USD thiếu tỷ giá không cộng 1:1
+const budgetFx = randomUUID();
+await push(users.fx, [
+  { entity: "budgets", data: { id: budgetFx, name: "Chi FX", scope: 2, refId: catFx, period: 3, limitAmount: 400000, currencyCode: "VND", warnPercent: 80, isActive: true, ...meta } },
+]);
+
+// BJ (chỉ quyền Kế hoạch): dữ liệu dựng như app — một nguồn, một danh mục chi, một khoản chi, định mức tổng + hũ
+const accBj = randomUUID();
+const catBj = randomUUID();
+const budgetBj = randomUUID();
+const jarBj = randomUUID();
+await push(users.bj, [
+  { entity: "accounts", data: { id: accBj, name: "Ví BJ", type: 1, currencyCode: "VND", openingBalance: 2000000, includeInTotal: true, sortOrder: 0, isArchived: false, ...meta } },
+  { entity: "categories", data: { id: catBj, name: "Chi BJ", type: 1, sortOrder: 0, ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 1, amount: 250000, currencyCode: "VND", accountId: accBj, categoryId: catBj, occurredAt: new Date(Date.now() - 3_600_000).toISOString(), note: "Chi BJ", ...meta } },
+  { entity: "budgets", data: { id: budgetBj, name: "Tổng chi BJ", scope: 1, period: 3, limitAmount: 1000000, currencyCode: "VND", warnPercent: 80, isActive: true, ...meta } },
+  { entity: "savingsJars", data: { id: jarBj, name: "Hũ BJ", targetAmount: 5000000, currencyCode: "VND", priority: 2, ...meta } },
+]);
+
+// BIG: số tiền 15 chữ số (999.999.999.999.999 thu, 123.456.789.012.345 chi) + tên nguồn / danh mục rất dài
+const accBig = randomUUID();
+const catBigIn = randomUUID();
+const catBigOut = randomUUID();
+await push(users.big, [
+  { entity: "accounts", data: { id: accBig, name: "Tài khoản tiết kiệm dài hạn ở ngân hàng thương mại cổ phần có tên rất rất dài", type: 2, currencyCode: "VND", openingBalance: 0, includeInTotal: true, sortOrder: 0, isArchived: false, ...meta } },
+  { entity: "categories", data: { id: catBigIn, name: "Thu nhập từ hoạt động kinh doanh và đầu tư dài hạn", type: 2, sortOrder: 0, ...meta } },
+  { entity: "categories", data: { id: catBigOut, name: "Chi phí đầu tư bất động sản và các dự án dài hạn khác", type: 1, sortOrder: 1, ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 2, amount: 999999999999999, currencyCode: "VND", accountId: accBig, categoryId: catBigIn, occurredAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), note: "Thu cực lớn mười lăm chữ số", ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 1, amount: 123456789012345, currencyCode: "VND", accountId: accBig, categoryId: catBigOut, occurredAt: new Date(Date.now() - 3_600_000).toISOString(), note: "Chi cực lớn mười lăm chữ số", ...meta } },
+]);
+const finX = { fxBudgetId: budgetFx, bjBudgetId: budgetBj, bjJarId: jarBj };
+
 for (const u of Object.values(users)) delete u.token;
-writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH, finD, finP }, null, 2));
+writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH, finD, finP, finX }, null, 2));
 console.log(`Đã dựng dữ liệu thử (run ${run}): ${Object.keys(users).length} tài khoản, vai trò ${Object.keys(roles).join("/")}`);
