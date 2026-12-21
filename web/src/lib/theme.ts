@@ -1,6 +1,6 @@
 export const THEME_COOKIE = "lt_theme_v3";
 
-export type ThemePalette = "turquoise" | "midnight" | "pastel-pink" | "lavender" | "ocean";
+export type ThemePalette = "iris" | "turquoise" | "midnight" | "pastel-pink" | "ocean";
 export type ThemeMode = "system" | "light" | "dark";
 
 export interface ThemePref {
@@ -9,17 +9,27 @@ export interface ThemePref {
   customHex: string | null;
 }
 
+/** Mặc định V4: Tím Iris · Sáng. Lựa chọn đã lưu (cookie) luôn được giữ nguyên. */
 export const DEFAULT_THEME: ThemePref = {
-  palette: "turquoise",
-  mode: "system",
+  palette: "iris",
+  mode: "light",
   customHex: null,
 };
+
+/** Khoá cũ → khoá mới (chỉ đọc; không ghi đè cookie người dùng đã lưu). "lavender" (Tím lavender V3) hiển thị thành Tím Iris. */
+export const LEGACY_PALETTES: Readonly<Record<string, ThemePalette>> = { lavender: "iris" };
 
 export interface PaletteMeta {
   id: ThemePalette;
   name: string;
   description: string;
+  /** Nút chính / màu nhấn ở chế độ sáng. */
   lightAccent: string;
+  /** Cột thu (biểu đồ) ở chế độ sáng. */
+  bar: string;
+  /** Thanh bên tối (cả hai chế độ). */
+  nav: string;
+  /** Màu nhấn + cột thu ở chế độ tối. */
   darkAccent: string;
   lightBg: string;
   darkBg: string;
@@ -27,68 +37,19 @@ export interface PaletteMeta {
   darkBalance: string;
 }
 
+/** Bảng themes của mẫu LinTin_Web_V4_Preview.html: [tên, nhấn, cột, thanh bên, nền, nhấn tối]. */
 export const PALETTES: readonly PaletteMeta[] = [
-  {
-    id: "turquoise",
-    name: "Ngọc lam",
-    description: "Mặc định · Dịu mắt, cân bằng",
-    lightAccent: "#087565",
-    darkAccent: "#5EE4C2",
-    lightBg: "#F3F7F6",
-    darkBg: "#0C1919",
-    lightBalance: "#0B4845",
-    darkBalance: "#0E5A55",
-  },
-  {
-    id: "midnight",
-    name: "Midnight",
-    description: "Xanh đêm · Tập trung cao",
-    lightAccent: "#385BC2",
-    darkAccent: "#9DBAFF",
-    lightBg: "#F2F5FC",
-    darkBg: "#090F20",
-    lightBalance: "#172E60",
-    darkBalance: "#172E60",
-  },
-  {
-    id: "pastel-pink",
-    name: "Hồng pastel",
-    description: "Ấm áp · Nhẹ nhàng",
-    lightAccent: "#A6366B",
-    darkAccent: "#FFABCF",
-    lightBg: "#FFF5F9",
-    darkBg: "#21141F",
-    lightBalance: "#733152",
-    darkBalance: "#733152",
-  },
-  {
-    id: "lavender",
-    name: "Tím lavender",
-    description: "Thanh lịch · Hiện đại",
-    lightAccent: "#6947BC",
-    darkAccent: "#C7B3FF",
-    lightBg: "#F7F5FC",
-    darkBg: "#181428",
-    lightBalance: "#473278",
-    darkBalance: "#473278",
-  },
-  {
-    id: "ocean",
-    name: "Xanh biển",
-    description: "Khoáng đạt · Sáng rõ",
-    lightAccent: "#0868A1",
-    darkAccent: "#88D5FF",
-    lightBg: "#F1F8FC",
-    darkBg: "#0A1824",
-    lightBalance: "#103F60",
-    darkBalance: "#103F60",
-  },
+  { id: "iris", name: "Tím Iris", description: "Mặc định · Thanh lịch, hiện đại", lightAccent: "#6748C9", bar: "#8768EB", nav: "#201C38", darkAccent: "#BCA9FF", lightBg: "#F5F5FB", darkBg: "#12131F", lightBalance: "#292351", darkBalance: "#292351" },
+  { id: "turquoise", name: "Ngọc lam", description: "Dịu mắt · Cân bằng", lightAccent: "#087563", bar: "#139B85", nav: "#112F31", darkAccent: "#67E7CA", lightBg: "#F2F7F5", darkBg: "#12131F", lightBalance: "#112F31", darkBalance: "#112F31" },
+  { id: "midnight", name: "Midnight", description: "Xanh đêm · Tập trung cao", lightAccent: "#3650B4", bar: "#5878E7", nav: "#101B36", darkAccent: "#A1BAFF", lightBg: "#F0F4FC", darkBg: "#12131F", lightBalance: "#101B36", darkBalance: "#101B36" },
+  { id: "pastel-pink", name: "Hồng pastel", description: "Ấm áp · Nhẹ nhàng", lightAccent: "#AC3C70", bar: "#D9699C", nav: "#3B2036", darkAccent: "#FFABD2", lightBg: "#FFF5F9", darkBg: "#12131F", lightBalance: "#3B2036", darkBalance: "#3B2036" },
+  { id: "ocean", name: "Xanh biển", description: "Khoáng đạt · Sáng rõ", lightAccent: "#10699E", bar: "#298ECB", nav: "#102D44", darkAccent: "#8AD7FF", lightBg: "#F2F8FC", darkBg: "#12131F", lightBalance: "#102D44", darkBalance: "#102D44" },
 ] as const;
 
 export const THEME_MODES: readonly { id: ThemeMode; label: string }[] = [
-  { id: "system", label: "Theo thiết bị" },
   { id: "light", label: "Sáng" },
   { id: "dark", label: "Tối" },
+  { id: "system", label: "Theo thiết bị" },
 ] as const;
 
 const PALETTE_SET = new Set<string>(PALETTES.map((p) => p.id));
@@ -110,7 +71,8 @@ export function parseThemeCookie(raw?: string | null): ThemePref {
     const decoded = decodeURIComponent(raw.trim());
     const parts = decoded.split("|");
     if (parts[0] !== "v1") return DEFAULT_THEME;
-    const palette = PALETTE_SET.has(parts[1] ?? "") ? (parts[1] as ThemePalette) : DEFAULT_THEME.palette;
+    const key = parts[1] ?? "";
+    const palette = PALETTE_SET.has(key) ? (key as ThemePalette) : (LEGACY_PALETTES[key] ?? DEFAULT_THEME.palette);
     const mode = MODE_SET.has(parts[2] ?? "") ? (parts[2] as ThemeMode) : DEFAULT_THEME.mode;
     const customHex = normalizeHex(parts[3]);
     return { palette, mode, customHex };
@@ -120,7 +82,7 @@ export function parseThemeCookie(raw?: string | null): ThemePref {
 }
 
 export function serializeThemeCookie(pref: ThemePref): string {
-  const palette = PALETTE_SET.has(pref.palette) ? pref.palette : DEFAULT_THEME.palette;
+  const palette = PALETTE_SET.has(pref.palette) ? pref.palette : (LEGACY_PALETTES[pref.palette] ?? DEFAULT_THEME.palette);
   const mode = MODE_SET.has(pref.mode) ? pref.mode : DEFAULT_THEME.mode;
   const hex = normalizeHex(pref.customHex);
   return hex ? `v1|${palette}|${mode}|${hex}` : `v1|${palette}|${mode}`;
@@ -173,15 +135,17 @@ export function computeCustomHexVars(hex: string, effectiveMode: "light" | "dark
   const tint = effectiveMode === "light" ? mixHex(norm, "#FFFFFF", 0.14) : mixHex(norm, "#000000", 0.28);
 
   return {
-    "--color-brand-50": tint,
-    "--color-brand-100": effectiveMode === "light" ? mixHex(norm, "#FFFFFF", 0.22) : mixHex(norm, "#FFFFFF", 0.82),
-    "--color-brand-500": btnBg,
-    "--color-brand-600": btnBg,
-    "--color-brand-700": btnHover,
+    "--brand-50": tint,
+    "--brand-100": effectiveMode === "light" ? mixHex(norm, "#FFFFFF", 0.22) : mixHex(norm, "#FFFFFF", 0.82),
+    "--brand-500": btnBg,
+    "--brand-600": btnBg,
+    "--brand-700": btnHover,
     "--brand-fg": btnFg,
     "--balance": balance,
     "--balance-end": mixHex(balance, "#000000", 0.82),
     "--focus-ring": btnBg,
+    "--bar": effectiveMode === "light" ? mixHex(norm, "#FFFFFF", 0.82) : btnBg,
+    "--hero": norm,
   };
 }
 
@@ -191,11 +155,12 @@ export function computeCustomHexVars(hex: string, effectiveMode: "light" | "dark
 export const THEME_INIT_SCRIPT = `(() => {
   try {
     var m = document.cookie.match(/(?:^|; )lt_theme_v3=([^;]+)/);
-    var p = "turquoise", mode = "system", hex = null;
+    var p = "iris", mode = "light", hex = null;
     if (m) {
       var parts = decodeURIComponent(m[1]).split("|");
       if (parts[0] === "v1") {
-        if (/^(turquoise|midnight|pastel-pink|lavender|ocean)$/.test(parts[1] || "")) p = parts[1];
+        if (/^(iris|turquoise|midnight|pastel-pink|ocean)$/.test(parts[1] || "")) p = parts[1];
+        else if (parts[1] === "lavender") p = "iris";
         if (/^(system|light|dark)$/.test(parts[2] || "")) mode = parts[2];
         if (/^#[0-9a-fA-F]{6}$/.test(parts[3] || "")) hex = parts[3].toUpperCase();
       }
@@ -207,14 +172,13 @@ export const THEME_INIT_SCRIPT = `(() => {
     el.setAttribute("data-mode", mode);
     el.setAttribute("data-effective-mode", eff);
     var colors = {
-      turquoise: { light: "#F3F7F6", dark: "#0C1919" },
-      midnight: { light: "#F2F5FC", dark: "#090F20" },
-      "pastel-pink": { light: "#FFF5F9", dark: "#21141F" },
-      lavender: { light: "#F7F5FC", dark: "#181428" },
-      ocean: { light: "#F1F8FC", dark: "#0A1824" }
+      iris: "#F5F5FB",
+      turquoise: "#F2F7F5",
+      midnight: "#F0F4FC",
+      "pastel-pink": "#FFF5F9",
+      ocean: "#F2F8FC"
     };
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta && colors[p]) meta.setAttribute("content", colors[p][eff]);
+    if (meta && colors[p]) meta.setAttribute("content", eff === "dark" ? "#12131F" : colors[p]);
   } catch (e) {}
 })();`;
-

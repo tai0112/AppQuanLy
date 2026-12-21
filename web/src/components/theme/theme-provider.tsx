@@ -26,15 +26,23 @@ interface ThemeContextValue {
 const ThemeCtx = createContext<ThemeContextValue | null>(null);
 
 const CUSTOM_VAR_KEYS = [
+  // Khoá cũ (V3) — vẫn gỡ nếu còn sót trên phần tử gốc
   "--color-brand-50",
   "--color-brand-100",
   "--color-brand-500",
   "--color-brand-600",
   "--color-brand-700",
+  "--brand-50",
+  "--brand-100",
+  "--brand-500",
+  "--brand-600",
+  "--brand-700",
   "--brand-fg",
   "--balance",
   "--balance-end",
   "--focus-ring",
+  "--bar",
+  "--hero",
 ];
 
 function applyDomTheme(pref: ThemePref, sysDark: boolean): "light" | "dark" {
@@ -54,6 +62,7 @@ function applyDomTheme(pref: ThemePref, sysDark: boolean): "light" | "dark" {
 
   const meta = getPaletteMeta(pref.palette);
   const themeColor = eff === "dark" ? meta.darkBg : meta.lightBg;
+  el.style.colorScheme = eff;
   let tag = document.querySelector('meta[name="theme-color"]');
   if (!tag) {
     tag = document.createElement("meta");
