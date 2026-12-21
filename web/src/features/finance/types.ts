@@ -41,6 +41,7 @@ export interface AccountBalance {
   includeInTotal: boolean;
   isArchived: boolean;
   color?: string | null;
+  icon?: string | null;
 }
 export interface Summary {
   from: string;
@@ -79,6 +80,44 @@ export interface Trends {
   baseCurrency: string;
   monthStartDay: number;
   points: TrendPoint[];
+  missingRateCurrencies: string[];
+  computedAt: string;
+}
+export interface WeekBucket {
+  /** Ngày địa phương "YYYY-MM-DD" (gồm cả hai đầu). */
+  firstDay: string;
+  lastDay: string;
+  from: string;
+  toExclusive: string;
+  income: string;
+  expense: string;
+  count: number;
+}
+export interface AccountFlow {
+  accountId: string;
+  name: string;
+  type: number;
+  icon?: string | null;
+  color?: string | null;
+  isArchived: boolean;
+  includeInTotal: boolean;
+  income: string;
+  expense: string;
+  count: number;
+}
+/** finance/breakdown: chi theo đoạn 7 ngày từ đầu kỳ + theo nguồn tiền (tổng hợp trên máy chủ, toàn bộ kỳ). */
+export interface Breakdown {
+  from: string;
+  toExclusive: string;
+  baseCurrency: string;
+  income: string;
+  expense: string;
+  net: string;
+  count: number;
+  incomeCount: number;
+  expenseCount: number;
+  weeks: WeekBucket[];
+  accounts: AccountFlow[];
   missingRateCurrencies: string[];
   computedAt: string;
 }

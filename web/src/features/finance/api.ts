@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { bff, bffBlob } from "@/lib/bff";
 import { userTimeZone } from "@/lib/format";
-import type { FinanceScope, Lookups, Summary, Trends, Txn, TxnImage, TxnPage } from "./types";
+import type { Breakdown, FinanceScope, Lookups, Summary, Trends, Txn, TxnImage, TxnPage } from "./types";
 
 export const basePath = (s: FinanceScope) => (s.kind === "me" ? "/me" : `/admin/data/users/${s.ownerId}`);
 const access = (s: FinanceScope) => (s.kind === "admin" ? s.accessId : null);
@@ -25,6 +25,17 @@ export function useSummary(scope: FinanceScope, from: Date, to: Date, enabled = 
       bff<Summary>(`${basePath(scope)}/finance/summary`, { query: { from: from.toISOString(), toExclusive: to.toISOString(), tz: userTimeZone() }, accessId: access(scope), signal }),
     enabled,
     refetchInterval: 120_000, // làm mới có giới hạn (dữ liệu có thể đổi từ app)
+  });
+}
+
+/** Phân tích kỳ: chi theo tuần (đoạn 7 ngày từ đầu kỳ) + theo nguồn tiền, tổng hợp trên máy chủ. */
+export function useBreakdown(scope: FinanceScope, from: Date, to: Date, enabled = true) {
+  return useQuery({
+    queryKey: [...scopeKey(scope), "breakdown", from.toISOString(), to.toISOString()],
+    queryFn: ({ signal }) =>
+      bff<Breakdown>(`${basePath(scope)}/finance/breakdown`, { query: { from: from.toISOString(), toExclusive: to.toISOString(), tz: userTimeZone() }, accessId: access(scope), signal }),
+    enabled,
+    refetchInterval: 120_000,
   });
 }
 
@@ -64,6 +75,8 @@ export interface TxnFilter {
   categoryId?: string;
   categoryGroup?: string;
   hasImages?: boolean;
+  /** Bỏ chuyển khoản nội bộ (danh sách "mọi khoản thu và chi"). */
+  excludeTransfers?: boolean;
   q?: string;
   page: number;
   pageSize: number;
@@ -71,7 +84,7 @@ export interface TxnFilter {
 
 export function useTransactions(scope: FinanceScope, f: TxnFilter, enabled = true) {
   return useQuery({
-    queryKey: [...scopeKey(scope), "transactions", f.allTime ? "all" : `${f.from?.toISOString()}|${f.to?.toISOString()}`, f.type, f.accountId, f.categoryId, f.categoryGroup, f.hasImages, f.q, f.page, f.pageSize],
+    queryKey: [...scopeKey(scope), "transactions", f.allTime ? "all" : `${f.from?.toISOString()}|${f.to?.toISOString()}`, f.type, f.accountId, f.categoryId, f.categoryGroup, f.hasImages, f.excludeTransfers, f.q, f.page, f.pageSize],
     queryFn: ({ signal }) =>
       bff<TxnPage>(`${basePath(scope)}/transactions`, {
         query: {
@@ -83,6 +96,7 @@ export function useTransactions(scope: FinanceScope, f: TxnFilter, enabled = tru
           categoryId: f.categoryId,
           categoryGroup: f.categoryGroup,
           hasImages: f.hasImages ? "true" : undefined,
+          excludeTransfers: f.excludeTransfers ? "true" : undefined,
           q: f.q,
           page: f.page,
           pageSize: f.pageSize,
@@ -96,6 +110,28 @@ export function useTransactions(scope: FinanceScope, f: TxnFilter, enabled = tru
     refetchInterval: 120_000,
   });
 }
+
+/** Một trang giao dịch theo bộ lọc (dùng cho xuất CSV toàn bộ trang; không cache). */
+export const fetchTransactionsPage = (scope: FinanceScope, f: TxnFilter, signal?: AbortSignal) =>
+  bff<TxnPage>(`${basePath(scope)}/transactions`, {
+    query: {
+      allTime: f.allTime ? "true" : undefined,
+      from: f.allTime ? undefined : f.from?.toISOString(),
+      toExclusive: f.allTime ? undefined : f.to?.toISOString(),
+      type: f.type,
+      accountId: f.accountId,
+      categoryId: f.categoryId,
+      categoryGroup: f.categoryGroup,
+      hasImages: f.hasImages ? "true" : undefined,
+      excludeTransfers: f.excludeTransfers ? "true" : undefined,
+      q: f.q,
+      page: f.page,
+      pageSize: f.pageSize,
+      tz: userTimeZone(),
+    },
+    accessId: access(scope),
+    signal,
+  });
 
 export const getTransaction = (scope: FinanceScope, id: string) => bff<Txn>(`${basePath(scope)}/transactions/${id}`, { accessId: access(scope) });
 

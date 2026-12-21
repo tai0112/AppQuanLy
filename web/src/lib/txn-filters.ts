@@ -13,6 +13,8 @@ export interface TxnFilters {
   /** Lát "Chưa phân loại" / "Khác" của biểu đồ cơ cấu chi (cùng kỳ). */
   group?: CategoryGroup;
   hasImages?: boolean;
+  /** Chỉ thu và chi (bỏ chuyển khoản nội bộ) — mở từ "Còn lại" / "Tỷ lệ tiền còn lại". */
+  noTransfers?: boolean;
 }
 
 export const ALL_TIME: TxnFilters = { period: { kind: "all" } };
@@ -55,6 +57,7 @@ export function filtersToSearch(f: TxnFilters): URLSearchParams {
   if (f.categoryId) q.set("category", f.categoryId);
   if (f.group) q.set("group", f.group);
   if (f.hasImages) q.set("img", "1");
+  if (f.noTransfers) q.set("nt", "1");
   return q;
 }
 
@@ -71,6 +74,7 @@ export function filtersFromSearch(sp: URLSearchParams, fallback: PeriodSel): Txn
     categoryId: c && UUID.test(c) ? c : undefined,
     group: g === "uncategorized" || g === "other" ? g : undefined,
     hasImages: sp.get("img") === "1" || undefined,
+    noTransfers: sp.get("nt") === "1" || undefined,
   };
 }
 
@@ -105,6 +109,6 @@ export function resolvePeriod(p: PeriodSel, startDay: number): { from?: Date; to
 export const monthPeriod = (startDay: number): PeriodSel => ({ kind: "month", key: currentPeriodKey(startDay) });
 
 /** Có bộ lọc nào khác "toàn bộ lịch sử, mọi loại / nguồn / danh mục" không. */
-export const isFiltered = (f: TxnFilters) => f.period.kind !== "all" || !!(f.type || f.accountId || f.categoryId || f.group || f.hasImages);
+export const isFiltered = (f: TxnFilters) => f.period.kind !== "all" || !!(f.type || f.accountId || f.categoryId || f.group || f.hasImages || f.noTransfers);
 
 export const filtersKey = (f: TxnFilters) => filtersToSearch(f).toString();

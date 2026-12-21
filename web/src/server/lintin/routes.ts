@@ -34,7 +34,7 @@ export const P = {
 } as const;
 
 const range = ["from", "toExclusive", "tz"];
-const txQuery = ["from", "toExclusive", "allTime", "type", "accountId", "categoryId", "categoryGroup", "hasImages", "q", "page", "pageSize", "tz"];
+const txQuery = ["from", "toExclusive", "allTime", "type", "accountId", "categoryId", "categoryGroup", "hasImages", "excludeTransfers", "q", "page", "pageSize", "tz"];
 const trendQuery = ["end", "count", "tz"];
 const txBody = ["type", "amount", "accountId", "categoryId", "occurredAt", "note"];
 const data = "/admin/data/users/:userId";
@@ -45,6 +45,7 @@ export const routes: BffRoute[] = [
   { method: "GET", pattern: "/me/web-features" },
   { method: "GET", pattern: "/me/finance/summary", perms: [P.giaoDich], query: range },
   { method: "GET", pattern: "/me/finance/trends", perms: [P.giaoDich], query: trendQuery },
+  { method: "GET", pattern: "/me/finance/breakdown", perms: [P.giaoDich], query: range },
   { method: "GET", pattern: "/me/finance/lookups", perms: [P.giaoDich] },
   { method: "GET", pattern: "/me/finance/accounts", perms: [P.taiKhoan], query: ["tz"] },
   { method: "GET", pattern: "/me/transactions", perms: [P.giaoDich], query: txQuery },
@@ -64,6 +65,7 @@ export const routes: BffRoute[] = [
   { method: "DELETE", pattern: `${data}/access/:accessId` },
   { method: "GET", pattern: `${data}/finance/summary`, perms: [P.duLieuXem], query: range, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/trends`, perms: [P.duLieuXem], query: trendQuery, accessHeader: true },
+  { method: "GET", pattern: `${data}/finance/breakdown`, perms: [P.duLieuXem], query: range, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/lookups`, perms: [P.duLieuXem], accessHeader: true },
   { method: "GET", pattern: `${data}/transactions`, perms: [P.duLieuXem], query: txQuery, accessHeader: true },
   { method: "GET", pattern: `${data}/transactions/:id`, perms: [P.duLieuXem], accessHeader: true },

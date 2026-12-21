@@ -19,7 +19,8 @@ export function useUrlFilters(fallback: PeriodSel): [TxnFilters, (f: TxnFilters)
   const sp = useSearchParams();
   const router = useRouter();
   const path = usePathname();
-  return [filtersFromSearch(new URLSearchParams(sp.toString()), fallback), (f) => router.replace(`${path}?${filtersToSearch(f).toString()}`, { scroll: false })];
+  const back = sp.get("back") === "1" ? "&back=1" : "";
+  return [filtersFromSearch(new URLSearchParams(sp.toString()), fallback), (f) => router.replace(`${path}?${filtersToSearch(f).toString()}${back}`, { scroll: false })];
 }
 
-export const transactionsHref = (f: TxnFilters) => `/app/transactions?${filtersToSearch(f).toString()}`;
+export const transactionsHref = (f: TxnFilters, back = false) => `/app/transactions?${filtersToSearch(f).toString()}${back ? "&back=1" : ""}`;

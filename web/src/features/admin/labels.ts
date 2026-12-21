@@ -2,6 +2,7 @@ export const ACTION_LABEL: Record<string, string> = {
   open_access: "Mở phiên truy cập",
   close_access: "Đóng phiên truy cập",
   view_summary: "Xem tổng quan",
+  view_breakdown: "Xem phân tích theo tuần / nguồn tiền",
   view_lookups: "Xem nguồn tiền / danh mục",
   list_transactions: "Xem danh sách giao dịch",
   view_transaction: "Xem chi tiết giao dịch",
