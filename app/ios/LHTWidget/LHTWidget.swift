@@ -494,7 +494,7 @@ struct WidgetSizeConfigData: Equatable {
         if let slots = m["tapActionBySlot"] as? [String: Any] {
             var out: [String: String] = [:]
             for (k, v) in slots {
-                if slots.contains(k), let id = v as? String, WidgetActionCode(rawValue: id) != nil { out[k] = id }
+                if Self.slots.contains(k), let id = v as? String, WidgetActionCode(rawValue: id) != nil { out[k] = id }
             }
             c.tapActionBySlot = out
         }

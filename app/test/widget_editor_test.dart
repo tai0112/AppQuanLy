@@ -87,16 +87,52 @@ void main() {
     return [for (final b in resolveWidgetLayout(s.draft, s.size, data: WidgetData.sample()).buttons) b.actionId];
   }
 
+  testWidgets('Bảng chọn rộng trên điện thoại, đóng giữ nguyên và mặc định xóa đích riêng', (t) async {
+    await open(t, WidgetProfile.fresh(id: 'picker', name: 'Picker'));
+    t.view.physicalSize = const Size(390, 1000);
+    await settle(t);
+
+    Future<void> tapKey(String key) async {
+      final target = find.byKey(Key(key));
+      if (target.evaluate().isEmpty) {
+        final list = find.byKey(const Key('we-list'));
+        await t.scrollUntilVisible(target, 200, scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first);
+      }
+      await t.ensureVisible(target);
+      await settle(t);
+      await t.tap(target);
+      await settle(t);
+    }
+
+    await tapKey('we-btn-0');
+    final search = find.byKey(const Key('we-pick-search'));
+    expect(t.getSize(search).width, greaterThan(320));
+    await t.enterText(search, 'chup don');
+    await settle(t);
+    expect(find.byKey(const Key('we-pick-camera')), findsOneWidget);
+    await t.tap(find.byTooltip('Đóng').last);
+    await settle(t);
+    expect(previewButtons(t).first, 'expense');
+
+    await tapKey('we-tap-bg');
+    await tapKey('we-pick-income');
+    expect(st(t).cfg.defaultAction, 'income');
+    await tapKey('we-tap-bg');
+    await tapKey('we-pick-default');
+    expect(st(t).cfg.defaultAction, isNull);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('BẰNG CHỨNG qua UI: vừa nút 2 = Chụp, lớn nút 2 = Thu; nháp giữ khi đổi cỡ; chỉ ghi kho khi Lưu', (t) async {
     final p = WidgetProfile.fresh(id: 'proof', name: 'Proof');
     await t.runAsync(() async => WidgetConfigStore.save(store, [p]));
     final before = store.meta('widgetProfilesV1');
     final results = await open(t, p);
 
-    // Cỡ vừa: đổi nút 2 thành Chụp (dropdown thật)
+    // Cỡ vừa: đổi nút 2 thành Chụp
     await t.tap(find.byKey(const Key('we-btn-1')));
     await settle(t);
-    await t.tap(find.text('Chụp đơn · Tài chính').last);
+    await t.tap(find.byKey(const Key('we-pick-camera')));
     await settle(t);
     expect(previewButtons(t), ['expense', 'camera', 'income', 'event']); // hoán đổi, không trùng
     expect(find.byKey(const ValueKey('wp-button2')), findsOneWidget);

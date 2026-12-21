@@ -29,6 +29,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html
       lang="vi"
+      suppressHydrationWarning
       data-theme={pref.palette}
       data-mode={pref.mode}
       {...(explicitMode ? { "data-effective-mode": explicitMode } : {})}
