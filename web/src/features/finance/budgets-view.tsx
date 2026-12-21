@@ -12,7 +12,7 @@ import { BffError } from "@/lib/bff";
 import { currencyInfo, formatMoney, parseMoneyInput, type CurrencyInfo } from "@/lib/format";
 import { periodOf } from "@/lib/period";
 import type { TxnFilters } from "@/lib/txn-filters";
-import { scopeKey, useLookups, uuidv7 } from "./api";
+import { scopeKey, usePlanLookups, uuidv7, type PlanLookups } from "./api";
 import type { BudgetBar } from "./analysis-view";
 import { FinanceHeader, PeriodSelect } from "./finance-header";
 import { useRestoreScroll } from "./back-nav";
@@ -22,6 +22,7 @@ import {
   budgetFilter,
   budgetTitle,
   createBudget,
+  isOverBudget,
   PERIOD_LABEL,
   SCOPE_LABEL,
   sortBudgets,
@@ -32,7 +33,7 @@ import {
   type BudgetUsage,
 } from "./plan";
 import { categoryIcon, IconBadge, LinkButton, MASK, money, Panel, pctText, SERIES } from "./visual";
-import type { FinanceScope, Lookups } from "./types";
+import { canWritePlanIn, type FinanceScope } from "./types";
 
 const ddmm = (iso: string) => new Date(iso).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
 
@@ -75,13 +76,13 @@ export function useAnalysisBudgets(scope: FinanceScope, m: string, startDay: num
   return useMemo(() => (enabled && q.data ? budgetBars(q.data, m) : undefined), [enabled, q.data, m]);
 }
 
-/** Một dòng định mức (thanh tỷ lệ thật, đỏ khi vượt 100%, số tiền đầy đủ không cần rê chuột). */
-export function budgetHBar(b: BudgetBar, i: number, hidden: boolean, currencies: CurrencyInfo[] | undefined, onOpen: (f: TxnFilters) => void): HBar {
+/** Một dòng định mức (thanh tỷ lệ thật, đỏ khi đạt / vượt 100% như ứng dụng, số tiền đầy đủ không cần rê chuột). onOpen không có → chỉ đọc. */
+export function budgetHBar(b: BudgetBar, i: number, hidden: boolean, currencies: CurrencyInfo[] | undefined, onOpen: ((f: TxnFilters) => void) | undefined): HBar {
   const cur = currencyInfo(b.currencyCode, currencies);
   const spent = Number(b.spent);
   const lim = b.limit === null ? null : Number(b.limit);
   const p = lim && lim > 0 ? (spent / lim) * 100 : null;
-  const over = p !== null && p > 100;
+  const over = isOverBudget(spent, lim);
   const sub = hidden
     ? MASK
     : `${formatMoney(b.spent, cur)}${lim !== null ? ` / ${formatMoney(b.limit, cur)}` : ""}${over ? ` · Vượt ${formatMoney(String(spent - lim!), cur)}` : ""}${b.missing ? ` · ${b.missing} khoản thiếu tỷ giá` : ""}`;
@@ -94,8 +95,8 @@ export function budgetHBar(b: BudgetBar, i: number, hidden: boolean, currencies:
     color: over ? "var(--expense)" : (b.color ?? SERIES[i % SERIES.length]!),
     danger: over,
     sub,
-    ariaLabel: `${b.limit === null ? "Chưa có hạn mức" : "Ngân sách"} ${b.name}: ${hidden ? "đang ẩn" : sub} — mở các khoản chi tính vào hạn mức`,
-    onSelect: () => onOpen(b.filter),
+    ariaLabel: `${b.limit === null ? "Chưa có hạn mức" : "Ngân sách"} ${b.name}: ${hidden ? "đang ẩn" : sub}${onOpen ? " — mở các khoản chi tính vào hạn mức" : ""}`,
+    onSelect: onOpen ? () => onOpen(b.filter) : undefined,
     testId: b.testId,
   };
 }
@@ -104,7 +105,8 @@ export interface BudgetsViewProps {
   scope: FinanceScope;
   period: string;
   onPeriod: (m: string) => void;
-  onOpen: (f: TxnFilters) => void;
+  /** Mở danh sách giao dịch khớp. Không có (thiếu quyền xem giao dịch) → dòng chỉ đọc, không suy ra quyền xem giao dịch. */
+  onOpen?: (f: TxnFilters) => void;
   title?: string;
   subtitle?: ReactNode;
 }
@@ -115,13 +117,14 @@ export interface BudgetsViewProps {
  * hạn mức đó. Quản trị viên: cùng giao diện, chỉ đọc.
  */
 export function BudgetsView(props: BudgetsViewProps) {
-  const lookups = useLookups(props.scope);
+  // Không dùng /finance/lookups (cần quyền Giao dịch): chỉ ngày bắt đầu kỳ + tiền tệ theo quyền Định mức
+  const lookups = usePlanLookups(props.scope, "budgets");
   if (lookups.isPending) return <LoadingBlock rows={6} />;
   if (lookups.isError) return <ErrorState error={lookups.error} onRetry={() => lookups.refetch()} />;
   return <Inner {...props} lookups={lookups.data} />;
 }
 
-function Inner({ scope, period: m, onPeriod, onOpen, title, subtitle, lookups }: BudgetsViewProps & { lookups: Lookups }) {
+function Inner({ scope, period: m, onPeriod, onOpen, title, subtitle, lookups }: BudgetsViewProps & { lookups: PlanLookups }) {
   const [hidden] = useMask();
   const startDay = lookups.settings.monthStartDay;
   const p = useMemo(() => periodOf(m, startDay), [m, startDay]);
@@ -130,7 +133,7 @@ function Inner({ scope, period: m, onPeriod, onOpen, title, subtitle, lookups }:
   const [manage, setManage] = useState(false);
   const [editing, setEditing] = useState<BudgetUsage | "new" | null>(null);
   const [seq, setSeq] = useState(0);
-  const canWrite = scope.kind === "me";
+  const canWrite = canWritePlanIn(scope);
   const qc = useQueryClient();
   useRestoreScroll(!!q.data);
 
@@ -213,16 +216,21 @@ function Inner({ scope, period: m, onPeriod, onOpen, title, subtitle, lookups }:
           {o.topExpenses.length ? (
             <div className="mt-1" data-testid="top-expenses">
               {o.topExpenses.map((t) => {
-                const cat = lookups.categories.find((c) => c.id === t.categoryId);
-                const parent = cat?.parentId ? lookups.categories.find((c) => c.id === cat.parentId) : undefined;
+                const cat = o.categories.find((c) => c.id === t.categoryId);
+                const parent = cat?.parentId ? o.categories.find((c) => c.id === cat.parentId) : undefined;
                 const cur = currencyInfo(t.currencyCode, lookups.currencies);
+                const Row = onOpen ? "button" : "div";
                 return (
-                  <button
+                  <Row
                     key={t.id}
-                    type="button"
+                    {...(onOpen ? { type: "button" as const } : {})}
                     className="v4-item"
                     data-testid="top-expense"
-                    onClick={() => onOpen(t.categoryId ? { period: { kind: "month", key: m }, type: 1, categoryId: t.categoryId } : { period: { kind: "month", key: m }, type: 1, group: "uncategorized" })}
+                    onClick={
+                      onOpen
+                        ? () => onOpen(t.categoryId ? { period: { kind: "month", key: m }, type: 1, categoryId: t.categoryId } : { period: { kind: "month", key: m }, type: 1, group: "uncategorized" })
+                        : undefined
+                    }
                   >
                     <IconBadge icon={categoryIcon(cat?.icon ?? parent?.icon, 1)} color={cat?.color ?? parent?.color ?? "var(--expense)"} />
                     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -230,8 +238,8 @@ function Inner({ scope, period: m, onPeriod, onOpen, title, subtitle, lookups }:
                       <small>{[ddmm(t.occurredAt), t.accountName, t.note?.trim() ? (t.categoryName ?? "Chưa phân loại") : null].filter(Boolean).join(" · ")}</small>
                     </span>
                     <strong className="text-expense">{hidden ? MASK : `−${formatMoney(t.amount, cur)}`}</strong>
-                    <Icon name="right" size={14} className="shrink-0 text-muted" />
-                  </button>
+                    {onOpen && <Icon name="right" size={14} className="shrink-0 text-muted" />}
+                  </Row>
                 );
               })}
             </div>

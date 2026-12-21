@@ -85,3 +85,12 @@ export function bottomNav(codes: readonly string[]): NavItem[] {
   if (!hasAny(codes, PERSONAL_CODES)) return [];
   return personalNav.filter((n) => n.href !== "/app/categories" && hasAny(codes, n.codes));
 }
+
+/**
+ * Trang đầu của khu cá nhân theo quyền: mục đầu tiên được phép trong Tài chính → Kế hoạch → Lịch sử truy cập.
+ * Người chỉ có quyền Định mức / Hũ (không có Giao dịch) vào thẳng Ngân sách / Hũ thay vì Tổng quan (cần quyền Giao dịch).
+ */
+export function personalHome(codes: readonly string[]): string {
+  const first = [...personalNav, ...planNav].find((n) => hasAny(codes, n.codes));
+  return first?.href ?? personalHistory.href;
+}

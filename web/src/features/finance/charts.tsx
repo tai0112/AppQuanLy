@@ -221,7 +221,8 @@ export interface HBar {
   percent?: number;
   danger?: boolean;
   ariaLabel: string;
-  onSelect: () => void;
+  /** Không có → dòng chỉ đọc (vd. không có quyền xem danh sách giao dịch). */
+  onSelect?: () => void;
   testId?: string;
 }
 
@@ -232,18 +233,29 @@ export function HBarList({ items, hidden = false, empty = "Chưa có số liệu
     <div className="mt-2.5" role="list">
       {items.map((x) => {
         const width = hidden ? 40 : x.percent !== undefined ? Math.max(0, Math.min(100, x.percent)) : (Math.abs(x.value) / max) * 100;
+        const body = (
+          <>
+            <span className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate">{x.label}</span>
+              <b className={`money shrink-0 ${x.danger ? "text-expense" : ""}`}>{x.valueText}</b>
+            </span>
+            <span className="v4-track block" aria-hidden>
+              <i className={hidden ? "masked-shape" : undefined} style={{ width: `${width}%`, background: x.color }} />
+            </span>
+            {x.sub && <small className="block text-[13px] text-muted">{x.sub}</small>}
+          </>
+        );
         return (
           <div role="listitem" key={x.key}>
-            <button type="button" className="v4-barrow hov" onClick={x.onSelect} aria-label={x.ariaLabel} data-testid={x.testId}>
-              <span className="flex items-center justify-between gap-3">
-                <span className="min-w-0 truncate">{x.label}</span>
-                <b className={`money shrink-0 ${x.danger ? "text-expense" : ""}`}>{x.valueText}</b>
-              </span>
-              <span className="v4-track block" aria-hidden>
-                <i className={hidden ? "masked-shape" : undefined} style={{ width: `${width}%`, background: x.color }} />
-              </span>
-              {x.sub && <small className="block text-[13px] text-muted">{x.sub}</small>}
-            </button>
+            {x.onSelect ? (
+              <button type="button" className="v4-barrow hov" onClick={x.onSelect} aria-label={x.ariaLabel} data-testid={x.testId}>
+                {body}
+              </button>
+            ) : (
+              <div className="v4-barrow" aria-label={x.ariaLabel} data-testid={x.testId}>
+                {body}
+              </div>
+            )}
           </div>
         );
       })}

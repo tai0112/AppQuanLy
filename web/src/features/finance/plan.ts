@@ -36,7 +36,7 @@ export interface BudgetUsage {
   remaining: string;
   /** Đã chi / hạn mức × 100 (null khi hạn mức ≤ 0). */
   ratio: number | null;
-  /** Vượt hạn mức (> 100%). */
+  /** Đạt / vượt hạn mức (≥ 100%, như ứng dụng). */
   over: boolean;
   warning: boolean;
   warnPercent: number;
@@ -167,7 +167,17 @@ export function budgetFilter(b: Pick<BudgetUsage, "scope" | "refId" | "periodKey
     type: 1,
     categoryId: b.scope === 2 && b.refId ? b.refId : undefined,
     accountId: b.scope === 3 && b.refId ? b.refId : undefined,
+    // Danh sách hiển thị tổng theo quy tắc hạn mức (khoản thiếu tỷ giá không cộng, gắn nhãn riêng)
+    budget: true,
   };
+}
+
+/**
+ * Đã vượt hạn mức: hạn mức > 0 và đã chi ≥ hạn mức — khớp ứng dụng (budgets.dart `pct >= 1` → "Vượt …", logic.dart `pct >= 100` → "Đã vượt")
+ * và máy chủ (FinanceQueryService.IsOver). Hạn mức ≤ 0 / chưa có → không bao giờ "vượt".
+ */
+export function isOverBudget(spent: number, limit: number | null | undefined): boolean {
+  return limit != null && limit > 0 && spent >= limit;
 }
 
 export const PERIOD_LABEL: Record<number, string> = { 1: "Mỗi ngày", 2: "Mỗi tuần", 3: "Mỗi tháng", 4: "Mỗi năm" };

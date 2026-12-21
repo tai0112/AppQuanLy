@@ -13,7 +13,7 @@ import { FinanceHeader, PeriodSelect } from "./finance-header";
 import { TransactionForm } from "./transaction-form";
 import { TransactionDetail } from "./transaction-detail";
 import { useRestoreScroll } from "./back-nav";
-import { accountIcon, ACCOUNT_TYPE_LABEL, categoryIcon, IconBadge, LinkButton, MASK, money, Panel, SERIES } from "./visual";
+import { accountIcon, Breakable, ACCOUNT_TYPE_LABEL, categoryIcon, IconBadge, LinkButton, MASK, money, Panel, SERIES } from "./visual";
 import { canCreateIn, type AccountBalance, type ExpenseSlice, type FinanceScope, type Lookups, type Txn } from "./types";
 
 export interface OverviewProps {
@@ -83,7 +83,24 @@ const ddmm = (iso: string) => {
 };
 
 /** Một dòng giao dịch (gần đây / danh sách): icon danh mục, tên, ảnh, ngày · nguồn, số tiền ±. */
-export function TxnRow({ t, lookups, hidden, onClick, accountId, extra }: { t: Txn; lookups: Lookups; hidden: boolean; onClick: () => void; accountId?: string; extra?: ReactNode }) {
+export function TxnRow({
+  t,
+  lookups,
+  hidden,
+  onClick,
+  accountId,
+  extra,
+  rateMissing,
+}: {
+  t: Txn;
+  lookups: Lookups;
+  hidden: boolean;
+  onClick: () => void;
+  accountId?: string;
+  extra?: ReactNode;
+  /** Khoản thiếu tỷ giá (máy chủ đánh dấu): gắn nhãn để biết vì sao tổng hạn mức / tổng quy đổi không gồm nó. */
+  rateMissing?: boolean;
+}) {
   const cat = t.categoryId ? lookups.categories.find((c) => c.id === t.categoryId) : undefined;
   const parent = cat?.parentId ? lookups.categories.find((c) => c.id === cat.parentId) : undefined;
   const color = t.type === 3 ? "var(--brand-600)" : (cat?.color ?? parent?.color ?? (t.type === 2 ? "var(--income)" : "var(--expense)"));
@@ -108,6 +125,11 @@ export function TxnRow({ t, lookups, hidden, onClick, accountId, extra }: { t: T
         {!t.editable && (
           <span className="ml-1 inline-flex align-middle text-muted" title={t.lockedReason ?? "Sửa trên ứng dụng"} aria-label={`Khoá: ${t.lockedReason ?? "sửa trên ứng dụng"}`}>
             <Icon name="lock" size={14} />
+          </span>
+        )}
+        {rateMissing && (
+          <span className="ml-1 inline-block rounded-md bg-amber-500/15 px-1.5 align-middle text-[11px] font-semibold text-amber-800 dark:text-amber-200" data-testid="rate-missing">
+            Thiếu tỷ giá
           </span>
         )}
         <small>{sub}</small>
@@ -269,7 +291,13 @@ function Metric({ label, icon, color, value, hint, onClick, testId }: { label: s
         <IconBadge icon={icon} color={color} small />
         {label}
       </span>
-      {value === undefined ? <Skeleton className="h-7 w-28" /> : <b className="money !text-left">{value}</b>}
+      {value === undefined ? (
+        <Skeleton className="h-7 w-28" />
+      ) : (
+        <b className="money v4-wrap-money !text-left">
+          <Breakable text={value} />
+        </b>
+      )}
       <small>{hint}</small>
     </button>
   );

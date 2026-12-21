@@ -162,15 +162,24 @@ export interface TxnPage {
   baseCurrency: string;
   missingRateCurrencies: string[];
   net: string;
+  /** Số khoản thu / chi thiếu tỷ giá trong TOÀN BỘ kết quả (thu / chi ở trên cộng chúng theo số gốc như app). */
+  missingRateCount?: number;
+  /** Tổng chỉ gồm khoản quy đổi được (cùng quy tắc "Đã chi" của định mức). */
+  incomeConverted?: string | null;
+  expenseConverted?: string | null;
+  /** Khoản thiếu tỷ giá trên trang này (gắn nhãn dòng). */
+  missingRateIds?: string[] | null;
 }
 
 /** Phạm vi dữ liệu: của chính mình, hoặc của một người dùng (quản trị) qua phiên truy cập. */
 export type FinanceScope =
-  | { kind: "me"; userId: string }
+  | { kind: "me"; userId: string; /** Máy chủ tắt ghi trên web (WebData:PersonalWriteEnabled = false) → ẩn nút thêm / sửa / xoá. */ readOnly?: boolean }
   | { kind: "admin"; ownerId: string; accessId: string; canEdit: boolean; canCreate: boolean; canDelete: boolean; canViewImages: boolean };
 
-export const canCreateIn = (s: FinanceScope) => s.kind === "me" || s.canCreate;
-export const canEditIn = (s: FinanceScope) => s.kind === "me" || s.canEdit;
-export const canDeleteIn = (s: FinanceScope) => s.kind === "me" || s.canDelete;
+export const canCreateIn = (s: FinanceScope) => (s.kind === "me" ? !s.readOnly : s.canCreate);
+export const canEditIn = (s: FinanceScope) => (s.kind === "me" ? !s.readOnly : s.canEdit);
+export const canDeleteIn = (s: FinanceScope) => (s.kind === "me" ? !s.readOnly : s.canDelete);
+/** Ghi Kế hoạch (định mức / hũ): chỉ cá nhân, khi máy chủ bật ghi trên web. Quản trị luôn chỉ đọc. */
+export const canWritePlanIn = (s: FinanceScope) => s.kind === "me" && !s.readOnly;
 
 export const TYPE_LABEL: Record<number, string> = { 1: "Chi", 2: "Thu", 3: "Chuyển khoản" };

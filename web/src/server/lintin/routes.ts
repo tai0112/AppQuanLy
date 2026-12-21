@@ -64,6 +64,9 @@ export const routes: BffRoute[] = [
   { method: "GET", pattern: "/me/data-audits", query: ["page", "pageSize"] },
   // Kế hoạch (đợt C): định mức + hũ. Không có trường số dư hũ — số dư chỉ đổi qua nạp / rút.
   { method: "GET", pattern: "/me/finance/budgets", perms: [P.dinhMuc], query: ["at", "tz"] },
+  // Ngày bắt đầu kỳ + tiền tệ cho màn Kế hoạch theo quyền RIÊNG (không cần / không suy ra quyền Giao dịch)
+  { method: "GET", pattern: "/me/finance/budgets/lookups", perms: [P.dinhMuc] },
+  { method: "GET", pattern: "/me/jars/lookups", perms: [P.huTietKiem] },
   { method: "POST", pattern: "/me/budgets", perms: [P.dinhMuc], body: ["id", ...budgetBody] },
   { method: "PATCH", pattern: "/me/budgets/:id", perms: [P.dinhMuc], body: ["version", ...budgetBody, "isActive"] },
   { method: "GET", pattern: "/me/jars", perms: [P.huTietKiem] },
@@ -82,6 +85,8 @@ export const routes: BffRoute[] = [
   { method: "GET", pattern: `${data}/finance/trends`, perms: [P.duLieuXem], query: trendQuery, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/breakdown`, perms: [P.duLieuXem], query: range, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/lookups`, perms: [P.duLieuXem], accessHeader: true },
+  // Tab nào có dữ liệu (đếm; định mức / hũ chỉ khi có quyền riêng — API quyết định)
+  { method: "GET", pattern: `${data}/finance/availability`, perms: [P.duLieuXem], accessHeader: true },
   // Kế hoạch của người dùng: CHỈ ĐỌC, quyền riêng (không suy ra từ quyền xem giao dịch; API kiểm tra thêm quyền xem + phiên)
   { method: "GET", pattern: `${data}/finance/budgets`, perms: [P.duLieuNganSach], query: ["at", "tz"], accessHeader: true },
   { method: "GET", pattern: `${data}/jars`, perms: [P.duLieuHu], accessHeader: true },

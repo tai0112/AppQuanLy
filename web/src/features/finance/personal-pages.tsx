@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useCallback } from "react";
+import { Suspense, useCallback, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "@/components/providers";
 import { ErrorState, LoadingBlock } from "@/components/ui/states";
 import { BffError } from "@/lib/bff";
 import { monthPeriod, type TxnFilters } from "@/lib/txn-filters";
-import { useLookups } from "./api";
+import { personalHome } from "@/lib/perms";
+import { useLookups, usePlanLookups, useWebFeatures } from "./api";
 import { OverviewView } from "./overview-view";
 import { AnalysisView } from "./analysis-view";
 import { TransactionsView } from "./transactions-view";
@@ -19,10 +20,25 @@ import { transactionsHref, useUrlFilters, useUrlPeriod } from "./url-state";
 import type { FinanceScope } from "./types";
 
 /** Các màn tài chính cá nhân: trạng thái (kỳ, bộ lọc) nằm trên URL → nút Quay lại giữ đúng ngữ cảnh. */
-function WithSettings({ children }: { children: (scope: FinanceScope, startDay: number) => React.ReactNode }) {
+/** Phạm vi cá nhân: chỉ đọc khi máy chủ tắt ghi trên web (WebData:PersonalWriteEnabled). Chưa tải / lỗi → không chặn (API vẫn kiểm tra). */
+function usePersonalScope(): FinanceScope {
   const { session } = useSession();
-  const scope: FinanceScope = { kind: "me", userId: session.userId };
+  const features = useWebFeatures(session.userId);
+  return { kind: "me", userId: session.userId, readOnly: features.data?.personalWriteEnabled === false };
+}
+
+function WithSettings({ children }: { children: (scope: FinanceScope, startDay: number) => React.ReactNode }) {
+  const scope = usePersonalScope();
   const lookups = useLookups(scope);
+  if (lookups.isPending) return <LoadingBlock rows={6} />;
+  if (lookups.isError) return <ErrorState error={lookups.error} onRetry={() => lookups.refetch()} />;
+  return <>{children(scope, lookups.data.settings.monthStartDay)}</>;
+}
+
+/** Như WithSettings cho màn Kế hoạch: ngày bắt đầu kỳ theo quyền Định mức / Hũ — KHÔNG cần quyền Giao dịch. */
+function WithPlanSettings({ kind, children }: { kind: "budgets" | "jars"; children: (scope: FinanceScope, startDay: number) => React.ReactNode }) {
+  const scope = usePersonalScope();
+  const lookups = usePlanLookups(scope, kind);
   if (lookups.isPending) return <LoadingBlock rows={6} />;
   if (lookups.isError) return <ErrorState error={lookups.error} onRetry={() => lookups.refetch()} />;
   return <>{children(scope, lookups.data.settings.monthStartDay)}</>;
@@ -57,8 +73,20 @@ function useNav() {
   };
 }
 
+/** Tổng quan cần quyền Giao dịch; thiếu quyền (vd. chỉ có Định mức / Hũ) → chuyển sang trang đầu được phép, không gọi API Giao dịch. */
+function RedirectHome() {
+  const { session } = useSession();
+  const router = useRouter();
+  const to = personalHome(session.codes);
+  useEffect(() => {
+    if (to !== "/app") router.replace(to);
+  }, [router, to]);
+  return to === "/app" ? null : <LoadingBlock rows={4} />;
+}
+
 export function PersonalOverview() {
   const { can, session } = useSession();
+  if (!can("TAI_CHINH.GIAO_DICH")) return <RedirectHome />;
   return suspended(
     <WithSettings>
       {(scope, startDay) => <OverviewInner scope={scope} startDay={startDay} name={session.displayName} showBalances={can("TAI_CHINH.TAI_KHOAN")} />}
@@ -171,19 +199,25 @@ function AccountsInner({ scope, startDay, name }: { scope: FinanceScope; startDa
 export function PersonalBudgets() {
   const { session, can } = useSession();
   if (!can("TAI_CHINH.DINH_MUC")) return <ErrorState error={new BffError(403, "FORBIDDEN", "Chức năng Định mức chưa được cấp")} />;
-  return suspended(<WithSettings>{(scope, startDay) => <BudgetsInner scope={scope} startDay={startDay} name={session.displayName} />}</WithSettings>);
+  return suspended(<WithPlanSettings kind="budgets">{(scope, startDay) => <BudgetsInner scope={scope} startDay={startDay} name={session.displayName} />}</WithPlanSettings>);
 }
 
 function BudgetsInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
   const [m, setM] = useUrlPeriod(startDay);
   const nav = useNav();
-  return <BudgetsView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Ngân sách" subtitle={name} />;
+  const { can } = useSession();
+  // Danh sách khoản chi chỉ khi có quyền Giao dịch (không suy ra quyền xem giao dịch từ quyền Định mức)
+  return <BudgetsView scope={scope} period={m} onPeriod={setM} onOpen={can("TAI_CHINH.GIAO_DICH") ? nav.open : undefined} title="Ngân sách" subtitle={name} />;
 }
 
 /** Hũ tiết kiệm (TAI_CHINH.HU_TIET_KIEM). */
 export function PersonalJars() {
   const { session, can } = useSession();
   if (!can("TAI_CHINH.HU_TIET_KIEM")) return <ErrorState error={new BffError(403, "FORBIDDEN", "Chức năng Hũ tiết kiệm chưa được cấp")} />;
-  const scope: FinanceScope = { kind: "me", userId: session.userId };
-  return <JarsView scope={scope} title="Hũ tiết kiệm" subtitle={session.displayName} />;
+  return <JarsInner name={session.displayName} />;
+}
+
+function JarsInner({ name }: { name: string }) {
+  const scope = usePersonalScope();
+  return <JarsView scope={scope} title="Hũ tiết kiệm" subtitle={name} />;
 }

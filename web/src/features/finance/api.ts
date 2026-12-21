@@ -3,7 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { bff, bffBlob } from "@/lib/bff";
 import { userTimeZone } from "@/lib/format";
-import type { Breakdown, FinanceScope, Lookups, Summary, Trends, Txn, TxnImage, TxnPage } from "./types";
+import type { CurrencyInfo } from "@/lib/format";
+import type { Breakdown, FinanceScope, FinanceSettings, Lookups, Summary, Trends, Txn, TxnImage, TxnPage } from "./types";
 
 export const basePath = (s: FinanceScope) => (s.kind === "me" ? "/me" : `/admin/data/users/${s.ownerId}`);
 const access = (s: FinanceScope) => (s.kind === "admin" ? s.accessId : null);
@@ -14,6 +15,53 @@ export function useLookups(scope: FinanceScope) {
   return useQuery({
     queryKey: [...scopeKey(scope), "lookups"],
     queryFn: ({ signal }) => bff<Lookups>(`${basePath(scope)}/finance/lookups`, { accessId: access(scope), signal }),
+    staleTime: 60_000,
+  });
+}
+
+/** Dữ liệu tối thiểu cho màn Kế hoạch: ngày bắt đầu kỳ + tiền tệ (không cần quyền Giao dịch). */
+export interface PlanLookups {
+  settings: FinanceSettings;
+  currencies: CurrencyInfo[];
+}
+
+/**
+ * Cá nhân: /me/finance/budgets/lookups (quyền Định mức) hoặc /me/jars/lookups (quyền Hũ) — KHÔNG gọi /me/finance/lookups (cần quyền Giao dịch).
+ * Quản trị: lookups của chủ dữ liệu qua phiên (trang quản trị luôn cần quyền xem dữ liệu).
+ */
+export function usePlanLookups(scope: FinanceScope, kind: "budgets" | "jars") {
+  return useQuery({
+    queryKey: [...scopeKey(scope), "plan-lookups", scope.kind === "me" ? kind : "admin"],
+    queryFn: async ({ signal }): Promise<PlanLookups> => {
+      if (scope.kind === "me") return bff<PlanLookups>(kind === "budgets" ? "/me/finance/budgets/lookups" : "/me/jars/lookups", { signal });
+      const l = await bff<Lookups>(`${basePath(scope)}/finance/lookups`, { accessId: scope.accessId, signal });
+      return { settings: l.settings, currencies: l.currencies };
+    },
+    staleTime: 60_000,
+  });
+}
+
+/** Cờ tính năng web của máy chủ (ghi cá nhân). Lỗi / chưa tải → coi như bật (máy chủ vẫn kiểm tra lại mỗi lần ghi). */
+export function useWebFeatures(userId: string) {
+  return useQuery({
+    queryKey: ["me", userId, "web-features"],
+    queryFn: ({ signal }) => bff<{ personalWriteEnabled: boolean }>("/me/web-features", { signal }),
+    staleTime: 60_000,
+  });
+}
+
+/** Quản trị: tab nào của người đang xem có dữ liệu (null = không có quyền xem phần đó). */
+export interface DataAvailability {
+  transactionCount: number;
+  budgetCount: number | null;
+  jarCount: number | null;
+}
+
+export function useAvailability(scope: FinanceScope) {
+  return useQuery({
+    queryKey: [...scopeKey(scope), "availability"],
+    queryFn: ({ signal }) => bff<DataAvailability>(`${basePath(scope)}/finance/availability`, { accessId: access(scope), signal }),
+    enabled: scope.kind === "admin",
     staleTime: 60_000,
   });
 }

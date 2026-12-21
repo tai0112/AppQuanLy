@@ -76,7 +76,8 @@ function Inner({ scope, filters: f, onFilters, ownerLabel, lookups, title, subti
   const [delBusy, setDelBusy] = useState(false);
   const [delError, setDelError] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const set = (p: Partial<TxnFilters>) => onFilters({ ...f, ...p });
+  // Đổi bộ lọc thủ công → không còn là "danh sách của một hạn mức" (bỏ cách tính tổng theo hạn mức)
+  const set = (p: Partial<TxnFilters>) => onFilters({ ...f, budget: undefined, ...p });
   const admin = scope.kind === "admin";
   const images = canViewImages(scope);
 
@@ -227,9 +228,13 @@ function Inner({ scope, filters: f, onFilters, ownerLabel, lookups, title, subti
     f.categoryId ? `Danh mục: ${cats.find((c) => c.id === f.categoryId)?.name ?? "?"}` : null,
     f.group ? (f.group === "other" ? "Nhóm Khác" : "Chưa phân loại") : null,
     f.hasImages ? "Có ảnh" : null,
+    f.budget ? "Khoản chi tính vào hạn mức" : null,
     q ? `“${q}”` : null,
   ].filter(Boolean) as string[];
   const amt = (v?: string) => (v === undefined ? "…" : hidden ? MASK : formatMoney(v, cur));
+  // Mở từ định mức: tổng Chi theo quy tắc hạn mức (chỉ phần quy đổi được) → khớp "Đã chi" của thẻ ngân sách
+  const budgetTotals = !!f.budget && d?.expenseConverted != null;
+  const missingIds = new Set(d?.missingRateIds ?? []);
   return (
     <div>
       <FinanceHeader
@@ -297,11 +302,20 @@ function Inner({ scope, filters: f, onFilters, ownerLabel, lookups, title, subti
             Thu {amt(d?.income)}
           </b>
           <b className="text-expense" data-testid="list-expense">
-            Chi {amt(d?.expense)}
+            {budgetTotals ? `Chi tính vào hạn mức ${amt(d?.expenseConverted ?? undefined)}` : `Chi ${amt(d?.expense)}`}
           </b>
           <b data-testid="list-net">{d && Number(d.net) < 0 ? `Chi vượt thu ${hidden ? MASK : formatMoney(d.net.replace(/^-/, ""), cur)}` : `Còn lại ${amt(d?.net)}`}</b>
         </div>
-        {d?.missingRateCurrencies.length ? <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">Thiếu tỷ giá {d.missingRateCurrencies.join(", ")} → cộng theo số gốc như ứng dụng.</p> : null}
+        {d?.missingRateCurrencies.length ? (
+          <p className="mt-2 text-sm text-amber-700 dark:text-amber-300" data-testid="list-missing-fx">
+            {d.missingRateCount ? `${d.missingRateCount.toLocaleString("vi-VN")} khoản ` : ""}thiếu tỷ giá {d.missingRateCurrencies.join(", ")} (gắn nhãn “Thiếu tỷ giá”) →{" "}
+            {budgetTotals
+              ? `không cộng vào tổng Chi ở trên, giống “Đã chi” của hạn mức (tính cả theo số gốc: ${amt(d.expense)}).`
+              : d.expenseConverted != null && f.type !== 2
+                ? `Thu / Chi ở trên cộng theo số gốc như ứng dụng; nếu bỏ các khoản này: Chi ${amt(d.expenseConverted)}.`
+                : "cộng theo số gốc như ứng dụng."}
+          </p>
+        ) : null}
 
         <div className={`mt-2.5 ${list.isFetching ? "opacity-70 transition-opacity" : "transition-opacity"}`}>
           {list.isPending ? (
@@ -321,7 +335,7 @@ function Inner({ scope, filters: f, onFilters, ownerLabel, lookups, title, subti
           ) : (
             <>
               {list.data.items.map((t) => (
-                <TxnRow key={t.id} t={t} lookups={lookups} hidden={hidden} accountId={f.accountId} onClick={() => setDetail(t)} />
+                <TxnRow key={t.id} t={t} lookups={lookups} hidden={hidden} accountId={f.accountId} onClick={() => setDetail(t)} rateMissing={missingIds.has(t.id)} />
               ))}
               <Pagination page={list.data.page} pageSize={list.data.pageSize} total={list.data.totalCount} onPage={setPage} />
             </>

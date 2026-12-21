@@ -64,7 +64,7 @@
   --border: #e9e8f1;
   --surface-2: color-mix(in srgb, var(--brand-600) 5%, #f3f2f8);
   --text: #211f39;
-  --muted: #706f85;
+  --muted: #6b6a80; /* ≥ 4,5:1 trên mọi nền sáng của 5 bảng màu (Midnight #F0F4FC: 4,76) */
   --income: #08785e;
   --expense: #c14837;
   --brand-500: var(--p-accent);
@@ -164,6 +164,10 @@ body {
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
+}
+/* Số rất dài trong ô hẹp (thẻ Thu / Chi / Còn lại): được xuống dòng tại chỗ tách nhóm nghìn (<Breakable>) */
+.money.v4-wrap-money {
+  white-space: normal;
 }
 
 /* Chuyển động: mượt, ngắn; tôn trọng giảm chuyển động */

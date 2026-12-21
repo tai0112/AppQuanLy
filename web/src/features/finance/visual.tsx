@@ -70,6 +70,24 @@ export function IconBadge({ icon, color = "var(--brand-600)", small }: { icon: V
   );
 }
 
+/**
+ * Số tiền dài (vd. 15 chữ số) xuống dòng ĐÚNG chỗ tách nhóm nghìn thay vì tràn ô / bị cắt giữa chữ số:
+ * chèn điểm ngắt mềm (<wbr>) sau mỗi dấu chấm / phẩy. Không đổi chữ khi sao chép.
+ */
+export function Breakable({ text }: { text: string }) {
+  const parts = text.split(/(?<=[.,])/);
+  return (
+    <>
+      {parts.map((p, i) => (
+        <span key={i}>
+          {p}
+          {i < parts.length - 1 && <wbr />}
+        </span>
+      ))}
+    </>
+  );
+}
+
 /** Số tiền đầy đủ (che khi đang ẩn số). */
 export const money = (v: string | null | undefined, cur: CurrencyInfo, hidden: boolean, opts?: { sign?: boolean }) => (hidden ? MASK : formatMoney(v, cur, opts));
 

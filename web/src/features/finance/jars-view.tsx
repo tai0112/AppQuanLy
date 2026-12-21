@@ -10,12 +10,12 @@ import { Icon } from "@/components/shell/icons";
 import { useMask } from "@/components/shell/shell";
 import { BffError } from "@/lib/bff";
 import { currencyInfo, formatDateTime, formatMoney, parseMoneyInput, type CurrencyInfo } from "@/lib/format";
-import { scopeKey, useLookups, uuidv7 } from "./api";
+import { scopeKey, usePlanLookups, uuidv7 } from "./api";
 import { FinanceHeader } from "./finance-header";
 import { useRestoreScroll } from "./back-nav";
 import { createJar, moveJar, updateJar, useJarLedger, useJars, type Jar, type JarList } from "./plan";
 import { MASK, money, Panel, pctText } from "./visual";
-import type { FinanceScope } from "./types";
+import { canWritePlanIn, type FinanceScope } from "./types";
 
 export interface JarsViewProps {
   scope: FinanceScope;
@@ -31,12 +31,13 @@ type Dialog = { kind: "create" } | { kind: "edit"; jar: Jar } | { kind: "move"; 
  * mạng chập chờn không tạo trùng. Quản trị viên: cùng giao diện, chỉ đọc (xem lịch sử, không có nút ghi).
  */
 export function JarsView({ scope, title, subtitle }: JarsViewProps) {
-  const lookups = useLookups(scope);
+  // Tiền tệ theo quyền Hũ (không cần quyền Giao dịch)
+  const lookups = usePlanLookups(scope, "jars");
   const q = useJars(scope);
   const [hidden] = useMask();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [seq, setSeq] = useState(0);
-  const canWrite = scope.kind === "me";
+  const canWrite = canWritePlanIn(scope);
   useRestoreScroll(!!q.data);
   const open = (d: Dialog) => {
     setDialog(d);

@@ -15,6 +15,11 @@ export interface TxnFilters {
   hasImages?: boolean;
   /** Chỉ thu và chi (bỏ chuyển khoản nội bộ) — mở từ "Còn lại" / "Tỷ lệ tiền còn lại". */
   noTransfers?: boolean;
+  /**
+   * Mở từ một định mức: tổng Chi hiển thị theo quy tắc hạn mức (chỉ phần quy đổi được, khớp "Đã chi" của thẻ); khoản thiếu tỷ giá vẫn liệt kê,
+   * gắn nhãn riêng. Không đổi kết quả lọc.
+   */
+  budget?: boolean;
 }
 
 export const ALL_TIME: TxnFilters = { period: { kind: "all" } };
@@ -58,6 +63,7 @@ export function filtersToSearch(f: TxnFilters): URLSearchParams {
   if (f.group) q.set("group", f.group);
   if (f.hasImages) q.set("img", "1");
   if (f.noTransfers) q.set("nt", "1");
+  if (f.budget) q.set("bud", "1");
   return q;
 }
 
@@ -75,6 +81,7 @@ export function filtersFromSearch(sp: URLSearchParams, fallback: PeriodSel): Txn
     group: g === "uncategorized" || g === "other" ? g : undefined,
     hasImages: sp.get("img") === "1" || undefined,
     noTransfers: sp.get("nt") === "1" || undefined,
+    budget: sp.get("bud") === "1" || undefined,
   };
 }
 
