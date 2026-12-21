@@ -12,11 +12,13 @@ export interface TestUser {
 export interface State {
   run: string;
   api: string;
-  users: Record<"a" | "b" | "admin" | "viewer" | "editor" | "usermgr" | "creator" | "c" | "h", TestUser>;
+  users: Record<"a" | "b" | "admin" | "viewer" | "editor" | "usermgr" | "creator" | "c" | "h" | "d" | "fx", TestUser>;
   finA: { accountId: string; catIn: string; catOut: string; txIds: string[]; archivedAccountId: string; outsideAccountId: string; imageIds: string[] };
   finC: { accountId: string; categories: string[]; amounts: number[] };
   finH: { count: number; income: string; expense: string; oldestNote: string; firstAt: string };
   finB: { accountId: string; catIn: string; catOut: string; txIds: string[] };
+  /** D: dữ liệu tương đương mẫu V4 (tháng mốc tương đối so với hôm nay). */
+  finD: { periodKey: string; accounts: { id: string; name: string }[]; categories: { id: string; name: string }[]; income: string; expense: string; net: string };
 }
 
 export const state: State = JSON.parse(readFileSync(path.join(__dirname, ".state.json"), "utf8"));

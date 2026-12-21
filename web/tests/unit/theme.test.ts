@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { computeCustomHexVars, DEFAULT_THEME, PALETTES, parseThemeCookie, serializeThemeCookie } from "@/lib/theme";
 
 describe("theme cookie & helpers", () => {
-  it("defaults to Ngọc lam + Theo thiết bị", () => {
-    expect(DEFAULT_THEME).toEqual({ palette: "turquoise", mode: "system", customHex: null });
+  it("defaults to Tím Iris + Sáng (V4)", () => {
+    expect(DEFAULT_THEME).toEqual({ palette: "iris", mode: "light", customHex: null });
     expect(parseThemeCookie(undefined)).toEqual(DEFAULT_THEME);
     expect(parseThemeCookie("invalid")).toEqual(DEFAULT_THEME);
     expect(parseThemeCookie("v1|unknown|unknown")).toEqual(DEFAULT_THEME);
@@ -16,6 +16,13 @@ describe("theme cookie & helpers", () => {
     }
     const withHex = serializeThemeCookie({ palette: "midnight", mode: "light", customHex: "#385bc2" });
     expect(parseThemeCookie(withHex)).toEqual({ palette: "midnight", mode: "light", customHex: "#385BC2" });
+  });
+
+  it("keeps old lavender cookies working as Tím Iris, with mode and HEX", () => {
+    expect(parseThemeCookie("v1|lavender|dark")).toEqual({ palette: "iris", mode: "dark", customHex: null });
+    expect(parseThemeCookie("v1|lavender|system|#385bc2")).toEqual({ palette: "iris", mode: "system", customHex: "#385BC2" });
+    expect(parseThemeCookie("v1|turquoise|system")).toEqual({ palette: "turquoise", mode: "system", customHex: null });
+    expect(PALETTES.map((p) => p.id)).toEqual(["iris", "turquoise", "midnight", "pastel-pink", "ocean"]);
   });
 
   it("rejects invalid HEX values in cookie", () => {

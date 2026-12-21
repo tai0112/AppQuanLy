@@ -11,8 +11,9 @@ test("admin sửa giao dịch của A có lý do + xác nhận; chỉ A thay đ�
   await openAccess(page, a.id, true);
   const banner = page.getByRole("region", { name: "Đối tượng đang quản lý" });
   await expect(banner).toContainText("Xem & ghi");
-  await page.getByRole("row", { name: /Cà phê A/ }).getByRole("button", { name: "Sửa giao dịch" }).click();
-  const dlg = page.getByRole("dialog");
+  await page.getByTestId("txn-row").filter({ hasText: "Cà phê A" }).first().click();
+  await page.getByRole("dialog", { name: "Chi tiết giao dịch" }).getByRole("button", { name: "Sửa", exact: true }).click();
+  const dlg = page.getByRole("dialog", { name: /^Sửa giao dịch của/ });
   await expect(dlg).toContainText(a.displayName); // form luôn ghi rõ chủ dữ liệu
   await dlg.getByLabel("Số tiền").fill("60.000");
   await dlg.getByLabel(/Lý do/).fill("Người dùng báo nhập nhầm số tiền");
@@ -94,7 +95,7 @@ test("plan: admin thêm 120.000 chi cho A → sửa 100.000 → xoá mềm; tổ
   await login(page, editor);
   await openAccess(page, a.id, true);
   await expect(page.getByRole("region", { name: "Đối tượng đang quản lý" })).toContainText("thêm");
-  await page.getByRole("button", { name: "+ Thêm thu / chi" }).click();
+  await page.getByTestId("add-transaction").click();
   const dlg = page.getByRole("dialog");
   await expect(dlg).toContainText(a.displayName);
   await dlg.getByLabel(/Số tiền/).fill("120.000");
@@ -107,21 +108,24 @@ test("plan: admin thêm 120.000 chi cho A → sửa 100.000 → xoá mềm; tổ
   await page.screenshot({ path: "test-results/screenshots/40-admin-them-xac-nhan.png", fullPage: true, animations: "disabled" });
   await review.getByRole("button", { name: "Xác nhận lưu" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(page.getByRole("row", { name: new RegExp(note) })).toContainText("120.000");
+  await expect(page.getByTestId("txn-row").filter({ hasText: note })).toContainText("120.000");
   expect(Number((await periodSum(aa)).expense) - Number(a0.expense)).toBe(120000);
 
   // sửa 120.000 → 100.000
-  await page.getByRole("row", { name: new RegExp(note) }).getByRole("button", { name: "Sửa giao dịch" }).click();
-  await dlg.getByLabel(/Số tiền/).fill("100.000");
-  await dlg.getByLabel(/Lý do sửa/).fill("Người dùng báo sai số tiền");
-  await dlg.getByRole("button", { name: "Xem lại" }).click();
+  await page.getByTestId("txn-row").filter({ hasText: note }).first().click();
+  await page.getByRole("dialog", { name: "Chi tiết giao dịch" }).getByRole("button", { name: "Sửa", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: /^Sửa giao dịch của/ });
+  await edit.getByLabel(/Số tiền/).fill("100.000");
+  await edit.getByLabel(/Lý do sửa/).fill("Người dùng báo sai số tiền");
+  await edit.getByRole("button", { name: "Xem lại" }).click();
   await page.getByRole("dialog", { name: "Xác nhận sửa dữ liệu người dùng" }).getByRole("button", { name: "Xác nhận lưu" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(page.getByRole("row", { name: new RegExp(note) })).toContainText("100.000");
+  await expect(page.getByTestId("txn-row").filter({ hasText: note })).toContainText("100.000");
   expect(Number((await periodSum(aa)).expense) - Number(a0.expense)).toBe(100000);
 
   // xoá mềm: hộp xác nhận ghi rõ người, số tiền; bắt buộc lý do
-  await page.getByRole("row", { name: new RegExp(note) }).getByRole("button", { name: "Xoá giao dịch" }).click();
+  await page.getByTestId("txn-row").filter({ hasText: note }).first().click();
+  await page.getByRole("dialog", { name: "Chi tiết giao dịch" }).getByRole("button", { name: "Xoá", exact: true }).click();
   const del = page.getByRole("dialog", { name: "Xoá giao dịch của người dùng?" });
   await expect(del).toContainText(a.displayName);
   await expect(del).toContainText("100.000");
@@ -130,7 +134,7 @@ test("plan: admin thêm 120.000 chi cho A → sửa 100.000 → xoá mềm; tổ
   await del.getByRole("textbox").fill("Người dùng yêu cầu xoá khoản trùng");
   await page.screenshot({ path: "test-results/screenshots/41-admin-xoa-xac-nhan.png", fullPage: true, animations: "disabled" });
   await del.getByRole("button", { name: "Xoá" }).click();
-  await expect(page.getByRole("row", { name: new RegExp(note) })).toHaveCount(0);
+  await expect(page.getByTestId("txn-row").filter({ hasText: note })).toHaveCount(0);
   const a3 = await periodSum(aa);
   expect(a3.expense).toBe(a0.expense);
   expect(a3.income).toBe(a0.income);
@@ -145,9 +149,10 @@ test("quyền ghi tách riêng: người chỉ có TAO thêm được nhưng kh�
   await login(page, creator);
   await openAccess(page, a.id, true);
   await expect(page.getByRole("region", { name: "Đối tượng đang quản lý" })).toContainText("thêm");
-  await expect(page.getByRole("button", { name: "+ Thêm thu / chi" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sửa giao dịch" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Xoá giao dịch" })).toHaveCount(0);
+  await expect(page.getByTestId("add-transaction")).toBeVisible();
+  await page.getByTestId("txn-row").first().click();
+  await expect(page.getByRole("dialog", { name: "Chi tiết giao dịch" }).getByRole("button", { name: /^(Sửa|Xoá)$/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   const c = await Bff.login(await playwright.request.newContext({ baseURL: base }), creator);
   const acc = ((await c.call("POST", `/admin/data/users/${a.id}/access`, { body: { reason, mode: "edit", module: "finance" } })).data as { accessId: string }).accessId;

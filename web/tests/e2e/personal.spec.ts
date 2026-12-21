@@ -7,16 +7,15 @@ test.describe("web cá nhân", () => {
   test("A thấy tổng đúng với dữ liệu app, thêm / sửa / xoá giao dịch", async ({ page }) => {
     await login(page, a);
     await expect(page).toHaveURL(/\/app$/);
-    await expect(page.getByText("Thu trong kỳ")).toBeVisible();
     // Dữ liệu dựng: thu 5.000.000, chi 120.000 + 80.000
-    await expect(page.getByRole("button", { name: /Thu trong kỳ/ })).toContainText("5.000.000");
-    await expect(page.getByRole("button", { name: /Chi trong kỳ/ })).toContainText("200.000");
+    await expect(page.getByTestId("metric-income")).toContainText("5.000.000");
+    await expect(page.getByTestId("metric-expense")).toContainText("200.000");
     await expect(page.getByText("Bí mật của B")).toHaveCount(0);
     await page.screenshot({ path: "test-results/screenshots/01-ca-nhan-tong-quan.png", fullPage: true, animations: "disabled" });
 
     await page.goto("/app/transactions");
     await expect(page.getByText("Ăn trưa A").first()).toBeVisible();
-    await page.getByRole("button", { name: /Thêm thu \/ chi/ }).first().click();
+    await page.getByTestId("add-transaction").click();
     const dlg = page.getByRole("dialog");
     await dlg.getByLabel("Số tiền").fill("45.000");
     await dlg.getByLabel("Danh mục").selectOption({ label: "Ăn uống" });
@@ -26,13 +25,16 @@ test.describe("web cá nhân", () => {
     await expect(page.getByText("Bánh mì E2E").first()).toBeVisible();
     await page.screenshot({ path: "test-results/screenshots/02-ca-nhan-giao-dich.png", fullPage: true, animations: "disabled" });
 
-    await page.getByRole("row", { name: /Bánh mì E2E/ }).getByRole("button", { name: "Sửa giao dịch" }).click();
-    await page.getByRole("dialog").getByLabel("Số tiền").fill("50.000");
-    await page.getByRole("dialog").getByRole("button", { name: "Lưu" }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
+    await page.getByTestId("txn-row").filter({ hasText: "Bánh mì E2E" }).click();
+    await page.getByRole("dialog", { name: "Chi tiết giao dịch" }).getByRole("button", { name: "Sửa", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "Sửa giao dịch" });
+    await edit.getByLabel("Số tiền").fill("50.000");
+    await edit.getByRole("button", { name: "Lưu" }).click();
+    await expect(edit).toBeHidden();
     await expect(page.getByText("50.000").first()).toBeVisible();
 
-    await page.getByRole("row", { name: /Bánh mì E2E/ }).getByRole("button", { name: "Xoá giao dịch" }).click();
+    await page.getByTestId("txn-row").filter({ hasText: "Bánh mì E2E" }).click();
+    await page.getByRole("dialog", { name: "Chi tiết giao dịch" }).getByRole("button", { name: "Xoá", exact: true }).click();
     await page.getByRole("dialog", { name: "Xoá giao dịch?" }).getByRole("button", { name: "Xoá" }).click();
     await expect(page.getByText("Bánh mì E2E")).toHaveCount(0);
   });
@@ -93,7 +95,7 @@ test.describe("web cá nhân", () => {
 
 test("@mobile giao diện cá nhân trên điện thoại", async ({ page }) => {
   await login(page, a);
-  await expect(page.getByRole("button", { name: /Thu trong kỳ/ })).toBeVisible();
+  await expect(page.getByTestId("metric-income")).toBeVisible();
   await page.goto("/app/transactions");
   await expect(page.getByText("Ăn trưa A").filter({ visible: true }).first()).toBeVisible();
   await page.screenshot({ path: "test-results/screenshots/03-mobile-giao-dich.png", fullPage: true, animations: "disabled" });

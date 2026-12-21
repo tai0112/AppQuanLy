@@ -20,8 +20,14 @@ test.describe("quản trị dữ liệu người dùng", () => {
     await expect(page.getByRole("tab", { name: "Lịch sử thu chi" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Ăn trưa A").first()).toBeVisible();
     await expect(page.getByText("Bí mật của B")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Thêm thu \/ chi/ })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Sửa giao dịch" })).toHaveCount(0);
+    await expect(page.getByTestId("add-transaction")).toHaveCount(0);
+    // Ngăn chi tiết: chỉ xem → không có nút Sửa / Xoá
+    await page.getByTestId("txn-row").filter({ hasText: "Ăn trưa A" }).first().click();
+    const detail = page.getByRole("dialog", { name: "Chi tiết giao dịch" });
+    await expect(detail).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Sửa", exact: true })).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: "Xoá", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await page.screenshot({ path: "test-results/screenshots/04-admin-xem-du-lieu.png", fullPage: true, animations: "disabled" });
   });
 

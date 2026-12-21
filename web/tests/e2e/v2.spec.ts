@@ -4,7 +4,9 @@ import { base, Bff, login, openAccess, reason, shot, state } from "./helpers";
 const { a, b, c, h, viewer, editor } = state.users;
 const ctx = (pw: PlaywrightWorkerArgs["playwright"]) => pw.request.newContext({ baseURL: base });
 const vnd = (n: string | number) => Number(n).toLocaleString("vi-VN");
-const sumCard = (page: Page, label: string) => page.locator("section").filter({ has: page.locator("p", { hasText: new RegExp(`^${label}$`) }) }).first();
+/** Banner tổng của danh sách (V4): số giao dịch / thu / chi / còn lại theo đúng bộ lọc, toàn bộ trang. */
+const LIST_TID = { "Số giao dịch": "list-count", "Tổng thu": "list-income", "Tổng chi": "list-expense" } as const;
+const sumCard = (page: Page, label: keyof typeof LIST_TID) => page.getByTestId(LIST_TID[label]);
 
 async function noHorizontalOverflow(page: Page) {
   const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -67,7 +69,7 @@ test.describe("web V2: toàn bộ lịch sử", () => {
     await expect(page.getByTestId("owner-name")).toContainText(b.displayName);
     await expect(page.getByText("Bí mật của B").first()).toBeVisible();
     await expect(page.getByText(/^H#/)).toHaveCount(0);
-    await expect(sumCard(page, "Số giao dịch")).toContainText(/^Số giao dịch\s*1$/);
+    await expect(sumCard(page, "Số giao dịch")).toHaveText("1 giao dịch");
   });
 });
 
@@ -78,17 +80,17 @@ test.describe("web V2: admin xem như trang cá nhân", () => {
     await login(page, editor);
     await openAccess(page, a.id);
     await page.getByRole("tab", { name: "Tổng quan" }).click();
-    for (const label of [/Tổng số dư hiện tại/, /Thu trong kỳ/, /Chi trong kỳ/, /Chênh lệch/]) {
-      const mine = personal.getByRole("button", { name: label });
-      const theirs = page.getByRole("button", { name: label });
+    for (const tid of ["hero-balance", "metric-income", "metric-expense", "metric-net"]) {
+      const mine = personal.getByTestId(tid);
+      const theirs = page.getByTestId(tid);
       await expect(mine).not.toContainText("…");
       await expect(theirs).toHaveText((await mine.innerText()).replace(/\s+/g, " ").trim(), { useInnerText: true });
     }
     const legend = (p: Page) => p.getByRole("list", { name: "Chú giải cơ cấu chi" });
     await expect(legend(page)).toHaveText(await legend(personal).innerText(), { useInnerText: true });
-    for (const p of [page, personal]) await p.getByText("Xem bảng số liệu").click();
-    const table = (p: Page) => p.locator("table").filter({ has: p.locator("caption", { hasText: "Bảng số liệu thu chi theo kỳ" }) });
-    await expect(table(page)).toHaveText(await table(personal).innerText(), { useInnerText: true });
+    // Biểu đồ dòng tiền: số in sẵn trên cột (không cần bảng / rê chuột) — giống hệt giữa hai phía
+    const flow = (p: Page) => p.getByTestId("cashflow-chart");
+    await expect(flow(page)).toHaveText(await flow(personal).innerText(), { useInnerText: true });
     await shot(personal, "21-ca-nhan-A-tong-quan");
     await shot(page, "22-admin-xem-A-tong-quan");
 
@@ -97,16 +99,16 @@ test.describe("web V2: admin xem như trang cá nhân", () => {
     await page.getByRole("tab", { name: "Tài khoản / nguồn tiền" }).click();
     for (const p of [page, personal]) {
       await expect(p.getByText("Ví cũ đã lưu trữ")).toBeVisible();
-      await expect(p.getByText("Không tính vào tổng")).toBeVisible();
+      await expect(p.getByText(/Ngoài tổng/).first()).toBeVisible();
     }
-    const accList = (p: Page) => p.locator("main ul").filter({ hasText: "Ví tiền mặt" }).first();
-    await expect(accList(personal)).toContainText("₫");
-    await expect(accList(page)).toHaveText(await accList(personal).innerText(), { useInnerText: true });
+    const accList = async (p: Page) => (await p.getByTestId("account-row").allInnerTexts()).join("\n");
+    await expect(personal.getByTestId("account-row").first()).toContainText("₫");
+    expect(await accList(page)).toBe(await accList(personal));
     // Bấm nguồn đã lưu trữ → toàn bộ lịch sử của riêng nguồn đó (cả khoản năm trước)
-    await page.getByRole("button", { name: "Xem lịch sử nguồn Ví cũ đã lưu trữ" }).click();
+    await page.getByTestId("account-row").filter({ hasText: "Ví cũ đã lưu trữ" }).click();
     await expect(page.getByRole("tab", { name: "Lịch sử thu chi" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Khoản cũ trên ví lưu trữ").first()).toBeVisible();
-    await expect(sumCard(page, "Số giao dịch")).toContainText(/1$/);
+    await expect(sumCard(page, "Số giao dịch")).toHaveText("1 giao dịch");
 
     // Danh mục: cùng số liệu kỳ
     await personal.goto("/app/categories");
@@ -132,15 +134,16 @@ test.describe("web V2: admin xem như trang cá nhân", () => {
 test.describe("web V2: biểu đồ", () => {
   test("C (kỳ từ ngày 15, 11 nhóm chi, tiền tỷ): nhãn luôn hiện, nhóm Khác; bấm bằng bàn phím mở đúng danh sách, tổng khớp nhãn; quay lại giữ kỳ", async ({ page }) => {
     await login(page, c);
-    await expect(page.getByRole("button", { name: /Chi trong kỳ/ })).toContainText("1.869.750.000");
+    await expect(page.getByTestId("metric-expense")).toContainText("1.869.750.000");
     const legend = page.getByRole("list", { name: "Chú giải cơ cấu chi" });
     await expect(legend.getByRole("button")).toHaveCount(8); // 7 nhóm lớn + Khác
     const other = legend.getByRole("button", { name: /^Khác/ });
     const otherText = await other.innerText();
     const otherAmount = otherText.match(/([\d.]+) ₫/)![1]!;
-    // nhãn ngoài vòng tròn luôn hiện (không cần rê chuột)
-    await expect(page.locator("svg[aria-label='Cơ cấu chi theo danh mục'] text", { hasText: "Khác" })).toBeVisible();
-    await expect(page.locator("svg[aria-label='Thu chi theo kỳ'] text").filter({ hasText: "tỷ" }).first()).toBeVisible();
+    // số liệu luôn hiện (không cần rê chuột): chú giải có % + số tiền, cột có số theo đơn vị "Tỷ đồng"
+    await expect(other).toContainText("%");
+    await expect(page.getByText(/Tỷ đồng/).first()).toBeVisible();
+    await expect(page.getByTestId("cashflow-chart")).toContainText(/\d/);
     await shot(page, "23-C-tong-quan-tien-ty");
 
     // Bàn phím: Tab tới dòng "Khác" rồi Enter
@@ -154,7 +157,7 @@ test.describe("web V2: biểu đồ", () => {
     await expect(legend).toBeVisible();
 
     // Bấm cột Chi của kỳ hiện tại bằng bàn phím → danh sách chi của kỳ, tổng = nhãn
-    const bar = page.locator("svg[aria-label='Thu chi theo kỳ'] g[role=button][aria-label^='Chi ']").last();
+    const bar = page.getByTestId("cashflow-chart").locator('[data-testid$="-out"]').last();
     const label = (await bar.getAttribute("aria-label"))!;
     await bar.focus();
     await page.keyboard.press("Enter");
@@ -163,7 +166,7 @@ test.describe("web V2: biểu đồ", () => {
 
     // Lát lớn nhất (danh mục tên dài) bằng bàn phím
     await page.goBack();
-    const slice = page.locator("svg[aria-label='Cơ cấu chi theo danh mục'] g[role=button]").first();
+    const slice = legend.getByRole("button").first();
     await slice.focus();
     await page.keyboard.press(" ");
     await expect(page).toHaveURL(new RegExp(`category=${state.finC.categories[0]}`));
@@ -193,9 +196,9 @@ test.describe("web V2: ảnh giao dịch", () => {
   test("A xem ảnh: số ảnh trên dòng, thumbnail, trình xem bàn phím (←/→/+/Esc), trả focus, thu hồi object URL khi đóng", async ({ page }) => {
     await login(page, a);
     await page.goto("/app/transactions?p=all");
-    const row = page.getByRole("row", { name: /Ăn trưa A/ });
+    const row = page.getByTestId("txn-row").filter({ hasText: "Ăn trưa A" });
     await expect(row.getByLabel("2 ảnh")).toBeVisible();
-    await row.getByRole("button", { name: /Xem chi tiết/ }).click();
+    await row.click();
     const drawer = page.getByRole("dialog", { name: "Chi tiết giao dịch" });
     const thumbs = drawer.locator("img[src^='blob:']");
     await expect(thumbs).toHaveCount(2);
@@ -263,7 +266,7 @@ test.describe("web V2: ảnh giao dịch", () => {
     await login(page, viewer);
     await openAccess(page, a.id);
     await expect(page.getByRole("columnheader", { name: "Ảnh" })).toHaveCount(0);
-    await page.getByRole("row", { name: /Ăn trưa A/ }).getByRole("button", { name: /Xem chi tiết/ }).click();
+    await page.getByTestId("txn-row").filter({ hasText: "Ăn trưa A" }).first().click();
     await expect(page.getByRole("dialog", { name: "Chi tiết giao dịch" })).toContainText("chưa được cấp quyền xem ảnh");
   });
 });
@@ -271,14 +274,13 @@ test.describe("web V2: ảnh giao dịch", () => {
 test("@mobile tổng quan, lịch sử và trình xem ảnh trên điện thoại: biểu đồ thanh ngang có số, không tràn ngang", async ({ page }) => {
   await login(page, c);
   await expect(page.getByRole("list", { name: "Chú giải cơ cấu chi" })).toBeVisible();
-  await expect(page.locator("svg[aria-label='Cơ cấu chi theo danh mục']")).toBeHidden(); // màn hẹp: chú giải thanh ngang thay vòng tròn
   await expect(page.getByRole("button", { name: /^Chi .*₫/ }).first()).toBeVisible();
   await noHorizontalOverflow(page);
   await shot(page, "26-mobile-C-tong-quan");
-  await page.getByRole("button", { name: /^Khác/ }).click();
+  await page.getByTestId("slice-other").click();
   await expect(page).toHaveURL(/group=other/);
   await noHorizontalOverflow(page);
-  await page.getByRole("button", { name: /Chi C/ }).first().click();
+  await page.getByTestId("txn-row").filter({ hasText: "Chi C" }).first().click();
   await expect(page.getByRole("dialog", { name: "Chi tiết giao dịch" })).toBeVisible();
   await shot(page, "27-mobile-chi-tiet");
 });

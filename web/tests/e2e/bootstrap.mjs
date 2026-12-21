@@ -51,6 +51,10 @@ const users = {
   c: await user("c", "Nguyễn Thị Phương Thảo Người Dùng Có Tên Rất Dài Để Kiểm Tra Bố Cục"),
   // H: 1.001 khoản thu chi trải 3 năm, tháng hiện tại trống
   h: await user("h", "Người dùng lịch sử dài"),
+  // D: dữ liệu tương đương mẫu V4 (tháng mốc: thu 18.500.000, chi 10.200.000, 9 khoản chi, Ăn uống 3 khoản 2.650.000)
+  d: await user("d", "Lê Hữu Tài"),
+  // FX: chỉ có chi, một khoản USD không có tỷ giá
+  fx: await user("fx", "Người dùng thiếu tỷ giá"),
 };
 
 // Bootstrap: gán vai trò ADMIN cho tài khoản quản trị gốc trực tiếp trong CSDL thử (ADMIN không có quyền dữ liệu người dùng)
@@ -205,6 +209,97 @@ for (let i = 0; i < 1001; i++) {
 await push(users.h, hChanges);
 const finH = { count: 1001, income: String(incomeH), expense: String(expenseH), oldestNote: "H#0", firstAt: new Date(startH).toISOString() };
 
+
+// D: tháng mốc = tháng hiện tại nếu đã qua ngày 21 (mọi ngày của mẫu đều ở quá khứ), ngược lại tháng trước. Ngày tương đối, không cố định năm.
+const nowD = new Date();
+const anchor = nowD.getDate() >= 21 ? new Date(nowD.getFullYear(), nowD.getMonth(), 1) : new Date(nowD.getFullYear(), nowD.getMonth() - 1, 1);
+const keyOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const atVn = (y, m, day) => `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}T10:00:00+07:00`;
+const banksD = [
+  { id: randomUUID(), name: "Vietcombank", type: 2, icon: "account_balance", color: "#18876A", target: 28650000 },
+  { id: randomUUID(), name: "Tiền mặt", type: 1, icon: "payments", color: "#496CCC", target: 3650000 },
+  { id: randomUUID(), name: "Ví MoMo", type: 3, icon: "account_balance_wallet", color: "#B73583", target: 2180000 },
+];
+const catsD = [
+  ["Nhà ở", 1, "home", "#8768EB"],
+  ["Ăn uống", 1, "restaurant", "#FB9376"],
+  ["Mua sắm", 1, "shopping_bag", "#42BFA5"],
+  ["Di chuyển", 1, "two_wheeler", "#F2BD56"],
+  ["Giải trí", 1, "movie", "#709DEC"],
+  ["Lương", 2, "payments", "#179974"],
+  ["Thu khác", 2, "trending_up", "#379BC5"],
+].map(([name, type, icon, color], i) => ({ id: randomUUID(), name, type, icon, color, sortOrder: i }));
+const incomeArr = [14, 16, 12, 15, 14, 17, 13, 16, 14, 18, 15, 18.5];
+const expArr = [8, 10, 7, 8.4, 9, 11, 7.5, 10, 8.2, 11.5, 9, 10.2];
+const txD = [];
+const netByBank = [0, 0, 0];
+let anchorTxIds = {};
+for (let back = 5; back >= 0; back--) {
+  const d = new Date(anchor.getFullYear(), anchor.getMonth() - back, 1);
+  const j = 12 - back; // dùng số liệu tháng 7..12 của mẫu
+  const income = incomeArr[j - 1] * 1e6;
+  const exp = expArr[j - 1] * 1e6;
+  const r10k = (v) => Math.round(v / 10000) * 10000;
+  const rent = Math.min(4.2e6, r10k(exp * 0.412));
+  const food = r10k(exp * 0.26);
+  const shop = r10k(exp * 0.16);
+  const move = Math.min(1060000, r10k(exp * 0.12));
+  const fun = exp - rent - food - shop - move;
+  const add = (day, title, v, c, b, key) => {
+    const id = randomUUID();
+    const type = c >= 5 ? 2 : 1;
+    const amount = Math.round(v);
+    netByBank[b] += type === 2 ? amount : -amount;
+    txD.push({ entity: "transactions", data: { id, type, amount, currencyCode: "VND", accountId: banksD[b].id, categoryId: catsD[c].id, occurredAt: atVn(d.getFullYear(), d.getMonth() + 1, day), note: title, ...meta } });
+    if (back === 0 && key) anchorTxIds[key] = id;
+  };
+  add(21, "Bữa trưa văn phòng", 85000, 1, 1, "lunch");
+  add(20, "Cà phê cuối tuần", 65000, 4, 2);
+  add(19, "Mua đồ gia dụng", shop, 2, 0, "shop");
+  add(18, "Thu nhập thêm", income * 0.1, 6, 0);
+  add(17, "Đổ xăng", 110000, 3, 1);
+  add(15, "Tiền lương", income * 0.9, 5, 0);
+  add(13, "Vé xem phim và giải trí", fun - 65000, 4, 2);
+  add(11, "Mua thực phẩm", food - 785000, 1, 0);
+  add(9, "Đi lại trong tháng", move - 110000, 3, 0);
+  add(6, "Ăn uống trong tuần", 700000, 1, 1);
+  add(2, "Tiền thuê nhà", rent, 0, 0);
+}
+await push(users.d, [
+  ...banksD.map((b, i) => ({ entity: "accounts", data: { id: b.id, name: b.name, type: b.type, icon: b.icon, color: b.color, currencyCode: "VND", openingBalance: b.target - netByBank[i], includeInTotal: true, sortOrder: i, isArchived: false, ...meta } })),
+  ...catsD.map((c) => ({ entity: "categories", data: { id: c.id, name: c.name, type: c.type, icon: c.icon, color: c.color, sortOrder: c.sortOrder, ...meta } })),
+  ...txD,
+]);
+const dTok = users.d.token;
+for (const [i, [file, key]] of [["receipt-tall.jpg", "lunch"], ["photo-wide.jpg", "shop"]].entries()) {
+  const fileId = randomUUID();
+  const form = new FormData();
+  form.append("id", fileId);
+  form.append("file", new Blob([readFileSync(new URL(`./fixtures/${file}`, import.meta.url))], { type: "image/jpeg" }), file);
+  const r = await fetch(API + "/files", { method: "POST", headers: { authorization: `Bearer ${dTok}` }, body: form });
+  if (!r.ok) throw new Error(`Tải ảnh thử D thất bại ${r.status}`);
+  await push(users.d, [{ entity: "attachments", data: { id: randomUUID(), ownerType: 1, ownerId: anchorTxIds[key], fileId, sortOrder: i, ...meta } }]);
+}
+const finD = {
+  periodKey: keyOf(anchor),
+  accounts: banksD.map((b) => ({ id: b.id, name: b.name })),
+  categories: catsD.map((c) => ({ id: c.id, name: c.name })),
+  income: "18500000",
+  expense: "10200000",
+  net: "8300000",
+};
+
+// FX: chỉ có khoản chi (không có thu), một khoản 20 USD không có tỷ giá
+const accFx = randomUUID();
+const catFx = randomUUID();
+await push(users.fx, [
+  { entity: "currencies", data: { id: randomUUID(), code: "USD", name: "Đô la Mỹ", symbol: "$", decimals: 2, symbolPosition: 2, isBase: false, ...meta } },
+  { entity: "accounts", data: { id: accFx, name: "Ví FX", type: 1, currencyCode: "VND", openingBalance: 1000000, includeInTotal: true, sortOrder: 0, isArchived: false, ...meta } },
+  { entity: "categories", data: { id: catFx, name: "Chi FX", type: 1, sortOrder: 0, ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 1, amount: 500000, currencyCode: "VND", accountId: accFx, categoryId: catFx, occurredAt: new Date(Date.now() - 3_600_000).toISOString(), note: "Chi VND", ...meta } },
+  { entity: "transactions", data: { id: randomUUID(), type: 1, amount: 20, currencyCode: "USD", accountId: accFx, categoryId: catFx, occurredAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), note: "Chi USD", ...meta } },
+]);
+
 for (const u of Object.values(users)) delete u.token;
-writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH }, null, 2));
+writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH, finD }, null, 2));
 console.log(`Đã dựng dữ liệu thử (run ${run}): ${Object.keys(users).length} tài khoản, vai trò ${Object.keys(roles).join("/")}`);
