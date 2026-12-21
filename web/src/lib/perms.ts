@@ -15,21 +15,27 @@ export const ADMIN_CODES = [
 export interface NavItem {
   href: string;
   label: string;
+  /** Cần một trong các mã (không có = ai vào được khu vực đều thấy). */
   codes?: string[];
   icon: NavIconName;
+  /** Nhãn ngắn ở thanh điều hướng dưới (điện thoại). */
+  short?: string;
 }
 
 export const personalNav: NavItem[] = [
-  { href: "/app", label: "Tổng quan", codes: ["TAI_CHINH.GIAO_DICH"], icon: "home" },
-  { href: "/app/transactions", label: "Lịch sử thu chi", codes: ["TAI_CHINH.GIAO_DICH"], icon: "list" },
-  { href: "/app/accounts", label: "Nguồn tiền", codes: ["TAI_CHINH.TAI_KHOAN"], icon: "wallet" },
+  { href: "/app", label: "Tổng quan", codes: ["TAI_CHINH.GIAO_DICH"], icon: "home", short: "Trang chủ" },
+  { href: "/app/transactions", label: "Giao dịch", codes: ["TAI_CHINH.GIAO_DICH"], icon: "list" },
+  { href: "/app/analysis", label: "Phân tích", codes: ["TAI_CHINH.GIAO_DICH"], icon: "chart" },
+  { href: "/app/accounts", label: "Tài khoản", codes: ["TAI_CHINH.TAI_KHOAN"], icon: "wallet" },
   { href: "/app/categories", label: "Danh mục", codes: ["TAI_CHINH.GIAO_DICH", "TAI_CHINH.DANH_MUC"], icon: "tag" },
-  { href: "/app/history", label: "Lịch sử truy cập", icon: "clock" },
 ];
 
+/** Lịch sử truy cập CÁ NHÂN (ai đã xem dữ liệu của tôi) — khác nhật ký quản trị. Thuộc khu cá nhân. */
+export const personalHistory: NavItem = { href: "/app/history", label: "Lịch sử truy cập", codes: PERSONAL_CODES, icon: "clock" };
+
 export const adminNav: NavItem[] = [
-  { href: "/admin", label: "Bảng điều khiển", icon: "home" },
-  { href: "/admin/finance", label: "Thu chi người dùng", codes: ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM"], icon: "coins" },
+  { href: "/admin", label: "Bảng điều khiển", icon: "grid" },
+  { href: "/admin/finance", label: "Thu chi người dùng", codes: ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM"], icon: "users" },
   { href: "/admin/users", label: "Người dùng", codes: ["QUAN_TRI.NGUOI_DUNG", "QUAN_TRI.DU_LIEU_GIAO_DICH_XEM"], icon: "users" },
   { href: "/admin/roles", label: "Vai trò & phân quyền", codes: ["QUAN_TRI.VAI_TRO"], icon: "key" },
   { href: "/admin/operations", label: "Chức năng", codes: ["QUAN_TRI.VAI_TRO"], icon: "grid" },
@@ -39,3 +45,37 @@ export const adminNav: NavItem[] = [
 ];
 
 export const hasAny = (codes: readonly string[], needed?: readonly string[]) => !needed || needed.some((c) => codes.includes(c));
+
+export interface NavGroup {
+  key: "finance" | "plan" | "admin";
+  title: string;
+  items: NavItem[];
+  /** Mục quản trị hệ thống phụ (vai trò, nhật ký API, chuỗi đăng bài …) — nhóm mở rộng được. */
+  more?: NavItem[];
+}
+
+/**
+ * Menu V4 theo quyền: Tài chính / Kế hoạch / Quản trị. Nhóm không còn mục nào bị ẩn (không hiện mục vô hiệu / trang trống).
+ * Kế hoạch (Ngân sách, Hũ tiết kiệm) chỉ hiện khi có trang tương ứng (đợt C).
+ */
+export function buildNav(codes: readonly string[], plan: NavItem[] = []): NavGroup[] {
+  const canApp = hasAny(codes, PERSONAL_CODES);
+  const canAdmin = hasAny(codes, ADMIN_CODES);
+  const finance = canApp ? personalNav.filter((n) => hasAny(codes, n.codes)) : [];
+  const planItems = canApp ? plan.filter((n) => hasAny(codes, n.codes)) : [];
+  const userFinance = adminNav.find((n) => n.href === "/admin/finance")!;
+  const adminMain = [...(hasAny(codes, userFinance.codes) ? [userFinance] : []), ...(canApp ? [personalHistory] : [])];
+  const more = canAdmin ? adminNav.filter((n) => n.href !== "/admin/finance" && hasAny(codes, n.codes)) : [];
+  const groups: NavGroup[] = [
+    { key: "finance", title: "Tài chính", items: finance },
+    { key: "plan", title: "Kế hoạch", items: planItems },
+    { key: "admin", title: "Quản trị", items: adminMain, more },
+  ];
+  return groups.filter((g) => g.items.length || g.more?.length);
+}
+
+/** Thanh dưới (≤ 620 px): Trang chủ, Giao dịch, Phân tích, Tài khoản theo quyền + Menu. */
+export function bottomNav(codes: readonly string[]): NavItem[] {
+  if (!hasAny(codes, PERSONAL_CODES)) return [];
+  return personalNav.filter((n) => n.href !== "/app/categories" && hasAny(codes, n.codes));
+}

@@ -60,26 +60,29 @@ export function Drawer({ open, onClose, title, children, footer, wide }: { open:
   }, [shown, onClose]);
 
   if (!open && !closing) return null;
+  // V4: hộp thoại giữa màn hình (bo 22 px) trên máy tính, tấm trượt từ dưới trên điện thoại
   return (
-    <div className="fixed inset-0 z-50">
-      <div className={`absolute inset-0 bg-black/40 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`} onClick={onClose} aria-hidden />
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <div className={`absolute inset-0 bg-[var(--scrim)] transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`} onClick={onClose} aria-hidden />
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`surface absolute bottom-0 right-0 flex max-h-[92vh] w-full flex-col rounded-t-2xl shadow-2xl transition-transform duration-200 ease-out sm:top-0 sm:h-full sm:max-h-none sm:rounded-none sm:rounded-l-2xl ${
-          wide ? "sm:w-[560px]" : "sm:w-[440px]"
-        } ${shown ? "translate-x-0 translate-y-0" : "translate-y-full sm:translate-x-full sm:translate-y-0"}`}
+        className={`relative flex max-h-[92dvh] w-full flex-col rounded-t-[22px] border border-soft bg-[var(--surface)] text-[var(--text)] shadow-[0_20px_80px_#10102839] transition-[transform,opacity] duration-200 ease-out sm:max-h-[90dvh] sm:rounded-[22px] ${
+          wide ? "sm:max-w-[600px]" : "sm:max-w-[500px]"
+        } ${shown ? "translate-y-0 opacity-100 sm:scale-100" : "translate-y-full opacity-100 sm:translate-y-2 sm:scale-[0.98] sm:opacity-0"}`}
       >
-        <div className="flex items-center justify-between border-b border-soft px-5 py-4">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <button className="rounded-lg p-1.5 hover:bg-black/5 dark:hover:bg-white/10" onClick={onClose} aria-label="Đóng">
-            ✕
+        <div className="flex items-center justify-between gap-3 px-[22px] pt-[18px] pb-3">
+          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+          <button type="button" className="v4-icon" onClick={onClose} aria-label="Đóng">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden>
+              <path d="M5 5l14 14M19 5 5 19" />
+            </svg>
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="border-t border-soft px-5 py-3">{footer}</div>}
+        <div className="flex-1 overflow-y-auto px-[22px] pt-1 pb-6">{children}</div>
+        {footer && <div className="border-t border-soft px-[22px] py-3">{footer}</div>}
       </div>
     </div>
   );
