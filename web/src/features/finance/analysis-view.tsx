@@ -12,17 +12,22 @@ import { FinanceHeader, PeriodSelect } from "./finance-header";
 import { CashFlowPanel, DonutPanel } from "./overview-view";
 import { TransactionForm } from "./transaction-form";
 import { useRestoreScroll } from "./back-nav";
-import { MASK, money, Panel, pctText, SERIES } from "./visual";
+import { budgetHBar } from "./budgets-view";
+import { money, Panel, pctText, SERIES } from "./visual";
 import { canCreateIn, type Breakdown, type ExpenseSlice, type FinanceScope, type Lookups, type TrendPoint } from "./types";
 
-/** Một dòng mức sử dụng ngân sách (đợt C cấp dữ liệu từ API hạn mức). */
-export interface BudgetUsage {
+/** Một dòng mức sử dụng ngân sách (định mức thật từ finance/budgets; limit null = nhóm chi chưa có hạn mức). */
+export interface BudgetBar {
   key: string;
   name: string;
   spent: string;
   limit: string | null;
+  currencyCode: string;
   color?: string | null;
+  /** Số khoản thiếu tỷ giá (không cộng 1:1, giống ứng dụng). */
+  missing?: number;
   filter: TxnFilters;
+  testId?: string;
 }
 
 export interface AnalysisProps {
@@ -35,8 +40,8 @@ export interface AnalysisProps {
   subtitle?: ReactNode;
   onOpenCategories?: () => void;
   onSearch?: () => void;
-  /** Ngân sách của kỳ: chỉ vẽ thẻ khi có dữ liệu (API hạn mức thuộc đợt C). */
-  budgets?: BudgetUsage[];
+  /** Ngân sách của kỳ (useAnalysisBudgets): chỉ vẽ thẻ khi có quyền và dữ liệu — không thay bằng 0. */
+  budgets?: BudgetBar[];
 }
 
 /**
@@ -139,27 +144,9 @@ function Inner({ scope, period: m, onPeriod, onOpen, ownerLabel, title, subtitle
         </Panel>
         {budgets && budgets.length > 0 && (
           <Panel title="Mức sử dụng ngân sách" sub={period.label}>
-            <HBarList
-              hidden={hidden}
-              items={budgets.map((x, i): HBar => {
-                const spent = Number(x.spent);
-                const lim = x.limit === null ? null : Number(x.limit);
-                const p = lim && lim > 0 ? (spent / lim) * 100 : null;
-                const over = p !== null && p > 100;
-                return {
-                  key: x.key,
-                  label: x.name,
-                  value: spent,
-                  percent: p ?? 0,
-                  valueText: p === null ? "Chưa có hạn mức" : pctText(p, hidden),
-                  color: over ? "var(--expense)" : (x.color ?? SERIES[i % SERIES.length]!),
-                  danger: over,
-                  sub: hidden ? MASK : `${formatMoney(x.spent, cur)}${lim !== null ? ` / ${formatMoney(x.limit, cur)}` : ""}${over ? " · Vượt hạn mức" : ""}`,
-                  ariaLabel: `Ngân sách ${x.name} — mở các khoản chi tính vào hạn mức`,
-                  onSelect: () => onOpen(x.filter),
-                };
-              })}
-            />
+            <div data-testid="analysis-budgets">
+              <HBarList hidden={hidden} items={budgets.map((x, i) => budgetHBar(x, i, hidden, lookups.currencies, onOpen))} />
+            </div>
           </Panel>
         )}
       </div>

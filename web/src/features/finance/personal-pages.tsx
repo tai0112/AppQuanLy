@@ -12,6 +12,8 @@ import { AnalysisView } from "./analysis-view";
 import { TransactionsView } from "./transactions-view";
 import { CategoriesView } from "./categories-view";
 import { AccountsView } from "./accounts-view";
+import { BudgetsView, useAnalysisBudgets } from "./budgets-view";
+import { JarsView } from "./jars-view";
 import { rememberBack, takeBack, useBackEntry } from "./back-nav";
 import { transactionsHref, useUrlFilters, useUrlPeriod } from "./url-state";
 import type { FinanceScope } from "./types";
@@ -28,7 +30,13 @@ function WithSettings({ children }: { children: (scope: FinanceScope, startDay: 
 
 const suspended = (node: React.ReactNode) => <Suspense fallback={<LoadingBlock rows={6} />}>{node}</Suspense>;
 
-const PAGE_LABEL: Record<string, string> = { "/app": "Tổng quan", "/app/analysis": "Phân tích", "/app/accounts": "Tài khoản", "/app/categories": "Danh mục" };
+const PAGE_LABEL: Record<string, string> = {
+  "/app": "Tổng quan",
+  "/app/analysis": "Phân tích",
+  "/app/accounts": "Tài khoản",
+  "/app/categories": "Danh mục",
+  "/app/budgets": "Ngân sách",
+};
 
 /** Điều hướng chung của màn cá nhân: mở danh sách (nhớ trang + cuộn để quay lại), tìm kiếm, sang tài khoản / danh mục. */
 function useNav() {
@@ -85,7 +93,22 @@ export function PersonalAnalysis() {
 function AnalysisInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
   const [m, setM] = useUrlPeriod(startDay);
   const nav = useNav();
-  return <AnalysisView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Phân tích" subtitle={name} onSearch={nav.search} onOpenCategories={() => nav.categories(m)} />;
+  const { can } = useSession();
+  // Biểu đồ thứ 6 (Mức sử dụng ngân sách): chỉ khi có quyền Định mức
+  const budgets = useAnalysisBudgets(scope, m, startDay, can("TAI_CHINH.DINH_MUC"));
+  return (
+    <AnalysisView
+      scope={scope}
+      period={m}
+      onPeriod={setM}
+      onOpen={nav.open}
+      title="Phân tích"
+      subtitle={name}
+      onSearch={nav.search}
+      onOpenCategories={() => nav.categories(m)}
+      budgets={budgets}
+    />
+  );
 }
 
 export function PersonalTransactions() {
@@ -142,4 +165,25 @@ function AccountsInner({ scope, startDay, name }: { scope: FinanceScope; startDa
   const [m, setM] = useUrlPeriod(startDay);
   const nav = useNav();
   return <AccountsView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Tài khoản" subtitle={name} />;
+}
+
+/** Ngân sách (TAI_CHINH.DINH_MUC): kỳ trên URL → mở danh sách khoản chi của một hạn mức rồi Quay lại đúng kỳ + vị trí cuộn. */
+export function PersonalBudgets() {
+  const { session, can } = useSession();
+  if (!can("TAI_CHINH.DINH_MUC")) return <ErrorState error={new BffError(403, "FORBIDDEN", "Chức năng Định mức chưa được cấp")} />;
+  return suspended(<WithSettings>{(scope, startDay) => <BudgetsInner scope={scope} startDay={startDay} name={session.displayName} />}</WithSettings>);
+}
+
+function BudgetsInner({ scope, startDay, name }: { scope: FinanceScope; startDay: number; name: string }) {
+  const [m, setM] = useUrlPeriod(startDay);
+  const nav = useNav();
+  return <BudgetsView scope={scope} period={m} onPeriod={setM} onOpen={nav.open} title="Ngân sách" subtitle={name} />;
+}
+
+/** Hũ tiết kiệm (TAI_CHINH.HU_TIET_KIEM). */
+export function PersonalJars() {
+  const { session, can } = useSession();
+  if (!can("TAI_CHINH.HU_TIET_KIEM")) return <ErrorState error={new BffError(403, "FORBIDDEN", "Chức năng Hũ tiết kiệm chưa được cấp")} />;
+  const scope: FinanceScope = { kind: "me", userId: session.userId };
+  return <JarsView scope={scope} title="Hũ tiết kiệm" subtitle={session.displayName} />;
 }

@@ -1017,6 +1017,20 @@ a {
 .v4-link:hover {
   text-decoration: underline;
 }
+/* Kế hoạch (Ngân sách / Hũ): số lớn như h1 của mẫu, ghi chú cuối trang */
+.v4-big {
+  font-size: clamp(24px, 2vw, 31px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.v4-tip {
+  font-size: 13px;
+  color: var(--muted);
+  padding-top: 12px;
+}
 @container (max-width: 307px) {
   .v4-donuts {
     flex-direction: column;

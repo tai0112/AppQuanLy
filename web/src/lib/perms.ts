@@ -1,7 +1,7 @@
 import type { NavIconName } from "@/components/shell/icons";
 
 /** Mã quyền đã biết → mục điều hướng nội bộ. Chỉ ánh xạ mã đã biết (không dùng route tự do từ menu máy chủ). */
-export const PERSONAL_CODES = ["TAI_CHINH.GIAO_DICH", "TAI_CHINH.TAI_KHOAN", "TAI_CHINH.DANH_MUC", "TAI_CHINH.THONG_KE"];
+export const PERSONAL_CODES = ["TAI_CHINH.GIAO_DICH", "TAI_CHINH.TAI_KHOAN", "TAI_CHINH.DANH_MUC", "TAI_CHINH.THONG_KE", "TAI_CHINH.DINH_MUC", "TAI_CHINH.HU_TIET_KIEM"];
 export const ADMIN_CODES = [
   "QUAN_TRI.NGUOI_DUNG",
   "QUAN_TRI.VAI_TRO",
@@ -30,6 +30,12 @@ export const personalNav: NavItem[] = [
   { href: "/app/categories", label: "Danh mục", codes: ["TAI_CHINH.GIAO_DICH", "TAI_CHINH.DANH_MUC"], icon: "tag" },
 ];
 
+/** Nhóm Kế hoạch: Ngân sách (định mức, TAI_CHINH.DINH_MUC) và Hũ tiết kiệm (TAI_CHINH.HU_TIET_KIEM) — ẩn khi thiếu quyền. */
+export const planNav: NavItem[] = [
+  { href: "/app/budgets", label: "Ngân sách", codes: ["TAI_CHINH.DINH_MUC"], icon: "target" },
+  { href: "/app/jars", label: "Hũ tiết kiệm", codes: ["TAI_CHINH.HU_TIET_KIEM"], icon: "save" },
+];
+
 /** Lịch sử truy cập CÁ NHÂN (ai đã xem dữ liệu của tôi) — khác nhật ký quản trị. Thuộc khu cá nhân. */
 export const personalHistory: NavItem = { href: "/app/history", label: "Lịch sử truy cập", codes: PERSONAL_CODES, icon: "clock" };
 
@@ -56,9 +62,9 @@ export interface NavGroup {
 
 /**
  * Menu V4 theo quyền: Tài chính / Kế hoạch / Quản trị. Nhóm không còn mục nào bị ẩn (không hiện mục vô hiệu / trang trống).
- * Kế hoạch (Ngân sách, Hũ tiết kiệm) chỉ hiện khi có trang tương ứng (đợt C).
+ * Kế hoạch (Ngân sách, Hũ tiết kiệm) theo quyền định mức / hũ.
  */
-export function buildNav(codes: readonly string[], plan: NavItem[] = []): NavGroup[] {
+export function buildNav(codes: readonly string[], plan: NavItem[] = planNav): NavGroup[] {
   const canApp = hasAny(codes, PERSONAL_CODES);
   const canAdmin = hasAny(codes, ADMIN_CODES);
   const finance = canApp ? personalNav.filter((n) => hasAny(codes, n.codes)) : [];

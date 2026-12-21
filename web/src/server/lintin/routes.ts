@@ -20,6 +20,8 @@ export const P = {
   taiKhoan: "TAI_CHINH.TAI_KHOAN",
   danhMuc: "TAI_CHINH.DANH_MUC",
   thongKe: "TAI_CHINH.THONG_KE",
+  dinhMuc: "TAI_CHINH.DINH_MUC",
+  huTietKiem: "TAI_CHINH.HU_TIET_KIEM",
   vaiTro: "QUAN_TRI.VAI_TRO",
   nguoiDung: "QUAN_TRI.NGUOI_DUNG",
   chucNang: "QUAN_TRI.CHUC_NANG",
@@ -31,6 +33,8 @@ export const P = {
   duLieuXoa: "QUAN_TRI.DU_LIEU_GIAO_DICH_XOA",
   duLieuAnh: "QUAN_TRI.DU_LIEU_GIAO_DICH_ANH",
   duLieuNhatKy: "QUAN_TRI.DU_LIEU_NHAT_KY",
+  duLieuNganSach: "QUAN_TRI.DU_LIEU_NGAN_SACH_XEM",
+  duLieuHu: "QUAN_TRI.DU_LIEU_HU_XEM",
 } as const;
 
 const range = ["from", "toExclusive", "tz"];
@@ -38,6 +42,8 @@ const txQuery = ["from", "toExclusive", "allTime", "type", "accountId", "categor
 const trendQuery = ["end", "count", "tz"];
 const txBody = ["type", "amount", "accountId", "categoryId", "occurredAt", "note"];
 const data = "/admin/data/users/:userId";
+const budgetBody = ["name", "scope", "refId", "period", "limitAmount", "warnPercent"];
+const jarBody = ["name", "targetAmount", "deadline", "note", "color", "icon"];
 
 export const routes: BffRoute[] = [
   // ---- Cá nhân
@@ -56,6 +62,15 @@ export const routes: BffRoute[] = [
   { method: "PATCH", pattern: "/me/transactions/:id", perms: [P.giaoDich], body: ["version", ...txBody] },
   { method: "DELETE", pattern: "/me/transactions/:id", perms: [P.giaoDich], query: ["version"] },
   { method: "GET", pattern: "/me/data-audits", query: ["page", "pageSize"] },
+  // Kế hoạch (đợt C): định mức + hũ. Không có trường số dư hũ — số dư chỉ đổi qua nạp / rút.
+  { method: "GET", pattern: "/me/finance/budgets", perms: [P.dinhMuc], query: ["at", "tz"] },
+  { method: "POST", pattern: "/me/budgets", perms: [P.dinhMuc], body: ["id", ...budgetBody] },
+  { method: "PATCH", pattern: "/me/budgets/:id", perms: [P.dinhMuc], body: ["version", ...budgetBody, "isActive"] },
+  { method: "GET", pattern: "/me/jars", perms: [P.huTietKiem] },
+  { method: "GET", pattern: "/me/jars/:id/ledger", perms: [P.huTietKiem] },
+  { method: "POST", pattern: "/me/jars", perms: [P.huTietKiem], body: ["id", "currencyCode", ...jarBody] },
+  { method: "PATCH", pattern: "/me/jars/:id", perms: [P.huTietKiem], body: ["version", ...jarBody, "isClosed"] },
+  { method: "POST", pattern: "/me/jars/:id/moves", perms: [P.huTietKiem], body: ["id", "kind", "amount", "accountId", "note"] },
 
   // ---- Quản trị dữ liệu người dùng
   { method: "GET", pattern: "/admin/data/capabilities" },
@@ -67,6 +82,10 @@ export const routes: BffRoute[] = [
   { method: "GET", pattern: `${data}/finance/trends`, perms: [P.duLieuXem], query: trendQuery, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/breakdown`, perms: [P.duLieuXem], query: range, accessHeader: true },
   { method: "GET", pattern: `${data}/finance/lookups`, perms: [P.duLieuXem], accessHeader: true },
+  // Kế hoạch của người dùng: CHỈ ĐỌC, quyền riêng (không suy ra từ quyền xem giao dịch; API kiểm tra thêm quyền xem + phiên)
+  { method: "GET", pattern: `${data}/finance/budgets`, perms: [P.duLieuNganSach], query: ["at", "tz"], accessHeader: true },
+  { method: "GET", pattern: `${data}/jars`, perms: [P.duLieuHu], accessHeader: true },
+  { method: "GET", pattern: `${data}/jars/:jarId/ledger`, perms: [P.duLieuHu], accessHeader: true },
   { method: "GET", pattern: `${data}/transactions`, perms: [P.duLieuXem], query: txQuery, accessHeader: true },
   { method: "GET", pattern: `${data}/transactions/:id`, perms: [P.duLieuXem], accessHeader: true },
   { method: "GET", pattern: `${data}/transactions/:id/images`, perms: [P.duLieuAnh], accessHeader: true },

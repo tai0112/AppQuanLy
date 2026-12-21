@@ -18,6 +18,8 @@ import { AnalysisView } from "@/features/finance/analysis-view";
 import { TransactionsView } from "@/features/finance/transactions-view";
 import { AccountsView } from "@/features/finance/accounts-view";
 import { CategoriesView } from "@/features/finance/categories-view";
+import { BudgetsView, useAnalysisBudgets } from "@/features/finance/budgets-view";
+import { JarsView } from "@/features/finance/jars-view";
 import type { FinanceScope } from "@/features/finance/types";
 import { useLookups } from "@/features/finance/api";
 import { currentPeriodKey } from "@/lib/period";
@@ -26,7 +28,7 @@ import { initials } from "@/components/shell/shell";
 import { AuditsList } from "./audits-list";
 import type { DataAccess, DataCapabilities, DataOwner } from "./types";
 
-type Tab = "transactions" | "overview" | "analysis" | "accounts" | "categories" | "audits";
+type Tab = "transactions" | "overview" | "analysis" | "accounts" | "categories" | "budgets" | "jars" | "audits";
 
 const TAB_LABEL: Record<Tab, string> = {
   transactions: "Lịch sử thu chi",
@@ -34,6 +36,8 @@ const TAB_LABEL: Record<Tab, string> = {
   analysis: "Phân tích",
   accounts: "Tài khoản / nguồn tiền",
   categories: "Danh mục",
+  budgets: "Ngân sách",
+  jars: "Hũ tiết kiệm",
   audits: "Nhật ký truy cập",
 };
 
@@ -212,7 +216,19 @@ export function UserDataPage({ userId }: { userId: string }) {
       ) : (
         <>
           <div role="tablist" aria-label="Dữ liệu" className="flex gap-1 overflow-x-auto rounded-xl surface-2 p-1 text-sm">
-            {(["transactions", "overview", "analysis", "accounts", "categories", ...(can("QUAN_TRI.DU_LIEU_NHAT_KY") ? ["audits"] : [])] as Tab[]).map((k) => (
+            {(
+              [
+                "transactions",
+                "overview",
+                "analysis",
+                "accounts",
+                "categories",
+                // Kế hoạch: quyền RIÊNG (không suy ra từ quyền xem giao dịch), chỉ đọc
+                ...(can("QUAN_TRI.DU_LIEU_NGAN_SACH_XEM") ? ["budgets"] : []),
+                ...(can("QUAN_TRI.DU_LIEU_HU_XEM") ? ["jars"] : []),
+                ...(can("QUAN_TRI.DU_LIEU_NHAT_KY") ? ["audits"] : []),
+              ] as Tab[]
+            ).map((k) => (
               <button key={k} role="tab" aria-selected={tab === k} onClick={() => selectTab(k)} className={`min-h-10 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === k ? "surface font-medium shadow-sm" : "text-muted"}`}>
                 {TAB_LABEL[k]}
               </button>
@@ -222,7 +238,8 @@ export function UserDataPage({ userId }: { userId: string }) {
             {tab === "transactions" && (
               <TransactionsView scope={scope} filters={filters} onFilters={setFilters} ownerLabel={ownerLabel} onBack={back ? goBack : undefined} backLabel={back ? TAB_LABEL[back.tab] : undefined} />
             )}
-            {tab !== "transactions" && tab !== "audits" && (
+            {tab === "jars" && <JarsView scope={scope} />}
+            {tab !== "transactions" && tab !== "audits" && tab !== "jars" && (
               <PeriodState value={periodM} onChange={setPeriodM} scope={scope}>
                 {(m, setM) =>
                   tab === "overview" ? (
@@ -237,7 +254,9 @@ export function UserDataPage({ userId }: { userId: string }) {
                       onSearch={() => (setFilters(ALL_TIME), selectTab("transactions"))}
                     />
                   ) : tab === "analysis" ? (
-                    <AnalysisView scope={scope} period={m} onPeriod={setM} onOpen={openList} ownerLabel={ownerLabel} onOpenCategories={() => selectTab("categories")} onSearch={() => (setFilters(ALL_TIME), selectTab("transactions"))} />
+                    <AdminAnalysis scope={scope} m={m} setM={setM} openList={openList} ownerLabel={ownerLabel} onCategories={() => selectTab("categories")} onSearch={() => (setFilters(ALL_TIME), selectTab("transactions"))} />
+                  ) : tab === "budgets" ? (
+                    <BudgetsView scope={scope} period={m} onPeriod={setM} onOpen={openList} />
                   ) : tab === "accounts" ? (
                     <AccountsView scope={scope} period={m} onPeriod={setM} onOpen={openList} />
                   ) : (
@@ -315,6 +334,30 @@ function OpenAccess({ userId, ownerLabel, caps, onOpened }: { userId: string; ow
       </form>
     </Card>
   );
+}
+
+/** Phân tích của người đang xem: biểu đồ ngân sách chỉ khi quản trị viên có quyền xem ngân sách riêng. */
+function AdminAnalysis({
+  scope,
+  m,
+  setM,
+  openList,
+  ownerLabel,
+  onCategories,
+  onSearch,
+}: {
+  scope: FinanceScope;
+  m: string;
+  setM: (m: string) => void;
+  openList: (f: TxnFilters) => void;
+  ownerLabel: string;
+  onCategories: () => void;
+  onSearch: () => void;
+}) {
+  const { can } = useSession();
+  const lookups = useLookups(scope);
+  const budgets = useAnalysisBudgets(scope, m, lookups.data?.settings.monthStartDay ?? 1, !!lookups.data && can("QUAN_TRI.DU_LIEU_NGAN_SACH_XEM"));
+  return <AnalysisView scope={scope} period={m} onPeriod={setM} onOpen={openList} ownerLabel={ownerLabel} onOpenCategories={onCategories} onSearch={onSearch} budgets={budgets} />;
 }
 
 /** Kỳ "YYYY-MM" giữ ở cấp trang (null = kỳ hiện tại theo ngày bắt đầu kỳ của CHỦ DỮ LIỆU, không lấy cài đặt của quản trị viên). */

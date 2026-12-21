@@ -55,6 +55,10 @@ const users = {
   d: await user("d", "Lê Hữu Tài"),
   // FX: chỉ có chi, một khoản USD không có tỷ giá
   fx: await user("fx", "Người dùng thiếu tỷ giá"),
+  // Kế hoạch (đợt C): P có hũ để nạp / rút; quản trị Kế hoạch (xem + quyền riêng ngân sách / hũ); NP chỉ có quyền Giao dịch
+  p: await user("p", "Người dùng hũ tiết kiệm"),
+  planadmin: await user("planadmin", "Admin xem kế hoạch"),
+  np: await user("np", "Người dùng không có kế hoạch"),
 };
 
 // Bootstrap: gán vai trò ADMIN cho tài khoản quản trị gốc trực tiếp trong CSDL thử (ADMIN không có quyền dữ liệu người dùng)
@@ -82,6 +86,8 @@ for (const [code, name, codes] of [
   ["E2E_SUA_" + run, "E2E quản lý thu chi đầy đủ", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_GIAO_DICH_ANH", "QUAN_TRI.DU_LIEU_GIAO_DICH_TAO", "QUAN_TRI.DU_LIEU_GIAO_DICH_SUA", "QUAN_TRI.DU_LIEU_GIAO_DICH_XOA", "QUAN_TRI.DU_LIEU_NHAT_KY"]],
   ["E2E_TAO_" + run, "E2E chỉ thêm kèm xem", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_GIAO_DICH_TAO"]],
   ["E2E_QLND_" + run, "E2E quản lý tài khoản", ["QUAN_TRI.NGUOI_DUNG"]],
+  ["E2E_KH_" + run, "E2E xem kế hoạch người dùng", ["QUAN_TRI.DU_LIEU_GIAO_DICH_XEM", "QUAN_TRI.DU_LIEU_NGAN_SACH_XEM", "QUAN_TRI.DU_LIEU_HU_XEM"]],
+  ["E2E_GD_" + run, "E2E chỉ giao dịch", ["TAI_CHINH.GIAO_DICH"]],
 ]) {
   const id = await call("POST", "/admin/roles", { code, name, description: "Vai trò kiểm thử", isActive: true, isDefault: false }, admin.accessToken);
   await call("PUT", `/admin/roles/${id}/operations`, { ids: codes.map(opId) }, admin.accessToken);
@@ -93,6 +99,9 @@ await call("PUT", `/admin/users/${users.viewer.id}/roles`, { ids: [...rolesOf(us
 await call("PUT", `/admin/users/${users.editor.id}/roles`, { ids: [...rolesOf(users.editor), roles.SUA] }, admin.accessToken);
 await call("PUT", `/admin/users/${users.usermgr.id}/roles`, { ids: [...rolesOf(users.usermgr), roles.QLND] }, admin.accessToken);
 await call("PUT", `/admin/users/${users.creator.id}/roles`, { ids: [...rolesOf(users.creator), roles.TAO] }, admin.accessToken);
+await call("PUT", `/admin/users/${users.planadmin.id}/roles`, { ids: [...rolesOf(users.planadmin), roles.KH] }, admin.accessToken);
+// NP: bỏ vai trò USER mặc định, chỉ còn quyền Giao dịch (không có Định mức / Hũ)
+await call("PUT", `/admin/users/${users.np.id}/roles`, { ids: [roles.GD] }, admin.accessToken);
 
 // Dữ liệu tài chính qua /sync/push như app (tài khoản, danh mục, giao dịch tháng hiện tại)
 async function seedFinance(u, txns) {
@@ -300,6 +309,24 @@ await push(users.fx, [
   { entity: "transactions", data: { id: randomUUID(), type: 1, amount: 20, currencyCode: "USD", accountId: accFx, categoryId: catFx, occurredAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), note: "Chi USD", ...meta } },
 ]);
 
+// D: định mức tháng — Ăn uống 2.000.000 (đã chi 2.650.000 → 132,5%, vượt), Mua sắm 3.000.000; Nhà ở chưa có hạn mức
+const budgetD = { food: randomUUID(), shop: randomUUID() };
+await push(users.d, [
+  { entity: "budgets", data: { id: budgetD.food, name: "Ăn uống", scope: 2, refId: catsD[1].id, period: 3, limitAmount: 2000000, currencyCode: "VND", warnPercent: 80, isActive: true, ...meta } },
+  { entity: "budgets", data: { id: budgetD.shop, name: "Mua sắm", scope: 2, refId: catsD[2].id, period: 3, limitAmount: 3000000, currencyCode: "VND", warnPercent: 80, isActive: true, ...meta } },
+]);
+finD.budgets = budgetD;
+
+// P: một nguồn tiền, một hũ "Quỹ dự phòng" mục tiêu 10.000.000 đã nạp 1.000.000 (qua lịch sử, như app)
+const accP = randomUUID();
+const jarP = randomUUID();
+await push(users.p, [
+  { entity: "accounts", data: { id: accP, name: "Ví P", type: 1, currencyCode: "VND", openingBalance: 5000000, includeInTotal: true, sortOrder: 0, isArchived: false, ...meta } },
+  { entity: "savingsJars", data: { id: jarP, name: "Quỹ dự phòng", targetAmount: 10000000, currencyCode: "VND", priority: 2, ...meta } },
+  { entity: "jarTransactions", data: { id: randomUUID(), jarId: jarP, accountId: accP, amount: 1000000, note: "Nạp lần đầu", occurredAt: new Date(Date.now() - 86_400_000).toISOString(), ...meta } },
+]);
+const finP = { accountId: accP, jarId: jarP };
+
 for (const u of Object.values(users)) delete u.token;
-writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH, finD }, null, 2));
+writeFileSync(new URL("./.state.json", import.meta.url), JSON.stringify({ run, api: API, users, finA, finB, finC, finH, finD, finP }, null, 2));
 console.log(`Đã dựng dữ liệu thử (run ${run}): ${Object.keys(users).length} tài khoản, vai trò ${Object.keys(roles).join("/")}`);
