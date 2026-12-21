@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ADMIN_CODES, bottomNav, buildNav, hasAny, type NavItem } from "@/lib/perms";
 import { request } from "@/lib/bff";
 import { useSession } from "../providers";
+import { Logo } from "./logo";
 import { Icon, IconLogout, NAV_ICONS } from "./icons";
 import { ThemeTrigger } from "../theme/theme-picker";
 import { useTheme } from "../theme/theme-provider";
@@ -48,16 +49,6 @@ export const initials = (n: string) =>
     .slice(-2)
     .map((x) => x[0]?.toUpperCase())
     .join("") || "?";
-
-function Logo() {
-  return (
-    <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden className="shrink-0">
-      <rect width="38" height="38" rx="13" fill="#916ef9" />
-      <path d="M11 9v18h16" stroke="white" strokeWidth="5" strokeLinejoin="round" strokeLinecap="round" fill="none" />
-      <path d="M18 18l4-5 4 4 5-7" stroke="#ffcf9f" strokeWidth="3" fill="none" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 /**
  * Khung V4 dùng chung khu cá nhân + quản trị: thanh bên tối 236 px (thu gọn 80 px, nhớ lựa chọn), ≤ 1100 px thành menu trượt,

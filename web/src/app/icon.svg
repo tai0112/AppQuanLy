@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 38 38" width="38" height="38">
+  <title>LinTin</title>
+  <defs>
+    <linearGradient id="iris" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#9674ff"/>
+      <stop offset="1" stop-color="#5632bc"/>
+    </linearGradient>
+  </defs>
+  <rect width="38" height="38" rx="12" fill="url(#iris)"/>
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M9.5 9v19.5h19" stroke="#fff" stroke-width="5.5"/>
+    <path d="M17 19l5-6 4 4 5-8" stroke="#ffdaae" stroke-width="3.8"/>
+  </g>
+</svg>

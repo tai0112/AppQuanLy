@@ -1,3 +1,5 @@
+import { ADMIN_CODES } from "../../lib/perms";
+
 /**
  * Danh sách TƯỜNG MINH các API mà trình duyệt được gọi qua /bff/api/... Mỗi mục: phương thức, mẫu đường dẫn (sau /api/v1),
  * quyền cần có (một trong các mã — kiểm tra ở BFF, API .NET kiểm tra lại), tham số truy vấn và trường body được phép.
@@ -61,7 +63,7 @@ export const routes: BffRoute[] = [
   { method: "POST", pattern: "/me/transactions", perms: [P.giaoDich], body: ["id", ...txBody] },
   { method: "PATCH", pattern: "/me/transactions/:id", perms: [P.giaoDich], body: ["version", ...txBody] },
   { method: "DELETE", pattern: "/me/transactions/:id", perms: [P.giaoDich], query: ["version"] },
-  { method: "GET", pattern: "/me/data-audits", query: ["page", "pageSize"] },
+  { method: "GET", pattern: "/me/data-audits", perms: ADMIN_CODES, query: ["page", "pageSize"] },
   // Kế hoạch (đợt C): định mức + hũ. Không có trường số dư hũ — số dư chỉ đổi qua nạp / rút.
   { method: "GET", pattern: "/me/finance/budgets", perms: [P.dinhMuc], query: ["at", "tz"] },
   // Ngày bắt đầu kỳ + tiền tệ cho màn Kế hoạch theo quyền RIÊNG (không cần / không suy ra quyền Giao dịch)
