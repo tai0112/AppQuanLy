@@ -76,7 +76,13 @@ export function Shell({ children }: { area: "app" | "admin"; children: ReactNode
   const groups = useMemo(() => buildNav(session.codes), [session.codes]);
   const bottom = useMemo(() => bottomNav(session.codes), [session.codes]);
 
-  const active = useCallback((href: string) => (href === "/app" || href === "/admin" ? path === href : path === href || path.startsWith(href + "/")), [path]);
+  // Trang dữ liệu của một người dùng (/admin/users/{id}/data) thuộc luồng "Thu chi người dùng", không phải quản lý tài khoản
+  const userData = /^\/admin\/users\/[^/]+\/data$/.test(path);
+  const active = useCallback(
+    (href: string) =>
+      userData ? href === "/admin/finance" : href === "/app" || href === "/admin" ? path === href : path === href || path.startsWith(href + "/"),
+    [path, userData],
+  );
   const moreActive = groups.some((g) => g.more?.some((n) => active(n.href)));
   const adminOpen = adminOpenSaved || moreActive;
 

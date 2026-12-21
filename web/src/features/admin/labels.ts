@@ -11,6 +11,10 @@ export const ACTION_LABEL: Record<string, string> = {
   delete_transaction: "Xoá giao dịch",
   list_images: "Xem danh sách ảnh giao dịch",
   view_image: "Xem ảnh giao dịch",
+  view_budgets: "Xem ngân sách",
+  view_jars: "Xem hũ tiết kiệm",
+  view_jar_ledger: "Xem lịch sử nạp / rút hũ",
+  view_availability: "Kiểm tra dữ liệu có sẵn",
 };
 
 export const RESULT_LABEL: Record<string, string> = {
