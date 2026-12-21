@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/field";
 import { Badge, Card, ErrorState, LoadingBlock } from "@/components/ui/states";
 import { OverviewView } from "@/features/finance/overview-view";
+import { AnalysisView } from "@/features/finance/analysis-view";
 import { TransactionsView } from "@/features/finance/transactions-view";
 import { AccountsView } from "@/features/finance/accounts-view";
 import { CategoriesView } from "@/features/finance/categories-view";
@@ -25,7 +26,16 @@ import { initials } from "@/components/shell/shell";
 import { AuditsList } from "./audits-list";
 import type { DataAccess, DataCapabilities, DataOwner } from "./types";
 
-type Tab = "transactions" | "overview" | "accounts" | "categories" | "audits";
+type Tab = "transactions" | "overview" | "analysis" | "accounts" | "categories" | "audits";
+
+const TAB_LABEL: Record<Tab, string> = {
+  transactions: "Lịch sử thu chi",
+  overview: "Tổng quan",
+  analysis: "Phân tích",
+  accounts: "Tài khoản / nguồn tiền",
+  categories: "Danh mục",
+  audits: "Nhật ký truy cập",
+};
 
 /**
  * Quản lý dữ liệu của MỘT người dùng. Toàn bộ trạng thái (phiên truy cập, form, bộ lọc, cache) gắn với userId:
@@ -40,9 +50,10 @@ export function UserDataPage({ userId }: { userId: string }) {
   // Sau khi mở phiên: vào thẳng "Lịch sử thu chi" với "Tất cả thời gian". Kỳ / bộ lọc giữ ở cấp trang → đổi tab rồi quay lại vẫn đúng ngữ cảnh.
   const [tab, setTab] = useState<Tab>("transactions");
   const [filters, setFilters] = useState<TxnFilters>(ALL_TIME);
-  const [overviewM, setOverviewM] = useState<string | null>(null);
-  const [categoriesM, setCategoriesM] = useState<string | null>(null);
-  const [savedScrollY, setSavedScrollY] = useState<number | null>(null);
+  // Một kỳ chung cho Tổng quan / Phân tích / Tài khoản / Danh mục của người đang xem (null = kỳ hiện tại theo cài đặt của CHỦ DỮ LIỆU)
+  const [periodM, setPeriodM] = useState<string | null>(null);
+  // Danh sách mở từ biểu đồ / thẻ: nhớ tab + vị trí cuộn để "Quay lại"
+  const [back, setBack] = useState<{ tab: Tab; y: number } | null>(null);
 
   const owner = useQuery({ queryKey: ["data-owner", userId], queryFn: ({ signal }) => bff<DataOwner>(`/admin/data/users/${userId}`, { signal }), retry: false });
   const caps = useQuery({ queryKey: ["data-caps", session.userId], queryFn: ({ signal }) => bff<DataCapabilities>("/admin/data/capabilities", { signal }) });
@@ -105,17 +116,29 @@ export function UserDataPage({ userId }: { userId: string }) {
       }
     : null;
   const openList = (f: TxnFilters) => {
-    if (tab === "overview" && typeof window !== "undefined") setSavedScrollY(window.scrollY);
+    if (tab !== "transactions" && typeof window !== "undefined") setBack({ tab, y: window.scrollY });
     setFilters(f);
     setTab("transactions");
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   };
   const selectTab = (next: Tab) => {
     setTab(next);
-    if (next === "overview" && savedScrollY !== null && typeof window !== "undefined") {
-      const y = savedScrollY;
-      setSavedScrollY(null);
-      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior }));
-    }
+    setBack(null);
+  };
+  const goBack = () => {
+    if (!back) return;
+    const { tab: t, y } = back;
+    setBack(null);
+    setTab(t);
+    // Chờ biểu đồ dựng lại (dữ liệu trong cache) rồi cuộn về vị trí cũ
+    let tries = 0;
+    const id = window.setInterval(() => {
+      tries++;
+      if (document.documentElement.scrollHeight >= y + window.innerHeight || tries > 30) {
+        window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior });
+        window.clearInterval(id);
+      }
+    }, 100);
   };
   const writes = scope?.kind === "admin" ? [scope.canCreate && "thêm", scope.canEdit && "sửa", scope.canDelete && "xoá"].filter(Boolean).join(", ") : "";
 
@@ -189,25 +212,40 @@ export function UserDataPage({ userId }: { userId: string }) {
       ) : (
         <>
           <div role="tablist" aria-label="Dữ liệu" className="flex gap-1 overflow-x-auto rounded-xl surface-2 p-1 text-sm">
-            {(
-              [
-                ["transactions", "Lịch sử thu chi"],
-                ["overview", "Tổng quan"],
-                ["accounts", "Tài khoản / nguồn tiền"],
-                ["categories", "Danh mục"],
-                ...(can("QUAN_TRI.DU_LIEU_NHAT_KY") ? [["audits", "Nhật ký truy cập"]] : []),
-              ] as [Tab, string][]
-            ).map(([k, label]) => (
+            {(["transactions", "overview", "analysis", "accounts", "categories", ...(can("QUAN_TRI.DU_LIEU_NHAT_KY") ? ["audits"] : [])] as Tab[]).map((k) => (
               <button key={k} role="tab" aria-selected={tab === k} onClick={() => selectTab(k)} className={`min-h-10 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === k ? "surface font-medium shadow-sm" : "text-muted"}`}>
-                {label}
+                {TAB_LABEL[k]}
               </button>
             ))}
           </div>
           <div role="tabpanel">
-            {tab === "transactions" && <TransactionsView scope={scope} filters={filters} onFilters={setFilters} ownerLabel={ownerLabel} />}
-            {tab === "overview" && <PeriodState value={overviewM} onChange={setOverviewM} scope={scope}>{(m, setM) => <OverviewView scope={scope} period={m} onPeriod={setM} onOpen={openList} ownerLabel={ownerLabel} />}</PeriodState>}
-            {tab === "accounts" && <AccountsView scope={scope} onOpen={openList} />}
-            {tab === "categories" && <PeriodState value={categoriesM} onChange={setCategoriesM} scope={scope}>{(m, setM) => <CategoriesView scope={scope} period={m} onPeriod={setM} onOpen={openList} />}</PeriodState>}
+            {tab === "transactions" && (
+              <TransactionsView scope={scope} filters={filters} onFilters={setFilters} ownerLabel={ownerLabel} onBack={back ? goBack : undefined} backLabel={back ? TAB_LABEL[back.tab] : undefined} />
+            )}
+            {tab !== "transactions" && tab !== "audits" && (
+              <PeriodState value={periodM} onChange={setPeriodM} scope={scope}>
+                {(m, setM) =>
+                  tab === "overview" ? (
+                    <OverviewView
+                      scope={scope}
+                      period={m}
+                      onPeriod={setM}
+                      onOpen={openList}
+                      ownerLabel={ownerLabel}
+                      onOpenAccounts={() => selectTab("accounts")}
+                      onOpenCategories={() => selectTab("categories")}
+                      onSearch={() => (setFilters(ALL_TIME), selectTab("transactions"))}
+                    />
+                  ) : tab === "analysis" ? (
+                    <AnalysisView scope={scope} period={m} onPeriod={setM} onOpen={openList} ownerLabel={ownerLabel} onOpenCategories={() => selectTab("categories")} onSearch={() => (setFilters(ALL_TIME), selectTab("transactions"))} />
+                  ) : tab === "accounts" ? (
+                    <AccountsView scope={scope} period={m} onPeriod={setM} onOpen={openList} />
+                  ) : (
+                    <CategoriesView scope={scope} period={m} onPeriod={setM} onOpen={openList} />
+                  )
+                }
+              </PeriodState>
+            )}
             {tab === "audits" && (
               <Card>
                 <AuditsList ownerId={userId} />
