@@ -25,6 +25,17 @@ public class MePlanController(FinanceQueryService finance, PlanWriteService writ
     public async Task<ActionResult<ApiResponse<BudgetOverviewDto>>> Budgets([FromQuery] DateTimeOffset? at, [FromQuery] string? tz, CancellationToken ct)
         => OkResponse(await finance.BudgetsAsync(CurrentUserId, at, tz, ct));
 
+    /// <summary>
+    /// Ngày bắt đầu kỳ + tiền tệ cho màn Ngân sách — chỉ cần quyền Định mức (không suy ra / không yêu cầu quyền Giao dịch).
+    /// Không gồm nguồn tiền / danh mục / giao dịch (định mức đã kèm danh mục + nguồn tiền tham chiếu).
+    /// </summary>
+    [HttpGet("finance/budgets/lookups"), HasPermission(Perm.DinhMuc)]
+    public async Task<ActionResult<ApiResponse<PlanLookupsDto>>> BudgetLookups(CancellationToken ct) => OkResponse(await finance.PlanLookupsAsync(CurrentUserId, ct));
+
+    /// <summary>Như <see cref="BudgetLookups"/> cho màn Hũ tiết kiệm (quyền Hũ).</summary>
+    [HttpGet("jars/lookups"), HasPermission(Perm.HuTietKiem)]
+    public async Task<ActionResult<ApiResponse<PlanLookupsDto>>> JarLookups(CancellationToken ct) => OkResponse(await finance.PlanLookupsAsync(CurrentUserId, ct));
+
     [HttpPost("budgets"), HasPermission(Perm.DinhMuc)]
     public async Task<ActionResult<ApiResponse<BudgetUsageDto>>> CreateBudget(CreateBudgetRequest req, CancellationToken ct)
     {

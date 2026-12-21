@@ -3,6 +3,18 @@ namespace LHT.Application.Features.Finance;
 // Hợp đồng API Kế hoạch (ngân sách / hũ tiết kiệm) cho web: /api/v1/me/finance/budgets, /me/jars ... và bản chỉ đọc
 // /api/v1/admin/data/users/{userId}/finance/budgets, .../jars. Số tiền là CHUỖI thập phân như các API tài chính khác.
 
+/// <summary>
+/// Dữ liệu tối thiểu cho màn Kế hoạch (ngày bắt đầu kỳ, tiền chính, định dạng tiền tệ) — cấp theo quyền Định mức / Hũ, KHÔNG cần quyền Giao dịch
+/// và không chứa danh sách nguồn tiền / danh mục / giao dịch.
+/// </summary>
+public sealed record PlanLookupsDto(FinanceSettingsDto Settings, List<CurrencyDto> Currencies);
+
+/// <summary>
+/// Tab nào của trang quản trị dữ liệu có nội dung: số giao dịch (mọi thời gian) và — CHỈ khi người xem có quyền riêng — số định mức / số hũ.
+/// Null = không có quyền xem phần đó (không tiết lộ là có hay không).
+/// </summary>
+public sealed record DataAvailabilityDto(int TransactionCount, int? BudgetCount, int? JarCount);
+
 /// <summary>Đối tượng tham chiếu của định mức (danh mục chi / nguồn tiền) để dựng form và nhãn.</summary>
 public sealed record PlanRefDto(Guid Id, string Name, Guid? ParentId, string? Icon, string? Color, string? CurrencyCode = null, bool IsArchived = false);
 
@@ -10,7 +22,7 @@ public sealed record PlanRefDto(Guid Id, string Name, Guid? ParentId, string? Ic
 /// Mức sử dụng một định mức trong khoảng của nó (ngày / tuần thứ Hai / kỳ tài chính / năm dương lịch chứa mốc <c>at</c>) — cùng quy tắc app
 /// (logic.dart budgetStatus): chỉ khoản CHI (chuyển khoản không tính), quy đổi sang tiền của định mức theo tỷ giá hiệu lực tới ngày địa phương
 /// của giao dịch; khoản thiếu tỷ giá KHÔNG cộng 1:1 mà đếm riêng (MissingCount / MissingPairs).
-/// Ratio = Spent / Limit × 100 (null khi hạn mức ≤ 0). Over = đã chi VƯỢT hạn mức (&gt; 100%). Warning = đạt ngưỡng cảnh báo.
+/// Ratio = Spent / Limit × 100 (null khi hạn mức ≤ 0). Over = đã chi ĐẠT / VƯỢT hạn mức (≥ 100%, như app: budgets.dart pct &gt;= 1). Warning = đạt ngưỡng cảnh báo.
 /// FirstDay / LastDay: ngày địa phương (gồm hai đầu); PeriodKey: kỳ "YYYY-MM" khi chu kỳ là tháng → danh sách khoản chi tính vào hạn mức.
 /// </summary>
 public sealed record BudgetUsageDto(

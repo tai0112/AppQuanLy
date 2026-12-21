@@ -584,4 +584,105 @@ public sealed class FinancePlanTests : IAsyncLifetime
         Assert.DoesNotContain(typeof(AdminDataController).GetMethods(), m => m.Name.Contains("Jar") && m.GetCustomAttributes<Microsoft.AspNetCore.Mvc.HttpPostAttribute>().Any());
         Assert.DoesNotContain(typeof(AdminDataController).GetMethods(), m => m.Name.Contains("Budget") && m.GetCustomAttributes<Microsoft.AspNetCore.Mvc.HttpPatchAttribute>().Any());
     }
+
+    // ------------------------------------------------------------------ Web V4 đợt D: các chỗ còn hở của đợt C
+
+    [Fact]
+    public async Task Over_starts_at_exactly_100_percent_like_the_app()
+    {
+        // Mua sắm đã chi 700.000: hạn mức 700.000 → đạt 100% = "Vượt" (app: budgets.dart pct >= 1, logic.dart pct >= 100 → "Đã vượt")
+        var exact = await BudgetAsync("Mua sắm vừa đủ", BudgetScope.Category, _shop, BudgetPeriod.Month, 700_000m);
+        var under = await BudgetAsync("Mua sắm dư 1", BudgetScope.Category, _shop, BudgetPeriod.Month, 700_001m);
+        var zero = await BudgetAsync("Hạn mức 0", BudgetScope.Category, _move, BudgetPeriod.Month, 0m);
+        var total = await BudgetAsync("Tổng vừa đủ", BudgetScope.Total, null, BudgetPeriod.Month, 1_450_000m);
+        var o = await OverviewAsync();
+        var by = o.Budgets.ToDictionary(b => b.Id);
+        Assert.Equal(100m, by[exact].Ratio);
+        Assert.True(by[exact].Over);
+        Assert.Equal("0", by[exact].Remaining);
+        Assert.False(by[under].Over);
+        Assert.Null(by[zero].Ratio);
+        Assert.False(by[zero].Over); // hạn mức 0: không tính tỷ lệ, không báo vượt (app bỏ qua limit <= 0)
+        Assert.True(by[total].Over);
+        Assert.True(o.Headline!.Over); // tiêu đề kỳ cùng quy tắc
+        Assert.True(FinanceQueryService.IsOver(1m, 1m));
+        Assert.False(FinanceQueryService.IsOver(0m, 0m));
+        Assert.False(FinanceQueryService.IsOver(5m, -1m));
+    }
+
+    [Fact]
+    public async Task Budget_drill_down_with_missing_rate_shows_the_card_total_and_marks_excluded_rows()
+    {
+        var week = await BudgetAsync("Ví theo tuần", BudgetScope.Account, _wallet, BudgetPeriod.Week, 100_000m);
+        var food = await BudgetAsync("Ăn uống", BudgetScope.Category, _food, BudgetPeriod.Month, 500_000m);
+        var o = await OverviewAsync();
+        await using var db = Db();
+        async Task<TransactionPageDto> List(BudgetUsageDto b, int pageSize = 100) => await Q(db).ListAsync(_u, new TransactionQuery
+        {
+            From = b.From, ToExclusive = b.ToExclusive, Type = 1, Tz = Tz, PageSize = pageSize,
+            CategoryId = b.Scope == 2 ? b.RefId : null, AccountId = b.Scope == 3 ? b.RefId : null,
+        }, 100, default);
+        foreach (var b in new[] { o.Budgets.Single(x => x.Id == week), o.Budgets.Single(x => x.Id == food) })
+        {
+            var l = await List(b);
+            Assert.Equal(b.Count, l.TotalCount);
+            Assert.Equal(b.Spent, l.ExpenseConverted);          // tổng quy đổi được = "Đã chi" của thẻ
+            Assert.Equal(b.MissingCount, l.MissingRateCount);   // khoản bị loại được đếm
+            Assert.Single(l.MissingRateIds!);
+            Assert.Contains("EUR", l.MissingRateCurrencies);
+            // Tổng cũ (tương thích app): khoản thiếu tỷ giá cộng theo số gốc
+            Assert.Equal(Money.Format(decimal.Parse(b.Spent) + 5m), l.Expense);
+            var eur = l.Items.Single(i => i.CurrencyCode == "EUR");
+            Assert.Contains(eur.Id, l.MissingRateIds);
+        }
+        // Trang không chứa khoản thiếu tỷ giá → danh sách id trống nhưng tổng đếm vẫn đúng
+        var p1 = await List(o.Budgets.Single(x => x.Id == food), 1);
+        Assert.Equal(1, p1.MissingRateCount);
+        Assert.True(p1.MissingRateIds!.Count <= 1);
+    }
+
+    [Fact]
+    public async Task Plan_lookups_need_only_the_plan_permission_and_hold_no_transaction_data()
+    {
+        await using var db = Db();
+        var l = await Q(db).PlanLookupsAsync(_u, default);
+        Assert.Equal("VND", l.Settings.BaseCurrency);
+        Assert.Equal(new[] { "EUR", "USD", "VND" }, l.Currencies.Select(c => c.Code).ToArray());
+        Assert.Empty((await Q(db).PlanLookupsAsync(_other, default)).Currencies);
+        var props = typeof(PlanLookupsDto).GetProperties().Select(p => p.Name).ToArray();
+        Assert.Equal(new[] { "Settings", "Currencies" }, props);
+
+        static string[] Policies(Type t, string method) => t.GetMethod(method)!.GetCustomAttributes<HasPermissionAttribute>().Select(a => a.Policy!).ToArray();
+        string P(string code) => PermissionPolicyProvider.Prefix + code;
+        Assert.Equal(new[] { P(Perm.DinhMuc) }, Policies(typeof(MePlanController), "BudgetLookups"));
+        Assert.Equal(new[] { P(Perm.HuTietKiem) }, Policies(typeof(MePlanController), "JarLookups"));
+        Assert.Equal(new[] { P(Perm.QuanTriDuLieuGiaoDichXem) }, Policies(typeof(AdminDataController), "Availability"));
+    }
+
+    [Fact]
+    public async Task Admin_availability_counts_only_what_the_viewer_may_see_and_needs_a_session()
+    {
+        await BudgetAsync("Ăn uống", BudgetScope.Category, _food, BudgetPeriod.Month, 500_000m);
+        await using (var seed = Db())
+        {
+            seed.Add(new SavingsJar { Id = Guid.CreateVersion7(), UserId = _u, Name = "Quỹ", TargetAmount = 1_000_000m, CurrencyCode = "VND" });
+            await seed.SaveChangesAsync();
+        }
+        await using var db = Db();
+        var all = await Q(db).AvailabilityAsync(_u, true, true, default);
+        Assert.Equal(11, all.TransactionCount);
+        Assert.Equal(1, all.BudgetCount);
+        Assert.Equal(1, all.JarCount);
+        var none = await Q(db).AvailabilityAsync(_u, false, false, default);
+        Assert.Null(none.BudgetCount);
+        Assert.Null(none.JarCount);
+        var empty = await Q(db).AvailabilityAsync(_other, true, true, default);
+        Assert.Equal(1, empty.TransactionCount);
+        Assert.Equal(0, empty.BudgetCount);
+        Assert.Equal(0, empty.JarCount);
+        // Không phiên → ACCESS_REQUIRED + nhật ký denied
+        var e = await Assert.ThrowsAsync<AppException>(() => A(db).RequireAsync(_viewer, _u, null, false, "view_availability", null, null, default));
+        Assert.Equal("ACCESS_REQUIRED", e.Code);
+        Assert.True(await db.Set<DataAccessAudit>().AnyAsync(x => x.ActorUserId == _viewer && x.Action == "view_availability" && x.Result == "denied"));
+    }
 }

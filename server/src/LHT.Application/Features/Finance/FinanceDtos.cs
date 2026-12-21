@@ -116,6 +116,11 @@ public sealed record TransactionDto(
     DateTimeOffset UpdatedAt,
     int? ImageCount = null);
 
+/// <summary>
+/// Một trang danh sách + tổng trên TOÀN BỘ kết quả lọc. Income / Expense: khoản thiếu tỷ giá cộng theo số gốc (như app — giữ tương thích).
+/// MissingRateCount: số khoản thu / chi thiếu tỷ giá; IncomeConverted / ExpenseConverted: tổng CHỈ gồm khoản quy đổi được (cùng quy tắc định mức:
+/// khớp "Đã chi" của thẻ ngân sách); MissingRateIds: khoản thiếu tỷ giá trên trang này (để gắn nhãn).
+/// </summary>
 public sealed record TransactionPageDto(
     List<TransactionDto> Items,
     int TotalCount,
@@ -125,7 +130,11 @@ public sealed record TransactionPageDto(
     string Expense,
     string BaseCurrency,
     List<string> MissingRateCurrencies,
-    string Net = "0");
+    string Net = "0",
+    int MissingRateCount = 0,
+    string? IncomeConverted = null,
+    string? ExpenseConverted = null,
+    List<Guid>? MissingRateIds = null);
 
 /// <summary>Bộ lọc danh sách giao dịch. Thời điểm có múi giờ (ISO 8601); khoảng [from, toExclusive).</summary>
 public sealed class TransactionQuery

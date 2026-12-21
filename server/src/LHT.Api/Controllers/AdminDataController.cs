@@ -97,6 +97,18 @@ public class AdminDataController(DataAccessService access, FinanceQueryService f
         }
     }
 
+    /// <summary>
+    /// Tab nào có dữ liệu (số giao dịch; số định mức / hũ CHỈ khi người xem có quyền riêng, không thì null): cần phiên hợp lệ, ghi nhật ký
+    /// "view_availability". Web ẩn tab Phân tích / Ngân sách / Hũ khi không có quyền hoặc không có dữ liệu.
+    /// </summary>
+    [HttpGet("users/{userId:guid}/finance/availability"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
+    public async Task<ActionResult<ApiResponse<DataAvailabilityDto>>> Availability(Guid userId, CancellationToken ct)
+    {
+        await access.RequireAsync(CurrentUserId, userId, AccessId, false, "view_availability", null, RequestId, ct);
+        var codes = await perms.GetCodesAsync(CurrentUserId, ct);
+        return OkResponse(await finance.AvailabilityAsync(userId, codes.Contains(Perm.QuanTriDuLieuNganSachXem), codes.Contains(Perm.QuanTriDuLieuHuXem), ct));
+    }
+
     [HttpGet("users/{userId:guid}/finance/lookups"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
     public async Task<ActionResult<ApiResponse<FinanceLookupsDto>>> Lookups(Guid userId, CancellationToken ct)
     {

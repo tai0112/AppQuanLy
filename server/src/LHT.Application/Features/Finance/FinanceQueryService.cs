@@ -357,19 +357,25 @@ public sealed partial class FinanceQueryService(IAppDbContext db, TimeProvider c
 
         var missing = new SortedSet<string>();
         var sums = await query.Where(t => t.Type == TransactionType.Income || t.Type == TransactionType.Expense)
-            .Select(t => new { t.Type, t.Amount, t.CurrencyCode, t.OccurredAt }).ToListAsync(ct);
-        decimal income = 0, expense = 0;
+            .Select(t => new { t.Id, t.Type, t.Amount, t.CurrencyCode, t.OccurredAt }).ToListAsync(ct);
+        decimal income = 0, expense = 0, incomeConv = 0, expenseConv = 0;
+        var missingIds = new HashSet<Guid>();
         foreach (var s in sums)
         {
-            var v = ToBase(rates, s.Amount, s.CurrencyCode, settings.BaseCurrency, s.OccurredAt, zone, missing);
+            var conv = rates.TryConvert(s.Amount, s.CurrencyCode, settings.BaseCurrency, Money.LocalDay(s.OccurredAt, zone));
+            var v = conv ?? s.Amount; // thiếu tỷ giá → số gốc (như app), đếm riêng
             if (s.Type == TransactionType.Income) income += v; else expense += v;
+            if (conv is null) { missing.Add(s.CurrencyCode.ToUpperInvariant()); missingIds.Add(s.Id); }
+            else if (s.Type == TransactionType.Income) incomeConv += conv.Value;
+            else expenseConv += conv.Value;
         }
 
         var rows = await query.OrderByDescending(t => t.OccurredAt).ThenByDescending(t => t.Id)
             .Skip(offset).Take(pageSize)
             .Select(t => new Row(t, EF.Property<long>(t, SyncService.SyncVersionProperty))).ToListAsync(ct);
         var items = await ToDtosAsync(owner, rows, withImages, ct);
-        return new TransactionPageDto(items, total, page, pageSize, Money.Format(income), Money.Format(expense), settings.BaseCurrency, [.. missing], Money.Format(income - expense));
+        return new TransactionPageDto(items, total, page, pageSize, Money.Format(income), Money.Format(expense), settings.BaseCurrency, [.. missing], Money.Format(income - expense),
+            missingIds.Count, Money.Format(incomeConv), Money.Format(expenseConv), items.Where(i => missingIds.Contains(i.Id)).Select(i => i.Id).ToList());
     }
 
     public async Task<TransactionDto> GetAsync(Guid owner, Guid id, CancellationToken ct)

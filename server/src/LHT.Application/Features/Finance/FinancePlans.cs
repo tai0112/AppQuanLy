@@ -122,7 +122,7 @@ public sealed partial class FinanceQueryService
                 _ => null,
             };
             usage.Add(new BudgetUsageDto(b.Id, b.Name, (int)b.Scope, b.RefId, refDto?.Name, refDto?.Color, refDto?.Icon, (int)b.Period, b.CurrencyCode,
-                Money.Format(limit), Money.Format(spent), Money.Format(limit - spent), ratio, limit > 0 && spent > limit,
+                Money.Format(limit), Money.Format(spent), Money.Format(limit - spent), ratio, IsOver(spent, limit),
                 ratio is { } p && p >= b.WarnPercent, b.WarnPercent, b.IsActive, r.From, r.To, r.First, r.End.AddDays(-1), r.Key,
                 count, missing, [.. pairs], V(x.V), b.Revision));
         }
@@ -161,13 +161,13 @@ public sealed partial class FinanceQueryService
         if (total is not null)
         {
             var s = spentById[total.Id];
-            headline = new BudgetHeadlineDto("total", Money.Format(total.LimitAmount), Money.Format(s), Money.Format(total.LimitAmount - s), s > total.LimitAmount, 1);
+            headline = new BudgetHeadlineDto("total", Money.Format(total.LimitAmount), Money.Format(s), Money.Format(total.LimitAmount - s), IsOver(s, total.LimitAmount), 1);
         }
         else if (monthly.Where(b => b.Scope == BudgetScope.Category).ToList() is { Count: > 0 } byCat)
         {
             var l = byCat.Sum(b => b.LimitAmount);
             var s = byCat.Sum(b => spentById[b.Id]);
-            headline = new BudgetHeadlineDto("categories", Money.Format(l), Money.Format(s), Money.Format(l - s), s > l, byCat.Count);
+            headline = new BudgetHeadlineDto("categories", Money.Format(l), Money.Format(s), Money.Format(l - s), IsOver(s, l), byCat.Count);
         }
 
         // 5 khoản chi lớn nhất của kỳ (xếp theo tiền chính, rồi thời điểm mới hơn)
@@ -183,6 +183,27 @@ public sealed partial class FinanceQueryService
 
         return new BudgetOverviewDto(when, pKey!, pFrom, pTo, baseCode, settings.MonthStartDay, usage, unbudgeted, headline, top, [.. missingBase],
             catRefs, accRefs, clock.GetUtcNow());
+    }
+
+    /// <summary>Đã vượt định mức: hạn mức &gt; 0 và đã chi ≥ hạn mức (app: budgets.dart <c>pct &gt;= 1</c> → "Vượt …", logic.dart <c>pct &gt;= 100</c> → "Đã vượt").</summary>
+    public static bool IsOver(decimal spent, decimal limit) => limit > 0 && spent >= limit;
+
+    /// <summary>Ngày bắt đầu kỳ + tiền tệ của chủ dữ liệu cho màn Kế hoạch (không gồm nguồn tiền / danh mục / giao dịch).</summary>
+    public async Task<PlanLookupsDto> PlanLookupsAsync(Guid owner, CancellationToken ct)
+    {
+        var settings = await SettingsAsync(owner, ct);
+        var currencies = await db.Set<Currency>().AsNoTracking().Where(c => c.UserId == owner).OrderBy(c => c.Code)
+            .Select(c => new CurrencyDto(c.Code, c.Name, c.Symbol, c.Decimals, c.SymbolPosition == SymbolPosition.Before)).ToListAsync(ct);
+        return new PlanLookupsDto(settings, currencies);
+    }
+
+    /// <summary>Có dữ liệu cho từng tab quản trị không (đếm, không trả nội dung). Phần không có quyền → null.</summary>
+    public async Task<DataAvailabilityDto> AvailabilityAsync(Guid owner, bool budgets, bool jars, CancellationToken ct)
+    {
+        var tx = await db.Set<Transaction>().AsNoTracking().CountAsync(t => t.UserId == owner, ct);
+        int? b = budgets ? await db.Set<Budget>().AsNoTracking().CountAsync(x => x.UserId == owner, ct) : null;
+        int? j = jars ? await db.Set<SavingsJar>().AsNoTracking().CountAsync(x => x.UserId == owner, ct) : null;
+        return new DataAvailabilityDto(tx, b, j);
     }
 
     // ------------------------------------------------------------------ Hũ tiết kiệm
