@@ -457,8 +457,14 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 if (snapErr is not null) return snapErr;
                 break;
 
+            case Budget budget:
+                if (existing is Budget exBudget && exBudget.UserId != me) return "forbidden";
+                if (CheckPlanRevision(budget, existing as Budget, data) is { } budgetRev) return budgetRev;
+                break;
+
             case SavingsJar jar:
                 if (existing is SavingsJar exJar && exJar.UserId != me) return "forbidden";
+                if (CheckPlanRevision(jar, existing as SavingsJar, data) is { } jarRev) return jarRev;
                 var jarErr = await PrepareJarAsync(me, jar, existing as SavingsJar, data, ct);
                 if (jarErr is not null) return jarErr;
                 break;
@@ -1242,6 +1248,26 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         var server = existing?.Revision ?? 0;
         if (existing is not null && sent < server) return "revision_conflict";
         incoming.Revision = server;
+        return null;
+    }
+
+    /// <summary>
+    /// Định mức / hũ đã sửa trên web (Revision máy chủ tăng): thiết bị gửi bản cũ hơn → "conflict" (app bỏ bản máy, kéo lại bản máy chủ —
+    /// nhánh xử lý chung đã có ở mọi bản app, không cần app mới). Thiếu trường "revision" (app / bản ghi trước khi có cột) coi như 0.
+    /// Thiết bị không tự tăng được revision: luôn giữ giá trị máy chủ.
+    /// </summary>
+    internal static string? CheckPlanRevision<T>(T incoming, T? existing, JsonElement data) where T : class
+    {
+        static int Get(T x) => x switch { Budget b => b.Revision, SavingsJar j => j.Revision, _ => 0 };
+        static void Set(T x, int v)
+        {
+            if (x is Budget b) b.Revision = v;
+            else if (x is SavingsJar j) j.Revision = v;
+        }
+        var sent = data.TryGetProperty("revision", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt32(out var v) ? v : 0;
+        var server = existing is null ? 0 : Get(existing);
+        if (existing is not null && sent < server) return "conflict";
+        Set(incoming, server);
         return null;
     }
 

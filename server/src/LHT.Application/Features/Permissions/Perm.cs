@@ -50,9 +50,15 @@ public static class Perm
     /// <summary>Xem nhật ký truy cập dữ liệu người dùng (ai xem / sửa gì, lúc nào, lý do).</summary>
     public const string QuanTriDuLieuNhatKy = "QUAN_TRI.DU_LIEU_NHAT_KY";
 
+    /// <summary>Xem định mức (ngân sách) của người dùng — quyền RIÊNG, không suy ra từ quyền xem giao dịch (cần thêm quyền xem + phiên truy cập).</summary>
+    public const string QuanTriDuLieuNganSachXem = "QUAN_TRI.DU_LIEU_NGAN_SACH_XEM";
+    /// <summary>Xem hũ tiết kiệm + lịch sử nạp / rút của người dùng — quyền RIÊNG (cần thêm quyền xem + phiên truy cập). Chỉ đọc.</summary>
+    public const string QuanTriDuLieuHuXem = "QUAN_TRI.DU_LIEU_HU_XEM";
+
     /// <summary>Mã nhạy cảm: seeder không tự gán cho ADMIN (mặc định không ai có).</summary>
     public static readonly HashSet<string> NotAutoGranted =
-        [QuanTriDuLieuGiaoDichXem, QuanTriDuLieuGiaoDichSua, QuanTriDuLieuGiaoDichTao, QuanTriDuLieuGiaoDichXoa, QuanTriDuLieuGiaoDichAnh, QuanTriDuLieuNhatKy];
+        [QuanTriDuLieuGiaoDichXem, QuanTriDuLieuGiaoDichSua, QuanTriDuLieuGiaoDichTao, QuanTriDuLieuGiaoDichXoa, QuanTriDuLieuGiaoDichAnh, QuanTriDuLieuNhatKy,
+         QuanTriDuLieuNganSachXem, QuanTriDuLieuHuXem];
 
     /// <summary>Quyền ghi dữ liệu người dùng: có ít nhất một mã (kèm quyền xem) mới mở được phiên chế độ ghi.</summary>
     public static readonly string[] DataWriteCodes = [QuanTriDuLieuGiaoDichSua, QuanTriDuLieuGiaoDichTao, QuanTriDuLieuGiaoDichXoa];

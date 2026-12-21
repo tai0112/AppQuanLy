@@ -68,6 +68,35 @@ public class AdminDataController(DataAccessService access, FinanceQueryService f
         return OkResponse(await finance.BreakdownAsync(userId, from, toExclusive, tz, ct));
     }
 
+    /// <summary>Định mức của người dùng (chỉ đọc): quyền xem + quyền RIÊNG xem ngân sách, phiên hợp lệ, ghi nhật ký "view_budgets".</summary>
+    [HttpGet("users/{userId:guid}/finance/budgets"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuNganSachXem)]
+    public async Task<ActionResult<ApiResponse<BudgetOverviewDto>>> Budgets(Guid userId, [FromQuery] DateTimeOffset? at, [FromQuery] string? tz, CancellationToken ct)
+    {
+        await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuNganSachXem, "view_budgets", null, RequestId, ct);
+        return OkResponse(await finance.BudgetsAsync(userId, at, tz, ct));
+    }
+
+    /// <summary>Hũ tiết kiệm của người dùng (chỉ đọc): quyền xem + quyền RIÊNG xem hũ, phiên hợp lệ, ghi nhật ký "view_jars".</summary>
+    [HttpGet("users/{userId:guid}/jars"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuHuXem)]
+    public async Task<ActionResult<ApiResponse<JarListDto>>> Jars(Guid userId, CancellationToken ct)
+    {
+        await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuHuXem, "view_jars", null, RequestId, ct);
+        return OkResponse(await finance.JarsAsync(userId, ct));
+    }
+
+    /// <summary>Lịch sử nạp / rút một hũ của người dùng (chỉ đọc), ghi nhật ký "view_jar_ledger" kèm mã hũ.</summary>
+    [HttpGet("users/{userId:guid}/jars/{jarId:guid}/ledger"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem), HasPermission(Perm.QuanTriDuLieuHuXem)]
+    public async Task<ActionResult<ApiResponse<JarLedgerDto>>> JarLedger(Guid userId, Guid jarId, CancellationToken ct)
+    {
+        var s = await access.RequireAsync(CurrentUserId, userId, AccessId, Perm.QuanTriDuLieuHuXem, "view_jar_ledger", jarId, RequestId, ct);
+        try { return OkResponse(await finance.JarLedgerAsync(userId, jarId, ct)); }
+        catch (AppException ex) when (ex.StatusCode == 404)
+        {
+            await access.RecordAsync(CurrentUserId, userId, s.Id, "view_jar_ledger", "not_found", null, jarId, RequestId, ct);
+            throw;
+        }
+    }
+
     [HttpGet("users/{userId:guid}/finance/lookups"), HasPermission(Perm.QuanTriDuLieuGiaoDichXem)]
     public async Task<ActionResult<ApiResponse<FinanceLookupsDto>>> Lookups(Guid userId, CancellationToken ct)
     {

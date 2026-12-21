@@ -57,6 +57,8 @@ public static class PermissionCatalog
             new(Perm.QuanTriDuLieuGiaoDichXoa, "Dữ liệu người dùng: xoá giao dịch", "/admin/data", "delete", false),
             new(Perm.QuanTriDuLieuGiaoDichAnh, "Dữ liệu người dùng: xem ảnh giao dịch", "/admin/data", "image", false),
             new(Perm.QuanTriDuLieuNhatKy, "Dữ liệu người dùng: nhật ký truy cập", "/admin/data-audits", "policy", false),
+            new(Perm.QuanTriDuLieuNganSachXem, "Dữ liệu người dùng: xem ngân sách", "/admin/data", "speed", false),
+            new(Perm.QuanTriDuLieuHuXem, "Dữ liệu người dùng: xem hũ tiết kiệm", "/admin/data", "savings", false),
         ]),
     ];
 }

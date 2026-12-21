@@ -460,6 +460,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnName("DoiTuongApDungId")
                         .HasComment("Id danh mục/tài khoản tương ứng phạm vi");
 
+                    b.Property<int>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("PhienBan")
+                        .HasComment("Phiên bản sửa phía máy chủ (web). Máy chủ tự tăng; thiết bị gửi bản cũ hơn bị từ chối conflict");
+
                     b.Property<byte>("Scope")
                         .HasColumnType("tinyint")
                         .HasColumnName("PhamVi")
@@ -7655,6 +7662,13 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("BatNhac")
                         .HasComment("Bật nhắc tiến độ / hạn");
+
+                    b.Property<int>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("PhienBan")
+                        .HasComment("Phiên bản sửa phía máy chủ (web). Máy chủ tự tăng; thiết bị gửi bản cũ hơn bị từ chối conflict");
 
                     b.Property<byte[]>("SyncVersion")
                         .IsRequired()

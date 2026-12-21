@@ -18,5 +18,6 @@ public class SavingsJarConfig : IEntityTypeConfiguration<SavingsJar>
         // Danh mục bị xoá cứng không kéo theo hũ (dữ liệu tiền) — app xoá mềm danh mục, hũ hiện "Chưa phân loại".
         b.HasOne<Category>().WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.NoAction);
         b.HasIndex(x => x.CompletionOperationId);
+        b.Property(x => x.Revision).HasDefaultValue(0);
     }
 }

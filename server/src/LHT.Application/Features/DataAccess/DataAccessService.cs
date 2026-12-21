@@ -194,6 +194,8 @@ public sealed class DataAccessService(IAppDbContext db, IPermissionService perms
                 : needPerm == Perm.QuanTriDuLieuGiaoDichAnh ? "Bạn chưa được cấp quyền xem ảnh giao dịch của người dùng"
                 : needPerm == Perm.QuanTriDuLieuGiaoDichTao ? "Bạn không có quyền thêm giao dịch cho người dùng (hoặc phiên chỉ xem)"
                 : needPerm == Perm.QuanTriDuLieuGiaoDichXoa ? "Bạn không có quyền xoá giao dịch của người dùng (hoặc phiên chỉ xem)"
+                : needPerm == Perm.QuanTriDuLieuNganSachXem ? "Bạn chưa được cấp quyền xem ngân sách của người dùng"
+                : needPerm == Perm.QuanTriDuLieuHuXem ? "Bạn chưa được cấp quyền xem hũ tiết kiệm của người dùng"
                 : "Bạn không có quyền sửa dữ liệu người dùng (hoặc phiên chỉ xem)");
         }
         if (write && !Opts.AdminWriteEnabled)

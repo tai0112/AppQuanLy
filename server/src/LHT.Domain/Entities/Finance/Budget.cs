@@ -30,4 +30,7 @@ public class Budget : OwnedEntity
 
     [Description("Đang bật")]
     public bool IsActive { get; set; } = true;
+
+    [Description("Phiên bản sửa phía máy chủ (web). Máy chủ tự tăng; thiết bị gửi bản cũ hơn bị từ chối conflict")]
+    public int Revision { get; set; }
 }

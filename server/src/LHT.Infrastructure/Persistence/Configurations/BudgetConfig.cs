@@ -10,5 +10,6 @@ public class BudgetConfig : IEntityTypeConfiguration<Budget>
     {
         b.Property(x => x.Name).HasMaxLength(100);
         b.Property(x => x.CurrencyCode).HasMaxLength(10);
+        b.Property(x => x.Revision).HasDefaultValue(0);
     }
 }

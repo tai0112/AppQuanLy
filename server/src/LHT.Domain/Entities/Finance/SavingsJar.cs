@@ -59,4 +59,7 @@ public class SavingsJar : OwnedEntity
 
     [Description("Nghiệp vụ chi thực hiện mục tiêu (liên kết lần rút hũ + giao dịch chi)")]
     public Guid? CompletionOperationId { get; set; }
+
+    [Description("Phiên bản sửa phía máy chủ (web). Máy chủ tự tăng; thiết bị gửi bản cũ hơn bị từ chối conflict")]
+    public int Revision { get; set; }
 }
