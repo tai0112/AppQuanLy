@@ -37,7 +37,7 @@ export const planNav: NavItem[] = [
 ];
 
 /** Lịch sử truy cập CÁ NHÂN (ai đã xem dữ liệu của tôi) — khác nhật ký quản trị. Thuộc khu cá nhân. */
-export const personalHistory: NavItem = { href: "/app/history", label: "Lịch sử truy cập", codes: PERSONAL_CODES, icon: "clock" };
+export const personalHistory: NavItem = { href: "/app/history", label: "Lịch sử truy cập", codes: ADMIN_CODES, icon: "clock" };
 
 export const adminNav: NavItem[] = [
   { href: "/admin", label: "Bảng điều khiển", icon: "grid" },
@@ -70,7 +70,7 @@ export function buildNav(codes: readonly string[], plan: NavItem[] = planNav): N
   const finance = canApp ? personalNav.filter((n) => hasAny(codes, n.codes)) : [];
   const planItems = canApp ? plan.filter((n) => hasAny(codes, n.codes)) : [];
   const userFinance = adminNav.find((n) => n.href === "/admin/finance")!;
-  const adminMain = [...(hasAny(codes, userFinance.codes) ? [userFinance] : []), ...(canApp ? [personalHistory] : [])];
+  const adminMain = [...(hasAny(codes, userFinance.codes) ? [userFinance] : []), ...(canApp && canAdmin ? [personalHistory] : [])];
   const more = canAdmin ? adminNav.filter((n) => n.href !== "/admin/finance" && hasAny(codes, n.codes)) : [];
   const groups: NavGroup[] = [
     { key: "finance", title: "Tài chính", items: finance },
@@ -87,10 +87,10 @@ export function bottomNav(codes: readonly string[]): NavItem[] {
 }
 
 /**
- * Trang đầu của khu cá nhân theo quyền: mục đầu tiên được phép trong Tài chính → Kế hoạch → Lịch sử truy cập.
+ * Trang đầu của khu cá nhân theo quyền: mục đầu tiên được phép trong Tài chính → Kế hoạch. Tài khoản chỉ có quyền thống kê không có trang riêng.
  * Người chỉ có quyền Định mức / Hũ (không có Giao dịch) vào thẳng Ngân sách / Hũ thay vì Tổng quan (cần quyền Giao dịch).
  */
 export function personalHome(codes: readonly string[]): string {
   const first = [...personalNav, ...planNav].find((n) => hasAny(codes, n.codes));
-  return first?.href ?? personalHistory.href;
+  return first?.href ?? (hasAny(codes, ADMIN_CODES) ? "/admin" : "/no-access");
 }
