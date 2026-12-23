@@ -34,6 +34,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     // File
     public DbSet<StoredFile> StoredFiles => Set<StoredFile>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
+    public DbSet<StorageQuota> StorageQuotas => Set<StorageQuota>();
+    public DbSet<UploadReservation> UploadReservations => Set<UploadReservation>();
 
     // Tiện ích cá nhân
     public DbSet<ElectricityPriceTable> ElectricityPriceTables => Set<ElectricityPriceTable>();

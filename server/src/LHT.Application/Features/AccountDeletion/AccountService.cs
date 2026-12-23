@@ -124,7 +124,7 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
                 Owned<CycleLog>(me, ct), Owned<CyclePeriod>(me, ct), Owned<CycleSettings>(me, ct), Owned<LoveCounter>(me, ct), Owned<Reminder>(me, ct), Owned<AppSettings>(me, ct),
                 ("Post", () => db.Set<Post>().IgnoreQueryFilters().Where(p => p.AuthorId == me).ExecuteDeleteAsync(ct)), Owned<Event>(me, ct), Owned<Plan>(me, ct), Owned<SavingsJar>(me, ct), Owned<Category>(me, ct),
                 Owned<Account>(me, ct), Owned<ExchangeRate>(me, ct), Owned<Currency>(me, ct), Owned<Notification>(me, ct), Owned<Device>(me, ct),
-                Owned<RefreshToken>(me, ct), Owned<StoredFile>(me, ct),
+                Owned<RefreshToken>(me, ct), Owned<StoredFile>(me, ct), Owned<UploadReservation>(me, ct), Owned<StorageQuota>(me, ct),
             };
             for (var pass = 0; owned.Count > 0; pass++)
             {

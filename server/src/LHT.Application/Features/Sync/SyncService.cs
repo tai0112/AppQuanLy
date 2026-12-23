@@ -808,7 +808,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 var storedFile = await db.Set<StoredFile>().FirstOrDefaultAsync(f => f.Id == fid && f.UserId == me, ct);
                 if (storedFile is not null)
                 {
-                    var (path, thumb) = (storedFile.Path, storedFile.ThumbPath);
+                    var (path, thumb, size) = (storedFile.Path, storedFile.ThumbPath, storedFile.Size);
                     try
                     {
                         // Ghi CSDL trước, xoá file vật lý sau: lỗi ghi thì file còn nguyên (không có dòng trỏ tới file đã mất).
@@ -829,6 +829,8 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                     {
                         await storage.DeleteAsync(path, ct);
                         if (!string.IsNullOrEmpty(thumb)) await storage.DeleteAsync(thumb, ct);
+                        // Byte đã thu hồi thật → hoàn dung lượng "đã lưu" (không hoàn hạn mức ngày). Lỗi ở đây: đối soát tính lại sau.
+                        await LHT.Application.Features.Files.Uploads.StorageQuotaService.RefundStoredAsync(db, me, size, ct);
                         Console.WriteLine($"[Orphan Cleaned] FileId: {fid}");
                     }
                     catch (Exception ex)

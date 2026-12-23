@@ -7890,6 +7890,81 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.StorageQuota", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<long>("DayBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("DungLuongTrongNgay")
+                        .HasComment("Tổng byte đầu vào đã nhận trong ngày Việt Nam DayKey");
+
+                    b.Property<int>("DayImages")
+                        .HasColumnType("int")
+                        .HasColumnName("SoAnhTrongNgay")
+                        .HasComment("Số ảnh mới đã nhận trong ngày Việt Nam DayKey");
+
+                    b.Property<int>("DayKey")
+                        .HasColumnType("int")
+                        .HasColumnName("NgayVN")
+                        .HasComment("Ngày Việt Nam của bộ đếm ngày (yyyyMMdd)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateTimeOffset?>("RecalculatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("TinhLaiLuc")
+                        .HasComment("Lần gần nhất tính lại StoredBytes từ bảng tệp (UTC)");
+
+                    b.Property<long>("ReservedBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("DungLuongDangGiu")
+                        .HasComment("Tổng byte đang giữ chỗ cho upload chưa hoàn tất");
+
+                    b.Property<int>("ReservedCount")
+                        .HasColumnType("int")
+                        .HasColumnName("SoUploadDangGiu")
+                        .HasComment("Số upload đang giữ chỗ");
+
+                    b.Property<long>("StoredBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("DungLuongDaLuu")
+                        .HasComment("Tổng byte ảnh đã lưu (đã quyết toán)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("HanMucLuuTru", null, t =>
+                        {
+                            t.HasComment("Hạn mức lưu trữ ảnh theo tài khoản");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.StoredFile", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8122,6 +8197,60 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.ToTable("GiaoDich", null, t =>
                         {
                             t.HasComment("Giao dịch thu / chi / chuyển khoản");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.UploadReservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<int>("DayKey")
+                        .HasColumnType("int")
+                        .HasColumnName("NgayVN")
+                        .HasComment("Ngày Việt Nam đã cộng vào bộ đếm ngày (yyyyMMdd)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("HetHanLuc")
+                        .HasComment("Giữ chỗ quá thời điểm này (UTC) mà chưa xong thì được hoàn lại");
+
+                    b.Property<long>("ReservedSize")
+                        .HasColumnType("bigint")
+                        .HasColumnName("DungLuongGiuCho")
+                        .HasComment("Số byte đang giữ chỗ");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("GiuChoTaiLen", null, t =>
+                        {
+                            t.HasComment("Giữ chỗ hạn mức cho upload đang xử lý");
                         });
                 });
 
@@ -9079,6 +9208,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.StorageQuota", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.StoredFile", b =>
                 {
                     b.HasOne("LHT.Domain.Entities.User", null)
@@ -9115,6 +9253,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.Navigation("Account");
 
                     b.Navigation("Category");
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.UploadReservation", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("LHT.Domain.Entities.UserRole", b =>

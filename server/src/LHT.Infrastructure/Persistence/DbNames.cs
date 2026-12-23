@@ -26,6 +26,8 @@ internal static class DbNames
         ["NetWorthValuation"] = "DinhGiaTaiSan",
         ["NetWorthSnapshot"] = "MocTaiSanRong",
         ["StoredFile"] = "TepTin",
+        ["StorageQuota"] = "HanMucLuuTru",
+        ["UploadReservation"] = "GiuChoTaiLen",
         ["Attachment"] = "AnhDinhKem",
         ["ElectricityPriceTable"] = "BangGiaDien",
         ["ElectricityTier"] = "BacGiaDien",
@@ -183,6 +185,14 @@ internal static class DbNames
     /// <summary>Tên cột dùng chung theo tên thuộc tính.</summary>
     public static readonly Dictionary<string, string> Columns = new()
     {
+        ["StoredBytes"] = "DungLuongDaLuu",
+        ["ReservedBytes"] = "DungLuongDangGiu",
+        ["ReservedCount"] = "SoUploadDangGiu",
+        ["DayKey"] = "NgayVN",
+        ["DayImages"] = "SoAnhTrongNgay",
+        ["DayBytes"] = "DungLuongTrongNgay",
+        ["RecalculatedAt"] = "TinhLaiLuc",
+        ["ReservedSize"] = "DungLuongGiuCho",
         // Chung
         ["Id"] = "Id",
         ["CreatedAt"] = "NgayTao",

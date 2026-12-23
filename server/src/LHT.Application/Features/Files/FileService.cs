@@ -11,6 +11,9 @@ public class FileService(IAppDbContext db, IFileStorage storage, IPermissionServ
 {
     public const long MaxSize = 15 * 1024 * 1024;
 
+    /// <summary>Trần ĐỌC ảnh cũ (15 MiB — ngưỡng ghi của các bản trước). Trần GHI ảnh mới ở Uploads:MaxImageBytes.</summary>
+    public const long LegacyReadMaxBytes = 15 * 1024 * 1024;
+
     private static readonly Dictionary<string, string> AllowedTypes = new()
     {
         ["image/jpeg"] = ".jpg", ["image/png"] = ".png", ["image/webp"] = ".webp", ["image/gif"] = ".gif", ["image/heic"] = ".heic",
