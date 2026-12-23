@@ -39,7 +39,8 @@ public sealed class TransactionWriteService(IAppDbContext db, TimeProvider clock
         else if (value > Money.Max) errors["amount"] = "Số tiền quá lớn";
         else if (decimal.Round(value, 4) != value) errors["amount"] = "Tối đa 4 chữ số thập phân";
         var n = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
-        if (n is { Length: > MaxNote }) errors["note"] = $"Ghi chú tối đa {MaxNote} ký tự";
+        // P1: đếm ký tự hiển thị (grapheme) — cùng quy ước với app / web; trần = ContentLimits:TransactionNoteMaxChars (mặc định 2.000)
+        if (n is { Length: > MaxNote } && ContentRules.Graphemes(n) > MaxNote) errors["note"] = $"Ghi chú tối đa {ContentRules.Fmt(MaxNote)} ký tự";
         if (errors.Count > 0) throw AppException.Validation(errors);
         return ((TransactionType)type, value, n);
     }

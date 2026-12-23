@@ -1,4 +1,5 @@
 using LHT.Api.Common;
+using LHT.Api.Common.Limits;
 using LHT.Application.Common;
 using LHT.Application.Features.Finance;
 using LHT.Application.Features.Permissions;
@@ -36,14 +37,14 @@ public class MePlanController(FinanceQueryService finance, PlanWriteService writ
     [HttpGet("jars/lookups"), HasPermission(Perm.HuTietKiem)]
     public async Task<ActionResult<ApiResponse<PlanLookupsDto>>> JarLookups(CancellationToken ct) => OkResponse(await finance.PlanLookupsAsync(CurrentUserId, ct));
 
-    [HttpPost("budgets"), HasPermission(Perm.DinhMuc)]
+    [HttpPost("budgets"), HasPermission(Perm.DinhMuc), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<BudgetUsageDto>>> CreateBudget(CreateBudgetRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
         return OkResponse(await writer.CreateBudgetAsync(CurrentUserId, req, HttpContext.TraceIdentifier, ct));
     }
 
-    [HttpPatch("budgets/{id:guid}"), HasPermission(Perm.DinhMuc)]
+    [HttpPatch("budgets/{id:guid}"), HasPermission(Perm.DinhMuc), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<BudgetUsageDto>>> UpdateBudget(Guid id, UpdateBudgetRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
@@ -56,14 +57,14 @@ public class MePlanController(FinanceQueryService finance, PlanWriteService writ
     [HttpGet("jars/{id:guid}/ledger"), HasPermission(Perm.HuTietKiem)]
     public async Task<ActionResult<ApiResponse<JarLedgerDto>>> Ledger(Guid id, CancellationToken ct) => OkResponse(await finance.JarLedgerAsync(CurrentUserId, id, ct));
 
-    [HttpPost("jars"), HasPermission(Perm.HuTietKiem)]
+    [HttpPost("jars"), HasPermission(Perm.HuTietKiem), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<JarDto>>> CreateJar(CreateJarRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
         return OkResponse(await writer.CreateJarAsync(CurrentUserId, req, HttpContext.TraceIdentifier, ct));
     }
 
-    [HttpPatch("jars/{id:guid}"), HasPermission(Perm.HuTietKiem)]
+    [HttpPatch("jars/{id:guid}"), HasPermission(Perm.HuTietKiem), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<JarDto>>> UpdateJar(Guid id, UpdateJarRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
@@ -71,7 +72,7 @@ public class MePlanController(FinanceQueryService finance, PlanWriteService writ
     }
 
     /// <summary>Nạp / rút hũ (Id do web sinh — gửi lại không tạo trùng). Không có API nhập đè số dư hũ.</summary>
-    [HttpPost("jars/{id:guid}/moves"), HasPermission(Perm.HuTietKiem)]
+    [HttpPost("jars/{id:guid}/moves"), HasPermission(Perm.HuTietKiem), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<JarMoveResultDto>>> Move(Guid id, JarMoveRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();

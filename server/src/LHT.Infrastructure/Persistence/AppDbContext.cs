@@ -36,6 +36,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<StorageQuota> StorageQuotas => Set<StorageQuota>();
     public DbSet<UploadReservation> UploadReservations => Set<UploadReservation>();
+    public DbSet<LimitSetting> LimitSettings => Set<LimitSetting>();
+    public DbSet<LimitSettingAudit> LimitSettingAudits => Set<LimitSettingAudit>();
+    public DbSet<RejectionStat> RejectionStats => Set<RejectionStat>();
 
     // Tiện ích cá nhân
     public DbSet<ElectricityPriceTable> ElectricityPriceTables => Set<ElectricityPriceTable>();
@@ -125,6 +128,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public bool IsRelationalDatabase => Database.IsRelational();
 
+    public void SetCommandTimeout(TimeSpan timeout)
+    {
+        if (Database.IsRelational()) Database.SetCommandTimeout(timeout);
+    }
+
     public async Task<long?> MinActiveRowVersionAsync(CancellationToken ct = default)
     {
         if (Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) != true) return null;
@@ -140,7 +148,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     /// Đọc MÃ TRẢ VỀ: 0/1 = có khoá; -1 hết giờ, -2 bị huỷ, -3 deadlock → ném <see cref="AppLockException"/> (503, thử lại được)
     /// để thao tác cần khoá không chạy; -999 (tham số / không có transaction) → lỗi lập trình.
     /// </summary>
-    public async Task AcquireAppLockAsync(string resource, CancellationToken ct = default)
+    public Task AcquireAppLockAsync(string resource, CancellationToken ct = default) => AcquireAppLockAsync(resource, false, ct);
+
+    public async Task AcquireAppLockAsync(string resource, bool shared, CancellationToken ct = default)
     {
         if (Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) != true) return;
         if (Database.CurrentTransaction is null)
@@ -150,7 +160,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         var timeout = new Microsoft.Data.SqlClient.SqlParameter("@timeout", System.Data.SqlDbType.Int) { Value = AppLockTimeoutMs };
         var rc = new Microsoft.Data.SqlClient.SqlParameter("@rc", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
         await Database.ExecuteSqlRawAsync(
-            "DECLARE @r int; EXEC @r = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = @timeout; SET @rc = @r;",
+            shared
+                ? "DECLARE @r int; EXEC @r = sp_getapplock @Resource = @res, @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = @timeout; SET @rc = @r;"
+                : "DECLARE @r int; EXEC @r = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = @timeout; SET @rc = @r;",
             [res, timeout, rc], ct);
 
         var result = rc.Value is int v ? v : -999;

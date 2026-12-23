@@ -17,6 +17,9 @@ namespace LHT.Application.Features.Finance;
 /// </summary>
 public sealed partial class FinanceQueryService(IAppDbContext db, TimeProvider clock)
 {
+    /// <summary>P1: thời gian tối đa mỗi lệnh SQL của báo cáo (giây) — quá thì lỗi tạm thời thay vì giữ kết nối lâu.</summary>
+    public static TimeSpan ReportQueryTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
     public async Task<FinanceSettingsDto> SettingsAsync(Guid owner, CancellationToken ct)
     {
         var s = await db.Set<AppSettings>().AsNoTracking().Where(x => x.UserId == owner).OrderBy(x => x.CreatedAt)
@@ -92,6 +95,7 @@ public sealed partial class FinanceQueryService(IAppDbContext db, TimeProvider c
     /// <summary>Tổng quan kỳ [from, toExclusive): thu, chi, chênh lệch, số giao dịch, top danh mục chi; kèm số dư nếu <paramref name="includeBalances"/>.</summary>
     public async Task<FinanceSummaryDto> SummaryAsync(Guid owner, DateTimeOffset from, DateTimeOffset toExclusive, string? tz, bool includeBalances, CancellationToken ct)
     {
+        db.SetCommandTimeout(ReportQueryTimeout);
         ValidateRange(from, toExclusive);
         var zone = Money.Zone(tz);
         var settings = await SettingsAsync(owner, ct);
@@ -210,6 +214,7 @@ public sealed partial class FinanceQueryService(IAppDbContext db, TimeProvider c
     /// <summary>Thu / chi <paramref name="count"/> kỳ liên tiếp kết thúc ở kỳ <paramref name="end"/> ("YYYY-MM"), kể cả kỳ không phát sinh. Một truy vấn.</summary>
     public async Task<FinanceTrendsDto> TrendsAsync(Guid owner, string? end, int count, string? tz, CancellationToken ct)
     {
+        db.SetCommandTimeout(ReportQueryTimeout);
         if (count is < 1 or > 24) throw AppException.Validation(new { count = "Số kỳ từ 1 đến 24" });
         if (end is null || end.Length != 7 || end[4] != '-' || !int.TryParse(end[..4], out var y) || !int.TryParse(end[5..], out var m) || y is < 2000 or > 2100 || m is < 1 or > 12)
             throw AppException.Validation(new { end = "Kỳ không hợp lệ (YYYY-MM)" });
@@ -331,6 +336,7 @@ public sealed partial class FinanceQueryService(IAppDbContext db, TimeProvider c
     /// <param name="withImages">Kèm số ảnh mỗi dòng (false → ImageCount null, bộ lọc "có ảnh" bị từ chối).</param>
     public async Task<TransactionPageDto> ListAsync(Guid owner, TransactionQuery q, int maxPageSize, bool withImages, CancellationToken ct)
     {
+        db.SetCommandTimeout(ReportQueryTimeout);
         if (!q.AllTime && q.From is { } f && q.ToExclusive is { } t0) ValidateRange(f, t0);
         if (q.CategoryGroup is not (null or "" or "uncategorized" or "other")) throw AppException.Validation(new { categoryGroup = "Nhóm danh mục không hợp lệ" });
         if (q.HasImages && !withImages) throw AppException.Forbidden("Bạn chưa được cấp quyền xem ảnh giao dịch");

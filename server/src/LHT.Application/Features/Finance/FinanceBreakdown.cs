@@ -65,6 +65,7 @@ public sealed partial class FinanceQueryService
     /// </summary>
     public async Task<FinanceBreakdownDto> BreakdownAsync(Guid owner, DateTimeOffset from, DateTimeOffset toExclusive, string? tz, CancellationToken ct)
     {
+        db.SetCommandTimeout(ReportQueryTimeout);
         ValidateRange(from, toExclusive);
         if (toExclusive - from > TimeSpan.FromDays(MaxBreakdownDays)) throw AppException.Validation(new { toExclusive = $"Khoảng phân tích tối đa {MaxBreakdownDays} ngày" });
         var zone = Money.Zone(tz);

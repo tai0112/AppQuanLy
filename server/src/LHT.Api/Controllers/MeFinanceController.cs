@@ -1,4 +1,5 @@
 using LHT.Api.Common;
+using LHT.Api.Common.Limits;
 using LHT.Application.Common;
 using LHT.Application.Features.DataAccess;
 using LHT.Application.Features.Finance;
@@ -25,7 +26,7 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
     }
 
     /// <summary>Tổng quan kỳ: thu, chi, top danh mục; kèm số dư tài khoản nếu có quyền Tài khoản.</summary>
-    [HttpGet("finance/summary"), HasPermission(Perm.GiaoDich)]
+    [HttpGet("finance/summary"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.ReportsRead)]
     public async Task<ActionResult<ApiResponse<FinanceSummaryDto>>> Summary([FromQuery] DateTimeOffset from, [FromQuery] DateTimeOffset toExclusive,
         [FromQuery] string? tz, CancellationToken ct)
     {
@@ -34,12 +35,12 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
     }
 
     /// <summary>Thu / chi nhiều kỳ liên tiếp (biểu đồ cột), kỳ cuối = end ("YYYY-MM"), count ≤ 24.</summary>
-    [HttpGet("finance/trends"), HasPermission(Perm.GiaoDich)]
+    [HttpGet("finance/trends"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.ReportsRead)]
     public async Task<ActionResult<ApiResponse<FinanceTrendsDto>>> Trends([FromQuery] string? end, [FromQuery] string? tz, CancellationToken ct, [FromQuery] int count = 6)
         => OkResponse(await finance.TrendsAsync(CurrentUserId, end, count, tz, ct));
 
     /// <summary>Phân tích một kỳ: thu / chi theo đoạn 7 ngày từ đầu kỳ và theo nguồn tiền (tối đa 93 ngày, [from, toExclusive)).</summary>
-    [HttpGet("finance/breakdown"), HasPermission(Perm.GiaoDich)]
+    [HttpGet("finance/breakdown"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.ReportsRead)]
     public async Task<ActionResult<ApiResponse<FinanceBreakdownDto>>> Breakdown([FromQuery] DateTimeOffset from, [FromQuery] DateTimeOffset toExclusive,
         [FromQuery] string? tz, CancellationToken ct)
         => OkResponse(await finance.BreakdownAsync(CurrentUserId, from, toExclusive, tz, ct));
@@ -55,7 +56,7 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
         return OkResponse(await finance.SummaryAsync(CurrentUserId, now.AddDays(-1), now, tz, true, ct));
     }
 
-    [HttpGet("transactions"), HasPermission(Perm.GiaoDich)]
+    [HttpGet("transactions"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.ReportsRead)]
     public async Task<ActionResult<ApiResponse<TransactionPageDto>>> List([FromQuery] TransactionQuery q, CancellationToken ct)
         => OkResponse(await finance.ListAsync(CurrentUserId, q, options.CurrentValue.EffectiveMaxPageSize, ct));
 
@@ -74,21 +75,21 @@ public class MeFinanceController(FinanceQueryService finance, TransactionWriteSe
         return ImageResult.Create(Response, bytes, mime);
     }
 
-    [HttpPost("transactions"), HasPermission(Perm.GiaoDich)]
+    [HttpPost("transactions"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<TransactionDto>>> Create(CreateTransactionRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
         return OkResponse(await writer.CreateAsync(CurrentUserId, req with { Reason = null }, Ctx, ct));
     }
 
-    [HttpPatch("transactions/{id:guid}"), HasPermission(Perm.GiaoDich)]
+    [HttpPatch("transactions/{id:guid}"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<TransactionDto>>> Update(Guid id, UpdateTransactionRequest req, CancellationToken ct)
     {
         EnsurePersonalWrite();
         return OkResponse(await writer.UpdateAsync(CurrentUserId, id, req with { Reason = null }, Ctx, ct));
     }
 
-    [HttpDelete("transactions/{id:guid}"), HasPermission(Perm.GiaoDich)]
+    [HttpDelete("transactions/{id:guid}"), HasPermission(Perm.GiaoDich), RequestPolicy(RequestPolicies.FinanceWrite)]
     public async Task<ActionResult<ApiResponse<bool>>> Delete(Guid id, [FromQuery] string version, CancellationToken ct)
     {
         EnsurePersonalWrite();

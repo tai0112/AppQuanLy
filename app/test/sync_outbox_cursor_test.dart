@@ -197,7 +197,7 @@ void main() {
         'cursor': 'rv1:20',
       };
       await engine.sync();
-      expect(api.pulls.last, {'cursor': 'rv1:10', 'since': '2026-12-11T00:00:00Z'});
+      expect(api.pulls.last, {'cursor': 'rv1:10', 'since': '2026-12-11T00:00:00Z', 'limit': SyncEngine.pullPageSize});
       // Mở lại từ đĩa: bản ghi và cursor đều còn
       engine.dispose();
       await Hive.close();
@@ -214,7 +214,7 @@ void main() {
       await engine.sync();
       expect(store.meta('syncCursor'), isNull);
       await engine.sync();
-      expect(api.pulls.last, {'since': '2026-12-11T00:00:00Z'});
+      expect(api.pulls.last, {'since': '2026-12-11T00:00:00Z', 'limit': SyncEngine.pullPageSize});
     });
 
     test('lỗi giữa lượt pull → cursor không tiến', () async {
@@ -228,7 +228,7 @@ void main() {
     test('kéo lại toàn bộ xoá cursor', () async {
       store.setMeta('syncCursor', 'rv1:5');
       await engine.resetAndPullAll();
-      expect(api.pulls.last, {'full': 'true'});
+      expect(api.pulls.last, {'full': 'true', 'limit': SyncEngine.pullPageSize});
       expect(store.meta('syncCursor'), 'rv1:10');
     });
   });

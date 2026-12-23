@@ -823,11 +823,29 @@ class SyncEngine extends ChangeNotifier {
     final since = shouldFullPull ? null : store.meta('lastPulledAt');
     // Cursor theo thứ tự commit (máy chủ mới). Gửi kèm since để máy chủ cũ (bỏ qua cursor) vẫn kéo theo mốc giờ, không kéo đầy đủ.
     final cursor = shouldFullPull ? null : store.meta(_cursorKey);
-    final query = <String, dynamic>{if (cursor != null) 'cursor': cursor, if (since != null) 'since': since, if (shouldFullPull) 'full': 'true'};
-    final res = await api.get<Map<String, dynamic>>('/sync/pull', query: query.isEmpty ? null : query);
+    final query = <String, dynamic>{
+      if (cursor != null) 'cursor': cursor,
+      if (since != null) 'since': since,
+      if (shouldFullPull) 'full': 'true',
+      'limit': pullPageSize,
+    };
+    var res = await api.get<Map<String, dynamic>>('/sync/pull', query: query);
     _apply(res['changes'] as Map<String, dynamic>? ?? {});
     await _commitPull(res);
+    // Máy chủ mới chia trang (hasMore + cursor): kéo tiếp từ cursor vừa LƯU — tắt app giữa chừng thì lượt sau tiếp tục đúng chỗ.
+    // Máy chủ cũ bỏ qua `limit`, không trả hasMore → một lượt như trước.
+    for (var page = 1; res['hasMore'] == true && res['cursor'] is String && page < maxPullPages; page++) {
+      res = await api.get<Map<String, dynamic>>('/sync/pull', query: {'cursor': res['cursor'], 'limit': pullPageSize});
+      _apply(res['changes'] as Map<String, dynamic>? ?? {});
+      await _commitPull(res);
+    }
   }
+
+  /// Số bản ghi tối đa / trang pull (máy chủ kẹp trong [100, SyncLimits:PullPageMax]).
+  static const pullPageSize = 2000;
+
+  /// Chặn vòng lặp vô hạn nếu máy chủ trả hasMore sai; phần còn lại kéo ở lượt đồng bộ sau.
+  static const maxPullPages = 500;
 
   void _apply(Map<String, dynamic> changes) {
     if (changes.isEmpty) return;

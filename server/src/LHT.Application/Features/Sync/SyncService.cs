@@ -17,7 +17,9 @@ namespace LHT.Application.Features.Sync;
 /// - Pull: app lấy mọi bản ghi có UpdatedAt &gt; mốc lần trước (gồm bản ghi đã xoá để app xoá theo).
 /// Lịch trình được chia sẻ: người tham gia cũng pull được, người có quyền sửa cũng push được.
 /// </summary>
-public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier realtime, IFileStorage storage, IPermissionService? perms = null)
+public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtimeNotifier realtime, IFileStorage storage, IPermissionService? perms = null,
+    Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null,
+    Microsoft.Extensions.Options.IOptionsMonitor<SyncLimitOptions>? syncLimits = null)
 {
     private const decimal MaxDebtAmount = 999_999_999_999_999m;
 
@@ -79,17 +81,22 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
     {
         // Tài khoản đã xoá (token cũ còn hạn) không được ghi lại dữ liệu
         if (!await db.Set<User>().AnyAsync(u => u.Id == me && !u.IsLocked, ct)) throw new AppException(ErrorCodes.Unauthorized, "Tài khoản không còn tồn tại hoặc đã bị khoá", 401);
+        // P1: trần số bản ghi / lô (app gửi 200 / lô) — trước mọi truy vấn theo bản ghi
+        ContentRules.MaxItems(req.Changes, SyncLimits.MaxChangesPerPush, "changes", "Số bản ghi mỗi lượt đồng bộ");
         var index = Entities.Select((e, i) => (e.Name, i)).ToDictionary(x => x.Name, x => x.i);
         var rejected = new List<SyncRejected>();
         var valid = new List<(SyncChange Change, Guid Id)>();
+        var maxRecord = SyncLimits.MaxRecordBytes;
 
         foreach (var c in req.Changes)
         {
-            var id = c.Data.TryGetProperty("id", out var idEl) && idEl.TryGetGuid(out var g) ? g : Guid.Empty;
-            if (!index.TryGetValue(c.Entity, out var i) || Entities[i].PullOnly)
-                rejected.Add(new(c.Entity, id, "unknown_entity"));
+            var id = c.Data.ValueKind == JsonValueKind.Object && c.Data.TryGetProperty("id", out var idEl) && idEl.TryGetGuid(out var g) ? g : Guid.Empty;
+            if (!index.TryGetValue(c.Entity ?? "", out var i) || Entities[i].PullOnly)
+                rejected.Add(new(c.Entity ?? "", id, "unknown_entity"));
             else if (id == Guid.Empty)
-                rejected.Add(new(c.Entity, id, "missing_id"));
+                rejected.Add(new(c.Entity!, id, "missing_id"));
+            else if (c.Data.GetRawText().Length > maxRecord)
+                rejected.Add(new(c.Entity!, id, "too_large"));
             else valid.Add((c, id));
         }
 
@@ -144,6 +151,9 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         var needsJarLock = operations.Count > 0 || ordered.Any(v => v.Change.Entity == "jarTransactions");
         // Nhà cho thuê: khoá tuần tự theo người dùng — xoá nhà / xoá kỳ kiểm tra phụ thuộc rồi lưu, không để thiết bị khác chen ghi giữa chừng.
         var needsRentalLock = ordered.Any(v => RentalEntityNames.Contains(v.Change.Entity));
+        // P1 — khoá gắn tệp ↔ dọn tệp: lô có bảng tham chiếu tệp giữ khoá CHIA SẺ files:{me} tới khi commit; dọn tệp mồ côi / xoá thật
+        // giữ khoá ĐỘC QUYỀN cùng tên khi kiểm tra tham chiếu + xoá dòng → không có lượt gắn nào chen giữa "kiểm tra" và "xoá".
+        var needsFileLock = ordered.Any(v => FileRefEntities.Contains(v.Change.Entity)) || operations.Count > 0 && operations.Any(o => o.Items.Any(i => FileRefEntities.Contains(i.Change.Entity)));
 
         // Bản ghi được chấp nhận: xoá thanh toán / khoản nợ kéo theo ảnh công nợ; gỡ ảnh công nợ → file thành ứng viên dọn (sau commit).
         async Task AfterAcceptedAsync(SyncChange change, Guid id)
@@ -232,7 +242,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
             }
         }
 
-        if ((hasDebtChanges || needsJarLock || needsRentalLock) && db.IsRelationalDatabase)
+        if ((hasDebtChanges || needsJarLock || needsRentalLock || needsFileLock) && db.IsRelationalDatabase)
         {
             // Khoá tuần tự theo người dùng trong transaction SQL Server để chống 2 thiết bị đồng thời trả vượt dư nợ / rút quá hũ.
             var strategy = db.Database.CreateExecutionStrategy();
@@ -245,6 +255,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 if (hasDebtChanges) await db.AcquireAppLockAsync($"debt:{me:N}", ct);
                 if (needsJarLock) await db.AcquireAppLockAsync($"jar:{me:N}", ct);
                 if (needsRentalLock) await db.AcquireAppLockAsync($"rental:{me:N}", ct);
+                if (needsFileLock) await db.AcquireAppLockAsync(FileLockResource(me), shared: true, ct);
                 await ExecuteBatchAsync();
                 await tx.CommitAsync(ct);
             });
@@ -326,12 +337,19 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
     /// Cursor lớn hơn mốc hiện tại (CSDL khôi phục từ sao lưu…) → trả ảnh chụp đầy đủ, Reset = true.
     /// Lịch trình người dùng vừa được mời / chấp nhận trong cửa sổ → kèm toàn bộ dữ liệu lịch trình đó (bản ghi cũ hơn cursor).
     /// </summary>
-    public async Task<SyncPullResponse> PullAsync(Guid me, DateTimeOffset? since, CancellationToken ct, string? cursor = null)
+    /// <param name="limit">
+    /// P1 — kéo THEO TRANG (app mới gửi ?limit=): tối đa [limit] bản ghi (cộng các bản ghi của lịch trình vừa được cấp quyền) theo thứ tự
+    /// commit; cursor trả về = rowversion của bản ghi cuối trang, HasMore = còn trang sau. Mất mạng / huỷ giữa chừng → app kéo lại từ
+    /// cursor đã lưu của trang trước (không mất, không trùng ngoài trang đang dở). Không gửi limit (app cũ) hoặc chế độ since → như trước.
+    /// </param>
+    public async Task<SyncPullResponse> PullAsync(Guid me, DateTimeOffset? since, CancellationToken ct, string? cursor = null, int? limit = null)
     {
+        db.SetCommandTimeout(TimeSpan.FromSeconds(SyncLimits.QueryTimeoutSeconds));
         var serverTime = clock.GetUtcNow();
         var upper = await MinActiveRowVersionAsync(ct);
         var after = ParseCursor(cursor);
         var reset = false;
+        var hasMore = false;
         PullWindow window;
         if (after is not null && upper is not null)
         {
@@ -341,21 +359,51 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         else if (since is not null) window = new(null, null, LegacySinceFloor(since.Value));
         else window = new(null, null, null);
 
-        var granted = await GrantedEventsAsync(me, window, ct);
-        var result = new Dictionary<string, List<JsonElement>>();
         var canPullDebt = perms is null || await perms.HasAsync(me, Perm.CongNo, ct);
         var canPullNetWorth = perms is null || await perms.HasAsync(me, Perm.TaiSanRong, ct);
         _hideDebtPhotos = !canPullDebt;
-        foreach (var (name, type, _) in Entities)
+        var types = Entities.Where(e => (canPullDebt || (e.Type != typeof(Debt) && e.Type != typeof(DebtPayment)))
+                                        && (canPullNetWorth || !NetWorthEntities.Contains(e.Name))).ToList();
+
+        // Theo trang: chỉ ở chế độ cursor / đầy đủ (cần rowversion). Đầy đủ = cursor 0.
+        if (limit is { } want && want > 0 && window.Since is null && upper is not null)
         {
-            if (!canPullDebt && (type == typeof(Debt) || type == typeof(DebtPayment))) continue;
-            if (!canPullNetWorth && NetWorthEntities.Contains(name)) continue;
+            var take = Math.Clamp(want, 100, SyncLimits.PullPageMax);
+            var from = window.After ?? 0;
+            var rvs = new List<long>();
+            foreach (var (_, type, _) in types)
+                rvs.AddRange(await (Task<List<long>>)PullRvMethod.MakeGenericMethod(type).Invoke(this, [me, from, upper.Value, take + 1, ct])!);
+            rvs.Sort();
+            var pageUpper = upper.Value;
+            if (rvs.Count > take)
+            {
+                pageUpper = rvs[take - 1] + 1;
+                hasMore = true;
+            }
+            window = new(from, pageUpper, null);
+            upper = pageUpper;
+        }
+
+        var granted = await GrantedEventsAsync(me, window, ct);
+        var result = new Dictionary<string, List<JsonElement>>();
+        foreach (var (name, type, _) in types)
+        {
             var task = (Task<List<JsonElement>>)PullMethod.MakeGenericMethod(type).Invoke(this, [me, window, granted, ct])!;
             var items = await task;
             if (items.Count > 0) result[name] = items;
         }
-        return new SyncPullResponse(result, serverTime, FormatCursor(upper - 1), reset);
+        return new SyncPullResponse(result, serverTime, FormatCursor(upper - 1), reset, hasMore);
     }
+
+    private static readonly MethodInfo PullRvMethod = typeof(SyncService).GetMethod(nameof(PullRowVersionsAsync), BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    /// <summary>Rowversion (tăng dần) của tối đa [take] bản ghi trong (after, upper) mà người dùng được kéo — để chọn mốc cắt trang.</summary>
+    private Task<List<long>> PullRowVersionsAsync<T>(Guid me, long after, long upper, int take, CancellationToken ct) where T : BaseEntity
+        => PullQuery<T>(me)
+            .Where(x => EF.Property<long>(x, SyncVersionProperty) > after && EF.Property<long>(x, SyncVersionProperty) < upper)
+            .OrderBy(x => EF.Property<long>(x, SyncVersionProperty))
+            .Select(x => EF.Property<long>(x, SyncVersionProperty))
+            .Take(take).ToListAsync(ct);
 
     /// <summary>Lịch trình người dùng vừa được thêm / chấp nhận tham gia trong cửa sổ pull (quyền truy cập mới).</summary>
     private async Task<HashSet<Guid>> GrantedEventsAsync(Guid me, PullWindow w, CancellationToken ct)
@@ -395,6 +443,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         switch (incoming)
         {
             case Event inEvent:
+                if (CheckEventLimits(inEvent, existing as Event, data) is { } evLimit) return evLimit;
                 var importantErr = PrepareImportantFields(inEvent, existing as Event, data);
                 if (importantErr is not null) return importantErr;
                 if (existing is Event ev && ev.UserId != me)
@@ -479,6 +528,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
 
             case Transaction txn:
                 if (existing is Transaction exTxn && exTxn.UserId != me) return "forbidden";
+                if (CheckTransactionLimits(txn, existing as Transaction, data) is { } txLimit) return txLimit;
                 var revErr = CheckTransactionRevision(txn, existing as Transaction, data);
                 if (revErr is not null) return revErr;
                 var txnErr = await PrepareTransactionLinkAsync(me, txn, existing as Transaction, data, ct);
@@ -526,7 +576,8 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
 
     // ---------------------------------------------------------------- Pull
 
-    private async Task<List<JsonElement>> PullEntityAsync<T>(Guid me, PullWindow w, HashSet<Guid> granted, CancellationToken ct) where T : BaseEntity
+    /// <summary>Bản ghi loại T người dùng được kéo (chủ sở hữu / lịch trình được chia sẻ; ẩn ảnh công nợ khi không có quyền).</summary>
+    private IQueryable<T> PullQuery<T>(Guid me) where T : BaseEntity
     {
         var set = db.Set<T>().IgnoreQueryFilters().AsNoTracking();
         var accessibleEvents = db.Set<Event>().IgnoreQueryFilters().Where(e => e.UserId == me).Select(e => e.Id)
@@ -546,6 +597,12 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         // Không có quyền Công nợ → không kéo ảnh chứng từ công nợ (kể cả dấu xoá).
         if (_hideDebtPhotos && typeof(T) == typeof(Attachment))
             q = (IQueryable<T>)((IQueryable<Attachment>)q).Where(a => a.OwnerType != AttachmentOwnerType.Debt && a.OwnerType != AttachmentOwnerType.DebtPayment);
+        return q;
+    }
+
+    private async Task<List<JsonElement>> PullEntityAsync<T>(Guid me, PullWindow w, HashSet<Guid> granted, CancellationToken ct) where T : BaseEntity
+    {
+        var q = PullQuery<T>(me);
 
         List<T> list;
         if (w.After is { } after)
@@ -788,37 +845,48 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
     /// <summary>
     /// Dọn dẹp các tệp ảnh mồ côi (không còn bất kỳ entity nào tham chiếu) khỏi ổ đĩa và CSDL.
     /// </summary>
+    /// <summary>Khoá gắn tệp ↔ dọn tệp theo CHỦ tệp (tệp chỉ được gắn / dọn bởi chính chủ).</summary>
+    public static string FileLockResource(Guid owner) => $"files:{owner:N}";
+
+    /// <summary>Bảng đồng bộ có cột tham chiếu tệp (xem FileReferences).</summary>
+    private static readonly HashSet<string> FileRefEntities =
+        ["attachments", "eventPhotos", "events", "savingsJars", "plans", "loveCounters", "rentalReadings", "rentalBills"];
+
     private async Task CleanOrphanFilesAsync(Guid me, IEnumerable<Guid> fileIds, CancellationToken ct)
     {
         foreach (var fid in fileIds)
         {
             if (fid == Guid.Empty) continue;
-
-            // Còn tham chiếu nào (danh mục chung, gồm cả nhà trọ, tin nhắn ảnh, giữ chỗ upload) → giữ tệp
-            var isReferenced = await LHT.Application.Features.Files.FileReferences.IsReferencedAsync(db, fid, ct);
-
-            if (!isReferenced)
+            string? path = null, thumb = null;
+            long size = 0;
+            try
             {
-                // Chỉ file của chính người đẩy (payload có thể mang fileId của người khác).
-                var storedFile = await db.Set<StoredFile>().FirstOrDefaultAsync(f => f.Id == fid && f.UserId == me, ct);
-                if (storedFile is not null)
+                // Kiểm tra tham chiếu + xoá dòng dưới khoá ĐỘC QUYỀN files:{me}: lượt đồng bộ đang gắn tệp (khoá chia sẻ) phải commit xong trước.
+                await InExclusiveFileLockAsync(me, async () =>
                 {
-                    var (path, thumb, size) = (storedFile.Path, storedFile.ThumbPath, storedFile.Size);
-                    try
-                    {
-                        // Ghi CSDL trước, xoá file vật lý sau: lỗi ghi thì file còn nguyên (không có dòng trỏ tới file đã mất).
-                        // Liên kết đã xoá mềm (dấu xoá để máy khác đồng bộ) vẫn trỏ khoá ngoại tới file → chỉ đánh dấu xoá mềm dòng file.
-                        var tombstones = await LHT.Application.Features.Files.FileReferences.HasTombstonesAsync(db, fid, ct);
-                        if (tombstones) storedFile.DeletedAt = clock.GetUtcNow();
-                        else db.Set<StoredFile>().Remove(storedFile);
-                        await db.SaveChangesAsync(ct);
-                    }
-                    catch (Exception ex)
-                    {
-                        db.ChangeTracker.Clear();
-                        Console.WriteLine($"[Orphan Cleanup Error] FileId: {fid}: {ex.GetType().Name}");
-                        continue;
-                    }
+                    // Còn tham chiếu nào (danh mục chung, gồm cả nhà trọ, tin nhắn ảnh, giữ chỗ upload) → giữ tệp
+                    if (await LHT.Application.Features.Files.FileReferences.IsReferencedAsync(db, fid, ct)) return;
+                    // Chỉ file của chính người đẩy (payload có thể mang fileId của người khác).
+                    var storedFile = await db.Set<StoredFile>().FirstOrDefaultAsync(f => f.Id == fid && f.UserId == me, ct);
+                    if (storedFile is null) return;
+                    // Ghi CSDL trước, xoá file vật lý sau: lỗi ghi thì file còn nguyên (không có dòng trỏ tới file đã mất).
+                    // Liên kết đã xoá mềm (dấu xoá để máy khác đồng bộ) vẫn trỏ khoá ngoại tới file → chỉ đánh dấu xoá mềm dòng file.
+                    var tombstones = await LHT.Application.Features.Files.FileReferences.HasTombstonesAsync(db, fid, ct);
+                    if (tombstones) storedFile.DeletedAt = clock.GetUtcNow();
+                    else db.Set<StoredFile>().Remove(storedFile);
+                    await db.SaveChangesAsync(ct);
+                    (path, thumb, size) = (storedFile.Path, storedFile.ThumbPath, storedFile.Size);
+                }, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                db.ChangeTracker.Clear();
+                Console.WriteLine($"[Orphan Cleanup Error] FileId: {fid}: {ex.GetType().Name}");
+                continue;
+            }
+            if (path is not null)
+            {
+                {
                     try
                     {
                         await storage.DeleteAsync(path, ct);
@@ -834,6 +902,24 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                 }
             }
         }
+    }
+
+    private async Task InExclusiveFileLockAsync(Guid owner, Func<Task> body, CancellationToken ct)
+    {
+        if (!db.IsRelationalDatabase || db.Database.CurrentTransaction is not null)
+        {
+            await body();
+            return;
+        }
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.AcquireAppLockAsync(FileLockResource(owner), shared: false, ct);
+            await body();
+            await tx.CommitAsync(ct);
+        });
     }
 
     // ---------------------------------------------------------------- Công nợ (Validation & Toàn vẹn)
