@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:signalr_netcore/signalr_client.dart';
 
+import 'limits.dart';
+
 /// Một sự kiện realtime từ server.
 class RtEvent {
   RtEvent(this.method, this.data);
@@ -106,7 +108,31 @@ class Realtime extends ChangeNotifier {
     if (_chat?.state == HubConnectionState.Connected) await _chat!.invoke('LeaveConversation', args: [id]);
   }
 
+  /// "Đang gõ" ≤ 2 sự kiện / giây (máy chủ bỏ lặng lẽ phần dư): vượt thì gộp — chỉ gửi trạng thái CUỐI khi có suất,
+  /// nên trạng thái "ngừng gõ" không bao giờ bị mất.
+  @visibleForTesting
+  RateGate typingGate = RateGate(ClientLimits.typingPerSecond, const Duration(seconds: 1));
+  (String, bool)? _typingLatest;
+  Timer? _typingFlush;
+
+  /// Gửi sự kiện thật (tách ra để test đếm).
+  @visibleForTesting
+  Future<void> Function(String conversationId, bool isTyping)? debugSendTyping;
+
   Future<void> typing(String conversationId, bool isTyping) async {
+    _typingLatest = (conversationId, isTyping);
+    if (_typingFlush != null) return; // đã hẹn gửi trạng thái mới nhất
+    if (!typingGate.tryAcquire()) {
+      _typingFlush = Timer(typingGate.wait, () {
+        _typingFlush = null;
+        final l = _typingLatest;
+        if (l != null) typing(l.$1, l.$2);
+      });
+      return;
+    }
+    _typingLatest = null;
+    final send = debugSendTyping;
+    if (send != null) return send(conversationId, isTyping);
     if (_chat?.state == HubConnectionState.Connected) {
       await _chat!.send('Typing', args: [conversationId, isTyping]);
     }

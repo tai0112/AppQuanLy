@@ -16,6 +16,8 @@ import '../core/linkify.dart';
 import '../core/motion.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../core/limit_counter.dart';
+import '../data/limits.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
 import '../data/realtime.dart';
@@ -519,6 +521,12 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   void _send() {
     final content = text.text.trim();
     if (content.isEmpty) return;
+    final n = graphemeLength(content);
+    if (n > PublicLimits.current.messageMaxChars) {
+      // Không tự chia tin / cắt chữ: giữ nguyên nội dung trong ô để người dùng rút gọn.
+      showToast(context, overLimitMessage('Tin nhắn', n, PublicLimits.current.messageMaxChars), error: true);
+      return;
+    }
     Haptic.lightImpact();
     final reply = _replyTo;
     _enqueue({'type': 1, 'content': content}, reply: reply);
@@ -847,6 +855,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       final failed = <(Map<String, dynamic>, String)>[];
       for (final t in pending) {
         try {
+          await ref.read(syncProvider).chatGate.acquire(); // chuyển tiếp nhiều phòng: giãn ≤ 5 tin / giây
           final dto = await api.post<Map<String, dynamic>>('/conversations/${t['id']}/messages', {
             'id': ids[t['id']],
             'type': m['type'],
@@ -1394,6 +1403,15 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                                 contentPadding: EdgeInsets.fromLTRB(0, 12, 12, 12),
                               ),
                             ),
+                          ),
+                        ),
+                        // Ô chat chật: bộ đếm chỉ hiện khi đã gần chạm trần (≥ 80%).
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12, bottom: 14),
+                          child: LimitCounter(
+                            controller: text,
+                            max: PublicLimits.current.messageMaxChars,
+                            showFrom: (PublicLimits.current.messageMaxChars * 0.8).floor(),
                           ),
                         ),
                       ],

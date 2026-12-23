@@ -420,6 +420,9 @@ void main() {
     await t.pump();
     await t.enterText(find.byKey(const ValueKey('compose-place')), 'x');
     await t.pump();
+    // Ô địa điểm có thêm bộ đếm ký tự (P0.4) → cuộn cho nút xoá vào vùng nhìn thấy trước khi bấm
+    await t.ensureVisible(find.byTooltip('Xoá địa điểm').first);
+    await t.pump();
     await t.tap(find.byTooltip('Xoá địa điểm').first);
     loc.gate!.complete();
     await settle(t);

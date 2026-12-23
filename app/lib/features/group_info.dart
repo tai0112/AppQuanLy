@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/limit_counter.dart';
+import '../data/limits.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
@@ -685,6 +687,11 @@ class _GroupSearchSheetState extends ConsumerState<_GroupSearchSheet> {
       setState(() => _results = []);
       return;
     }
+    final n = graphemeLength(q);
+    if (n > PublicLimits.current.searchMaxChars) {
+      showToast(context, overLimitMessage('Từ khoá', n, PublicLimits.current.searchMaxChars), error: true);
+      return;
+    }
     setState(() => _loading = true);
     try {
       final res = await ref.read(apiProvider).get<Map<String, dynamic>>(
@@ -696,8 +703,10 @@ class _GroupSearchSheetState extends ConsumerState<_GroupSearchSheet> {
         _results = (res['items'] as List? ?? const []).cast<Map<String, dynamic>>();
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (e is ApiException) showToast(context, e.offline ? 'Đang offline — chưa tìm được' : e.message, error: true);
     }
   }
 
@@ -717,6 +726,7 @@ class _GroupSearchSheetState extends ConsumerState<_GroupSearchSheet> {
             suffixIcon: IconButton(icon: const Icon(Icons.search_rounded), onPressed: _search),
           ),
         ),
+        LimitCounter(controller: _ctrl, max: PublicLimits.current.searchMaxChars, showFrom: 1, padding: const EdgeInsets.only(top: 4, right: 4)),
         const SizedBox(height: 12),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
@@ -772,8 +782,10 @@ class _GroupMediaSheetState extends ConsumerState<_GroupMediaSheet> {
         _fileIds = items.map((m) => m['content'] as String? ?? '').where((id) => id.isNotEmpty).toList();
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (e is ApiException) showToast(context, e.offline ? 'Đang offline — chưa tìm được' : e.message, error: true);
     }
   }
 

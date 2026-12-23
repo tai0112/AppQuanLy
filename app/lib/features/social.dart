@@ -30,6 +30,8 @@ import 'reactions_ui.dart';
 import 'relationship_action.dart';
 import '../data/relationships.dart' show Relation;
 import '../data/post_draft.dart';
+import '../data/limits.dart';
+import '../core/limit_counter.dart';
 import '../data/post_location.dart';
 import '../core/motion.dart';
 
@@ -364,6 +366,7 @@ class FeedPage extends ConsumerStatefulWidget {
 class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
   StreamSubscription? _sub;
   StreamSubscription? _sentSub;
+  StreamSubscription? _failSub;
 
   @override
   String get postsPath => '/posts/feed';
@@ -393,6 +396,10 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
     _sentSub = ref.read(syncProvider).outboxSent.listen((s) {
       if (s.kind == 'post' && mounted) prependPost(s.result as Map<String, dynamic>);
     });
+    // Bài bị máy chủ từ chối / hết lượt thử lại: báo lý do; nội dung còn nguyên trong bản nháp.
+    _failSub = ref.read(syncProvider).outboxFailed.listen((f) {
+      if (f.conversationId == null && mounted) showToast(context, 'Bài viết chưa đăng được: ${f.message}. Mở Soạn bài để sửa và đăng lại.', error: true);
+    });
   }
 
   @override
@@ -402,6 +409,7 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
   void dispose() {
     _sub?.cancel();
     _sentSub?.cancel();
+    _failSub?.cancel();
     super.dispose();
   }
 
@@ -430,7 +438,28 @@ class _FeedPageState extends ConsumerState<FeedPage> with PagedPosts<FeedPage> {
               children: [
                 const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 12),
-                Expanded(child: Text('Đang chờ đăng: ${p.payload['content'] ?? '(ảnh)'}', maxLines: 2, overflow: TextOverflow.ellipsis)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Đang chờ đăng: ${p.payload['content'] ?? '(ảnh)'}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      if (ref.read(syncProvider).outboxRetryAtFor(p.id) case final at?)
+                        Text(
+                          'Máy chủ bận — tự thử lại lúc ${Fmt.time(at)}',
+                          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ),
+                // Huỷ gửi: bài bỏ khỏi hàng đợi nhưng nội dung vẫn còn trong bản nháp (mở Soạn bài để sửa / đăng lại).
+                IconButton(
+                  tooltip: 'Huỷ đăng (giữ bản nháp)',
+                  onPressed: () {
+                    ref.read(syncProvider).cancelOutbox(p.id);
+                    showToast(context, 'Đã huỷ đăng — nội dung vẫn còn trong bản nháp');
+                  },
+                  icon: const Icon(Icons.close_rounded),
+                ),
               ],
             ),
           ),
@@ -1577,6 +1606,11 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
   void _submit() {
     final content = text.text.trim();
     if (content.isEmpty) return;
+    final n = graphemeLength(content);
+    if (n > PublicLimits.current.commentMaxChars) {
+      showToast(context, overLimitMessage('Bình luận', n, PublicLimits.current.commentMaxChars), error: true); // giữ nguyên chữ trong ô
+      return;
+    }
     Haptic.lightImpact();
     text.clear();
     _send((id: newId(), content: content, failed: false));
@@ -1733,13 +1767,19 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: TextField(
-                        key: const ValueKey('commentInput'),
-                        controller: text,
-                        minLines: 1,
-                        maxLines: 4,
-                        textInputAction: TextInputAction.newline,
-                        decoration: const InputDecoration(hintText: 'Viết bình luận...'),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextField(
+                            key: const ValueKey('commentInput'),
+                            controller: text,
+                            minLines: 1,
+                            maxLines: 4,
+                            textInputAction: TextInputAction.newline,
+                            decoration: const InputDecoration(hintText: 'Viết bình luận...'),
+                          ),
+                          LimitCounter(controller: text, max: PublicLimits.current.commentMaxChars, showFrom: 1, padding: const EdgeInsets.only(top: 2, right: 6)),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -2042,6 +2082,28 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
 
   bool get _canPost => content.text.trim().isNotEmpty || photos.isNotEmpty;
 
+  /// Tổng byte các ảnh MỚI (còn chờ tải lên) của bài — ảnh đã có trên máy chủ do máy chủ tự cộng.
+  int get _newPhotoBytes => photos.fold(0, (s, id) => s + (ref.read(storeProvider).uploadSize(id) ?? 0));
+
+  /// Lý do chưa gửi được theo giới hạn công khai (null = hợp lệ). Không cắt chữ / bỏ ảnh thay người dùng.
+  String? get _limitProblem {
+    final l = PublicLimits.current;
+    final n = graphemeLength(content.text.trim());
+    if (n > l.postMaxChars) return overLimitMessage('Bài viết', n, l.postMaxChars);
+    final loc = graphemeLength(location.text.trim());
+    if (loc > l.postLocationMaxChars) return overLimitMessage('Địa điểm', loc, l.postLocationMaxChars);
+    if (photos.length > l.postMaxPhotos) return 'Bài viết tối đa ${l.postMaxPhotos} ảnh — hãy bỏ bớt ${photos.length - l.postMaxPhotos} ảnh';
+    if (_newPhotoBytes > l.postMaxPhotoBytes) return 'Tổng dung lượng ảnh vượt ${l.postMaxPhotoBytes ~/ (1024 * 1024)} MB — hãy bỏ bớt ảnh';
+    return null;
+  }
+
+  bool _blockedByLimits() {
+    final p = _limitProblem;
+    if (p == null) return false;
+    showToast(context, p, error: true);
+    return true;
+  }
+
   Future<Set<String>> _pickFriends(String title, Set<String> initial) async {
     final selected = {...initial};
     await showModalBottomSheet(
@@ -2189,7 +2251,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
 
   /// Lưu bài đang sửa: đẩy ảnh mới lên trước rồi PUT; thành công → đóng và trả bài mới. Lỗi / offline → ở lại, giữ nội dung.
   Future<void> _saveEdit() async {
-    if (!_canPost || _sending) return;
+    if (!_canPost || _sending || _blockedByLimits()) return;
     if (!_dirty) {
       Navigator.of(context).pop();
       return;
@@ -2226,7 +2288,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       _saveEdit();
       return;
     }
-    if (!_canPost || _sending) return;
+    if (!_canPost || _sending || _blockedByLimits()) return;
     setState(() => _sending = true);
     final store = ref.read(storeProvider);
     final id = newId(); // Id do máy sinh: gửi lại / retry không tạo bài trùng (máy chủ idempotent theo Id)
@@ -2251,7 +2313,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
   }
 
   Future<void> _addPhotos() async {
-    final ids = await pickPhotos(context, ref);
+    final ids = await pickPhotos(context, ref, limit: PublicLimits.current.postMaxPhotos - photos.length);
     if (ids.isNotEmpty) setState(() => photos = [...photos, ...ids.where((i) => !photos.contains(i))]);
   }
 
@@ -2299,6 +2361,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                     onTap: () => openGallery(context, photos, i),
                     child: SizedBox(width: 96, height: 96, child: FileImage2(id)),
                   ),
+                  Positioned(left: 4, top: 4, child: UploadStatusBadge(id)),
                   Positioned(
                     left: 4,
                     bottom: 4,
@@ -2332,6 +2395,22 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _photoStrip(scheme),
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Builder(
+          builder: (_) {
+            final l = PublicLimits.current;
+            final mb = _newPhotoBytes / (1024 * 1024);
+            final over = photos.length > l.postMaxPhotos || _newPhotoBytes > l.postMaxPhotoBytes;
+            return Text(
+              '${photos.length}/${l.postMaxPhotos} ảnh · ${mb.toStringAsFixed(1).replaceAll('.', ',')}/${l.postMaxPhotoBytes ~/ (1024 * 1024)} MB',
+              key: const ValueKey('photoLimitCounter'),
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 11.5, fontWeight: over ? FontWeight.w800 : FontWeight.w500, color: over ? scheme.error : scheme.onSurfaceVariant),
+            );
+          },
+        ),
+      ),
       const SizedBox(height: 10),
       Text(
         'Xem trước hiển thị trên bảng tin',
@@ -2524,6 +2603,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                     contentPadding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                 ),
+                LimitCounter(controller: content, max: PublicLimits.current.postMaxChars, padding: const EdgeInsets.only(bottom: 6)),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 300),
                   curve: Curves.easeOutCubic,
@@ -2660,6 +2740,12 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                                 prefixIcon: const Icon(Icons.place_rounded, color: Color(0xFFF0605D)),
                                 suffixIcon: place.isEmpty ? null : IconButton(tooltip: 'Xoá địa điểm', onPressed: _clearPlace, icon: const Icon(Icons.close_rounded)),
                               ),
+                            ),
+                            LimitCounter(
+                              controller: location,
+                              max: PublicLimits.current.postLocationMaxChars,
+                              showFrom: 1,
+                              padding: const EdgeInsets.only(top: 4),
                             ),
                             const SizedBox(height: 8),
                             Wrap(
