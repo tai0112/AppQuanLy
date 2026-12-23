@@ -1,6 +1,6 @@
-# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b)
+# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3)
 
-V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** làm trên nhánh `feature/map-v2b` (từ `main` 48c61a0), chưa push, chưa merge — xem mục 10. V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
+V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** làm trên nhánh `feature/map-v3` (từ `main` e3d1a39), chưa push, chưa merge — xem mục 11; V3 **không đổi backend / CSDL**. V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
 
 ## 1. Gói và phiên bản
 
@@ -248,3 +248,57 @@ Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh
 - **V4:** "Triển khai V4 theo prompt và plan §5: chuyến đi (liên kết ID giao dịch, không tạo khoản mới), album riêng, ngân sách ngày, bản đồ Việt Nam ('Có giao dịch' khác 'Đã ghé'), thẻ tổng kết đã ẩn thông tin riêng; không dựng đường đi từ ghim rời rạc; xác minh dữ liệu ranh giới và quyền xuất ảnh trước khi bật."
 - **V5:** "Triển khai V5 theo prompt và plan §6: ghim tĩnh trong chat, điểm hẹn, bình chọn, check-in gắn bài, bản đồ bạn bè, địa điểm chung — dữ liệu chia sẻ riêng do người dùng chọn, không lấy từ lịch sử tài chính; kiểm quyền ở API, realtime, reconnect; test ba tài khoản (chặn, thu hồi, đổi quyền, rời nhóm); không tự gửi tin thật."
 - **V6:** "Triển khai V6 theo prompt và plan §7: chia sẻ vị trí foreground 15 phút / 1 giờ / 8 giờ, server thực thi hạn cuối và quyền nhận, hiện cập nhật / dừng / tạm dừng / mất mạng / thu hồi, không lưu đường đi, test hết hạn khi offline và sau reconnect; tách lớp Đi chợ, Lịch trình, Nhà trọ, Thời tiết, Widget theo dữ liệu thực có; không bật GPS nền."
+
+## 11. Map V3 — Vùng, biến động, ngân sách vùng, dọn bản đồ, phát lại, nhắc bất thường
+
+Theo "Triển khai V3" của prompt và plan §4, §8. Nhánh `feature/map-v3` (từ `main` e3d1a39), các commit đều "Cập nhật", chưa push / merge / deploy. **Chỉ đổi app Flutter** (mobile + web); không đổi API, CSDL, Web Admin, NGINX, Codemagic, chứng chỉ, số build.
+
+### 11.1. Đã làm
+
+| Nhóm | File chính | Ghi chú |
+|---|---|---|
+| Vùng | `app/lib/data/map/regions.dart`, `app/lib/data/report/report_engine.dart` (`locations(..., within:)`, `rootLabel`), `app/lib/features/map/region_ui.dart`, `spend_map_page.dart` | Vùng đang nhìn (khung cố định, xử lý vắt 180°), bán kính 500 m / 1 km / 5 km quanh ghim hoặc tâm bản đồ, đa giác vẽ tay (thêm / dời đỉnh, hoàn tác, đóng, sửa, huỷ; từ chối tự cắt, gai, trùng điểm, không diện tích; hình học trên phép chiếu Web Mercator). Điểm trên biên = trong, tính đúng một lần. Lọc **từng giao dịch theo toạ độ của nó trước khi gom cụm**; khoản không toạ độ nằm mục riêng ("Chưa có toạ độ"). Bảng vùng: tổng, số khoản, bình quân, danh mục nhiều nhất, nơi thường chi, biểu đồ khung giờ (ẩn tiền → hiện số khoản), chứng từ. So sánh hai vùng: chỉ A / chỉ B / phần giao / hợp (mỗi ID một lần). Tối đa 50 vùng lưu. |
+| Giải thích biến động | `app/lib/data/map/spend_change.dart`, `ChangeExplanationView` trong `region_ui.dart` | So với kỳ trước cùng độ dài, cùng bộ lọc (dùng `ReportEngine.comparePeriod`); ghi rõ hai khoảng ngày khi số ngày khác (tháng ngắn). Δ = do số khoản `(n1−n0)×bq0` + do bình quân (phần còn lại, làm tròn theo số lẻ tiền gốc). Kỳ trước 0 → "Mới phát sinh"; "Xem N khoản" mở đúng các ID kỳ này. Có câu "không có nghĩa giá tăng". |
+| Ngân sách vùng | `app/lib/data/map/region_budget.dart`, `app/lib/features/map/map_form_hints.dart`, `app/lib/features/transactions.dart` | Hạn mức tháng cho một vùng đã lưu (+ lọc danh mục tuỳ chọn). Form chi hiện "còn … tháng này · sau khoản này còn …" **trước khi lưu**. Sau khi lưu nhắc **một lần** ở ngưỡng cảnh báo (mặc định 80%) và 100%, có công tắc tắt; sửa / xoá / đồng bộ tính lại, tụt dưới ngưỡng thì mở lại cờ. Không tạo bản ghi `budgets`, không cộng vào định mức chung. Không geofence, không GPS nền. |
+| Dọn bản đồ | `app/lib/data/map/map_cleanup.dart`, `app/lib/features/map/cleanup_ui.dart` | Bốn nhóm: thiếu vị trí, toạ độ đáng ngờ, tên trùng (khác cách viết / lẫn có-không ghim), điểm của mẫu định kỳ. Chọn nhiều → xem trước số khoản + tổng → xác nhận → gắn điểm (điểm đã biết / chọn trên bản đồ / nơi quen) hoặc xoá toạ độ → "Hoàn tác". Chụp `updatedAt` + `revision` + vị trí lúc xem trước; khoản đã đổi (máy khác sửa / đồng bộ) hoặc đã xoá bị bỏ qua và báo — cả khi hoàn tác. Không bao giờ tự sửa lịch sử. |
+| Phát lại | `app/lib/data/map/replay.dart`, `app/lib/features/map/replay_ui.dart` | Theo ngày (cả kỳ) hoặc theo giờ (một ngày): phát / dừng / tua / tốc độ, tổng luỹ kế (bước cuối = tổng bản đồ). Camera giữ nguyên (không tự bay → không xin tile liên tục). Nét đứt tuỳ chọn ghi "Thứ tự ghi nhận" — không phải đường đi. Giảm chuyển động tôn trọng cài đặt hệ thống. |
+| Nhắc bất thường | `app/lib/data/map/anomaly_hint.dart`, `map_form_hints.dart` | Khoản > hệ số (mặc định 2×; 1,5 / 2 / 3 / 5) × trung vị của ≥ 5 khoản gần nhất cùng nơi (≤ 100 m, hoặc cùng tên khi không toạ độ), cùng danh mục, cùng tiền tệ, trung vị > 0. "Bỏ qua" cho từng khoản, tắt hẳn được. Ghi rõ "chỉ là gợi ý, không phải cảnh báo gian lận". |
+
+### 11.2. Cách mở
+
+- **Phân tích vùng:** Bản đồ chi tiêu → ⋮ → "Phân tích vùng…" (vùng đang nhìn / quanh tâm bản đồ 500 m–5 km / vẽ vùng / vùng đã lưu). Hoặc nhấn giữ bản đồ → "Phân tích quanh điểm này"; hoặc chạm ghim → biểu tượng radar "Phân tích quanh đây". Chip vùng ở phần tổng (× để bỏ). Bảng vùng: "Lưu vùng", "Ngân sách vùng", "So sánh", "Sửa đa giác", "Xoá", "Khung giờ, nơi thường chi, chứng từ".
+- **Vì sao thay đổi:** dòng "Vì sao thay đổi so với kỳ trước? ›" dưới tổng (cả màn bản đồ và trong bảng vùng).
+- **Ngân sách vùng:** lưu vùng → "Ngân sách vùng" (ví dụ 1.500.000 ₫/tháng ăn trưa quanh công ty). Gợi ý hiện trong form thêm chi khi có địa điểm nằm trong vùng.
+- **Dọn bản đồ:** ⋮ → "Dọn bản đồ". **Phát lại:** ⋮ → "Phát lại theo thời gian". **Nhắc bất thường:** ⋮ → "Nhắc khoản cao bất thường" (hoặc nút cài đặt trên thẻ nhắc trong form).
+
+### 11.3. Dữ liệu, migration, deploy
+
+- **Không có migration, không đổi API.** Vùng đã lưu, ngân sách vùng, cờ đã nhắc và cài đặt nhắc bất thường lưu **trên máy, theo hồ sơ** (meta `map.regions.v1.<owner>`, `map.regionBudgets.v1.<owner>`, `map.regionBudgetFired.v1.<owner>`, `map.anomaly.v1.<owner>`; owner = id tài khoản hoặc `guest`). **Không đồng bộ** giữa máy; đăng xuất (wipe meta) thì mất, như cấu hình báo cáo. App ghi rõ điều này cạnh nút lưu vùng. JSON hỏng → chép sang khoá `.bak`, trả rỗng; giữ khoá lạ để bản sau thêm trường.
+- **Địa giới tỉnh / phường: không đưa vào.** Chưa có bộ dữ liệu đóng gói kèm app có nguồn, giấy phép, phiên bản và ngày hiệu lực rõ ràng (ranh giới hành chính VN đổi từ 7/2025). Chỉ có vùng người dùng vẽ / chọn. Không geocode lịch sử, không gửi giao dịch / ảnh / token tới dịch vụ bản đồ.
+- Mọi tính toán (vùng, biến động, phát lại, bất thường) chạy trên máy từ dữ liệu đã có; gói tile, user-agent, attribution, bộ đệm, kill switch giữ nguyên.
+- **Deploy:** chỉ build lại app mobile (và web nếu phát hành web) theo quy trình thường. Không cần thứ tự API → app.
+
+### 11.4. Kiểm thử V3
+
+| Ca | Test |
+|---|---|
+| Đa giác tự cắt / gai / trùng điểm; điểm trên biên; khung vắt 180°; vùng lưu theo tài khoản / khách, JSON hỏng; hai khoản sát nhau hai phía biên + zoom không đổi tổng; không toạ độ, ngoại tệ, thiếu tỷ giá; vùng chồng lấn; đối chiếu 300.000 ₫; 110.000 ₫ đúng tới đồng; "Mới phát sinh"; tháng ngắn; ngân sách vùng 80% / 100% một lần + sửa / xoá / đồng bộ / tắt / không cộng đôi; dọn bản đồ + xung đột máy khác; phát lại = tổng bản đồ; bất thường (biên, ngưỡng, bỏ qua, tắt) | `app/test/map_v3_data_test.dart` (17) |
+| Quanh ghim 500 m → lưu vùng → ngân sách → ẩn tiền → đổi tài khoản; vẽ đa giác (tự cắt bị từ chối, hoàn tác, chạm ghim không mở form); form gợi ý ngân sách + nhắc 80% một lần + "Bỏ qua"; dọn bản đồ + hoàn tác; phát lại không xin thêm tile; giải thích 110.000 + "Xem 6 khoản"; "Mới phát sinh"; 320 dp + chữ 200% + theme tối không tràn | `app/test/map_v3_ui_test.dart` (8) |
+
+### 11.5. Cần xác nhận trước khi phát hành V3
+
+1. Thử trên máy thật (Android + iOS): vẽ đa giác bằng ngón tay, phát lại với "Giảm chuyển động", TalkBack / VoiceOver đọc bảng vùng và thanh phát lại. iOS chưa build được ở môi trường này.
+2. Chấp nhận việc vùng / ngân sách vùng **không đồng bộ** và mất khi đăng xuất (nếu cần đồng bộ: làm đợt riêng theo mẫu V2b, migration chỉ thêm).
+3. Có muốn thông báo ngân sách vùng dùng kênh thông báo hệ thống (hiện dùng notifier trong app + toast như ngân sách chung) hay không.
+4. Nếu sau này cần địa giới: chọn bộ dữ liệu có nguồn, giấy phép, phiên bản, ngày hiệu lực; đóng gói offline, không tải lúc chạy.
+5. Màn hình nhỏ: khi bảng mở mức "danh sách", phần đầu (lọc, tổng) thu còn 16% chiều cao và cuộn được.
+
+### 11.6. Quay lui V3
+
+Revert các commit của `feature/map-v3` rồi build lại app. Không có thay đổi máy chủ / CSDL nên không cần làm gì ở API. Các khoá meta V3 bị bản cũ bỏ qua; giao dịch chỉ bị đổi khi người dùng chủ động "Dọn bản đồ" (đổi thường, đã đồng bộ như sửa tay — revert app không hoàn tác những sửa đó).
+
+### 11.7. Lệnh tiếp tục
+
+Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c, V5, V6 như mục 10.9):
+
+- **V4:** "Triển khai V4 theo prompt và plan §5: chuyến đi (liên kết ID giao dịch, không tạo khoản mới), album riêng, ngân sách ngày, bản đồ Việt Nam ('Có giao dịch' khác 'Đã ghé'), thẻ tổng kết đã ẩn thông tin riêng; không dựng đường đi từ ghim rời rạc; xác minh dữ liệu ranh giới và quyền xuất ảnh trước khi bật. Tái dùng vùng / phát lại của V3 (mục 11)."
