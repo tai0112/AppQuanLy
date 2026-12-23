@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-/// Cấu hình chung. Địa chỉ server có thể đổi trong Cài đặt (lưu ở máy).
+/// Cấu hình chung. Địa chỉ mặc định được chọn theo bản build.
 class AppConfig {
   /// Máy chủ chính thức (bản phát hành iOS / Android dùng mặc định).
   static const prodApiUrl = 'https://api.lehuutai.xyz';
@@ -23,7 +23,7 @@ class AppConfig {
   }
 
   // ── Cập nhật APK (Android phân phối trực tiếp) ─────────────────────────────────────────────────────────────
-  // Máy chủ phát hành CHỐT lúc build — đổi "Máy chủ" trong Cài đặt KHÔNG đổi nơi lấy APK.
+  // Máy chủ phát hành CHỐT lúc build — không phụ thuộc địa chỉ API đã lưu trên thiết bị.
   //   --dart-define=UPDATE_URL=https://...        máy chủ phát hành khác (mặc định = prodApiUrl)
   //   --dart-define=UPDATE_HOSTS=cdn.example.com  thêm host tải APK tin cậy (phân cách dấu phẩy, kiểm cả sau redirect)
   //   --dart-define=DIRECT_APK=false              tắt mục Cập nhật ứng dụng (VD bản phát qua cửa hàng)

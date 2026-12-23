@@ -87,6 +87,30 @@ void main() {
     store.put(E.accounts, {'id': 'acc-1', 'name': 'Ví tiền mặt', 'type': 1, 'currencyCode': 'VND', 'openingBalance': 0, 'sortOrder': 0});
   });
 
+  testWidgets('Đăng nhập, đăng ký và cài đặt không hiển thị địa chỉ API đã lưu', (t) async {
+    final previous = store.meta('apiUrl');
+    const address = 'https://private.example.test:8443';
+    store.setMeta('apiUrl', address);
+    try {
+      for (final loc in ['/login', '/register', '/settings/g/data', '/settings']) {
+        final r = await _open(t, loc, width: 320, scale: 1.3);
+        if (loc == '/settings') await _search(t, 'dia chi may chu');
+        if (loc == '/login' || loc == '/register') {
+          expect(find.text('Mật khẩu'), findsOneWidget);
+          expect(find.byType(Checkbox), loc == '/register' ? findsOneWidget : findsNothing);
+        }
+        expect(find.textContaining('private.example.test'), findsNothing, reason: loc);
+        expect(find.text('Máy chủ'), findsNothing, reason: loc);
+        expect(find.textContaining('Máy chủ:'), findsNothing, reason: loc);
+        expect(t.takeException(), isNull, reason: loc);
+        await _close(t, r);
+      }
+      expect(store.meta('apiUrl'), address);
+    } finally {
+      store.setMeta('apiUrl', previous);
+    }
+  });
+
   testWidgets('ST02/ST13/ST14: trang chính chỉ có hồ sơ + tìm kiếm + danh sách nhóm; không công tắc chi tiết, không mục quản trị', (t) async {
     final r = await _open(t, '/settings');
     for (final g in ['Giao dịch', 'Giao diện', 'Lịch & nhắc nhở', 'Thông báo', 'Quyền riêng tư', 'Dữ liệu & đồng bộ', 'Giới thiệu']) {
