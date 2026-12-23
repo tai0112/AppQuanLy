@@ -1,6 +1,6 @@
-# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3)
+# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3, Map V4)
 
-V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** làm trên nhánh `feature/map-v3` (từ `main` e3d1a39), chưa push, chưa merge — xem mục 11; V3 **không đổi backend / CSDL**. V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
+V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** (mục 11) đã có trên `main` (db6665d); V3 **không đổi backend / CSDL**. **Map V4** làm trên nhánh `feature/map-v4` (từ `main` db6665d), chưa push, chưa merge — xem mục 12; V4 **có đổi backend + CSDL** (bảng mới `ChuyenDi`, migration `20261223130018_ChuyenDi`, chỉ thêm). V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
 
 ## 1. Gói và phiên bản
 
@@ -302,3 +302,66 @@ Revert các commit của `feature/map-v3` rồi build lại app. Không có thay
 Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c, V5, V6 như mục 10.9):
 
 - **V4:** "Triển khai V4 theo prompt và plan §5: chuyến đi (liên kết ID giao dịch, không tạo khoản mới), album riêng, ngân sách ngày, bản đồ Việt Nam ('Có giao dịch' khác 'Đã ghé'), thẻ tổng kết đã ẩn thông tin riêng; không dựng đường đi từ ghim rời rạc; xác minh dữ liệu ranh giới và quyền xuất ảnh trước khi bật. Tái dùng vùng / phát lại của V3 (mục 11)."
+
+## 12. Map V4 — Chuyến đi, album, ngân sách ngày, bản đồ Việt Nam, thẻ tổng kết
+
+Theo "Triển khai V4" của prompt và plan §5, §8. Nhánh `feature/map-v4` (từ `main` db6665d), các commit đều "Cập nhật", chưa push / merge / deploy. **Có đổi API + CSDL** (một bảng mới, chỉ thêm). Web Admin, NGINX, Codemagic, chứng chỉ, số build, cấu hình phát hành giữ nguyên. Không thêm gói, không thêm plugin chia sẻ, không thêm dịch vụ trả phí / khoá API.
+
+### 12.1. Đã làm
+
+| Nhóm | File chính | Ghi chú |
+|---|---|---|
+| Chuyến đi (máy chủ) | `server/src/LHT.Domain/Entities/Finance/Trip.cs`, `.../Configurations/TripConfig.cs`, `DbNames.cs` (`ChuyenDi`, `NganSach`, `NganSachNgay`, `GiaoDichIdsJson`, `BoGoiYIdsJson`, `DatTruocIdsJson`, `DaGheJson`, `VungGoiYJson`), `SyncService.cs` + `SyncService.Trips.cs`, `AccountService.cs`, migration `20261223130018_ChuyenDi` | Thực thể đồng bộ `trips` theo đúng mẫu V2b: kiểm chủ sở hữu (ID của người khác → `forbidden`), `revision` (bản cũ → `conflict`, gửi lại y hệt → noop), xoá mềm thắng + giữ nội dung mới nhất, không hồi sinh, app cũ thiếu trường → giữ giá trị cũ. Kiểm tra: tên 1–150, năm 2000–2100, bắt đầu ≤ kết thúc, ≤ 366 ngày, tiền hợp lệ, ≤ 2000 ID GUID không trùng, ≤ 200 nơi đã ghé (toạ độ hợp lệ, không (0,0)), vùng JSON ≤ 16 KiB. Chỉ lưu **ID** giao dịch — không chép giao dịch; xoá chuyến đi không đụng giao dịch. Xoá tài khoản xoá luôn chuyến đi. |
+| Chuyến đi (app) | `app/lib/data/map/trips.dart`, `app/lib/data/local_store.dart` (`E.trips`, `optional`, `deviceRevisioned`, `warnOnLogout`), `sync.dart` (`pendingForLogout`), `session.dart` | Tài khoản → bảng đồng bộ `trips`; khách → meta `map.trips.v1.guest` (không tự chép sang tài khoản). Gợi ý theo khoảng ngày (+ vùng đã lưu của V3, lọc **từng giao dịch theo toạ độ**), khoản bị bỏ chọn không gợi ý lại; thêm khoản đặt trước (120 ngày trước ngày đi, mặc định đánh dấu "Đặt trước / mua online"); gỡ khoản không liên quan. Tổng: mỗi ID tính một lần, khoản đã xoá bỏ qua, quy đổi sang tiền của chuyến (thiếu tỷ giá → báo thiếu, không cộng sai). Xung đột → lấy bản máy chủ + thẻ "Đã lấy bản mới hơn". Máy chủ cũ chưa có `trips` → giữ chờ và **cảnh báo khi đăng xuất** (không mất âm thầm). |
+| Album | `tripAlbum` trong `trips.dart`, tab "Album" trong `app/lib/features/map/trips_ui.dart` | Theo ngày → theo nơi (nhóm 100 m / nơi quen / tên), tổng ngày, số khoản, số nơi; nhóm riêng "Đặt trước / mua online". Chỉ dùng ảnh đính kèm **đã có trên máy**, thumbnail giải mã 144 px, `ListView.builder` (chỉ dựng phần đang thấy). Ảnh đã xoá / mất quyền đọc → biểu tượng danh mục và bỏ khỏi bộ đệm ảnh. Ẩn tiền → không hiện ảnh, tên nơi nhạy cảm thành "Nơi riêng tư". |
+| Tổng quan + ngân sách ngày | tab "Tổng quan" | Tổng, số địa điểm có giao dịch (không tính đặt trước), TB/ngày, thanh ngân sách cả chuyến và từng ngày (ngân sách ngày đặt riêng hoặc chia đều), danh mục, "Đã ghé" (người dùng tự đánh dấu). Phát lại chuyến đi dùng lại `ReplayModel` / `ReplayPanel` của V3 (khoản đặt trước không có điểm trên bản đồ). |
+| Bản đồ Việt Nam | `app/lib/data/map/trip_share.dart` (`vietnamMap`), `app/lib/features/map/vietnam_map_ui.dart` | Hai lớp tách biệt: **"Có giao dịch"** (chấm theo ô ~1 km từ toạ độ đã ghi, "không có nghĩa là đã ghé") và **"Đã ghé"** (cờ, chỉ do người dùng đánh dấu). Khoản đặt trước / mua online **không bao giờ** tô. Lọc "Mọi khoản chi" / "Chỉ trong chuyến đi"; xem bản đồ hoặc danh sách. Không tô theo tỉnh (xem 12.4). |
+| Thẻ tổng kết | `trip_share.dart` (`TripCardOptions`, `buildTripCard`, `PrivateZones`, `stripPngMetadata`), `app/lib/features/map/trip_card_ui.dart` | Tạo **trên máy**; xem trước + chọn trường. Mặc định **tắt** số tiền, vị trí chính xác (làm thô ~5 km), tên địa điểm; **không bao giờ** có ảnh hoá đơn. Ẩn tiền → khoá công tắc số tiền. Sơ đồ tự vẽ: chấm rời trên khung tương đối, **không nối thành đường đi, không có nền tile OSM**. Vùng riêng tư tối thiểu (trước đây chưa có): nơi quen đánh dấu "Tên nhạy cảm" (bán kính ≥ 300 m) + vùng đã lưu được tick → điểm / tên trong đó bị loại, hiện số đã loại. Xuất PNG chỉ giữ `IHDR/PLTE/tRNS/IDAT/IEND` (bỏ tEXt / eXIf / tIME…), tên tệp không chứa tên chuyến. Chỉ lưu khi bấm "Lưu ảnh thẻ" (Thư viện ảnh qua `MediaSaver`; bị từ chối → lưu vào Tệp); **không tự chia sẻ**. |
+| Lối vào | `spend_map_page.dart` | Không thêm menu cấp cao: Bản đồ chi tiêu → ⋮ → "Chuyến đi". |
+| Chính sách riêng tư | `app/assets/legal/legal.json` | Thêm một đoạn về chuyến đi (đồng bộ theo tài khoản, chỉ liên kết ID, thẻ tạo trên máy, ảnh bỏ metadata). |
+
+### 12.2. Cách mở
+
+- **Danh sách / tạo chuyến:** Bản đồ chi tiêu → ⋮ → "Chuyến đi" → "Chuyến đi mới" (tên, khoảng ngày, ngân sách cả chuyến / mỗi ngày, tiền tệ, vùng gợi ý tuỳ chọn) → bảng gợi ý (bỏ chọn khoản không liên quan) → màn chi tiết.
+- **Chi tiết:** ba tab "Tổng quan" (ngân sách ngày, danh mục, "Đã ghé" → "Đánh dấu"), "Album", "Khoản chi" ("Gợi ý theo ngày / vùng", "Thêm khoản đặt trước", ⋮ từng khoản: đặt trước / gỡ khỏi chuyến). Nút mắt = ẩn số tiền.
+- **Phát lại / Thẻ tổng kết / Bản đồ Việt Nam / Sửa / Xoá:** ⋮ trên màn chi tiết (thẻ và phát lại còn có nút ở Tổng quan). Bản đồ Việt Nam còn mở từ biểu tượng bản đồ ở danh sách chuyến đi.
+
+### 12.3. Migration và thứ tự deploy
+
+- **Migration:** `20261223130018_ChuyenDi` — chỉ `CreateTable ChuyenDi` + 2 chỉ mục (`NguoiDungId, NgayCapNhat`, `NguoiDungId, PhienBanDongBo`). Không sửa bảng cũ. Migration liền trước: `20261223111022_NoiQuen`.
+- **Thứ tự:** (1) sao lưu CSDL; (2) deploy API mới (tự áp migration như các bản trước) → kiểm `/sync/pull` trả `trips`; (3) phát hành app mobile / web mới. App mới gặp API cũ: chuyến đi giữ chờ trên máy (lỗi `unknown_entity` được bỏ qua) và đăng xuất sẽ cảnh báo còn dữ liệu chưa đồng bộ. App cũ gặp API mới: không biết `trips`, bỏ qua.
+
+### 12.4. Dữ liệu ranh giới — quyết định
+
+**Không đóng gói bộ ranh giới tỉnh / xã nào.** Chưa có bộ dữ liệu đã xác minh đủ nguồn, giấy phép, phiên bản và ngày hiệu lực (địa giới VN đổi từ 7/2025; nhiều bộ công khai còn theo 63 tỉnh hoặc giấy phép không rõ cho phân phối trong app). Bản đồ Việt Nam vì vậy dùng **chế độ theo điểm**: chỉ chấm ô có giao dịch đã ghi toạ độ và cờ "Đã ghé" do người dùng đánh dấu; không suy ra tỉnh, không gửi lịch sử tới geocoder. Khi có bộ dữ liệu đạt yêu cầu: ghi nguồn / giấy phép / phiên bản / ngày hiệu lực vào tài liệu, đóng gói offline, không tải lúc chạy.
+
+**Quyền xuất ảnh tile:** chưa xác minh được việc đưa ảnh tile OSM vào ảnh xuất (ODbL / chính sách tile yêu cầu ghi "© OpenStreetMap contributors" rõ ràng trên ảnh). Thẻ tổng kết vì vậy **không dùng nền tile**. Nếu sau này dùng, phải in attribution trên ảnh và tuân chính sách tile (không tải hàng loạt để dựng ảnh).
+
+### 12.5. Kiểm thử V4
+
+| Ca | Test |
+|---|---|
+| Chuyến qua hai tháng + vé đặt trước + ngoại tệ (USD) + ảnh đã xoá: tổng, từng ngày, ngoài ngày, địa điểm, album; gỡ / xoá chuyến giữ giao dịch; mỗi ID một lần + ID đã xoá; gợi ý theo kỳ + vùng; "Có giao dịch" ≠ "Đã ghé", mua online không phải đã đến; thẻ mặc định ẩn, chọn trường, ẩn tiền, vùng riêng tư; PNG bỏ metadata (vẫn giải mã được, dữ liệu hỏng → FormatException); đổi tài khoản / khách; đối chiếu 300.000 ₫; phát lại chuyến | `app/test/map_v4_data_test.dart` (12) |
+| Đồng bộ: đẩy / kéo, xung đột hai máy → lấy bản máy chủ + ghi xung đột, xoá mềm, máy chủ cũ `unknown_entity` → giữ chờ + cảnh báo đăng xuất | `app/test/map_v4_sync_test.dart` (4) |
+| Menu bản đồ → tạo chuyến → gợi ý (bỏ khoản) → vé đặt trước → album ảnh đã xoá → ẩn tiền → xoá giữ giao dịch; thẻ tổng kết (mặc định, chọn trường, vùng riêng tư, xuất qua `MediaSaver` giả, ảnh không còn tEXt / tIME); bản đồ Việt Nam + đổi tài khoản; 320 dp + chữ 200% + theme tối | `app/test/map_v4_ui_test.dart` (4) |
+| Máy chủ: tạo / kéo / cách ly chủ sở hữu / ID người khác bị cấm; hai máy sửa offline → xung đột, gửi lại noop, xoá thắng, không hồi sinh; xoá chuyến giữ giao dịch; app cũ thiếu trường; kiểm tra dữ liệu | `server/tests/LHT.Tests/TripSyncTests.cs` (5) |
+
+### 12.6. Cần xác nhận trước khi phát hành V4
+
+1. Thử trên máy thật Android + iOS: lưu ảnh thẻ vào Thư viện (iOS "chỉ thêm"; từ chối → Tệp), chụp `RepaintBoundary` thật (test dùng ảnh chụp giả), TalkBack / VoiceOver ở album và thẻ. iOS chưa build được ở môi trường này.
+2. Chấp nhận chuyến đi của **khách** chỉ lưu trên máy (không chép sang tài khoản khi đăng nhập), giống nơi quen V2b.
+3. Vùng riêng tư hiện **chỉ trên máy** (meta `map.privateZones.v1.<owner>`), không đồng bộ — cần đồng bộ thì làm đợt riêng.
+4. Có cần thêm nút chia sẻ hệ thống (gói `share_plus`) hay giữ "lưu ảnh rồi tự chia sẻ" như hiện tại.
+5. Bộ dữ liệu ranh giới và quyền xuất ảnh tile (12.4) nếu muốn tô theo tỉnh / có nền bản đồ trên thẻ.
+6. Máy chủ không kiểm ID giao dịch trong chuyến có thuộc người dùng hay không (chỉ là danh sách ID của chính họ, app chỉ đọc giao dịch của họ) — xác nhận chấp nhận được.
+
+### 12.7. Quay lui V4
+
+- **App:** revert các commit Flutter của `feature/map-v4`, build lại. Bản cũ bỏ qua bản ghi `trips` và các khoá meta V4; giao dịch không bị V4 sửa nên không có gì cần hoàn tác.
+- **API / CSDL:** có thể để nguyên bảng `ChuyenDi` (app cũ không dùng). Nếu buộc gỡ: deploy API bản trước rồi `dotnet ef database update NoiQuen` chỉ khi chắc không cần dữ liệu chuyến đi (Down xoá bảng `ChuyenDi`). Không revert API trước khi gỡ app mới — app mới chỉ giữ chờ, không mất dữ liệu trên máy.
+
+### 12.8. Lệnh tiếp tục
+
+Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c, V6 như mục 10.9):
+
+- **V5:** "Triển khai V5 theo prompt và plan §6: ghim tĩnh trong chat, điểm hẹn, bình chọn, check-in gắn bài, bản đồ bạn bè, địa điểm chung — dữ liệu chia sẻ riêng do người dùng chọn, không lấy từ lịch sử tài chính (kể cả chuyến đi V4); kiểm quyền ở API, realtime, reconnect; test ba tài khoản (chặn, thu hồi, đổi quyền, rời nhóm); không tự gửi tin thật. Tái dùng vùng riêng tư / bỏ metadata ảnh của V4 (mục 12)."
