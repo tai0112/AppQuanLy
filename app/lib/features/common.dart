@@ -99,9 +99,11 @@ Future<List<String>> pickPhotos(
           return [];
         }
         if (!keep) return [];
-        final id = await addPreparedPhoto(store0, photo.bytes, 'image/jpeg', photo.name);
-        if (id == null && context.mounted) showToast(context, 'Ảnh quá lớn và không nén được xuống dưới giới hạn nên không được thêm', error: true);
-        return [?id];
+        final added = await addPreparedPhoto(store0, photo.bytes, 'image/jpeg', photo.name);
+        if (added.id == null && context.mounted) {
+          showToast(context, added.reason ?? 'Ảnh quá lớn và không nén được xuống dưới giới hạn nên không được thêm', error: true);
+        }
+        return [?added.id];
       case CaptureUseGallery():
         src = ImageSource.gallery;
       case CaptureUnavailable(:final denied):
@@ -116,18 +118,27 @@ Future<List<String>> pickPhotos(
 }
 
 /// Lưu ảnh vừa chọn vào hàng chờ tải lên (P0.4): ≤ trần upload → giữ nguyên byte và định dạng thật (HEIC / GIF / PNG…);
-/// lớn hơn → nén MỘT lần, bản nén lưu riêng để gửi, ảnh gốc giữ trên máy. Không nén được xuống dưới trần → null (không thêm).
-Future<String?> addPreparedPhoto(LocalStore store, Uint8List bytes, String mime, String name) async {
-  final p = await prepareImageForUpload(bytes, mime: mime);
-  if (p.tooLarge) return null;
-  if (!p.compressed) return store.addFile(bytes, p.mime, name: name);
-  return store.addFile(
+/// lớn hơn → nén MỘT lần, bản nén lưu riêng để gửi, ảnh gốc giữ trên máy. Không nén được xuống dưới trần / GIF vượt trần → `id` null
+/// (không thêm, không vào hàng đợi) kèm `reason` nếu có câu báo riêng. [maxBytes] / [reencode]: chỉ để test.
+Future<({String? id, String? reason})> addPreparedPhoto(
+  LocalStore store,
+  Uint8List bytes,
+  String mime,
+  String name, {
+  int? maxBytes,
+  ImageReencoder? reencode,
+}) async {
+  final p = await prepareImageForUpload(bytes, mime: mime, maxBytes: maxBytes, reencode: reencode);
+  if (p.tooLarge) return (id: null, reason: p.reason);
+  if (!p.compressed) return (id: store.addFile(bytes, p.mime, name: name), reason: null);
+  final id = store.addFile(
     bytes,
     sniffImageMime(bytes, fallback: mime),
     name: name,
     uploadBytes: p.bytes,
     uploadMime: p.mime,
   );
+  return (id: id, reason: null);
 }
 
 /// Chọn ảnh từ thư viện (không hỏi nguồn). Huỷ → danh sách rỗng.
@@ -177,6 +188,7 @@ Future<List<String>> _pickWith(
   final store = ref.read(storeProvider);
   final ids = <String>[];
   var tooBig = 0, overLimit = 0;
+  String? gifReason; // GIF vượt trần: báo riêng để người dùng chọn GIF nhỏ hơn (các ảnh hợp lệ khác vẫn được thêm)
   for (final f in files) {
     outPaths?.add(f.path);
     if (!keep) continue;
@@ -190,19 +202,21 @@ Future<List<String>> _pickWith(
     }
     final bytes = await f.readAsBytes();
     final mime = f.mimeType ?? (f.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
-    final id = await addPreparedPhoto(store, bytes, mime, f.name);
+    final added = await addPreparedPhoto(store, bytes, mime, f.name);
+    final id = added.id;
     if (id == null) {
-      tooBig++;
+      if (added.reason != null) {
+        gifReason = added.reason;
+      } else {
+        tooBig++;
+      }
       continue;
     }
     ids.add(id);
   }
-  if ((tooBig > 0 || overLimit > 0) && context.mounted) {
-    showToast(
-      context,
-      '${[if (tooBig > 0) '$tooBig ảnh quá lớn', if (overLimit > 0) '$overLimit ảnh vượt số lượng tối đa'].join(', ')} nên không được thêm',
-      error: true,
-    );
+  if ((tooBig > 0 || overLimit > 0 || gifReason != null) && context.mounted) {
+    final others = [if (tooBig > 0) '$tooBig ảnh quá lớn', if (overLimit > 0) '$overLimit ảnh vượt số lượng tối đa'];
+    showToast(context, [?gifReason, if (others.isNotEmpty) '${others.join(', ')} nên không được thêm'].join(' '), error: true);
   }
   return ids;
 }

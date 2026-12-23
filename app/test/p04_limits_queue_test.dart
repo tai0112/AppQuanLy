@@ -581,7 +581,10 @@ void main() {
       final huge = Uint8List.fromList([...'GIF89a'.codeUnits, ...List.filled(5 * 1024 * 1024, 4)]);
       final x = await prepareImageForUpload(huge, reencode: fake);
       expect(x.tooLarge, isTrue);
-      expect(calls, 1);
+      expect(calls, 0, reason: 'GIF vượt trần bị từ chối trước khi nén (giữ chuyển động) — xem gif_prep_test.dart');
+      final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, ...List.filled(5 * 1024 * 1024, 4)]);
+      expect((await prepareImageForUpload(png, reencode: fake)).tooLarge, isTrue);
+      expect(calls, 1, reason: 'ảnh tĩnh quá lớn vẫn thử nén như cũ');
     });
   });
 }

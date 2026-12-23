@@ -8,6 +8,7 @@ import '../data/limits.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/api.dart';
+import '../data/image_prep.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'moderation.dart';
@@ -139,8 +140,14 @@ class _GroupInfoPageState extends ConsumerState<GroupInfoPage> {
     setState(() => _busy = true);
     try {
       final bytes = await picked.readAsBytes();
-      final fid = const Uuid().v4();
       final mime = picked.mimeType ?? 'image/jpeg';
+      // GIF vượt trần: báo rõ, không gửi (không đổi thành ảnh tĩnh).
+      final limit = PublicLimits.current.uploadMaxImageBytes;
+      if (sniffImageMime(bytes, fallback: mime) == 'image/gif' && bytes.length > limit) {
+        if (mounted) showToast(context, gifTooLargeMessage(limit), error: true);
+        return;
+      }
+      final fid = const Uuid().v4();
       await ref.read(apiProvider).upload(fid, bytes, mime, picked.name);
       final next = await ref.read(apiProvider).patch<Map<String, dynamic>>('/conversations/$_id', {'avatarFileId': fid});
       if (mounted) {

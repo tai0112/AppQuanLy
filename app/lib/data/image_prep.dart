@@ -23,15 +23,28 @@ String sniffImageMime(Uint8List b, {String fallback = 'image/jpeg'}) {
 /// Kết quả chuẩn bị một ảnh để tải lên.
 ///  - [compressed] = false: [bytes] là ảnh GỐC (giữ nguyên HEIC / GIF động / PNG…), không nén.
 ///  - [compressed] = true: ảnh gốc vượt trần → đã mã hoá lại MỘT lần thành JPEG ≤ trần; ảnh gốc vẫn giữ trên máy.
-///  - [tooLarge] = true: vượt trần và không nén được xuống dưới trần → không thêm, báo người dùng.
+///  - [tooLarge] = true: vượt trần và không nén được xuống dưới trần → không thêm, báo người dùng ([reason] = câu báo riêng nếu có).
+///    GIF vượt trần luôn rơi vào đây (chưa có bộ nén giữ chuyển động — không bao giờ đổi thành JPEG tĩnh).
 class PreparedImage {
-  const PreparedImage(this.bytes, this.mime, {this.compressed = false, this.tooLarge = false, required this.originalLength});
+  const PreparedImage(this.bytes, this.mime, {this.compressed = false, this.tooLarge = false, this.reason, required this.originalLength});
   final Uint8List bytes;
   final String mime;
   final bool compressed;
   final bool tooLarge;
+  final String? reason;
   final int originalLength;
 }
+
+/// Dung lượng trần dễ đọc: 5 MB, 2,5 MB, 512 KB.
+String formatLimitBytes(int bytes) {
+  String num(double v) => (v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1)).replaceAll('.', ',');
+  if (bytes >= 1024 * 1024) return '${num(bytes / (1024 * 1024))} MB';
+  if (bytes >= 1024) return '${num(bytes / 1024)} KB';
+  return '$bytes byte';
+}
+
+/// Câu báo khi GIF vượt trần tải lên (trần lấy từ cấu hình hiện hành).
+String gifTooLargeMessage(int limit) => 'GIF vượt giới hạn ${formatLimitBytes(limit)}. Hãy chọn GIF nhỏ hơn để giữ chuyển động.';
 
 /// Mã hoá lại ảnh xuống ≤ [maxBytes] (null = không làm được). Tách ra để test đếm số lần nén.
 typedef ImageReencoder = Future<Uint8List?> Function(Uint8List bytes, int maxBytes);
@@ -46,6 +59,8 @@ Future<PreparedImage> prepareImageForUpload(Uint8List bytes, {String? mime, int?
   final limit = maxBytes ?? ClientLimits.compressAboveBytes;
   final real = sniffImageMime(bytes, fallback: mime ?? 'image/jpeg');
   if (bytes.length <= limit) return PreparedImage(bytes, real, originalLength: bytes.length);
+  // GIF (động hay tĩnh đều không phân biệt chắc chắn được) vượt trần → từ chối TRƯỚC đường mã hoá JPEG: giữ chuyển động, báo rõ.
+  if (real == 'image/gif') return PreparedImage(bytes, real, tooLarge: true, reason: gifTooLargeMessage(limit), originalLength: bytes.length);
   debugReencodeCount++;
   Uint8List? out;
   try {
@@ -58,7 +73,7 @@ Future<PreparedImage> prepareImageForUpload(Uint8List bytes, {String? mime, int?
 }
 
 /// Giải mã bằng bộ giải mã của nền tảng (đọc được HEIC trên iOS / Android, mọi định dạng trình duyệt hỗ trợ), thu nhỏ cạnh dài
-/// dần (4096 → 1600 px) rồi mã hoá JPEG trong isolate cho tới khi ≤ trần. Ảnh động chỉ lấy khung đầu (chỉ xảy ra khi vượt trần).
+/// dần (4096 → 1600 px) rồi mã hoá JPEG trong isolate cho tới khi ≤ trần. Không dùng cho GIF (bị chặn trước ở [prepareImageForUpload]).
 Future<Uint8List?> _reencodeJpeg(Uint8List bytes, int maxBytes) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   final desc = await ui.ImageDescriptor.encoded(buffer);
