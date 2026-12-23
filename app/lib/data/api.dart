@@ -3,9 +3,17 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/config.dart';
 import 'local_store.dart';
+
+/// Nhóm lỗi để quyết định gửi lại hay không (kế hoạch bảo mật §2.1 / P0.4).
+///  - [offline]: không tới được máy chủ (mất mạng, timeout kết nối) → chờ có mạng, không tính vào số lần thử.
+///  - [canceled]: người dùng / app huỷ.
+///  - [temporary]: máy chủ trả 408 / 425 / 429 / 5xx (kể cả trang HTML 502 / 503 của proxy) → thử lại có giới hạn, theo Retry-After.
+///  - [permanent]: 4xx còn lại — 413 (kể cả 413 HTML của proxy), 415, 422, 403, 404… → KHÔNG tự gửi lại; giữ bản nháp để người dùng sửa.
+enum ErrorKind { offline, canceled, temporary, permanent }
 
 /// Lỗi API đã dịch sang thông điệp tiếng Việt.
 class ApiException implements Exception {
@@ -17,15 +25,56 @@ class ApiException implements Exception {
   final bool canceled;
   final Map<String, String> fieldErrors;
 
-  /// Header Retry-After (giây) của phản hồi 429 / 503.
+  /// Header Retry-After (giây hoặc HTTP-date) của phản hồi 429 / 503; không có header thì lấy `details.retryAfterSeconds`.
   final Duration? retryAfter;
+
+  static ErrorKind classify({int? status, bool offline = false, bool canceled = false}) {
+    if (canceled) return ErrorKind.canceled;
+    if (offline) return ErrorKind.offline;
+    if (status == null) return ErrorKind.temporary; // phản hồi hỏng / không đọc được → coi như tạm thời
+    if (status == 408 || status == 425 || status == 429 || status >= 500) return ErrorKind.temporary;
+    return ErrorKind.permanent;
+  }
+
+  ErrorKind get kind => classify(status: status, offline: offline, canceled: canceled);
 
   /// Lỗi tạm thời — gửi lại sau là được (dữ liệu chưa bị máy chủ từ chối): mất mạng / timeout, huỷ, 408, 425, 429, 5xx.
   /// Ngược lại (4xx khác) là lỗi nghiệp vụ cần người dùng xử lý.
-  bool get transient => offline || canceled || status == null || status == 408 || status == 425 || status == 429 || status! >= 500;
+  bool get transient => kind != ErrorKind.permanent;
   @override
   String toString() => message;
 }
+
+/// Đọc Retry-After: số giây hoặc HTTP-date (RFC 7231, vd "Wed, 23 Dec 2026 17:00:00 GMT"). Sai định dạng / âm → null.
+Duration? parseRetryAfter(String? raw, {DateTime? now}) {
+  final v = raw?.trim();
+  if (v == null || v.isEmpty) return null;
+  final secs = int.tryParse(v);
+  if (secs != null) return secs < 0 ? null : Duration(seconds: secs);
+  final m = RegExp(r'^[A-Za-z]{3}, (\d{1,2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$').firstMatch(v);
+  if (m == null) return null;
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  final mon = months.indexOf(m.group(2)!.toLowerCase());
+  if (mon < 0) return null;
+  final at = DateTime.utc(int.parse(m.group(3)!), mon + 1, int.parse(m.group(1)!), int.parse(m.group(4)!), int.parse(m.group(5)!), int.parse(m.group(6)!));
+  final d = at.difference((now ?? DateTime.now()).toUtc());
+  return d.isNegative ? Duration.zero : d;
+}
+
+/// Lỗi khi phản hồi KHÔNG phải ApiResponse JSON (trang HTML / rỗng của NGINX, Cloudflare, IIS…): câu báo + mã ổn định theo mã HTTP.
+ApiException nonJsonError(int status, {Duration? retryAfter}) => switch (status) {
+  413 => ApiException(
+    'Dữ liệu gửi lên quá lớn so với giới hạn máy chủ. Hãy bớt ảnh hoặc rút ngắn nội dung rồi gửi lại.',
+    code: 'PAYLOAD_TOO_LARGE',
+    status: 413,
+  ),
+  415 => ApiException('Định dạng tệp không được hỗ trợ', code: 'UNSUPPORTED_MEDIA_TYPE', status: 415),
+  403 => ApiException('Bạn không có quyền dùng chức năng này', status: 403),
+  404 => ApiException('Không tìm thấy dữ liệu', code: 'NOT_FOUND', status: 404),
+  429 => ApiException('Thao tác quá nhanh, vui lòng thử lại sau', code: 'RATE_LIMITED', status: 429, retryAfter: retryAfter),
+  502 || 503 || 504 => ApiException('Máy chủ tạm thời chưa sẵn sàng, sẽ tự thử lại sau', code: 'BUSY', status: status, retryAfter: retryAfter),
+  _ => ApiException('Lỗi máy chủ ($status)', status: status, retryAfter: retryAfter),
+};
 
 /// Client REST: tự gắn JWT, tự refresh khi hết hạn, bóc ApiResponse {success,data,error}.
 class ApiClient {
@@ -114,35 +163,43 @@ class ApiClient {
   }
 
   Future<T> _call<T>(Future<Response<dynamic>> Function() send) async {
+    final Response<dynamic> r;
     try {
-      final r = await send();
-      final body = r.data as Map<String, dynamic>;
-      return body['data'] as T;
+      r = await send();
     } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) {
-        throw ApiException('Đã huỷ yêu cầu', canceled: true);
-      }
-      final ra = int.tryParse(e.response?.headers.value('retry-after')?.trim() ?? '');
-      final retryAfter = ra == null || ra < 0 ? null : Duration(seconds: ra);
-      final data = e.response?.data;
-      if (data is Map && data['error'] is Map) {
-        final err = data['error'] as Map;
-        final details = err['details'];
-        var msg = err['message'] as String? ?? 'Có lỗi xảy ra';
-        final fields = <String, String>{};
-        if (details is Map && details.isNotEmpty) {
-          for (final e in details.entries) {
-            fields[e.key.toString()] = e.value.toString();
-          }
-          msg = details.values.first.toString();
-        }
-        throw ApiException(msg, code: err['code'] as String?, status: e.response?.statusCode, fieldErrors: fields, retryAfter: retryAfter);
-      }
-      if (e.response?.statusCode == 403) throw ApiException('Bạn không có quyền dùng chức năng này', status: 403);
-      if (e.response?.statusCode == 429) throw ApiException('Thao tác quá nhanh, vui lòng thử lại sau', status: 429, retryAfter: retryAfter);
-      if (e.response == null) throw ApiException('Không kết nối được máy chủ', offline: true);
-      throw ApiException('Lỗi máy chủ (${e.response?.statusCode})', status: e.response?.statusCode, retryAfter: retryAfter);
+      throw toApiException(e);
     }
+    final body = r.data;
+    // Trang HTML / rỗng trả 200 (cổng wifi, proxy lỗi cấu hình) → lỗi tạm thời, không làm hỏng luồng bằng TypeError.
+    if (body is! Map) throw ApiException('Phản hồi không hợp lệ từ máy chủ', code: 'BAD_RESPONSE');
+    return body['data'] as T;
+  }
+
+  /// Dịch lỗi Dio sang [ApiException] (ApiResponse JSON hoặc trang lỗi không phải JSON của proxy).
+  @visibleForTesting
+  static ApiException toApiException(DioException e) {
+    if (e.type == DioExceptionType.cancel) return ApiException('Đã huỷ yêu cầu', canceled: true);
+    final res = e.response;
+    if (res == null) return ApiException('Không kết nối được máy chủ', offline: true);
+    final status = res.statusCode ?? 0;
+    var retryAfter = parseRetryAfter(res.headers.value('retry-after'));
+    final data = res.data;
+    if (data is Map && data['error'] is Map) {
+      final err = data['error'] as Map;
+      final details = err['details'];
+      var msg = err['message'] as String? ?? 'Có lỗi xảy ra';
+      final fields = <String, String>{};
+      if (details is Map && details.isNotEmpty) {
+        for (final e in details.entries) {
+          fields[e.key.toString()] = e.value.toString();
+        }
+        msg = details.values.first.toString();
+        final ras = details['retryAfterSeconds'];
+        if (retryAfter == null && ras is num && ras >= 0) retryAfter = Duration(seconds: ras.toInt());
+      }
+      return ApiException(msg, code: err['code'] as String?, status: status, fieldErrors: fields, retryAfter: retryAfter);
+    }
+    return nonJsonError(status, retryAfter: retryAfter);
   }
 
   Future<T> get<T>(String path, {Map<String, dynamic>? query, CancelToken? cancelToken}) =>
@@ -152,10 +209,11 @@ class ApiClient {
   Future<T> patch<T>(String path, [Object? body]) => _call<T>(() => _dio.patch('/api/v1$path', data: body ?? {}));
   Future<T> delete<T>(String path) => _call<T>(() => _dio.delete('/api/v1$path'));
 
-  Future<Map<String, dynamic>> upload(String id, Uint8List bytes, String mime, String name) {
+  /// Tải một ảnh lên (trường `id` gửi TRƯỚC `file`). [onProgress] nhận (đã gửi, tổng) byte; [cancelToken] để người dùng huỷ.
+  Future<Map<String, dynamic>> upload(String id, Uint8List bytes, String mime, String name, {ProgressCallback? onProgress, CancelToken? cancelToken}) {
     final parts = mime.split('/');
     final form = FormData.fromMap({'id': id, 'file': MultipartFile.fromBytes(bytes, filename: name, contentType: DioMediaType(parts.first, parts.last))});
-    return _call<Map<String, dynamic>>(() => _dio.post('/api/v1/files', data: form));
+    return _call<Map<String, dynamic>>(() => _dio.post('/api/v1/files', data: form, onSendProgress: onProgress, cancelToken: cancelToken));
   }
 
   /// Tải nội dung ảnh từ server (để lưu vào tệp trên máy). null = server không còn ảnh này.

@@ -131,6 +131,7 @@ void main() {
       api.failWith = ApiException('Lỗi máy chủ (502)', status: 502);
       await engine.sync();
       expect(store.outbox().map((e) => e.id), ['m1', 'p1']);
+      expect(api.sent, ['m1', 'p1'], reason: 'bài viết là làn riêng: không bị tin nhắn lỗi giữ chân (P0.4)');
       engine.dispose();
       await Hive.close();
       await open(); // "mở lại app"
@@ -150,7 +151,7 @@ void main() {
       expect(engine.outboxRetryAt, isNull);
       await engine.sync(manual: false);
       expect(api.sent, ['m1', 'm1']);
-      expect(jsonDecode(store.meta('outboxRetry')!)['n'], 2);
+      expect(jsonDecode(store.meta('outboxRetry')!)['items']['m1']['n'], 2);
     });
 
     test('đổi tài khoản: mục của tài khoản cũ không gửi dưới phiên mới', () async {
@@ -167,7 +168,9 @@ void main() {
       expect(SyncEngine.retryDelay(3), const Duration(seconds: 8));
       expect(SyncEngine.retryDelay(20), const Duration(minutes: 5));
       expect(SyncEngine.retryDelay(1, retryAfter: const Duration(seconds: 30)), const Duration(seconds: 30));
-      expect(SyncEngine.retryDelay(1, retryAfter: const Duration(hours: 1)), const Duration(minutes: 5));
+      // P0.4: Retry-After được tôn trọng đúng giá trị (vd hết hạn mức ngày tới 0 giờ), chỉ chặn ở 24 giờ
+      expect(SyncEngine.retryDelay(1, retryAfter: const Duration(hours: 1)), const Duration(hours: 1));
+      expect(SyncEngine.retryDelay(1, retryAfter: const Duration(days: 3)), const Duration(hours: 24));
     });
 
     test('ApiException.transient', () {

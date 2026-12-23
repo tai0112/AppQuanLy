@@ -738,16 +738,62 @@ class LocalStore extends ChangeNotifier {
 
   /// Lưu ảnh mới (chưa upload) và xếp hàng upload. Trả về fileId dùng ngay được.
   /// Nội dung ghi xuống đĩa (FileStore), không giữ trong RAM.
-  String addFile(Uint8List bytes, String mime, {String? name}) {
+  /// [uploadBytes] (P0.4): ảnh gốc vượt trần đã được nén MỘT lần → bản nén lưu riêng (`{id}_up`) và là thứ được tải lên ở mọi lần
+  /// gửi lại (không nén lặp); [bytes] — ảnh GỐC — vẫn là bản xem trên máy. Tải xong thì bỏ bản nén.
+  String addFile(Uint8List bytes, String mime, {String? name, Uint8List? uploadBytes, String? uploadMime}) {
     final id = newId();
     _writing[id] = bytes;
-    _fileMeta.put(id, jsonEncode({'mime': mime, 'name': name ?? 'photo.jpg'}));
-    _writes[id] = _blobs.write(id, bytes).whenComplete(() {
+    _fileMeta.put(
+      id,
+      jsonEncode({
+        'mime': mime,
+        'name': name ?? 'photo.jpg',
+        'size': uploadBytes?.length ?? bytes.length,
+        if (uploadBytes != null) ...{'up': true, 'upMime': uploadMime ?? 'image/jpeg', 'origSize': bytes.length},
+      }),
+    );
+    final writes = [_blobs.write(id, bytes), if (uploadBytes != null) _blobs.write(_upKey(id), uploadBytes)];
+    _writes[id] = Future.wait(writes).whenComplete(() {
       _writing.remove(id);
       _writes.remove(id);
       onLocalChange?.call(); // ghi xong mới báo đồng bộ → lúc upload chắc chắn đọc được file
     });
     return id;
+  }
+
+  static String _upKey(String id) => '${id}_up';
+
+  Map<String, dynamic>? _pendingMeta(String? id) {
+    final raw = id == null ? null : _fileMeta.get(id);
+    return raw == null ? null : (jsonDecode(raw) as Map).cast<String, dynamic>();
+  }
+
+  /// Nội dung sẽ TẢI LÊN cho ảnh [id]: bản đã nén (nếu ảnh gốc vượt trần) hoặc chính ảnh gốc. Không bao giờ nén lại ở đây.
+  Future<Uint8List?> readUploadBytes(String id) async {
+    await _writes[id];
+    if (_pendingMeta(id)?['up'] == true) {
+      final up = await _blobs.read(_upKey(id));
+      if (up != null) return up;
+    }
+    return readFile(id);
+  }
+
+  /// Số byte sẽ tải lên của ảnh đang chờ (null = mục cũ chưa ghi kích thước / không còn chờ).
+  int? uploadSize(String? id) => (_pendingMeta(id)?['size'] as num?)?.toInt();
+
+  /// Ảnh [id] đã được nén một lần trước khi tải lên.
+  bool isCompressedUpload(String? id) => _pendingMeta(id)?['up'] == true;
+
+  /// Lần thử lại kế tiếp của ảnh (lỗi tạm thời): số lần đã thử và mốc được thử lại.
+  ({int n, DateTime? at}) uploadRetry(String id) {
+    final m = _pendingMeta(id);
+    return (n: (m?['n'] as num?)?.toInt() ?? 0, at: DateTime.tryParse(m?['at'] as String? ?? ''));
+  }
+
+  void markUploadRetry(String id, int n, DateTime at) {
+    final m = _pendingMeta(id);
+    if (m == null) return;
+    _fileMeta.put(id, jsonEncode({...m, 'n': n, 'at': at.toIso8601String()}));
   }
 
   /// Ảnh này có bản trong tệp trên máy không (chờ tải lên, đã tải lên hoặc đã tải về).
@@ -762,7 +808,8 @@ class LocalStore extends ChangeNotifier {
 
   List<({String id, String mime, String name})> pendingUploads() => [
     for (final id in _fileMeta.keys.cast<String>())
-      if (jsonDecode(_fileMeta.get(id)!) as Map case final m) (id: id, mime: m['mime'] as String, name: m['name'] as String),
+      if (jsonDecode(_fileMeta.get(id)!) as Map case final m)
+        (id: id, mime: (m['up'] == true ? m['upMime'] : m['mime']) as String, name: m['up'] == true ? 'photo.jpg' : m['name'] as String),
   ];
 
   /// Ảnh [id] đang chờ tải lên (chưa lên máy chủ).
@@ -775,18 +822,26 @@ class LocalStore extends ChangeNotifier {
   }
 
   /// Ghi lỗi tải lên (không bỏ ảnh): lượt đồng bộ tự động bỏ qua ảnh này cho tới khi người dùng thử lại / đồng bộ thủ công.
-  void markUploadFailed(String id, String error) {
+  /// [permanent] = máy chủ từ chối hẳn (413 / 415 / 422…) — gửi lại y nguyên vô ích; false = hết lượt thử lại lỗi tạm thời.
+  void markUploadFailed(String id, String error, {bool permanent = true}) {
     final raw = _fileMeta.get(id);
     if (raw == null) return;
-    _fileMeta.put(id, jsonEncode({...(jsonDecode(raw) as Map), 'error': error}));
+    _fileMeta.put(id, jsonEncode({...(jsonDecode(raw) as Map), 'error': error, 'permanent': permanent}));
     notifyListeners();
   }
+
+  /// Ảnh bị máy chủ từ chối hẳn (không phải hết lượt thử lại).
+  bool uploadRejected(String? id) => _pendingMeta(id)?['permanent'] == true && _pendingMeta(id)?['error'] != null;
 
   /// Bỏ lỗi tải lên để lượt đồng bộ sau thử lại. Trả true nếu ảnh còn trong hàng chờ.
   bool clearUploadError(String id) {
     final raw = _fileMeta.get(id);
     if (raw == null) return false;
-    final m = Map<String, dynamic>.from(jsonDecode(raw) as Map)..remove('error');
+    final m = Map<String, dynamic>.from(jsonDecode(raw) as Map)
+      ..remove('error')
+      ..remove('permanent')
+      ..remove('n')
+      ..remove('at');
     _fileMeta.put(id, jsonEncode(m));
     notifyListeners();
     return true;
@@ -798,6 +853,7 @@ class LocalStore extends ChangeNotifier {
     if (id == null || !_fileMeta.containsKey(id) || referencedFileIds().contains(id)) return;
     final m = _fileMeta.get(id);
     _fileMeta.delete(id);
+    _blobs.delete(_upKey(id));
     _localFiles.put(id, '${m == null ? 'image/jpeg' : (jsonDecode(m) as Map)['mime']}|${DateTime.now().millisecondsSinceEpoch}');
   }
 
@@ -807,6 +863,7 @@ class LocalStore extends ChangeNotifier {
     await _writes[id]; // còn đang ghi thì đợi xong
     final m = _fileMeta.get(id);
     await _fileMeta.delete(id);
+    if (m != null && (jsonDecode(m) as Map)['up'] == true) await _blobs.delete(_upKey(id)); // bản nén chỉ để gửi; ảnh gốc giữ lại
     if (missing) {
       await _blobs.delete(id);
     } else {
@@ -951,8 +1008,17 @@ class LocalStore extends ChangeNotifier {
     // Người dùng vừa gửi → thử ngay, không chờ hết lượt backoff của lần lỗi trước (lỗi lại thì backoff tiếp tục tăng)
     final retry = meta('outboxRetry');
     if (retry != null) {
-      final m = jsonDecode(retry) as Map<String, dynamic>;
-      setMeta('outboxRetry', jsonEncode({...m, 'at': null}));
+      final items = (jsonDecode(retry) as Map)['items'];
+      setMeta(
+        'outboxRetry',
+        items is Map
+            ? jsonEncode({
+                'items': {
+                  for (final e in items.entries) e.key: {...(e.value as Map), 'at': null},
+                },
+              })
+            : null, // định dạng cũ (một mốc chung) → bỏ
+      );
     }
     notifyListeners();
     onLocalChange?.call();

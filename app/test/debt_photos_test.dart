@@ -2,7 +2,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:dio/dio.dart' show CancelToken;
+import 'package:dio/dio.dart' show CancelToken, ProgressCallback;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:lht_money/data/api.dart';
@@ -25,7 +25,7 @@ class _Server extends ApiClient {
   bool get isLoggedIn => true;
 
   @override
-  Future<Map<String, dynamic>> upload(String id, Uint8List bytes, String mime, String name) async {
+  Future<Map<String, dynamic>> upload(String id, Uint8List bytes, String mime, String name, {ProgressCallback? onProgress, CancelToken? cancelToken}) async {
     final status = rejectUpload[id];
     if (status != null) throw ApiException('Ảnh tối đa 15MB', status: status);
     uploaded.add(id);

@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
+import '../data/image_prep.dart';
 import '../data/local_store.dart';
 import '../data/models.dart';
 import '../data/time_config.dart';
@@ -97,7 +98,10 @@ Future<List<String>> pickPhotos(
           if (context.mounted) showToast(context, 'Ảnh vượt quá ${maxBytes ~/ (1024 * 1024)} MB nên không được thêm', error: true);
           return [];
         }
-        return keep ? [store0.addFile(photo.bytes, 'image/jpeg', name: photo.name)] : [];
+        if (!keep) return [];
+        final id = await addPreparedPhoto(store0, photo.bytes, 'image/jpeg', photo.name);
+        if (id == null && context.mounted) showToast(context, 'Ảnh quá lớn và không nén được xuống dưới giới hạn nên không được thêm', error: true);
+        return [?id];
       case CaptureUseGallery():
         src = ImageSource.gallery;
       case CaptureUnavailable(:final denied):
@@ -109,6 +113,21 @@ Future<List<String>> pickPhotos(
   }
   if (!context.mounted) return [];
   return _pickWith(context, ref, src, multiple: multiple, outPaths: outPaths, keep: keep, maxBytes: maxBytes, limit: limit);
+}
+
+/// Lưu ảnh vừa chọn vào hàng chờ tải lên (P0.4): ≤ trần upload → giữ nguyên byte và định dạng thật (HEIC / GIF / PNG…);
+/// lớn hơn → nén MỘT lần, bản nén lưu riêng để gửi, ảnh gốc giữ trên máy. Không nén được xuống dưới trần → null (không thêm).
+Future<String?> addPreparedPhoto(LocalStore store, Uint8List bytes, String mime, String name) async {
+  final p = await prepareImageForUpload(bytes, mime: mime);
+  if (p.tooLarge) return null;
+  if (!p.compressed) return store.addFile(bytes, p.mime, name: name);
+  return store.addFile(
+    bytes,
+    sniffImageMime(bytes, fallback: mime),
+    name: name,
+    uploadBytes: p.bytes,
+    uploadMime: p.mime,
+  );
 }
 
 /// Chọn ảnh từ thư viện (không hỏi nguồn). Huỷ → danh sách rỗng.
@@ -129,9 +148,11 @@ Future<List<String>> _pickWith(
   final files = <XFile>[];
   try {
     if (src == ImageSource.gallery && multiple) {
-      files.addAll(await picker.pickMultiImage(maxWidth: 1600, imageQuality: 80));
+      // Không cho bộ chọn ảnh thu nhỏ / nén lại: ảnh ≤ trần upload giữ nguyên byte (HEIC, GIF động), ảnh lớn hơn được nén MỘT lần
+      // trong [addPreparedPhoto] — tránh nén hai lần (bộ chọn + app).
+      files.addAll(await picker.pickMultiImage(requestFullMetadata: false));
     } else {
-      final f = await picker.pickImage(source: src, maxWidth: 1600, imageQuality: 80);
+      final f = await picker.pickImage(source: src, requestFullMetadata: false);
       if (f != null) files.add(f);
     }
   } on PlatformException catch (e) {
@@ -169,12 +190,17 @@ Future<List<String>> _pickWith(
     }
     final bytes = await f.readAsBytes();
     final mime = f.mimeType ?? (f.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
-    ids.add(store.addFile(bytes, mime, name: f.name));
+    final id = await addPreparedPhoto(store, bytes, mime, f.name);
+    if (id == null) {
+      tooBig++;
+      continue;
+    }
+    ids.add(id);
   }
   if ((tooBig > 0 || overLimit > 0) && context.mounted) {
     showToast(
       context,
-      '${[if (tooBig > 0) '$tooBig ảnh vượt quá ${maxBytes! ~/ (1024 * 1024)} MB', if (overLimit > 0) '$overLimit ảnh vượt số lượng tối đa'].join(', ')} nên không được thêm',
+      '${[if (tooBig > 0) '$tooBig ảnh quá lớn', if (overLimit > 0) '$overLimit ảnh vượt số lượng tối đa'].join(', ')} nên không được thêm',
       error: true,
     );
   }
@@ -669,5 +695,64 @@ class FirstDayPicker extends ConsumerWidget {
         );
       },
     );
+  }
+}
+
+/// Trạng thái tải lên của MỘT ảnh (đặt chồng lên ảnh xem trước): vòng tiến độ khi đang gửi, biểu tượng lỗi (chạm xem lý do + thử lại)
+/// khi máy chủ từ chối / hết lượt thử, đồng hồ khi đang chờ gửi lại. Ảnh đã lên máy chủ → không hiện gì.
+class UploadStatusBadge extends ConsumerWidget {
+  const UploadStatusBadge(this.fileId, {super.key});
+  final String fileId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final progress = ref.watch(syncProvider.select((s) => s.uploadProgress[fileId]));
+    final (pending, error, waiting) = ref.watch(
+      storeProvider.select((s) {
+        final at = s.uploadRetry(fileId).at;
+        return (s.isPendingUpload(fileId), s.uploadError(fileId), at != null && at.isAfter(DateTime.now()));
+      }),
+    );
+    if (!pending) return const SizedBox.shrink();
+    const box = BoxDecoration(color: Colors.black54, shape: BoxShape.circle);
+    if (error != null) {
+      return Semantics(
+        button: true,
+        label: 'Ảnh chưa tải lên được: $error. Chạm để thử lại',
+        child: GestureDetector(
+          onTap: () {
+            showToast(context, 'Ảnh chưa tải lên được: $error', error: true);
+            final store = ref.read(storeProvider);
+            if (!store.uploadRejected(fileId) && store.clearUploadError(fileId)) ref.read(syncProvider).schedule(const Duration(milliseconds: 100));
+          },
+          child: Container(
+            key: const ValueKey('uploadError'),
+            padding: const EdgeInsets.all(4),
+            decoration: box,
+            child: const Icon(Icons.error_rounded, size: 16, color: Color(0xFFFF6B6B)),
+          ),
+        ),
+      );
+    }
+    if (progress != null) {
+      return Container(
+        key: const ValueKey('uploadProgress'),
+        padding: const EdgeInsets.all(4),
+        decoration: box,
+        child: SizedBox.square(
+          dimension: 16,
+          child: CircularProgressIndicator(value: progress <= 0 ? null : progress, strokeWidth: 2.2, color: Colors.white),
+        ),
+      );
+    }
+    if (waiting) {
+      return Container(
+        key: const ValueKey('uploadWaiting'),
+        padding: const EdgeInsets.all(4),
+        decoration: box,
+        child: const Icon(Icons.schedule_rounded, size: 16, color: Colors.white),
+      );
+    }
+    return const SizedBox.shrink();
   }
 }

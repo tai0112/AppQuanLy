@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/config.dart';
 import 'api.dart';
+import 'limits.dart';
 import 'local_store.dart';
 import 'logic.dart';
 import 'models.dart' show AttachmentOwner;
@@ -60,10 +61,23 @@ class SyncEngine extends ChangeNotifier {
   /// Ảnh tải về trong lần đồng bộ đang chạy: (đã xong, tổng).
   (int, int)? fileProgress;
 
-  /// Ảnh đang được tải lên (để từng ảnh hiện trạng thái "đang tải").
+  /// Ảnh đang được tải lên (để từng ảnh hiện trạng thái "đang tải") — ảnh bắt đầu gần nhất; đủ danh sách ở [uploadProgress].
   String? uploadingFileId;
 
+  /// Tiến độ từng ảnh đang tải lên (0..1), tối đa [ClientLimits.uploadConcurrency] ảnh cùng lúc.
+  final Map<String, double> uploadProgress = {};
+
+  /// Đỉnh số ảnh tải lên song song (chỉ để test).
+  @visibleForTesting
+  int debugPeakUploads = 0;
+
+  /// Giãn gửi tin ≤ 5 / giây (cả hàng đợi lẫn chuyển tiếp) — khớp chính sách chat.send của máy chủ.
+  RateGate chatGate = RateGate(ClientLimits.chatSendsPerSecond, const Duration(seconds: 1));
+
+  bool _limitsFetched = false;
+
   void start() {
+    PublicLimits.loadCached(store);
     store.onLocalChange = schedule;
     _timer = Timer.periodic(AppConfig.syncInterval, (_) => _autoRun());
     _conn = Connectivity().onConnectivityChanged.listen((r) {
@@ -143,7 +157,7 @@ class SyncEngine extends ChangeNotifier {
     _setState(SyncState.syncing);
     try {
       runDueRecurringRules(store);
-      await _uploadFiles(retryFailed: manual);
+      await _uploadFiles(retryFailed: manual, respectBackoff: !manual);
       await _push();
       await _sendOutbox(respectBackoff: !manual);
       // Thao tác tiền bị từ chối → kéo lại toàn bộ để số dư hũ / tài khoản khớp server
@@ -154,6 +168,10 @@ class SyncEngine extends ChangeNotifier {
       runDueRecurringRules(store);
       ensureActivityTemplates(store);
       ensureEventCategories(store); // tài khoản cũ chưa có danh mục lịch trình → tạo sau khi đã lấy dữ liệu server
+      if (!_limitsFetched) {
+        _limitsFetched = true;
+        await PublicLimits.refresh(api, store); // một request nhỏ mỗi phiên; lỗi / máy chủ cũ → giữ số đang dùng
+      }
       lastSyncedAt = DateTime.now();
       lastError = null;
       _setState(SyncState.idle);
@@ -372,31 +390,101 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  /// Tải lên từng ảnh chờ. Máy chủ từ chối MỘT ảnh (quá lớn / sai định dạng…) → ghi lỗi cho riêng ảnh đó rồi đi tiếp
-  /// (không chặn cả lượt đồng bộ); ảnh lỗi chỉ thử lại khi người dùng bấm thử lại hoặc đồng bộ thủ công ([retryFailed]).
-  /// Mất mạng / lỗi tạm thời → dừng như trước, lượt sau thử lại.
-  Future<void> _uploadFiles({bool retryFailed = false}) async {
-    for (final f in store.pendingUploads()) {
-      if (!retryFailed && store.uploadError(f.id) != null) continue;
-      // Đọc từng ảnh từ đĩa ngay lúc tải lên → mỗi lúc chỉ 1 ảnh nằm trong RAM.
-      final bytes = await store.readFile(f.id);
-      if (!store.isPendingUpload(f.id)) continue; // đã huỷ trong lúc chờ (bản ghi bị xoá)
-      if (bytes != null) {
-        uploadingFileId = f.id;
+  /// Tải lên các ảnh chờ, tối đa [ClientLimits.uploadConcurrency] ảnh song song (mỗi ảnh chỉ đọc từ đĩa lúc tới lượt).
+  ///  - Máy chủ từ chối hẳn MỘT ảnh (413 kể cả trang HTML của proxy, 415, 422, 403…) → ghi lỗi cho riêng ảnh đó, đi tiếp.
+  ///  - Lỗi tạm thời (429 / 503 / 5xx): hẹn lại riêng ảnh đó theo Retry-After / backoff có jitter, tối đa [ClientLimits.maxAttempts]
+  ///    lần rồi đánh dấu lỗi (người dùng bấm thử lại). Các ảnh khác và phần còn lại của lượt đồng bộ vẫn chạy.
+  ///  - Mất mạng → dừng nhận ảnh mới, ném lỗi offline (lượt sau / có mạng lại thì gửi tiếp), không tính vào số lần thử.
+  /// Ảnh lỗi chỉ thử lại khi người dùng bấm thử lại hoặc đồng bộ thủ công ([retryFailed]). Ảnh không bao giờ bị xoá khỏi máy.
+  Future<void> _uploadFiles({bool retryFailed = false, bool respectBackoff = false}) async {
+    final now = DateTime.now();
+    final todo = [
+      for (final f in store.pendingUploads())
+        if ((retryFailed && !store.uploadRejected(f.id)) || store.uploadError(f.id) == null)
+          if (!respectBackoff || !(store.uploadRetry(f.id).at?.isAfter(now) ?? false)) f.id,
+    ];
+    if (retryFailed) {
+      for (final id in todo) {
+        if (store.uploadError(id) != null) store.clearUploadError(id);
+      }
+    }
+    await _runUploads(todo);
+  }
+
+  /// Chạy hàng đợi upload với tối đa 3 ảnh song song. Trả lỗi cuối cùng của từng ảnh (null = xong).
+  Future<Map<String, ApiException?>> _runUploads(List<String> ids) async {
+    final result = <String, ApiException?>{};
+    if (ids.isEmpty) return result;
+    var next = 0;
+    var active = 0;
+    ApiException? offline;
+
+    Future<void> worker() async {
+      while (offline == null && next < ids.length) {
+        final id = ids[next++];
+        if (!store.isPendingUpload(id)) continue;
+        final bytes = await store.readUploadBytes(id);
+        if (!store.isPendingUpload(id)) continue; // đã huỷ trong lúc chờ (bản ghi bị xoá)
+        if (bytes == null) {
+          await store.fileUploaded(id, missing: true); // mất file cũng bỏ khỏi hàng đợi, tránh kẹt mãi
+          continue;
+        }
+        final f = store.pendingUploads().firstWhere((x) => x.id == id);
+        active++;
+        if (active > debugPeakUploads) debugPeakUploads = active;
+        uploadingFileId = id;
+        uploadProgress[id] = 0;
         notifyListeners();
         try {
-          await api.upload(f.id, bytes, f.mime, f.name);
+          await api.upload(
+            id,
+            bytes,
+            f.mime,
+            f.name,
+            onProgress: (sent, total) {
+              if (total > 0) uploadProgress[id] = sent / total;
+              notifyListeners();
+            },
+          );
+          await store.fileUploaded(id);
+          result[id] = null;
         } on ApiException catch (e) {
-          if (e.transient) rethrow;
-          store.markUploadFailed(f.id, e.message);
-          continue;
+          result[id] = e;
+          switch (e.kind) {
+            case ErrorKind.offline || ErrorKind.canceled:
+              offline ??= e;
+            case ErrorKind.temporary:
+              final n = store.uploadRetry(id).n + 1;
+              if (n >= ClientLimits.maxAttempts) {
+                store.markUploadFailed(id, '${e.message} (đã thử $n lần)', permanent: false);
+              } else {
+                store.markUploadRetry(id, n, DateTime.now().add(retryDelay(n, retryAfter: e.retryAfter, jitter: _jitter())));
+                _scheduleAt(store.uploadRetry(id).at!);
+              }
+            case ErrorKind.permanent:
+              store.markUploadFailed(id, e.message);
+          }
         } finally {
-          uploadingFileId = null;
+          active--;
+          uploadProgress.remove(id);
+          if (uploadingFileId == id) uploadingFileId = null;
           notifyListeners();
         }
       }
-      await store.fileUploaded(f.id, missing: bytes == null); // mất file cũng bỏ khỏi hàng đợi, tránh kẹt mãi
     }
+
+    await Future.wait(List.generate(ClientLimits.uploadConcurrency, (_) => worker()));
+    if (offline != null) throw offline!;
+    return result;
+  }
+
+  static double _jitter() => (Random().nextDouble() - 0.5) * 0.4;
+
+  /// Hẹn một lượt tự động ở mốc [at] (sớm hơn lượt đã hẹn thì thay).
+  void _scheduleAt(DateTime at) {
+    final d = at.difference(DateTime.now());
+    _debounce?.cancel();
+    _debounce = Timer(d.isNegative ? Duration.zero : d, _autoRun);
   }
 
   /// Liên kết ảnh chưa nên gửi: file chưa lên máy chủ, hoặc bản ghi công nợ cha đang bị máy chủ từ chối (giữ chờ người dùng xử lý).
@@ -414,15 +502,28 @@ class SyncEngine extends ChangeNotifier {
     return false;
   }
 
-  /// Chỉ tải lên các ảnh [ids] còn trong hàng đợi (lỗi mạng → ném lỗi để bài chờ lần sau, giữ nguyên thứ tự ảnh).
   /// Đẩy lên máy chủ các ảnh (trong [ids]) còn chờ tải lên — dùng trước khi gửi nội dung tham chiếu tới ảnh (đăng / sửa bài).
-  Future<void> uploadOnly(Set<String> ids) async {
+  /// Tối đa 3 ảnh song song. Ảnh bị máy chủ từ chối hẳn → ném lỗi vĩnh viễn (bài giữ bản nháp, người dùng thay ảnh); ảnh đang chờ
+  /// thử lại ([respectBackoff]) hoặc lỗi tạm thời → ném lỗi tạm thời kèm thời gian chờ để bài cũng hẹn lại; mất mạng → ném offline.
+  Future<void> uploadOnly(Set<String> ids, {bool respectBackoff = false}) async {
     if (ids.isEmpty) return;
-    for (final f in store.pendingUploads().where((f) => ids.contains(f.id))) {
-      final bytes = await store.readFile(f.id);
-      if (bytes != null) await api.upload(f.id, bytes, f.mime, f.name);
-      await store.fileUploaded(f.id, missing: bytes == null);
+    final pending = store.pendingUploads().where((f) => ids.contains(f.id)).map((f) => f.id).toList();
+    for (final id in pending) {
+      if (store.uploadRejected(id)) {
+        throw ApiException('Có ảnh không tải lên được: ${store.uploadError(id)}', code: 'ATTACHMENT_INVALID', status: 422);
+      }
+      final at = store.uploadRetry(id).at;
+      if (respectBackoff && at != null && at.isAfter(DateTime.now())) {
+        throw ApiException('Ảnh đang chờ gửi lại', status: 503, retryAfter: at.difference(DateTime.now()));
+      }
+      if (store.uploadError(id) != null) store.clearUploadError(id); // người dùng gửi bài → thử lại ảnh hết lượt
     }
+    final res = await _runUploads(pending);
+    final errors = res.values.whereType<ApiException>();
+    final permanent = errors.where((e) => e.kind == ErrorKind.permanent).firstOrNull;
+    if (permanent != null) throw ApiException('Có ảnh không tải lên được: ${permanent.message}', code: permanent.code, status: permanent.status);
+    final temp = errors.firstOrNull;
+    if (temp != null) throw temp;
   }
 
   /// Tải về các ảnh còn thiếu cho Session Cache dưới nền (ưu tiên ảnh lịch giao dịch trước).
@@ -573,76 +674,136 @@ class SyncEngine extends ChangeNotifier {
   static const _cursorKey = 'syncCursor';
 
   /// Chờ trước lần thử lại thứ [attempt] (1, 2, …): 2s, 4s, 8s … tối đa 5 phút, lệch ngẫu nhiên ±20% để nhiều máy không dồn cùng lúc.
-  /// Máy chủ gửi Retry-After → dùng giá trị đó (tối đa 5 phút).
+  /// Máy chủ gửi Retry-After → chờ ĐÚNG giá trị đó (không sớm hơn; tối đa 24 giờ — vd hết hạn mức ngày tới 0 giờ VN).
   @visibleForTesting
   static Duration retryDelay(int attempt, {Duration? retryAfter, double jitter = 0}) {
     const cap = Duration(minutes: 5);
-    if (retryAfter != null) return retryAfter > cap ? cap : retryAfter;
-    final base = Duration(seconds: 2) * (1 << (attempt - 1).clamp(0, 10));
+    if (retryAfter != null) {
+      const raCap = Duration(hours: 24);
+      return retryAfter > raCap ? raCap : retryAfter;
+    }
+    final base = const Duration(seconds: 2) * (1 << (attempt - 1).clamp(0, 10));
     final d = base > cap ? cap : base;
     return d * (1 + jitter.clamp(-0.2, 0.2));
   }
 
-  /// Lần thử lại hàng đợi kế tiếp (lỗi tạm thời trước đó), null = gửi được ngay.
-  DateTime? get outboxRetryAt {
+  /// Trạng thái thử lại từng mục hàng đợi: id → {n: số lần lỗi tạm thời, at: mốc thử lại, error}. Định dạng cũ (một mốc chung) → bỏ.
+  Map<String, Map<String, dynamic>> _retryItems() {
     final raw = store.meta(_retryKey);
-    if (raw == null) return null;
-    final m = jsonDecode(raw) as Map<String, dynamic>;
-    return DateTime.tryParse(m['at'] as String? ?? '');
+    if (raw == null) return {};
+    final items = (jsonDecode(raw) as Map)['items'];
+    return items is Map ? {for (final e in items.entries) e.key as String: (e.value as Map).cast<String, dynamic>()} : {};
+  }
+
+  void _saveRetryItems(Map<String, Map<String, dynamic>> items) {
+    final live = store.outbox().map((o) => o.id).toSet();
+    items.removeWhere((k, _) => !live.contains(k));
+    store.setMeta(_retryKey, items.isEmpty ? null : jsonEncode({'items': items}));
+  }
+
+  /// Lần thử lại hàng đợi sớm nhất (lỗi tạm thời trước đó), null = không mục nào đang chờ.
+  DateTime? get outboxRetryAt {
+    DateTime? best;
+    for (final m in _retryItems().values) {
+      final at = DateTime.tryParse(m['at'] as String? ?? '');
+      if (at != null && (best == null || at.isBefore(best))) best = at;
+    }
+    return best;
+  }
+
+  /// Mốc thử lại của riêng mục [id] (null = không chờ).
+  DateTime? outboxRetryAtFor(String id) => DateTime.tryParse(_retryItems()[id]?['at'] as String? ?? '');
+
+  /// Người dùng huỷ một mục đang chờ gửi lại (bài / tin): bỏ khỏi hàng đợi; bài viết vẫn còn bản nháp để mở lại.
+  void cancelOutbox(String id) {
+    store.dequeue(id);
+    final items = _retryItems()..remove(id);
+    _saveRetryItems(items);
+    notifyListeners();
   }
 
   /// Gửi bài viết / tin nhắn đang chờ theo đúng thứ tự soạn. ID do máy sinh nên gửi lại (kể cả khi máy chủ đã ghi nhưng
   /// phản hồi bị mất) không tạo bản trùng.
-  ///  - Lỗi tạm thời (mất mạng, timeout, 408/425/429/5xx): GIỮ mục và mọi mục sau nó, hẹn thử lại theo backoff / Retry-After.
-  ///  - Lỗi nghiệp vụ (4xx khác): bỏ khỏi hàng gửi — tin nhắn thành "message_failed" (Gửi lại / Hủy), bài viết còn bản nháp.
+  ///  - Mỗi mục có lịch thử lại RIÊNG. Lỗi tạm thời (408/425/429/5xx, kể cả trang HTML của proxy) chỉ giữ chân các mục sau nó trong
+  ///    CÙNG cuộc trò chuyện (không đảo thứ tự tin); bài viết và cuộc trò chuyện khác vẫn gửi tiếp. Tối đa [ClientLimits.maxAttempts]
+  ///    lần → tin thành "message_failed" (Gửi lại / Hủy), bài viết bỏ khỏi hàng gửi nhưng còn bản nháp. Không bao giờ thử vô hạn.
+  ///  - Lỗi vĩnh viễn (413 / 415 / 422 / 403 / 404 / 4xx khác): như trên, ngay lập tức.
+  ///  - Mất mạng: dừng cả lượt, không tính lần thử; có mạng lại thì gửi tiếp.
   ///  - Mục của tài khoản khác (đổi tài khoản giữa chừng) → bỏ, không gửi dưới phiên hiện tại.
+  /// Tin nhắn được giãn ≤ 5 / giây ([chatGate]).
   Future<void> _sendOutbox({bool respectBackoff = false}) async {
-    final waitUntil = outboxRetryAt;
-    if (respectBackoff && waitUntil != null && DateTime.now().isBefore(waitUntil)) return;
     final me = store.meta('lastUserId');
-    for (final item in store.outbox()) {
-      if (item.kind == 'message_failed') continue; // chờ người dùng bấm Gửi lại
-      final owner = store.outboxOwner(item.id);
-      if (owner != null && me != null && owner != me) {
-        store.dequeue(item.id);
-        continue;
+    final retry = _retryItems();
+    final held = <String>{}; // làn đang chờ: 'c:{conversationId}' / 'p:{postId}'
+    try {
+      for (final item in store.outbox()) {
+        if (item.kind == 'message_failed') continue; // chờ người dùng bấm Gửi lại
+        final owner = store.outboxOwner(item.id);
+        if (owner != null && me != null && owner != me) {
+          store.dequeue(item.id);
+          continue;
+        }
+        if (!store.outbox().any((o) => o.id == item.id)) continue; // người dùng vừa huỷ
+        final lane = item.kind == 'message' ? 'c:${item.payload['conversationId']}' : 'p:${item.id}';
+        if (held.contains(lane)) continue;
+        final at = DateTime.tryParse(retry[item.id]?['at'] as String? ?? '');
+        if (respectBackoff && at != null && DateTime.now().isBefore(at)) {
+          held.add(lane);
+          continue;
+        }
+        try {
+          final Map<String, dynamic> result;
+          if (item.kind == 'post') {
+            // Ảnh của bài phải lên máy chủ TRƯỚC (kể cả khi tắt tự động đồng bộ), nếu không máy chủ từ chối bài.
+            await uploadOnly(((item.payload['photoFileIds'] as List?) ?? const []).cast<String>().toSet(), respectBackoff: respectBackoff);
+            result = await api.post<Map<String, dynamic>>('/posts', item.payload);
+            PostDrafts.onSent(store, item.id);
+          } else if (item.kind == 'message') {
+            await chatGate.acquire();
+            final p = Map<String, dynamic>.from(item.payload);
+            final cid = p.remove('conversationId');
+            result = await api.post<Map<String, dynamic>>('/conversations/$cid/messages', p);
+          } else {
+            result = {};
+          }
+          store.dequeue(item.id);
+          retry.remove(item.id);
+          _sent.add((kind: item.kind, result: result));
+        } on ApiException catch (e) {
+          if (e.kind == ErrorKind.offline || e.kind == ErrorKind.canceled) {
+            final n = (retry[item.id]?['n'] as int?) ?? 0;
+            retry[item.id] = {'n': n, 'at': DateTime.now().add(retryDelay(n < 1 ? 1 : n, jitter: _jitter())).toIso8601String(), 'error': e.message};
+            rethrow; // mất mạng: lượt đồng bộ báo "ngoại tuyến", có mạng lại sẽ tự chạy
+          }
+          if (e.kind == ErrorKind.temporary) {
+            final n = ((retry[item.id]?['n'] as int?) ?? 0) + 1;
+            if (n < ClientLimits.maxAttempts) {
+              final wait = retryDelay(n, retryAfter: e.retryAfter, jitter: _jitter());
+              retry[item.id] = {'n': n, 'at': DateTime.now().add(wait).toIso8601String(), 'error': e.message};
+              held.add(lane);
+              continue;
+            }
+            _giveUp(item, '${e.message} (đã thử $n lần)');
+          } else {
+            _giveUp(item, e.message);
+          }
+          retry.remove(item.id);
+        }
       }
-      try {
-        final Map<String, dynamic> result;
-        if (item.kind == 'post') {
-          // Ảnh của bài phải lên máy chủ TRƯỚC (kể cả khi tắt tự động đồng bộ), nếu không máy chủ bỏ ảnh chưa có → bài mất ảnh.
-          await uploadOnly(((item.payload['photoFileIds'] as List?) ?? const []).cast<String>().toSet());
-          result = await api.post<Map<String, dynamic>>('/posts', item.payload);
-          PostDrafts.onSent(store, item.id);
-        } else if (item.kind == 'message') {
-          final p = Map<String, dynamic>.from(item.payload);
-          final cid = p.remove('conversationId');
-          result = await api.post<Map<String, dynamic>>('/conversations/$cid/messages', p);
-        } else {
-          result = {};
-        }
-        store.dequeue(item.id);
-        store.setMeta(_retryKey, null);
-        _sent.add((kind: item.kind, result: result));
-      } on ApiException catch (e) {
-        if (e.transient) {
-          // Giữ nguyên hàng đợi (cả các mục sau, để không đảo thứ tự tin nhắn), hẹn lần thử lại
-          final prev = store.meta(_retryKey);
-          final attempt = (prev == null ? 0 : ((jsonDecode(prev) as Map)['n'] as int? ?? 0)) + 1;
-          final wait = retryDelay(attempt, retryAfter: e.retryAfter, jitter: (Random().nextDouble() - 0.5) * 0.4);
-          store.setMeta(_retryKey, jsonEncode({'n': attempt, 'at': DateTime.now().add(wait).toIso8601String(), 'error': e.message}));
-          if (e.offline) rethrow; // mất mạng: lượt đồng bộ báo "ngoại tuyến", có mạng lại sẽ tự chạy
-          _debounce?.cancel();
-          _debounce = Timer(wait, _autoRun);
-          return;
-        }
-        store.dequeue(item.id); // lỗi nghiệp vụ (vd hết quyền) → bỏ khỏi hàng gửi, tránh kẹt hàng đợi
-        if (item.kind == 'message') {
-          store.enqueue('message_failed', {...item.payload, '_error': e.message});
-          _failed.add((id: item.id, conversationId: item.payload['conversationId'] as String?, message: e.message));
-        }
-      }
+    } finally {
+      _saveRetryItems(retry);
+      final next = outboxRetryAt;
+      if (next != null) _scheduleAt(next);
     }
+  }
+
+  /// Bỏ mục khỏi hàng gửi mà KHÔNG mất dữ liệu: tin → "message_failed" (Gửi lại / Hủy, cùng Id); bài → bản nháp (có `pendingId`) còn nguyên.
+  void _giveUp(({String id, String kind, Map<String, dynamic> payload}) item, String message) {
+    store.dequeue(item.id);
+    if (item.kind == 'message') {
+      store.enqueue('message_failed', {...item.payload, '_error': message});
+    }
+    _failed.add((id: item.id, conversationId: item.payload['conversationId'] as String?, message: message));
   }
 
   /// Lưu cursor / mốc pull SAU KHI dữ liệu của lượt đó đã nằm trên đĩa (tắt app giữa chừng → lượt sau kéo lại, không mất).
