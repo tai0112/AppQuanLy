@@ -23,6 +23,7 @@ class ReportBlocks {
     ReportBlock('insights', 0, 'Nhận xét nhanh'),
     ReportBlock('health', 0, 'Sức khỏe tài chính'),
     ReportBlock('wrapped', 0, 'Tổng kết kỳ'),
+    ReportBlock('spendmap', 0, 'Lối tắt bản đồ chi tiêu', byDefault: false),
     ReportBlock('categories', 1, 'Cơ cấu danh mục'),
     ReportBlock('changes', 1, 'So sánh danh mục'),
     ReportBlock('drivers', 1, 'Nguyên nhân tăng giảm'),
@@ -90,8 +91,19 @@ class ReportConfig {
     return [...saved.where((id) => ReportBlocks.byId(id) != null), ...ReportBlocks.all.map((b) => b.id).where((id) => !saved.contains(id))];
   }
 
+  /// Khối thêm sau khi người dùng có thể đã lưu bố cục, mặc định ẩn: bố cục đã lưu chưa từng thấy khối này (không có trong
+  /// 'order') thì vẫn ẩn — không tự chen khối mới vào màn hình của người đã tuỳ chỉnh.
+  static const _lateBlocks = {'spendmap'};
+
   Set<String> get hidden {
-    if (raw['hidden'] is List) return (raw['hidden'] as List).whereType<String>().toSet();
+    if (raw['hidden'] is List) {
+      final seen = raw['order'] is List ? (raw['order'] as List).whereType<String>().toSet() : const <String>{};
+      return {
+        ...(raw['hidden'] as List).whereType<String>(),
+        for (final id in _lateBlocks)
+          if (!seen.contains(id) && ReportBlocks.byId(id)?.byDefault == false) id,
+      };
+    }
     return {
       for (final b in ReportBlocks.all)
         if (!b.byDefault) b.id,
@@ -141,7 +153,9 @@ class ReportConfig {
 
   ReportConfig _with(Map<String, dynamic> patch) => ReportConfig({...raw, ...patch, 'v': version});
 
-  ReportConfig withLayout({List<String>? order, Set<String>? hidden}) => _with({'order': ?order, if (hidden != null) 'hidden': hidden.toList()});
+  /// Lưu ẩn / hiện kèm thứ tự đầy đủ hiện tại → khối mới đã được người dùng nhìn thấy trong bảng tuỳ chỉnh (xem [_lateBlocks]).
+  ReportConfig withLayout({List<String>? order, Set<String>? hidden}) =>
+      _with({'order': ?(order ?? (hidden != null ? this.order : null)), if (hidden != null) 'hidden': hidden.toList()});
 
   /// Đặt lại bố cục — KHÔNG đụng bộ lọc, phân loại, dữ liệu.
   ReportConfig resetLayout() => ReportConfig(

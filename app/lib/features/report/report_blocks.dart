@@ -12,10 +12,12 @@ import '../../core/theme.dart';
 import '../../core/ui.dart';
 import '../../data/holidays.dart';
 import '../../data/local_store.dart';
+import '../../data/map/spend_map.dart';
 import '../../data/models.dart';
 import '../../data/report/report_engine.dart';
 import '../../data/report/report_planning.dart';
 import '../holidays_view.dart';
+import '../map/spend_map_page.dart';
 import 'report_pages.dart';
 import 'report_widgets.dart';
 
@@ -41,6 +43,7 @@ Widget buildReportBlock(BuildContext context, String id, RCtx c) => switch (id) 
   'habits' => _Habits(c),
   'anomalies' => _Anomalies(c),
   'locations' => _Locations(c),
+  'spendmap' => _SpendMapShortcut(c),
   'cashflow' => _Cashflow(c),
   'heatmap' => _Heatmap(c),
   'sankey' => _Sankey(c),
@@ -961,9 +964,17 @@ class _Locations extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = c.e.locations(c.q);
     final byId = {for (final t in c.e.select(c.q, c.period.from, c.period.actualTo)) t.id: t};
+    final muted = TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant);
     return ReportBlockCard(
       title: 'Chi theo địa điểm',
       subtitle: 'Theo vị trí đã lưu trong giao dịch (gộp trong 100 m hoặc cùng tên) · không dùng GPS',
+      coverage: r.coverage,
+      trailing: TextButton.icon(
+        key: const ValueKey('open-spend-map'),
+        onPressed: () => openSpendMap(context, c.q, hide: c.hide),
+        icon: const Icon(Icons.map_rounded, size: 18),
+        label: const Text('Xem bản đồ'),
+      ),
       table: DataTableLite(
         header: const ['Địa điểm', 'Số lần', 'Tổng'],
         rows: [
@@ -978,19 +989,56 @@ class _Locations extends StatelessWidget {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    leading: const Icon(Icons.place_rounded),
+                    leading: Icon(g.hasCoord ? Icons.place_rounded : Icons.label_outline_rounded),
                     title: Text(g.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text('${g.count} lần · ${_pct(g.share)}'),
+                    subtitle: Text('${g.count} lần · ${_pct(g.share)}${g.hasCoord ? '' : ' · chỉ có tên'}'),
                     trailing: Text(c.m(g.total), style: const TextStyle(fontWeight: FontWeight.w700)),
                     onTap: () => showTxnListSheet(context, c, g.label, [for (final id in g.txnIds) ?byId[id]]),
                   ),
+                if (r.groups.length > 6) Text('+ ${r.groups.length - 6} địa điểm khác — xem đủ trên bản đồ hoặc dạng bảng', style: muted),
                 if (r.unlocated.count > 0)
                   Text(
-                    'Chưa có vị trí: ${r.unlocated.count} khoản · ${c.m(r.unlocated.total)}',
-                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    'Chưa có vị trí: ${r.unlocated.count} khoản · ${c.m(r.unlocated.total)}'
+                    '${r.invalidCoords > 0 ? ' (gồm ${r.invalidCoords} khoản toạ độ lỗi)' : ''}',
+                    style: muted,
                   ),
               ],
             ),
+    );
+  }
+}
+
+/// Lối tắt Tổng quan (tuỳ chọn, mặc định ẩn): chỉ số liệu, KHÔNG tải ảnh nền bản đồ cho thẻ thu nhỏ.
+class _SpendMapShortcut extends StatelessWidget {
+  const _SpendMapShortcut(this.c);
+  final RCtx c;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = SpendMapModel.from(c.e.locations(c.q));
+    final scheme = Theme.of(context).colorScheme;
+    return ReportBlockCard(
+      title: 'Bản đồ chi tiêu',
+      subtitle: 'Mở bản đồ các khoản chi có vị trí trong kỳ',
+      onTap: () => openSpendMap(context, c.q, hide: c.hide),
+      child: Row(
+        children: [
+          CircleAvatar(
+            backgroundColor: scheme.primaryContainer,
+            child: Icon(Icons.map_rounded, color: scheme.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              m.isEmpty
+                  ? 'Chưa có khoản chi nào có toạ độ'
+                  : '${m.pins.length} địa điểm · đã ghim ${c.m(m.pinnedTotal)}${m.unpinnedCount > 0 ? ' · chưa ghim ${m.unpinnedCount} khoản' : ''}',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+        ],
+      ),
     );
   }
 }

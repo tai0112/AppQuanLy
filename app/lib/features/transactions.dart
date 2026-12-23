@@ -37,6 +37,7 @@ import 'common.dart';
 import 'date_range_sheet.dart';
 import 'holidays_view.dart';
 import 'jars.dart' show JarLinkedTxnPage;
+import 'map/location_picker.dart';
 import 'recent_photo_card.dart';
 import 'txn_conflicts.dart';
 import '../core/motion.dart';
@@ -2454,6 +2455,13 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   TxSaveTrace? _closePending;
   late String _initialDraft;
   int _locationGeneration = 0;
+
+  /// Nguồn của địa điểm đang hiện: tự gắn (GPS lúc tạo), người dùng chọn tay, hoặc có sẵn (giao dịch cũ / mẫu).
+  /// Thao tác tay luôn thắng: GPS / tra địa chỉ về muộn không ghi đè ([_locationGeneration]).
+  TxLocSource _locSource = TxLocSource.none;
+
+  /// Mẫu định kỳ mới: chỉ lưu địa điểm vào mẫu khi người dùng chủ động bật (mặc định không sao chép vị trí tự lấy).
+  bool _locToTemplate = false;
   String _draft() => jsonEncode([
     type,
     amount.text,
@@ -2538,6 +2546,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       location.text = t.location ?? '';
       latitude = t.latitude;
       longitude = t.longitude;
+      if (location.text.isNotEmpty) _locSource = TxLocSource.existing;
       category = f.category(t.categoryId);
       _expandedParentId = category?.parentId ?? (f.categories.any((x) => x.parentId == category?.id) ? category?.id : null);
       account = f.account(t.accountId);
@@ -2560,6 +2569,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       if (widget.preset['location'] != null) location.text = widget.preset['location'] as String;
       if (widget.preset['latitude'] is num) latitude = (widget.preset['latitude'] as num).toDouble();
       if (widget.preset['longitude'] is num) longitude = (widget.preset['longitude'] as num).toDouble();
+      if (location.text.isNotEmpty) _locSource = TxLocSource.existing;
       if (widget.preset['categoryName'] != null) {
         category = f.categories.where((c) => c.name == widget.preset['categoryName']).firstOrNull;
       }
@@ -2570,7 +2580,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         });
       }
       // Mở máy ảnh trước: chưa lấy vị trí (hộp thoại xin quyền không chen lên máy ảnh) — lấy khi về form.
-      if (location.text.isEmpty && store.meta('txAutoLocation') != 'off' && !_camera) _startAutoLocation(store);
+      if (location.text.isEmpty && store.meta('txAutoLocation') != 'off' && !_camera && _autoLocAllowed) _startAutoLocation(store);
     }
     _initialDraft = _draft();
     _lastAmountText = amount.text;
@@ -2598,6 +2608,58 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     at = d;
     _dateEdits++;
     _dateUser = true;
+    // Nhập lùi ngày: vị trí hiện tại không phải nơi phát sinh khoản chi → bỏ điểm tự gắn / huỷ lượt GPS đang chờ.
+    // Điểm người dùng tự chọn giữ nguyên.
+    if (!_autoLocAllowed) _dropAutoLocation();
+  }
+
+  /// Chỉ tự gắn vị trí hiện tại cho giao dịch MỚI có ngày hôm nay (không cho khoản nhập lùi ngày / giao dịch cũ đang sửa).
+  bool get _autoLocAllowed => widget.id == null && DateUtils.isSameDay(at, DateTime.now());
+
+  void _dropAutoLocation() {
+    ++_locationGeneration;
+    _autoLocation = null;
+    if (_locSource == TxLocSource.auto) {
+      location.clear();
+      latitude = null;
+      longitude = null;
+      _locSource = TxLocSource.none;
+    }
+  }
+
+  /// Mở màn chọn địa điểm (không xin GPS trừ khi bấm "Vị trí hiện tại" trong màn đó). Huỷ → giữ nguyên.
+  Future<void> _pickLocation() async {
+    _amountFocus.unfocus();
+    final r = await showLocationPicker(context, name: location.text.trim().isEmpty ? null : location.text.trim(), lat: latitude, lng: longitude);
+    if (r == null || !mounted) return;
+    setState(() {
+      ++_locationGeneration;
+      _autoLocation = null; // lựa chọn tay: kết quả GPS về muộn không được ghi đè
+      location.text = r.name;
+      latitude = r.lat;
+      longitude = r.lng;
+      _locSource = TxLocSource.manual;
+    });
+  }
+
+  void _clearLocation() => setState(() {
+    location.clear();
+    latitude = null;
+    longitude = null;
+    ++_locationGeneration;
+    _autoLocation = null; // không gắn lại vị trí sau khi người dùng đã bỏ
+    _locSource = TxLocSource.none;
+    _locToTemplate = false;
+  });
+
+  /// Giao dịch sinh từ mẫu định kỳ mang đúng địa điểm của mẫu → nhãn "Theo mẫu định kỳ" (không khẳng định khi không chắc).
+  bool _locFromTemplate(LocalStore store) {
+    if (widget.id == null || _locSource != TxLocSource.existing || location.text.isEmpty) return false;
+    final ruleId = store.get(E.transactions, widget.id)?['recurringRuleId'] as String?;
+    final rule = ruleId == null ? null : store.get(E.recurringRules, ruleId);
+    if (rule == null) return false;
+    final tpl = RecurringRule(rule).template;
+    return tpl['location'] == location.text && tpl['latitude'] == latitude && tpl['longitude'] == longitude;
   }
 
   // ---- Mở máy ảnh trước ----
@@ -2629,7 +2691,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     if (!mounted) return;
     setState(() => _camera = false);
     final store = ref.read(storeProvider);
-    if (_autoLocation == null && location.text.isEmpty && store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
+    if (_autoLocation == null && location.text.isEmpty && store.meta('txAutoLocation') != 'off' && _autoLocAllowed) _startAutoLocation(store);
     if (focus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _amountFocus.requestFocus();
@@ -2669,12 +2731,13 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       return fetchLocationSilently(mayAsk: !asked, onAsked: () => store.setMeta('txLocAsked', '1'));
     });
     _autoLocation!.then((r) {
-      if (r == null || !mounted || generation != _locationGeneration || location.text.isNotEmpty) return;
+      if (r == null || !mounted || generation != _locationGeneration || location.text.isNotEmpty || !_autoLocAllowed) return;
       final clean = _draft() == _initialDraft;
       setState(() {
         location.text = r.address;
         latitude = r.latitude;
         longitude = r.longitude;
+        _locSource = TxLocSource.auto;
         if (clean) _initialDraft = _draft();
       });
     });
@@ -2903,7 +2966,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       if (widget.id == null && type == TxType.expense && TxEntry.mode(store) == TxEntryMode.last) TxEntry.remember(store, usedCamera: _usedScan);
     });
     // Vị trí chưa lấy xong lúc bấm Lưu → về sau thì gắn thêm vào giao dịch vừa lưu.
-    if (widget.id == null && location.text.trim().isEmpty && _autoLocation != null) {
+    if (widget.id == null && location.text.trim().isEmpty && _autoLocation != null && _autoLocAllowed) {
       _autoLocation!.then((r) {
         final cur = store.get(E.transactions, id);
         if (r == null || cur == null || cur['deletedAt'] != null || cur['location'] != null || store.meta('txAutoLocation') == 'off') return;
@@ -2925,9 +2988,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
             if (type == TxType.transfer && toAccount != null) 'toAccountId': toAccount!.id,
             if (type != TxType.transfer && category != null) 'categoryId': category!.id,
             if (note.text.trim().isNotEmpty) 'note': note.text.trim(),
-            if (location.text.trim().isNotEmpty) 'location': location.text.trim(),
-            if (location.text.trim().isNotEmpty && latitude != null) 'latitude': latitude,
-            if (location.text.trim().isNotEmpty && longitude != null) 'longitude': longitude,
+            // Địa điểm của MẪU chỉ khi người dùng chủ động bật — vị trí tự lấy lúc tạo không thành địa điểm cố định của các kỳ sau.
+            if (_locToTemplate && location.text.trim().isNotEmpty) 'location': location.text.trim(),
+            if (_locToTemplate && location.text.trim().isNotEmpty && latitude != null) 'latitude': latitude,
+            if (_locToTemplate && location.text.trim().isNotEmpty && longitude != null) 'longitude': longitude,
           });
           store.put(E.recurringRules, notify: false, {
             'id': _draftRuleId,
@@ -2969,6 +3033,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         location.clear();
         latitude = null;
         longitude = null;
+        _locSource = TxLocSource.none;
+        _locToTemplate = false;
         category = null;
         toAccount = null;
         eventId = null;
@@ -3006,7 +3072,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         showToast(context, 'Đã lưu, chụp hoá đơn tiếp theo');
         return;
       }
-      if (store.meta('txAutoLocation') != 'off') _startAutoLocation(store);
+      if (store.meta('txAutoLocation') != 'off' && _autoLocAllowed) _startAutoLocation(store);
       _amountFocus.requestFocus();
       _syncKeyboardCalc();
       showToast(context, 'Đã lưu, nhập giao dịch tiếp theo');
@@ -4498,43 +4564,66 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                     ),
                   ),
                 ),
-              // Vị trí: tự gắn khi tạo giao dịch mới (không có ô nhập); chỉ hiện để xem và bỏ đi nếu không muốn.
-              AnimatedSize(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                child: location.text.isEmpty
-                    ? const SizedBox(width: double.infinity)
-                    : Padding(
-                        padding: const EdgeInsets.only(top: 10, left: 4),
-                        child: Row(
-                          children: [
-                            Icon(Icons.place_rounded, size: 16, color: scheme.primary),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                location.text,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-                              ),
+              // Địa điểm: tự gắn khi tạo giao dịch mới hôm nay (nếu bật); chạm để chọn / đổi trên bản đồ, nhập tên tay, hoặc bỏ.
+              if (type != TxType.transfer)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          key: const ValueKey('tx-location'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _pickLocation,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                            child: Row(
+                              children: [
+                                Icon(location.text.isEmpty ? Icons.add_location_alt_outlined : Icons.place_rounded, size: 18, color: scheme.primary),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 250),
+                                    child: Text(
+                                      location.text.isEmpty
+                                          ? 'Thêm địa điểm (chọn trên bản đồ)'
+                                          : location.text +
+                                                (_locSource == TxLocSource.auto
+                                                    ? ' · tự gắn'
+                                                    : _locFromTemplate(ref.read(storeProvider))
+                                                    ? ' · Theo mẫu định kỳ'
+                                                    : (latitude == null ? ' · chưa ghim' : '')),
+                                      key: ValueKey('${location.text}|${_locSource.name}|$latitude'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12.5, color: location.text.isEmpty ? scheme.primary : scheme.onSurfaceVariant),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              tooltip: 'Bỏ vị trí',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => setState(() {
-                                location.clear();
-                                latitude = null;
-                                longitude = null;
-                                ++_locationGeneration;
-                                _autoLocation = null; // không gắn lại vị trí sau khi người dùng đã bỏ
-                              }),
-                              icon: const Icon(Icons.close_rounded, size: 16),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
-              ),
+                      if (location.text.isNotEmpty)
+                        IconButton(
+                          tooltip: 'Bỏ vị trí',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _clearLocation,
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                        ),
+                    ],
+                  ),
+                ),
+              if (widget.id == null && repeatFreq != 'NONE' && location.text.isNotEmpty)
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.only(left: 4),
+                  dense: true,
+                  value: _locToTemplate,
+                  onChanged: (v) => setState(() => _locToTemplate = v),
+                  title: const Text('Gắn địa điểm này cho các kỳ sau', style: TextStyle(fontSize: 13)),
+                  subtitle: const Text('Tắt: các kỳ sau không mang vị trí của lần nhập này', style: TextStyle(fontSize: 11.5)),
+                ),
               if (widget.id == null)
                 section(
                   'Lặp lại định kỳ',
@@ -4754,3 +4843,6 @@ class _ScanHints extends StatelessWidget {
     );
   }
 }
+
+/// Nguồn địa điểm đang hiện trên form giao dịch.
+enum TxLocSource { none, auto, manual, existing }
