@@ -21,6 +21,14 @@ public sealed class FcmPushSender(
     ILogger<FcmPushSender> logger) : IPushSender
 {
     private readonly SemaphoreSlim _gate = new(8);
+
+    /// <summary>
+    /// P1: ngắt gọi FCM sau 5 lượt gửi lỗi tạm thời liên tiếp (60 s, gấp đôi tới 15 phút) — trong lúc ngắt, mọi người nhận được báo
+    /// "thử lại" (hàng đợi đẩy giữ nguyên, gửi lại sau), không gọi FCM. Mỗi lệnh gửi có thời hạn <see cref="SendTimeout"/>.
+    /// </summary>
+    public LHT.Application.Common.CircuitBreaker Breaker { get; } = new("push.fcm", TimeProvider.System);
+
+    public static TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(20);
     private readonly object _initLock = new();
     private FirebaseApp? _app;
     private bool _initAttempted;
@@ -91,7 +99,7 @@ public sealed class FcmPushSender(
         if (messaging is null)
         {
             // Máy chủ chưa cấu hình Firebase: không thử lại mãi (cấu hình sau cũng không gửi bù thông báo cũ)
-            logger.LogInformation("[PUSH-SKIP-NO-CRED] → {Count} users: {Title}", userIds.Count, title);
+            logger.LogInformation("push.skip_no_credentials users={Count}", userIds.Count); // không ghi tiêu đề / nội dung
             return PushDelivery.Ok;
         }
 
@@ -145,15 +153,26 @@ public sealed class FcmPushSender(
                 },
             };
 
+            if (!Breaker.TryAcquire(out var openFor))
+            {
+                // Đang ngắt: không gọi FCM, hàng đợi gửi lại sau (không mất thông báo)
+                lastError = "CIRCUIT_OPEN";
+                transient.UnionWith(chunk.Select(x => x.UserId));
+                LHT.Application.Common.LogThrottle.Shared.Warn(logger, "push.circuit_open", "push.circuit_open retry_in_s={Seconds}", (int)openFor.TotalSeconds);
+                continue;
+            }
+            var breakerDone = false;
             await _gate.WaitAsync(ct);
             try
             {
                 BatchResponse? res = null;
+                using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                sendCts.CancelAfter(SendTimeout);
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
                     try
                     {
-                        res = await messaging.SendEachForMulticastAsync(msg, ct);
+                        res = await messaging.SendEachForMulticastAsync(msg, sendCts.Token);
                         break;
                     }
                     catch (FirebaseMessagingException fex) when (attempt == 0 && (fex.MessagingErrorCode is MessagingErrorCode.Unavailable or MessagingErrorCode.Internal))
@@ -162,6 +181,11 @@ public sealed class FcmPushSender(
                     }
                 }
                 if (res is null) continue;
+                // Mọi thiết bị lỗi tạm thời (không thành công nào) = phụ thuộc lỗi; có ít nhất một thành công / lỗi do token = phụ thuộc sống
+                var allTransient = res.Responses.Count > 0 && res.Responses.All(r => !r.IsSuccess && r.Exception?.MessagingErrorCode
+                    is null or MessagingErrorCode.Unavailable or MessagingErrorCode.Internal or MessagingErrorCode.QuotaExceeded);
+                if (allTransient) Breaker.Failure(); else Breaker.Success();
+                breakerDone = true;
 
                 for (var i = 0; i < res.Responses.Count; i++)
                 {
@@ -180,8 +204,8 @@ public sealed class FcmPushSender(
                     }
                     else
                     {
-                        logger.LogWarning("[PUSH] Gửi thất bại ({Code}): {Msg}", code, r.Exception?.Message);
-                        lastError = $"{code}: {r.Exception?.Message}";
+                        LHT.Application.Common.LogThrottle.Shared.Warn(logger, $"push.send_failed:{code}", "push.send_failed code={Code}", code);
+                        lastError = $"{code}";
                         if (code is null or MessagingErrorCode.Unavailable or MessagingErrorCode.Internal or MessagingErrorCode.QuotaExceeded)
                             transient.UnionWith(owners);
                     }
@@ -189,12 +213,14 @@ public sealed class FcmPushSender(
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                logger.LogWarning(ex, "[PUSH] Lỗi gửi multicast tới {Count} thiết bị", tokens.Count);
-                lastError = ex.Message;
+                if (!breakerDone) { Breaker.Failure(); breakerDone = true; }
+                LHT.Application.Common.LogThrottle.Shared.Warn(logger, "push.multicast_error", "push.multicast_error devices={Count} type={Type}", tokens.Count, ex.GetType().Name);
+                lastError = ex.GetType().Name;
                 transient.UnionWith(chunk.Select(x => x.UserId));
             }
             finally
             {
+                if (!breakerDone) Breaker.Abandon();
                 _gate.Release();
             }
         }

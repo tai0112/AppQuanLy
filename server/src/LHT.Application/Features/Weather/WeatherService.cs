@@ -46,6 +46,7 @@ public sealed class WeatherService : IDisposable
         _options = options;
         _clock = clock;
         _log = log;
+        Breaker = new CircuitBreaker("weather", clock);
         _cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = Math.Clamp(options.CurrentValue.CacheMaxEntries, 10, 100_000) });
     }
 
@@ -136,9 +137,33 @@ public sealed class WeatherService : IDisposable
         return task;
     }
 
+    /// <summary>P1: ngắt gọi nguồn sau 5 lần lấy lỗi liên tiếp (60 s, gấp đôi tới 15 phút); trong lúc ngắt dùng bản cũ cùng ô / 503 ngay.</summary>
+    public CircuitBreaker Breaker { get; }
+
     private async Task<Entry> FetchAndStoreAsync(string key, double lat, double lon)
     {
         await Task.Yield(); // tách khỏi người gọi đầu tiên: huỷ yêu cầu của họ không huỷ lần lấy dùng chung
+        if (!Breaker.TryAcquire(out var wait)) throw new WeatherSourceException("CIRCUIT_OPEN", wait);
+        try
+        {
+            var entry = await FetchCoreAsync(key, lat, lon);
+            Breaker.Success();
+            return entry;
+        }
+        catch (WeatherSourceException)
+        {
+            Breaker.Failure();
+            throw;
+        }
+        catch
+        {
+            Breaker.Abandon();
+            throw;
+        }
+    }
+
+    private async Task<Entry> FetchCoreAsync(string key, double lat, double lon)
+    {
         var o = _options.CurrentValue;
         var start = _clock.GetUtcNow();
         var blocked = new DateTimeOffset(Interlocked.Read(ref _blockedUntilTicks), TimeSpan.Zero);
