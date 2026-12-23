@@ -2404,6 +2404,128 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.FavoritePlace", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("AliasesJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("TenKhacJson")
+                        .HasComment("Tên cũ / bí danh (JSON mảng chuỗi) để khớp lịch sử giao dịch");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("DanhMucId")
+                        .HasComment("Danh mục mặc định khi ghi tại đây");
+
+                    b.Property<long?>("Color")
+                        .HasColumnType("bigint")
+                        .HasColumnName("MauSac")
+                        .HasComment("Màu ARGB (NULL = màu giao diện)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("place")
+                        .HasColumnName("BieuTuong")
+                        .HasComment("Tên biểu tượng");
+
+                    b.Property<double?>("Lat")
+                        .HasColumnType("float")
+                        .HasColumnName("ViDo")
+                        .HasComment("Vĩ độ (NULL = chỉ có tên)");
+
+                    b.Property<double?>("Lng")
+                        .HasColumnType("float")
+                        .HasColumnName("KinhDo")
+                        .HasComment("Kinh độ (NULL = chỉ có tên)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("Ten")
+                        .HasComment("Tên nơi quen");
+
+                    b.Property<int>("RadiusM")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(50)
+                        .HasColumnName("BanKinhMet")
+                        .HasComment("Bán kính nhận diện (mét), 20–300");
+
+                    b.Property<int>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("PhienBan")
+                        .HasComment("Phiên bản sửa: máy chủ tăng mỗi lần ghi; thiết bị gửi bản cũ hơn bị từ chối conflict");
+
+                    b.Property<bool>("Sensitive")
+                        .HasColumnType("bit")
+                        .HasColumnName("TenNhayCam")
+                        .HasComment("Tên nhạy cảm: ẩn tên khi bật chế độ riêng tư");
+
+                    b.Property<bool>("Starred")
+                        .HasColumnType("bit")
+                        .HasColumnName("YeuThich")
+                        .HasComment("Đánh dấu yêu thích");
+
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
+                    b.Property<string>("TemplatesJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("MauGhiNhanhJson")
+                        .HasComment("Mẫu ghi nhanh (JSON mảng, tối đa 3: id, amount, currencyCode, categoryId, label)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("NoiQuen", null, t =>
+                        {
+                            t.HasComment("Nơi quen trên bản đồ chi tiêu (địa điểm người dùng xác nhận + mẫu ghi nhanh)");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.Friendship", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8841,6 +8963,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("LHT.Domain.Entities.ExchangeRate", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.FavoritePlace", b =>
                 {
                     b.HasOne("LHT.Domain.Entities.User", null)
                         .WithMany()

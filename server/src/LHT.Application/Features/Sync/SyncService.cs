@@ -68,6 +68,8 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         ("rentalStatements", typeof(RentalStatement), false),
         ("rentalBills", typeof(RentalBill), false),
         ("rentalAllocations", typeof(RentalAllocation), false),
+        // Map V2b — nơi quen + mẫu ghi nhanh (sau danh mục). App cũ không biết bảng này: không đẩy, bản kéo về bị bỏ qua.
+        ("favoritePlaces", typeof(FavoritePlace), false),
     ];
 
     private static readonly HashSet<string> NetWorthEntities = ["netWorthItems", "netWorthValuations", "netWorthSnapshots"];
@@ -550,6 +552,13 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                     if (attErr == NoopReason) return null;
                     if (attErr is not null) return attErr;
                 }
+                break;
+
+            case FavoritePlace place:
+                if (existing is FavoritePlace exPlace && exPlace.UserId != me) return "forbidden";
+                var placeErr = await PreparePlaceAsync(me, place, existing as FavoritePlace, data, ct);
+                if (placeErr == NoopReason) return null;
+                if (placeErr is not null) return placeErr;
                 break;
 
             case OwnedEntity:
