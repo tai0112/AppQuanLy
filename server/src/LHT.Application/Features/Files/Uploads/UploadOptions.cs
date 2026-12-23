@@ -51,6 +51,19 @@ public sealed class UploadOptions
 
     /// <summary>Báo cáo tệp chưa dùng: chỉ tệp cũ hơn số giờ này mới là ứng viên. Chỉ báo cáo — không có chế độ xoá thật.</summary>
     public int UnusedCandidateAgeHours { get; set; } = 48;
+
+    /// <summary>P1: quản trị tạm dừng nhận ẢNH MỚI tới thời điểm này (UTC) — đặt qua Web Admin (CauHinhGioiHan), không đặt trong appsettings.
+    /// Gửi lại Id đã có vẫn trả kết quả cũ; đọc ảnh vẫn chạy.</summary>
+    public DateTimeOffset? PausedUntil { get; set; }
+
+    /// <summary>P1: cho phép quản trị XOÁ THẬT tệp chưa dùng (mặc định TẮT). Chỉ đặt trong appsettings (không sửa qua Web Admin).</summary>
+    public bool RealDeleteEnabled { get; set; }
+
+    /// <summary>Số tệp tối đa mỗi lần xoá thật.</summary>
+    public int RealDeleteMaxPerRun { get; set; } = 100;
+
+    /// <summary>Xoá thật: thời gian chờ (giờ) giữa đánh dấu (xoá mềm) và xoá byte; kiểm tra lại tham chiếu trước khi xoá. [1, 720].</summary>
+    public int RealDeleteGraceHours { get; set; } = 24;
 }
 
 /// <summary>Trần cho bộ giải mã ảnh (SkiaSharp + bộ đọc cấu trúc HEIF). Xem lý do chọn số trong HANDOVER.md.</summary>
@@ -105,6 +118,8 @@ public sealed class UploadOptionsValidator : IValidateOptions<UploadOptions>
             if (i.MaxConcurrentDecodes is < 1 or > 64) e.Add("Uploads:Image:MaxConcurrentDecodes phải trong [1, 64]");
             if (i.DecodeQueueWaitSeconds is < 0 or > 60) e.Add("Uploads:Image:DecodeQueueWaitSeconds phải trong [0, 60]");
         }
+        if (o.RealDeleteMaxPerRun is < 1 or > 1000) e.Add("Uploads:RealDeleteMaxPerRun phải trong [1, 1000]");
+        if (o.RealDeleteGraceHours is < 1 or > 720) e.Add("Uploads:RealDeleteGraceHours phải trong [1, 720]");
         return e.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(e);
     }
 }

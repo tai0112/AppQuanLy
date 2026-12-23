@@ -13,6 +13,7 @@ public class ApiLogConfig : IEntityTypeConfiguration<ApiLog>
         b.Property(x => x.IpAddress).HasMaxLength(64);
         b.Property(x => x.UserAgent).HasMaxLength(500);
         b.Property(x => x.Username).HasMaxLength(100);
+        b.Property(x => x.CorrelationId).HasMaxLength(64);
 
         b.HasIndex(x => x.CreatedAt);
         b.HasIndex(x => x.StatusCode);

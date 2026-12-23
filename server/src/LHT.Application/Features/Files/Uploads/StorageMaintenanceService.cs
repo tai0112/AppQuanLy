@@ -11,7 +11,8 @@ namespace LHT.Application.Features.Files.Uploads;
 /// Bảo trì lưu trữ ảnh — mọi thao tác ở đây hoặc CHỈ ĐỌC (báo cáo), hoặc chạy lại an toàn:
 ///  • <see cref="BackfillAsync"/>: tính số dư "đã lưu" ban đầu từ bảng tệp (gán, không cộng dồn) cho mọi người dùng có tệp.
 ///  • <see cref="ReconcileAsync"/>: đối soát số dư ↔ bảng tệp ↔ đĩa (chỉ báo cáo).
-///  • <see cref="UnusedFilesReportAsync"/>: tệp chưa được tham chiếu, cũ hơn 48 giờ = ỨNG VIÊN dọn (chỉ báo cáo, không có chế độ xoá).
+///  • <see cref="UnusedFilesReportAsync"/>: tệp chưa được tham chiếu, cũ hơn 48 giờ = ỨNG VIÊN dọn (chỉ báo cáo).
+///  • <see cref="RealDeleteUnusedAsync"/>: xoá thật hai bước — CHỈ khi Uploads:RealDeleteEnabled=true (mặc định tắt).
 ///  • <see cref="RunHousekeepingAsync"/>: hoàn giữ chỗ quá hạn + xoá tệp tạm mồ côi (không đụng tệp đã công bố).
 /// </summary>
 public sealed class StorageMaintenanceService(
@@ -118,7 +119,150 @@ public sealed class StorageMaintenanceService(
             result.AddRange(chunk.Where(c => !used.Contains(c.FileId)));
         }
         return new UnusedFilesReport(true, cutoff, result.Count, result.Sum(r => r.Size), result.Take(maxItems).ToList(),
-            "Chỉ báo cáo. Bản phát hành này không có chế độ xoá thật; ảnh đang chờ đồng bộ từ máy offline lâu hơn 48 giờ có thể vẫn nằm trong danh sách.");
+            "Chỉ báo cáo. Xoá thật là thao tác riêng (mặc định tắt, hai bước, kiểm tra lại tham chiếu); ảnh đang chờ đồng bộ từ máy offline lâu hơn 48 giờ có thể vẫn nằm trong danh sách.");
+    }
+
+    // ───────────────────────────── Xoá thật tệp chưa dùng (P1) — MẶC ĐỊNH TẮT (Uploads:RealDeleteEnabled=false)
+
+    public const string RealDeleteStageKey = "Files.RealDelete.Stage";
+    public const string RealDeleteDoneKey = "Files.RealDelete.Done";
+    public const string RealDeleteRestoreKey = "Files.RealDelete.Restore";
+
+    public sealed record RealDeleteResult(bool Enabled, int Staged, int Purged, long PurgedBytes, int Restored, int Skipped, string Note);
+
+    /// <summary>
+    /// Hai bước, mỗi tệp dưới khoá ĐỘC QUYỀN files:{chủ tệp} (lượt đồng bộ đang gắn tệp giữ khoá chia sẻ phải xong trước):
+    ///  1. Đánh dấu: ứng viên của báo cáo dry-run (≥ UnusedCandidateAgeHours, không tham chiếu kể cả dấu xoá mềm) được kiểm tra LẠI → xoá mềm dòng
+    ///     tệp (ảnh vẫn trên đĩa; API gắn tệp không còn thấy tệp) + ghi nhật ký "Stage".
+    ///  2. Thu hồi: tệp đã đánh dấu ≥ RealDeleteGraceHours → kiểm tra LẠI: có tham chiếu → khôi phục; còn dấu xoá mềm trỏ tới → giữ; không → xoá dòng,
+    ///     commit, rồi xoá byte + hoàn dung lượng "đã lưu". Tối đa RealDeleteMaxPerRun tệp / bước / lượt. Ghi nhật ký người thực hiện.
+    /// </summary>
+    public async Task<RealDeleteResult> RealDeleteUnusedAsync(Guid? actor, CancellationToken ct)
+    {
+        var o = options.CurrentValue;
+        if (!o.RealDeleteEnabled)
+            return new RealDeleteResult(false, 0, 0, 0, 0, 0, "Uploads:RealDeleteEnabled=false — không xoá gì (chỉ có báo cáo dry-run).");
+        var now = clock.GetUtcNow();
+        int staged = 0, purged = 0, restored = 0, skipped = 0;
+        long purgedBytes = 0;
+
+        // Bước 2 trước (các tệp đã đánh dấu từ lượt trước đủ thời gian chờ)
+        var graceCutoff = now.AddHours(-o.RealDeleteGraceHours);
+        var stagedIds = await db.Set<LimitSettingAudit>().AsNoTracking()
+            .Where(a => a.SettingKey == RealDeleteStageKey && a.CreatedAt < graceCutoff)
+            .Select(a => a.NewValue!).ToListAsync(ct);
+        var finished = await db.Set<LimitSettingAudit>().AsNoTracking()
+            .Where(a => a.SettingKey == RealDeleteDoneKey || a.SettingKey == RealDeleteRestoreKey).Select(a => a.NewValue!).ToListAsync(ct);
+        var pendingPurge = stagedIds.Except(finished).Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty)
+            .Take(o.RealDeleteMaxPerRun).ToList();
+        foreach (var fid in pendingPurge)
+        {
+            var row = await db.Set<StoredFile>().IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(f => f.Id == fid, ct);
+            if (row is null)
+            {
+                await AuditAsync(RealDeleteDoneKey, fid, "row_missing", actor, ct);
+                continue;
+            }
+            string? path = null, thumb = null;
+            long size = 0;
+            var outcome = "skipped";
+            await InExclusiveFileLockAsync(row.UserId, async () =>
+            {
+                var f = await db.Set<StoredFile>().IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == fid, ct);
+                if (f is null || f.DeletedAt is null)
+                {
+                    outcome = "restored";
+                    return;
+                }
+                if (await LHT.Application.Features.Files.FileReferences.IsReferencedAsync(db, fid, ct))
+                {
+                    f.DeletedAt = null; // có người gắn lại (vd đồng bộ offline) → khôi phục, không mất ảnh
+                    await db.SaveChangesAsync(ct);
+                    outcome = "restored";
+                    return;
+                }
+                if (await LHT.Application.Features.Files.FileReferences.HasTombstonesAsync(db, fid, ct)) return;
+                db.Set<StoredFile>().Remove(f);
+                await db.SaveChangesAsync(ct);
+                (path, thumb, size, outcome) = (f.Path, f.ThumbPath, f.Size, "purged");
+            }, ct);
+            if (outcome == "purged" && path is not null)
+            {
+                try
+                {
+                    await storage.DeleteAsync(path, ct);
+                    if (!string.IsNullOrEmpty(thumb)) await storage.DeleteAsync(thumb, ct);
+                    await StorageQuotaService.RefundStoredAsync(db, row.UserId, size, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Dòng đã xoá; byte còn trên đĩa → đối soát (reconcile) báo "tệp trên đĩa không có dòng"
+                    log.LogWarning("files.real_delete_bytes_failed file={FileId} error={Error}", fid, ex.GetType().Name);
+                }
+                purged++;
+                purgedBytes += size;
+                await AuditAsync(RealDeleteDoneKey, fid, $"bytes={size}", actor, ct);
+            }
+            else if (outcome == "restored")
+            {
+                restored++;
+                await AuditAsync(RealDeleteRestoreKey, fid, "referenced", actor, ct);
+            }
+            else skipped++;
+        }
+
+        // Bước 1: đánh dấu ứng viên mới
+        var report = await UnusedFilesReportAsync(o.RealDeleteMaxPerRun, ct);
+        foreach (var c in report.Items)
+        {
+            var ok = false;
+            await InExclusiveFileLockAsync(c.UserId, async () =>
+            {
+                var f = await db.Set<StoredFile>().FirstOrDefaultAsync(x => x.Id == c.FileId, ct);
+                if (f is null || f.CreatedAt >= report.CandidateBefore) return;
+                if (await LHT.Application.Features.Files.FileReferences.IsReferencedAsync(db, c.FileId, ct)
+                    || await LHT.Application.Features.Files.FileReferences.HasTombstonesAsync(db, c.FileId, ct)) return;
+                f.DeletedAt = clock.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+                ok = true;
+            }, ct);
+            if (ok)
+            {
+                staged++;
+                await AuditAsync(RealDeleteStageKey, c.FileId, $"bytes={c.Size}", actor, ct);
+            }
+            else skipped++;
+        }
+        log.LogInformation("files.real_delete staged={Staged} purged={Purged} bytes={Bytes} restored={Restored} skipped={Skipped} actor={Actor}",
+            staged, purged, purgedBytes, restored, skipped, actor);
+        return new RealDeleteResult(true, staged, purged, purgedBytes, restored, skipped,
+            $"Tệp đánh dấu ở lượt này chỉ bị xoá byte sau {o.RealDeleteGraceHours} giờ, nếu khi đó vẫn không có tham chiếu.");
+    }
+
+    private async Task AuditAsync(string key, Guid fileId, string reason, Guid? actor, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        db.Set<LimitSettingAudit>().Add(new LimitSettingAudit { SettingKey = key, NewValue = fileId.ToString(), ActorUserId = actor, Reason = reason });
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task InExclusiveFileLockAsync(Guid owner, Func<Task> body, CancellationToken ct)
+    {
+        if (!db.IsRelationalDatabase || db.Database.CurrentTransaction is not null)
+        {
+            db.ChangeTracker.Clear();
+            await body();
+            return;
+        }
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.AcquireAppLockAsync(LHT.Application.Features.Sync.SyncService.FileLockResource(owner), shared: false, ct);
+            await body();
+            await tx.CommitAsync(ct);
+        });
     }
 
     public sealed record HousekeepingResult(int ReleasedReservations, int TempFilesRemoved);

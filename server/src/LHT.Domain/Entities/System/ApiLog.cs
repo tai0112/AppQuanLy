@@ -39,6 +39,9 @@ public class ApiLog : BaseEntity
     [Description("Nội dung phản hồi hoặc thông điệp lỗi")]
     public string? ResponseBody { get; set; }
 
+    [Description("Mã tương quan của yêu cầu (X-Correlation-Id) để nối nhật ký")]
+    public string? CorrelationId { get; set; }
+
     [Description("Chi tiết lỗi / Exception nếu có")]
     public string? ErrorMessage { get; set; }
 }

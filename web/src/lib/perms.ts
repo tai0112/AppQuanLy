@@ -7,6 +7,7 @@ export const ADMIN_CODES = [
   "QUAN_TRI.VAI_TRO",
   "QUAN_TRI.CHUC_NANG",
   "QUAN_TRI.NHAT_KY",
+  "QUAN_TRI.GIOI_HAN",
   "QUAN_TRI.CHUOI_DANG_BAI",
   "QUAN_TRI.DU_LIEU_GIAO_DICH_XEM",
   "QUAN_TRI.DU_LIEU_NHAT_KY",
@@ -46,6 +47,7 @@ export const adminNav: NavItem[] = [
   { href: "/admin/roles", label: "Vai trò & phân quyền", codes: ["QUAN_TRI.VAI_TRO"], icon: "key" },
   { href: "/admin/operations", label: "Chức năng", codes: ["QUAN_TRI.VAI_TRO"], icon: "grid" },
   { href: "/admin/logs", label: "Nhật ký API", codes: ["QUAN_TRI.NHAT_KY"], icon: "log" },
+  { href: "/admin/storage", label: "Giới hạn & lưu trữ", codes: ["QUAN_TRI.NHAT_KY"], icon: "grid" },
   { href: "/admin/data-audits", label: "Nhật ký truy cập dữ liệu", codes: ["QUAN_TRI.DU_LIEU_NHAT_KY"], icon: "shield" },
   { href: "/admin/streaks", label: "Chuỗi đăng bài", codes: ["QUAN_TRI.CHUOI_DANG_BAI"], icon: "spark" },
 ];

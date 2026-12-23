@@ -34,12 +34,23 @@ public sealed class ImageUploadService(
     /// <summary>Kiểm tra trước khi đọc nội dung tệp: MIME khai báo, Content-Length, chỗ trống. Trả MIME đã chuẩn hoá.</summary>
     public string Precheck(string? declaredContentType, long? declaredLength)
     {
+        EnsureNotPaused();
         var mime = ValidateDeclared(declaredContentType);
         var max = options.CurrentValue.MaxImageBytes;
         if (declaredLength > max)
             throw new LimitException(ErrorCodes.FileTooLarge, $"Ảnh tối đa {max / UploadOptions.MiB} MB", 413, "file", max, "bytes");
         temp.EnsureWritable(storage.LocalRoot); // kho không phải ổ đĩa (LocalRoot null) → chỉ đo vùng tạm
         return mime;
+    }
+
+    /// <summary>P1: quản trị đang tạm dừng nhận ảnh mới → 503 UPLOADS_PAUSED + Retry-After (gửi lại Id đã có vẫn được trả kết quả cũ trước bước này).</summary>
+    public void EnsureNotPaused()
+    {
+        if (options.CurrentValue.PausedUntil is not { } until) return;
+        var now = clock.GetUtcNow();
+        if (until <= now) return;
+        var wait = (int)Math.Min(int.MaxValue, Math.Ceiling((until - now).TotalSeconds));
+        throw new LimitException(ErrorCodes.UploadsPaused, "Máy chủ đang tạm dừng nhận ảnh mới, vui lòng thử lại sau", 503, "file", retryAfterSeconds: Math.Max(1, wait));
     }
 
     private static string ValidateDeclared(string? contentType)
@@ -55,6 +66,7 @@ public sealed class ImageUploadService(
         var id = fileId is { } g && g != Guid.Empty ? g : Guid.CreateVersion7();
         if (await FindExistingAsync(me, id, ct) is { } old) return old;
         if (staged.Size <= 0) throw new LimitException(ErrorCodes.FileInvalid, "Tệp ảnh rỗng", 422, "file");
+        EnsureNotPaused();
 
         for (var attempt = 0; ; attempt++)
         {

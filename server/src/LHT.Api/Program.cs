@@ -104,6 +104,14 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.
 builder.Services.AddSingleton<LHT.Api.Common.Limits.SlidingWindowLimiter>();
 builder.Services.AddSingleton<LHT.Api.Common.Limits.ConcurrencyGate>();
 builder.Services.AddSingleton<LHT.Api.Common.Limits.RequestLimitGuard>();
+// P1: giãn đăng nhập sai (AuthLimits), trần đồng bộ / báo cáo (SyncLimits) — đọc nóng, kiểm tra khi khởi động
+builder.Services.AddOptions<LHT.Api.Common.Limits.AuthLimitOptions>().Bind(config.GetSection(LHT.Api.Common.Limits.AuthLimitOptions.Section)).ValidateOnStart();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Api.Common.Limits.AuthLimitOptions>, LHT.Api.Common.Limits.AuthLimitOptionsValidator>();
+builder.Services.AddSingleton<LHT.Api.Common.Limits.LoginThrottle>();
+builder.Services.AddOptions<LHT.Application.Common.SyncLimitOptions>().Bind(config.GetSection(LHT.Application.Common.SyncLimitOptions.Section)).ValidateOnStart();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Application.Common.SyncLimitOptions>, LHT.Application.Common.SyncLimitOptionsValidator>();
+// P1: IP thật sau proxy tin cậy (Network:TrustedProxies / TrustedNetworks) — chỉ dùng cho giới hạn API ẩn danh + nhật ký.
+LHT.Api.Common.NetworkSetup.AddTrustedForwarding(builder.Services, config);
 // Trần nội dung (P0.3): bài viết / bình luận / tin nhắn / tìm kiếm, đếm theo ký tự hiển thị — mục "ContentLimits"
 builder.Services.AddOptions<LHT.Application.Common.ContentLimitOptions>().Bind(config.GetSection(LHT.Application.Common.ContentLimitOptions.Section)).ValidateOnStart();
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Application.Common.ContentLimitOptions>, LHT.Application.Common.ContentLimitOptionsValidator>();
@@ -115,6 +123,20 @@ builder.Services.AddOptions<LHT.Application.Features.Files.Uploads.UploadOptions
     .Validate(o => !IsUnderWebRoot(LHT.Application.Features.Files.Uploads.UploadTempArea.ResolveRoot(o)), "Uploads:TempRoot không được nằm trong wwwroot")
     .ValidateOnStart();
 builder.Services.AddHostedService<UploadMaintenanceWorker>();
+// P1 vận hành: ngưỡng ghi đè lúc chạy (CSDL → IOptionsMonitor, nạp lại 30 giây), đếm từ chối, cảnh báo đĩa. Đăng ký SAU các PostConfigure mặc định.
+builder.Services.AddSingleton<LHT.Api.Common.Ops.LimitSettingsStore>();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptionsChangeTokenSource<LHT.Application.Features.Files.Uploads.UploadOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptionsChangeTokenSource<LHT.Api.Common.Limits.RequestLimitOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptionsChangeTokenSource<LHT.Application.Common.ContentLimitOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptionsChangeTokenSource<LHT.Api.Common.Limits.AuthLimitOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<LHT.Application.Features.Files.Uploads.UploadOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<LHT.Api.Common.Limits.RequestLimitOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<LHT.Application.Common.ContentLimitOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<LHT.Api.Common.Limits.AuthLimitOptions>>(sp => sp.GetRequiredService<LHT.Api.Common.Ops.LimitSettingsStore>());
+builder.Services.AddSingleton<LHT.Api.Common.Ops.RejectionCounter>();
+builder.Services.AddScoped<LHT.Api.Common.Ops.OpsAdminService>();
+builder.Services.AddSingleton<LHT.Api.Common.Ops.OpsWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LHT.Api.Common.Ops.OpsWorker>());
 bool IsUnderWebRoot(string dir)
 {
     var web = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
@@ -175,8 +197,10 @@ builder.Services.AddControllers()
             var policy = ctx.HttpContext.GetEndpoint()?.Metadata.GetMetadata<LHT.Api.Common.Limits.RequestPolicyAttribute>()?.Name;
             var limit = policy is null ? 0 : ctx.HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<LHT.Api.Common.Limits.RequestLimitOptions>>().CurrentValue.Policies[policy].MaxBodyBytes;
             var tooLarge = LHT.Api.Common.Limits.RequestLimitMiddleware.TooLarge(limit);
+            LHT.Api.Common.Ops.RejectionCounter.Mark(ctx.HttpContext, tooLarge.Code);
             return new Microsoft.AspNetCore.Mvc.ObjectResult(LHT.Application.Common.ApiResponse<object>.Fail(tooLarge.Code, tooLarge.Message, tooLarge.Details)) { StatusCode = 413 };
         }
+        LHT.Api.Common.Ops.RejectionCounter.Mark(ctx.HttpContext, "VALIDATION_ERROR");
         var errors = ctx.ModelState.Where(x => x.Value?.Errors.Count > 0)
             .ToDictionary(x => x.Key, x => x.Value!.Errors.First().ErrorMessage);
         return new Microsoft.AspNetCore.Mvc.UnprocessableEntityObjectResult(
@@ -217,6 +241,7 @@ var app = builder.Build();
     }
 }
 
+app.UseForwardedHeaders();
 app.UseMiddleware<ApiLoggingMiddleware>();
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseCors();

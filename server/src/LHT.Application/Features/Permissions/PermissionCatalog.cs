@@ -44,6 +44,7 @@ public static class PermissionCatalog
             new(Perm.QuanTriChucNang, "Chức năng", "/admin/operations", "tune", false),
             new(Perm.QuanTriBaoCao, "Báo cáo vi phạm", "/admin/reports", "flag", false),
             new(Perm.QuanTriNhatKy, "Nhật ký hệ thống", "/admin/logs", "history", false),
+            new(Perm.QuanTriGioiHan, "Giới hạn & lưu trữ: sửa ngưỡng, tạm dừng upload", "/admin/storage", "tune", false),
             new(Perm.QuanTriGiaThiTruong, "Nhập giá vàng, xăng dầu", "/admin/market", "price_change", false),
             new(Perm.QuanTriPhatHanhApp, "Phát hành bản cập nhật Android", "/admin/app-releases", "system_update", false),
             new(Perm.QuanTriChuoiDangBai, "Chuỗi đăng bài", "/admin/streaks", "local_fire_department", false),

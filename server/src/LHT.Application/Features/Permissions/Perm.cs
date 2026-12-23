@@ -29,6 +29,8 @@ public static class Perm
     public const string QuanTriPhatHanhApp = "QUAN_TRI.PHAT_HANH_APP";
     public const string QuanTriChuoiDangBai = "QUAN_TRI.CHUOI_DANG_BAI";
     public const string QuanTriDiCho = "QUAN_TRI.DI_CHO";
+    /// <summary>P1: sửa ngưỡng vận hành, tạm dừng upload, xoá thật tệp chưa dùng. KHÔNG tự cấp (Perm.NotAutoGranted).</summary>
+    public const string QuanTriGioiHan = "QUAN_TRI.GIOI_HAN";
     /// <summary>Đi chợ V3 — duyệt / thu hồi miền website (chính sách miền dùng chung).</summary>
     public const string QuanTriDiChoDuyetMien = "QUAN_TRI.DI_CHO_DUYET_MIEN";
     /// <summary>Đi chợ V3 — vận hành: chạy ngay, tạm dừng, huỷ lượt, bật / tắt thu thập.</summary>
@@ -58,7 +60,7 @@ public static class Perm
     /// <summary>Mã nhạy cảm: seeder không tự gán cho ADMIN (mặc định không ai có).</summary>
     public static readonly HashSet<string> NotAutoGranted =
         [QuanTriDuLieuGiaoDichXem, QuanTriDuLieuGiaoDichSua, QuanTriDuLieuGiaoDichTao, QuanTriDuLieuGiaoDichXoa, QuanTriDuLieuGiaoDichAnh, QuanTriDuLieuNhatKy,
-         QuanTriDuLieuNganSachXem, QuanTriDuLieuHuXem];
+         QuanTriDuLieuNganSachXem, QuanTriDuLieuHuXem, QuanTriGioiHan];
 
     /// <summary>Quyền ghi dữ liệu người dùng: có ít nhất một mã (kèm quyền xem) mới mở được phiên chế độ ghi.</summary>
     public static readonly string[] DataWriteCodes = [QuanTriDuLieuGiaoDichSua, QuanTriDuLieuGiaoDichTao, QuanTriDuLieuGiaoDichXoa];
