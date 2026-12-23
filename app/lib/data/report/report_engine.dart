@@ -499,6 +499,9 @@ class ReportEngine {
         return CategoryBreakdown(top, total, cov, all);
       });
 
+  /// Nhãn danh mục gốc của giao dịch (cùng quy ước với biểu đồ cơ cấu).
+  String rootLabel(Txn t) => _row(rootKey(t), t).label;
+
   CategoryRow _row(String key, Txn t) {
     if (key == CategoryRow.noneKey) return CategoryRow(key, 'Chưa phân loại', 0, 0);
     if (key.startsWith('_del:')) return CategoryRow(key, '${t.categoryName ?? 'Danh mục'} (đã xoá)', 0, 0);
@@ -851,7 +854,11 @@ class ReportEngine {
   /// nhóm có toạ độ dùng được, nhóm chỉ có tên (kể cả toạ độ lỗi nhưng có tên), [LocationReport.unlocated] (không tên, không
   /// toạ độ dùng được). Toạ độ lỗi / (0,0) không bao giờ thành 0 hay thành ghim ([normalizeCoord]). Thiếu tỷ giá → không cộng,
   /// ghi vào [LocationReport.coverage] (giữ quy tắc chung của báo cáo).
-  LocationReport locations(ReportFilter q, {double radiusMeters = 100}) => _memo('loc|${q.key}|$radiusMeters', () {
+  ///
+  /// Map V3 — [within] (vùng phân tích): lọc TỪNG giao dịch theo toạ độ của chính nó TRƯỚC khi gom nhóm 100 m (không quyết định
+  /// theo tâm nhóm). Khi có vùng, khoản không có toạ độ dùng được không thuộc vùng nào → bị loại khỏi báo cáo vùng (phần phân tích
+  /// vùng liệt kê riêng, không phân bổ theo phỏng đoán). [within].key phải đổi khi hình vùng đổi (khoá bộ nhớ kết quả).
+  LocationReport locations(ReportFilter q, {double radiusMeters = 100, RegionTest? within}) => _memo('loc|${q.key}|$radiusMeters|${within?.key ?? ''}', () {
     final p = period(q);
     final clusters = <LocationGroup>[];
     final byName = <String, LocationGroup>{};
@@ -863,6 +870,8 @@ class ReportEngine {
     const mPerDegLat = 6371000.0 * math.pi / 180;
     for (final t in select(q, p.from, p.actualTo)) {
       if (t.type != TxType.expense) continue;
+      final c = normalizeCoord(t.m['latitude'], t.m['longitude']);
+      if (within != null && (c.issue != CoordIssue.ok || !within.test(c.lat, c.lng))) continue;
       final v = baseOf(t);
       if (v == null) {
         cov.miss(t.currencyCode, t.amount);
@@ -870,7 +879,6 @@ class ReportEngine {
       }
       cov.counted++;
       total += v;
-      final c = normalizeCoord(t.m['latitude'], t.m['longitude']);
       if (c.issue == CoordIssue.invalid || c.issue == CoordIssue.nullIsland) badCoords++;
       final name = t.location?.trim();
       LocationGroup? g;
@@ -1039,6 +1047,9 @@ class Anomaly {
   final String rule;
   String get dismissKey => '${txn.id}|${ReportEngine.anomalyRuleVersion}';
 }
+
+/// Phép thử "toạ độ nằm trong vùng" kèm khoá ổn định của hình vùng (Map V3).
+typedef RegionTest = ({String key, bool Function(double lat, double lng) test});
 
 class LocationGroup {
   LocationGroup(this.key, this.label);

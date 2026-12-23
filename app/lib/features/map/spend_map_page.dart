@@ -4,6 +4,9 @@
 // Map V2a: lớp ghim tiền / icon danh mục / ảnh hoá đơn (chỉ ảnh đã có trên máy, thu nhỏ), nơi quen (V2b: đồng bộ theo tài khoản), tìm kiếm nổi,
 // nhấn giữ để ghi tại điểm (có mục menu tương đương), bảng dưới ba mức, chế độ riêng tư (ẩn số tiền → che tiền, nhiệt, ảnh,
 // tên nhạy cảm và nhãn trợ năng).
+// Map V3: vùng phân tích (khung đang nhìn / bán kính / đa giác tự vẽ / vùng đã lưu) — lọc TỪNG giao dịch theo toạ độ của chính
+// nó trước khi gom ghim; giải thích biến động so với kỳ trước; ngân sách vùng; dọn bản đồ; phát lại; nhắc bất thường (cài đặt).
+// Mọi chức năng nằm trong màn này (menu ⋮, nhấn giữ, bảng dưới) — không thêm menu cấp cao.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -21,6 +24,10 @@ import '../../data/map/map_tiles.dart';
 import '../../data/logic.dart';
 import '../../data/map/favorite_places.dart';
 import '../../data/map/place_suggest.dart';
+import '../../data/map/region_budget.dart';
+import '../../data/map/regions.dart';
+import '../../data/map/replay.dart';
+import '../../data/map/spend_change.dart';
 import '../../data/map/spend_map.dart';
 import '../../data/models.dart';
 import '../../data/report/report_engine.dart';
@@ -29,9 +36,12 @@ import '../common.dart' show StoredImage;
 import '../date_range_sheet.dart';
 import '../registry.dart';
 import '../transactions.dart';
+import 'cleanup_ui.dart';
 import 'favorite_places_ui.dart';
 import 'heat_layer.dart';
 import 'map_base.dart';
+import 'region_ui.dart';
+import 'replay_ui.dart';
 
 enum SpendMapMode { pins, heat, list }
 
@@ -97,6 +107,31 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
   int? _clusterZoom;
   List<MapCluster> _clusters = const [];
   String? _fitSig;
+
+  // ── Map V3 ──
+  /// Vùng phân tích đang áp dụng (null = toàn bộ). Hình vùng cố định — phóng to / thu nhỏ không đổi tổng.
+  MapRegion? region;
+
+  /// Bảng phân tích vùng đang mở.
+  bool regionOpen = false;
+  late List<MapRegion> savedRegions = regionsRepoOf(ref).all();
+
+  /// Đang vẽ đa giác: các đỉnh, lịch sử hoàn tác, đỉnh đang chọn để dời, vùng đang sửa (giữ id / tên).
+  List<GeoPt>? drawing;
+  final List<List<GeoPt>> _drawUndo = [];
+  int? _moveVertex;
+  MapRegion? _editing;
+
+  /// Phát lại.
+  bool replayOn = false;
+  int replayStep = 0;
+  bool replayLine = false;
+  ReplayUnit replayUnit = ReplayUnit.day;
+  String? _replayKey;
+  ReplayModel? _replay;
+
+  String? _anaKey;
+  RegionAnalysis? _ana;
 
   static const _maxZoom = 18;
 
@@ -237,9 +272,22 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
       _fitSig = null;
       _clusterModel = null;
       _lookModel = null;
+      // Vùng / phát lại / bản vẽ của tài khoản cũ không mang sang tài khoản mới.
+      region = null;
+      regionOpen = false;
+      drawing = null;
+      _editing = null;
+      replayOn = false;
+      _replay = null;
+      _ana = null;
+      _anaKey = null;
+      savedRegions = regionsRepoOf(ref).all();
     }
     final e = ReportEngine(f, owner: owner);
-    final model = SpendMapModel.from(e.locations(q));
+    // Có vùng: lọc từng giao dịch theo toạ độ của nó TRƯỚC khi gom nhóm / cụm (không theo tâm nhóm).
+    final model = SpendMapModel.from(e.locations(q, within: region?.test));
+    final ana = _analysisFor(e);
+    final replay = replayOn ? _replayFor(e) : null;
     final store = ref.read(storeProvider);
     final placesVer = store.entityVersion(E.favoritePlaces);
     if (_placesVer != placesVer) {
@@ -248,7 +296,8 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
     }
     final tilesWanted = MapTileConfig.enabled(store);
     if (hide && mode == SpendMapMode.heat) mode = SpendMapMode.pins;
-    final hasMap = !model.isEmpty || _placePts.isNotEmpty;
+    // Đang có vùng / đang vẽ / phát lại: luôn giữ bản đồ (vùng có thể chưa có ghim nào).
+    final hasMap = !model.isEmpty || _placePts.isNotEmpty || region != null || drawing != null || replay != null;
     final effectiveMode = hasMap ? mode : SpendMapMode.list;
 
     // Chỉ căn lại vùng nhìn khi đổi bộ lọc (hoặc lần đầu có ghim). Thêm / sửa giao dịch rồi quay lại thì GIỮ tâm, zoom.
@@ -313,10 +362,22 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                   _addAt(ctrl.camera.center);
                 case 'saveCenter' when _mapReady:
                   _savePlaceAt(ctrl.camera.center);
+                case 'region':
+                  _chooseRegion();
+                case 'cleanup':
+                  showMapCleanup(context, ref, e: e, q: q, hide: hide);
+                case 'replay':
+                  _startReplay(e);
+                case 'anomaly':
+                  showAnomalySettings(context, ref);
               }
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'places', child: Text('Nơi quen')),
+              const PopupMenuItem(value: 'region', child: Text('Phân tích vùng…')),
+              const PopupMenuItem(value: 'replay', child: Text('Phát lại theo thời gian')),
+              const PopupMenuItem(value: 'cleanup', child: Text('Dọn bản đồ')),
+              const PopupMenuItem(value: 'anomaly', child: Text('Nhắc khoản cao bất thường')),
               if (_mapReady && effectiveMode != SpendMapMode.list) ...[
                 const PopupMenuItem(value: 'addCenter', child: Text('Thêm khoản chi tại tâm bản đồ')),
                 const PopupMenuItem(value: 'saveCenter', child: Text('Lưu tâm bản đồ làm nơi quen')),
@@ -330,57 +391,94 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
       // Màn thấp / chữ lớn: phần đầu (lọc, tổng, chế độ) tối đa 40% chiều cao và cuộn được; bảng chi tiết tối đa 42% —
       // vùng bản đồ luôn còn chỗ, không tràn.
       body: LayoutBuilder(
-        builder: (ctx, box) => Column(
-          children: [
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: box.maxHeight * 0.4),
-              child: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [_filterBar(e, f), _summary(model, f), if (hasMap) _modeBar()]),
-              ),
-            ),
-            // Trạng thái nguồn bản đồ luôn ngay trên vùng bản đồ (không bị cuộn khuất).
-            if (tilesWanted && hasMap)
-              ValueListenableBuilder<TileHealth>(
-                valueListenable: TileClient.shared.health,
-                builder: (ctx, h, _) => AnimatedSize(
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeOutCubic,
-                  child: TileStatusBanner(
-                    health: h,
-                    onList: () => setState(() => mode = SpendMapMode.list),
-                    onRetry: () {
-                      if (!TileClient.shared.tryReset()) {
-                        final at = TileClient.shared.retryAt;
-                        showToast(context, at == null ? 'Thử lại sau ít phút' : 'Nguồn bản đồ yêu cầu chờ tới ${Fmt.time(at)}', error: true);
-                      }
-                      setState(() {});
-                    },
-                  ),
+        builder: (ctx, box) {
+          // Bảng dưới mở mức "danh sách" (72%): phần đầu nhường chỗ (vẫn cuộn được). Bảng dưới (kể cả lúc đang co giãn
+          // chuyển cảnh) không bao giờ lấn quá phần còn lại trừ một dải bản đồ tối thiểu → tổng không vượt màn hình.
+          final headerCap = box.maxHeight * (_panelOpen(selected, place, ana) && level == MapSheetLevel.list ? 0.16 : 0.4);
+          final bottomCap = math.max(0.0, box.maxHeight - headerCap - 72);
+          return Column(
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: headerCap),
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [_filterBar(e, f), _summary(e, model, f, ana), if (hasMap) _modeBar()]),
                 ),
               ),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                switchInCurve: Curves.easeOutCubic,
-                child: effectiveMode == SpendMapMode.list
-                    ? KeyedSubtree(key: const ValueKey('list'), child: _listView(model, f))
-                    : KeyedSubtree(key: const ValueKey('map'), child: _mapView(e, model, f, tilesWanted, effectiveMode)),
+              // Trạng thái nguồn bản đồ luôn ngay trên vùng bản đồ (không bị cuộn khuất).
+              if (tilesWanted && hasMap)
+                ValueListenableBuilder<TileHealth>(
+                  valueListenable: TileClient.shared.health,
+                  builder: (ctx, h, _) => AnimatedSize(
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    child: TileStatusBanner(
+                      health: h,
+                      onList: () => setState(() => mode = SpendMapMode.list),
+                      onRetry: () {
+                        if (!TileClient.shared.tryReset()) {
+                          final at = TileClient.shared.retryAt;
+                          showToast(context, at == null ? 'Thử lại sau ít phút' : 'Nguồn bản đồ yêu cầu chờ tới ${Fmt.time(at)}', error: true);
+                        }
+                        setState(() {});
+                      },
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  switchInCurve: Curves.easeOutCubic,
+                  child: effectiveMode == SpendMapMode.list
+                      ? KeyedSubtree(key: const ValueKey('list'), child: _listView(model, f, ana))
+                      : KeyedSubtree(key: const ValueKey('map'), child: _mapView(e, model, f, tilesWanted, effectiveMode, replay)),
+                ),
               ),
-            ),
-            AnimatedSize(
-              duration: Motion.d(context, const Duration(milliseconds: 300)),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: selected != null
-                  ? _detailPanel(e, model, selected, f, box.maxHeight)
-                  : selectedCluster != null
-                  ? _clusterPanel(model, f, box.maxHeight)
-                  : place != null
-                  ? _placePanel(e, place, f, box.maxHeight)
-                  : const SizedBox(width: double.infinity),
-            ),
-          ],
-        ),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: bottomCap),
+                child: AnimatedSize(
+                  duration: Motion.d(context, const Duration(milliseconds: 300)),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: replay != null
+                      ? ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: box.maxHeight * 0.5),
+                          child: SingleChildScrollView(
+                            child: ReplayPanel(
+                              model: replay,
+                              step: replayStep,
+                              onStep: (i) => setState(() => replayStep = i),
+                              f: f,
+                              hide: hide,
+                              showLine: replayLine,
+                              onLine: (v) => setState(() => replayLine = v),
+                              onUnit: (u) => setState(() {
+                                replayUnit = u;
+                                _replayKey = null;
+                              }),
+                              onClose: () => setState(() {
+                                replayOn = false;
+                                _replay = null;
+                                _replayKey = null;
+                              }),
+                            ),
+                          ),
+                        )
+                      : drawing != null
+                      ? const SizedBox(width: double.infinity)
+                      : selected != null
+                      ? _detailPanel(e, model, selected, f, box.maxHeight)
+                      : selectedCluster != null
+                      ? _clusterPanel(model, f, box.maxHeight)
+                      : place != null
+                      ? _placePanel(e, place, f, box.maxHeight)
+                      : regionOpen && ana != null
+                      ? _regionPanel(e, ana, f, box.maxHeight)
+                      : const SizedBox(width: double.infinity),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -494,7 +592,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
   }
 
   // ── Tổng ghim / chưa ghim ──
-  Widget _summary(SpendMapModel m, Finance f) {
+  Widget _summary(ReportEngine e, SpendMapModel m, Finance f, RegionAnalysis? ana) {
     final scheme = Theme.of(context).colorScheme;
     final muted = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
     return Padding(
@@ -502,6 +600,32 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (region != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  InputChip(
+                    key: const ValueKey('region-chip'),
+                    avatar: const Icon(Icons.radar_rounded, size: 16),
+                    label: Text('Vùng: ${region!.name}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() {
+                      regionOpen = true;
+                      selectedKey = null;
+                      selectedCluster = null;
+                      selectedPlaceId = null;
+                      level = MapSheetLevel.summary;
+                    }),
+                    onDeleted: _clearRegion,
+                    deleteButtonTooltipMessage: 'Bỏ vùng',
+                  ),
+                ],
+              ),
+            ),
           Wrap(
             spacing: 12,
             runSpacing: 2,
@@ -511,7 +635,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                 key: const ValueKey('map-pinned-total'),
                 TextSpan(
                   children: [
-                    const TextSpan(text: 'Đã ghim '),
+                    TextSpan(text: region != null ? 'Trong vùng ' : 'Đã ghim '),
                     TextSpan(
                       text: _m(f, m.pinnedTotal),
                       style: const TextStyle(fontWeight: FontWeight.w800),
@@ -521,6 +645,19 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                 ),
                 style: const TextStyle(fontSize: 13),
               ),
+              if (ana != null && ana.noCoord.count > 0)
+                InkWell(
+                  key: const ValueKey('map-region-nocoord'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => showTxnIdsSheet(context, ref, title: 'Chưa có toạ độ (không xác định vùng)', ids: ana.noCoord.ids, hide: hide),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      'Chưa có toạ độ ${_m(f, ana.noCoord.total)} · ${ana.noCoord.count} khoản ›',
+                      style: TextStyle(fontSize: 13, color: scheme.primary, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
               if (m.unpinnedCount > 0)
                 InkWell(
                   key: const ValueKey('map-unpinned'),
@@ -541,8 +678,20 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                 ),
             ],
           ),
-          if (m.partial) Text('Chỉ một phần chi tiêu có toạ độ — phần còn lại nằm ở "Chưa ghim".', style: muted),
+          if (m.partial && region == null) Text('Chỉ một phần chi tiêu có toạ độ — phần còn lại nằm ở "Chưa ghim".', style: muted),
           if (!m.coverage.complete) Text('${m.coverage.missing} khoản thiếu tỷ giá chưa được tính.', style: muted.copyWith(color: AppColors.warning)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              key: const ValueKey('map-change'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _openChange(e, f),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text('Vì sao thay đổi so với kỳ trước? ›', style: TextStyle(fontSize: 12.5, color: scheme.primary)),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -572,7 +721,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
   );
 
   // ── Bản đồ ──
-  Widget _mapView(ReportEngine e, SpendMapModel m, Finance f, bool tilesWanted, SpendMapMode mode) {
+  Widget _mapView(ReportEngine e, SpendMapModel m, Finance f, bool tilesWanted, SpendMapMode mode, ReplayModel? replay) {
     final fit = _fit(m);
     final scheme = Theme.of(context).colorScheme;
     final looks = _looksFor(e, m);
@@ -598,7 +747,12 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
               _onZoom(ctrl.camera.zoom);
             },
             onPositionChanged: (cam, _) => _onZoom(cam.zoom),
-            onTap: (_, _) {
+            onTap: (_, p) {
+              // Chế độ vẽ: chạm chỉ thêm / dời đỉnh — không mở ghim hay thêm giao dịch.
+              if (drawing != null) {
+                _drawTap(p);
+                return;
+              }
               if (selectedKey != null || selectedCluster != null || selectedPlaceId != null) {
                 setState(() {
                   selectedKey = null;
@@ -609,57 +763,62 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
             },
             // Nhấn giữ: ghi khoản chi / lưu nơi quen tại điểm (menu ⋮ có mục tương đương cho người không dùng cử chỉ).
             onLongPress: (_, p) {
+              if (drawing != null || replay != null) return;
               Haptic.mediumImpact();
               _pointMenu(p);
             },
           ),
           overlays: [
-            Positioned(
-              top: 8,
-              left: 8,
-              right: 64,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Material(
-                  color: scheme.surface.withValues(alpha: 0.94),
-                  elevation: 2,
-                  borderRadius: BorderRadius.circular(22),
-                  child: InkWell(
-                    key: const ValueKey('map-search'),
+            if (drawing != null)
+              Positioned(top: 8, left: 8, right: 8, child: _drawToolbar())
+            else
+              Positioned(
+                top: 8,
+                left: 8,
+                right: 64,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Material(
+                    color: scheme.surface.withValues(alpha: 0.94),
+                    elevation: 2,
                     borderRadius: BorderRadius.circular(22),
-                    onTap: () => _openSearch(m, f),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.search_rounded, size: 18, color: scheme.onSurfaceVariant),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'Tìm địa điểm',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                    child: InkWell(
+                      key: const ValueKey('map-search'),
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () => _openSearch(m, f),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.search_rounded, size: 18, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Tìm địa điểm',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: FloatingActionButton.small(
-                heroTag: 'map-fit',
-                tooltip: 'Xem tất cả',
-                onPressed: () => _fitAll(m),
-                child: const Icon(Icons.fit_screen_rounded),
+            if (drawing == null)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: FloatingActionButton.small(
+                  heroTag: 'map-fit',
+                  tooltip: 'Xem tất cả',
+                  onPressed: () => _fitAll(m),
+                  child: const Icon(Icons.fit_screen_rounded),
+                ),
               ),
-            ),
             if (mode == SpendMapMode.heat)
               Positioned(
                 left: 8,
@@ -675,29 +834,45 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
               ),
           ],
           children: [
-            if (mode == SpendMapMode.heat) HeatLayer(points: heatPoints(m.pins), color: AppColors.expense),
-            if (mode == SpendMapMode.pins && showPlaces)
-              MarkerLayer(
-                markers: [
-                  for (final p in places)
-                    if (p.hasCoord && p.lat!.abs() <= mercatorMaxLat)
-                      Marker(key: ValueKey('fav:${p.id}'), point: LatLng(p.lat!, p.lng!), width: 36, height: 36, child: _placePin(p)),
-                ],
-              ),
-            if (mode == SpendMapMode.pins)
-              MarkerLayer(
-                markers: [
-                  for (final c in clusters)
-                    Marker(
-                      key: ValueKey('pin:${c.groups.first.key}:${c.groups.length}'),
-                      point: LatLng(c.lat, c.lng),
-                      width: c.single ? _pinSize.width : 64,
-                      height: c.single ? _pinSize.height : 64,
-                      alignment: c.single ? Alignment.topCenter : Alignment.center,
-                      child: c.single ? _pin(c.groups.first, f, m, looks[c.groups.first.key]) : _clusterPin(c, f),
-                    ),
-                ],
-              ),
+            if (region != null && drawing == null) _regionLayer(region!, scheme),
+            if (replay != null)
+              ..._replayLayers(replay, scheme)
+            else ...[
+              if (mode == SpendMapMode.heat) HeatLayer(points: heatPoints(m.pins), color: AppColors.expense),
+              if (mode == SpendMapMode.pins && showPlaces)
+                MarkerLayer(
+                  markers: [
+                    for (final p in places)
+                      if (p.hasCoord && p.lat!.abs() <= mercatorMaxLat)
+                        Marker(
+                          key: ValueKey('fav:${p.id}'),
+                          point: LatLng(p.lat!, p.lng!),
+                          width: 36,
+                          height: 36,
+                          child: IgnorePointer(ignoring: drawing != null, child: _placePin(p)),
+                        ),
+                  ],
+                ),
+              if (mode == SpendMapMode.pins)
+                MarkerLayer(
+                  markers: [
+                    for (final c in clusters)
+                      Marker(
+                        key: ValueKey('pin:${c.groups.first.key}:${c.groups.length}'),
+                        point: LatLng(c.lat, c.lng),
+                        width: c.single ? _pinSize.width : 64,
+                        height: c.single ? _pinSize.height : 64,
+                        alignment: c.single ? Alignment.topCenter : Alignment.center,
+                        // Đang vẽ vùng: ghim không nhận chạm (chạm là thêm đỉnh, không mở / thêm giao dịch).
+                        child: IgnorePointer(
+                          ignoring: drawing != null,
+                          child: c.single ? _pin(c.groups.first, f, m, looks[c.groups.first.key]) : _clusterPin(c, f),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+            if (drawing != null) ..._drawLayers(scheme),
           ],
         );
       },
@@ -1022,6 +1197,18 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                 _addAt(p);
               },
             ),
+            ListTile(
+              key: const ValueKey('lp-region'),
+              leading: const Icon(Icons.radar_rounded),
+              title: const Text('Phân tích quanh điểm này'),
+              subtitle: const Text('Bán kính 500 m / 1 km / 5 km'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final r = await showRadiusPicker(context);
+                if (r == null || !mounted) return;
+                _applyRegion(MapRegion.circle(lat: p.latitude, lng: p.longitude, radiusM: r), fit: true);
+              },
+            ),
             if (fav == null)
               ListTile(
                 key: const ValueKey('lp-save'),
@@ -1049,7 +1236,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
   }
 
   // ── Danh sách (dự phòng khi không có ghim / mất nền bản đồ) ──
-  Widget _listView(SpendMapModel m, Finance f) {
+  Widget _listView(SpendMapModel m, Finance f, RegionAnalysis? ana) {
     final scheme = Theme.of(context).colorScheme;
     List<LocationGroup> sorted(List<LocationGroup> l) => [...l]..sort((a, b) => byCount ? b.count.compareTo(a.count) : b.total.compareTo(a.total));
     Widget header(String t, {String? sub}) => Padding(
@@ -1106,6 +1293,18 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
         for (final g in sorted(m.offMap)) row(g, Icons.public_off_rounded, i++),
         if (m.unlocated.count > 0) header('Chưa có vị trí', sub: m.report.invalidCoords > 0 ? 'Gồm ${m.report.invalidCoords} khoản có toạ độ lỗi.' : null),
         if (m.unlocated.count > 0) row(m.unlocated, Icons.location_off_rounded, i++),
+        // Có vùng: khoản không có toạ độ không thuộc vùng nào — mục riêng, không phân bổ theo phỏng đoán.
+        if (ana != null && ana.noCoord.count > 0) ...[
+          header('Chưa có toạ độ (không xác định vùng)', sub: 'Không tính vào vùng; mở từng khoản để chọn điểm.'),
+          ListTile(
+            key: const ValueKey('row:region-nocoord'),
+            dense: true,
+            leading: const Icon(Icons.location_off_rounded),
+            title: Text('${ana.noCoord.count} khoản'),
+            trailing: Text(_m(f, ana.noCoord.total), style: const TextStyle(fontWeight: FontWeight.w700)),
+            onTap: () => showTxnIdsSheet(context, ref, title: 'Chưa có toạ độ (không xác định vùng)', ids: ana.noCoord.ids, hide: hide),
+          ),
+        ],
       ],
     );
   }
@@ -1116,7 +1315,9 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
     setState(() => level = l);
   }
 
+  /// Đóng bảng đang hiện: bảng ghim / cụm / nơi quen trước (bảng vùng hiện lại nếu đang mở), rồi tới bảng vùng (vùng vẫn áp dụng).
   void _closePanel() => setState(() {
+    if (selectedKey == null && selectedCluster == null && selectedPlaceId == null) regionOpen = false;
     selectedKey = null;
     selectedCluster = null;
     selectedPlaceId = null;
@@ -1124,6 +1325,9 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
 
   /// Bảng dưới ba mức: thu gọn (chỉ tiêu đề) · tóm tắt ([summary]) · danh sách ([summary] + [more]).
   /// Kéo tay nắm lên / xuống, hoặc chạm tay nắm / nút để đổi mức (có nhãn trợ năng). Giảm chuyển động → đổi ngay.
+  bool _panelOpen(Object? selected, Object? place, RegionAnalysis? ana) =>
+      !replayOn && drawing == null && (selected != null || selectedCluster != null || place != null || (regionOpen && ana != null));
+
   Widget _panelFrame({required Widget header, required List<Widget> summary, List<Widget> more = const [], required double boxHeight, Key? key}) {
     final scheme = Theme.of(context).colorScheme;
     final maxHeight = switch (level) {
@@ -1276,15 +1480,19 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                   openQuickDraft(context, ref, c, locationName: fav?.name ?? g.label, lat: fav?.lat ?? g.lat, lng: fav?.lng ?? g.lng, placeId: fav?.id),
             ),
           ),
+          // Lưu / xem nơi quen + phân tích quanh đây chung một hàng (không đẩy danh sách khoản xuống).
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: fav != null
-                ? TextButton.icon(
+            child: Wrap(
+              children: [
+                if (fav != null)
+                  TextButton.icon(
                     onPressed: () => _select(place: fav.id),
                     icon: const Icon(Icons.bookmark_rounded, size: 18),
                     label: const Text('Xem nơi quen'),
                   )
-                : TextButton.icon(
+                else
+                  TextButton.icon(
                     key: const ValueKey('save-place'),
                     onPressed: () async {
                       final saved = await showFavoriteEditor(
@@ -1304,6 +1512,19 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                     icon: const Icon(Icons.bookmark_add_outlined, size: 18),
                     label: const Text('Lưu địa điểm'),
                   ),
+                if (g.hasCoord)
+                  IconButton(
+                    key: const ValueKey('detail-region'),
+                    tooltip: 'Phân tích quanh đây',
+                    onPressed: () async {
+                      final r = await showRadiusPicker(context);
+                      if (r == null || !mounted) return;
+                      _applyRegion(MapRegion.circle(name: 'Quanh ${g.label}', lat: g.lat!, lng: g.lng!, radiusM: r), fit: true);
+                    },
+                    icon: const Icon(Icons.radar_rounded, size: 20),
+                  ),
+              ],
+            ),
           ),
         ],
         for (final (i, t) in items.take(_summaryRows).indexed) _txRow(t, i),
@@ -1388,6 +1609,534 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
           ),
       ],
       more: [for (final (i, t) in items.take(200).indexed) _txRow(t, i)],
+    );
+  }
+
+  // ───────────────────────────── Map V3: vùng ─────────────────────────────
+
+  /// Phân tích vùng — tính lại chỉ khi bộ lọc / hình vùng / dữ liệu đổi (không theo khung hình).
+  RegionAnalysis? _analysisFor(ReportEngine e) {
+    final r = region;
+    if (r == null) return null;
+    final k = '$owner|${q.key}|${r.shapeKey}|${e.f.store.versionKey(ReportEngine.tables)}';
+    if (k != _anaKey) {
+      _anaKey = k;
+      _ana = analyzeRegion(e, q, r);
+    }
+    return _ana;
+  }
+
+  ReplayModel _replayFor(ReportEngine e) {
+    final k = '$owner|${q.key}|${region?.shapeKey}|${replayUnit.name}|${e.f.store.versionKey(ReportEngine.tables)}';
+    if (k != _replayKey || _replay == null) {
+      final changedShape = _replay == null || _replay!.unit != replayUnit;
+      _replayKey = k;
+      _replay = ReplayModel.build(e, q, region: region, unit: replayUnit);
+      if (changedShape || replayStep >= _replay!.steps) replayStep = _replay!.lastActiveStep;
+    }
+    return _replay!;
+  }
+
+  void _startReplay(ReportEngine e) {
+    Haptic.selectionClick();
+    setState(() {
+      replayOn = true;
+      _replay = null;
+      _replayKey = null;
+      selectedKey = null;
+      selectedCluster = null;
+      selectedPlaceId = null;
+      regionOpen = false;
+      if (mode == SpendMapMode.list) mode = SpendMapMode.pins;
+    });
+  }
+
+  bool get _regionSaved => region != null && savedRegions.any((r) => r.id == region!.id);
+
+  void _applyRegion(MapRegion r, {bool fit = false}) {
+    Haptic.selectionClick();
+    setState(() {
+      region = r;
+      regionOpen = true;
+      level = MapSheetLevel.summary;
+      selectedKey = null;
+      selectedCluster = null;
+      selectedPlaceId = null;
+      _anaKey = null;
+      _replayKey = null;
+    });
+    if (fit && _mapReady) {
+      final b = r.box;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_mapReady) return;
+        ctrl.fitCamera(
+          CameraFit.bounds(
+            bounds: LatLngBounds(LatLng(b.south, b.west), LatLng(b.north, b.east)),
+            padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
+            maxZoom: 17,
+          ),
+        );
+        _onZoom(ctrl.camera.zoom);
+      });
+    }
+  }
+
+  void _clearRegion() => setState(() {
+    region = null;
+    regionOpen = false;
+    _ana = null;
+    _anaKey = null;
+    _replayKey = null;
+  });
+
+  Future<void> _chooseRegion() async {
+    final pick = await showRegionChooser(context, ref, saved: savedRegions, canUseMap: _mapReady);
+    if (pick == null || !mounted) return;
+    switch (pick) {
+      case PickViewport() when _mapReady:
+        final b = ctrl.camera.visibleBounds;
+        _applyRegion(MapRegion.viewport(south: b.south, west: b.west, north: b.north, east: b.east));
+      case PickRadius(:final meters) when _mapReady:
+        final c = ctrl.camera.center;
+        _applyRegion(MapRegion.circle(name: 'Quanh tâm bản đồ ${radiusLabel(meters)}', lat: c.latitude, lng: c.longitude, radiusM: meters), fit: true);
+      case PickDraw():
+        _startDrawing();
+      case PickSaved(:final region):
+        _applyRegion(region, fit: true);
+      default:
+        break;
+    }
+  }
+
+  void _startDrawing({MapRegion? edit}) {
+    Haptic.selectionClick();
+    setState(() {
+      drawing = edit == null ? <GeoPt>[] : [...edit.points];
+      _editing = edit;
+      _drawUndo.clear();
+      _moveVertex = null;
+      selectedKey = null;
+      selectedCluster = null;
+      selectedPlaceId = null;
+      replayOn = false;
+      if (mode != SpendMapMode.pins) mode = SpendMapMode.pins;
+    });
+  }
+
+  void _drawTap(LatLng p) {
+    final pts = drawing!;
+    final pt = (lat: p.latitude, lng: p.longitude);
+    setState(() {
+      _drawUndo.add([...pts]);
+      if (_moveVertex != null && _moveVertex! < pts.length) {
+        drawing = [...pts]..[_moveVertex!] = pt;
+        _moveVertex = null;
+      } else {
+        drawing = [...pts, pt];
+      }
+    });
+  }
+
+  void _drawUndoLast() {
+    if (_drawUndo.isEmpty) return;
+    setState(() {
+      drawing = _drawUndo.removeLast();
+      _moveVertex = null;
+    });
+  }
+
+  void _drawCancel() => setState(() {
+    drawing = null;
+    _editing = null;
+    _drawUndo.clear();
+    _moveVertex = null;
+  });
+
+  void _drawClose() {
+    final pts = drawing!;
+    final problem = polygonProblem(pts);
+    if (problem != null) {
+      // Từ chối hình tự cắt / chưa đủ điểm: giữ chế độ vẽ để người dùng hoàn tác / dời đỉnh.
+      Haptic.heavyImpact();
+      showToast(context, problem == 'Vùng tự cắt nhau' ? 'Vùng tự cắt nhau — hoàn tác hoặc dời đỉnh rồi đóng lại' : problem, error: true);
+      return;
+    }
+    final edit = _editing;
+    var r = MapRegion.polygon(id: edit?.id, name: edit?.name ?? 'Vùng tự vẽ', points: pts);
+    final wasSaved = edit != null && savedRegions.any((x) => x.id == edit.id);
+    if (wasSaved) {
+      r = regionsRepoOf(ref).save(r);
+      savedRegions = regionsRepoOf(ref).all();
+      showToast(context, 'Đã cập nhật vùng "${r.name}"');
+    }
+    setState(() {
+      drawing = null;
+      _editing = null;
+      _drawUndo.clear();
+      _moveVertex = null;
+    });
+    _applyRegion(r);
+  }
+
+  Widget _drawToolbar() {
+    final scheme = Theme.of(context).colorScheme;
+    final n = drawing!.length;
+    return Material(
+      key: const ValueKey('draw-toolbar'),
+      color: scheme.surface.withValues(alpha: 0.96),
+      elevation: 3,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _moveVertex != null
+                  ? 'Chạm bản đồ để dời điểm ${_moveVertex! + 1}'
+                  : n < 3
+                  ? 'Chạm bản đồ để thêm điểm ($n/3+). Chạm một điểm để dời.'
+                  : '$n điểm — chạm thêm, hoặc "Đóng vùng"',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 2,
+              children: [
+                TextButton.icon(
+                  key: const ValueKey('draw-undo'),
+                  onPressed: _drawUndo.isEmpty ? null : _drawUndoLast,
+                  icon: const Icon(Icons.undo_rounded, size: 18),
+                  label: const Text('Hoàn tác'),
+                ),
+                TextButton(key: const ValueKey('draw-cancel'), onPressed: _drawCancel, child: const Text('Huỷ')),
+                FilledButton(key: const ValueKey('draw-close'), onPressed: n >= 3 ? _drawClose : null, child: const Text('Đóng vùng')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _drawLayers(ColorScheme scheme) {
+    final pts = [for (final p in drawing!) LatLng(p.lat, p.lng)];
+    return [
+      if (pts.length >= 2)
+        PolylineLayer(
+          polylines: [
+            Polyline(points: [...pts, if (pts.length >= 3) pts.first], color: scheme.primary, strokeWidth: 3),
+          ],
+        ),
+      MarkerLayer(
+        markers: [
+          for (final (i, p) in pts.indexed)
+            Marker(
+              key: ValueKey('draw-pt:$i'),
+              point: p,
+              width: 28,
+              height: 28,
+              child: Semantics(
+                button: true,
+                label: 'Điểm ${i + 1} của vùng, chạm để dời',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  onTap: () => setState(() => _moveVertex = _moveVertex == i ? null : i),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: _moveVertex == i ? scheme.tertiary : scheme.primary,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${i + 1}',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  /// Hình vùng đang áp dụng (vẽ trên máy, không gửi đi đâu).
+  Widget _regionLayer(MapRegion r, ColorScheme scheme) {
+    final fill = scheme.primary.withValues(alpha: 0.10);
+    if (r.kind == RegionKind.circle) {
+      return CircleLayer(
+        circles: [
+          CircleMarker(
+            point: LatLng(r.center!.lat, r.center!.lng),
+            radius: r.radiusM.toDouble(),
+            useRadiusInMeter: true,
+            color: fill,
+            borderColor: scheme.primary,
+            borderStrokeWidth: 2,
+          ),
+        ],
+      );
+    }
+    final pts = r.kind == RegionKind.polygon
+        ? [for (final p in r.points) LatLng(p.lat, p.lng)]
+        : [
+            LatLng(r.bounds!.south, r.bounds!.west),
+            LatLng(r.bounds!.south, r.bounds!.east),
+            LatLng(r.bounds!.north, r.bounds!.east),
+            LatLng(r.bounds!.north, r.bounds!.west),
+          ];
+    return PolygonLayer(
+      polygons: [Polygon(points: pts, color: fill, borderColor: scheme.primary, borderStrokeWidth: 2)],
+    );
+  }
+
+  /// Phát lại: chỉ các điểm đã tới bước hiện tại (không gom cụm lại); nét đứt tuỳ chọn "Thứ tự ghi nhận".
+  List<Widget> _replayLayers(ReplayModel m, ColorScheme scheme) {
+    final pts = m.visibleThrough(replayStep);
+    final ll = [for (final p in pts) LatLng(p.lat!, p.lng!)];
+    return [
+      if (replayLine && ll.length >= 2)
+        PolylineLayer(
+          polylines: [
+            Polyline(
+              points: ll,
+              color: scheme.tertiary,
+              strokeWidth: 2.5,
+              pattern: StrokePattern.dashed(segments: const [8, 6]),
+            ),
+          ],
+        ),
+      CircleLayer(
+        circles: [
+          for (final (i, p) in ll.indexed)
+            CircleMarker(
+              point: p,
+              radius: i == ll.length - 1 ? 9 : 6,
+              color: (i == ll.length - 1 ? scheme.tertiary : AppColors.expense).withValues(alpha: 0.85),
+              borderColor: Colors.white,
+              borderStrokeWidth: 1.5,
+            ),
+        ],
+      ),
+    ];
+  }
+
+  void _openChange(ReportEngine e, Finance f) {
+    final x = explainChange(e, q, region: region);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      sheetAnimationStyle: kSheetAnim,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          key: const ValueKey('change-sheet'),
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                child: Text(
+                  region == null ? 'Chi tiêu theo bộ lọc hiện tại' : 'Vùng: ${region!.name}',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+              ),
+              if (x == null)
+                const Padding(padding: EdgeInsets.all(8), child: Text('Kỳ này chưa bắt đầu — chưa có gì để so sánh.'))
+              else
+                ChangeExplanationView(
+                  x: x,
+                  f: f,
+                  hide: hide,
+                  onOpen: (ids) => showTxnIdsSheet(ctx, ref, title: 'Kỳ này', ids: ids, hide: hide),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveRegion() async {
+    final r = region;
+    if (r == null) return;
+    final name = await showRegionNameDialog(context, initial: _regionSaved ? r.name : null);
+    if (name == null || !mounted) return;
+    try {
+      final saved = regionsRepoOf(ref).save(r.copyWith(name: name));
+      setState(() {
+        savedRegions = regionsRepoOf(ref).all();
+        region = saved;
+      });
+      showToast(context, 'Đã lưu vùng "$name"');
+    } on StateError catch (err) {
+      showToast(context, err.message, error: true);
+    }
+  }
+
+  Future<void> _deleteRegion() async {
+    final r = region;
+    if (r == null || !_regionSaved) return;
+    if (!await confirm(
+      context,
+      'Xoá vùng "${r.name}"?',
+      message: 'Ngân sách vùng (nếu có) cũng bị xoá. Giao dịch không bị đụng tới.',
+      ok: 'Xoá',
+      danger: true,
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    regionsRepoOf(ref).remove(r.id);
+    regionBudgetsOf(ref).removeForRegion(r.id);
+    setState(() => savedRegions = regionsRepoOf(ref).all());
+    _clearRegion();
+  }
+
+  Widget _regionPanel(ReportEngine e, RegionAnalysis a, Finance f, double boxHeight) {
+    final scheme = Theme.of(context).colorScheme;
+    final r = a.region;
+    final saved = _regionSaved;
+    final budget = saved ? regionBudgetsOf(ref).forRegion(r.id) : null;
+    final budgetSt = budget == null ? null : RegionBudgetsRepo.status(f, budget, r, DateTime.now());
+    final x = explainChange(e, q, region: r);
+    final others = savedRegions.where((o) => o.id != r.id).toList();
+    final items = _txnsOf(e, a.inside.ids);
+    return _panelFrame(
+      key: const ValueKey('map-region'),
+      boxHeight: boxHeight,
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.radar_rounded, size: 18, color: scheme.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  r.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            '${r.shapeLabel} · ${saved ? 'đã lưu trên máy' : 'chưa lưu'} · ${_m(f, a.inside.total)} · ${a.inside.count} khoản',
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+      summary: [
+        RegionStatsView(
+          a: a,
+          f: f,
+          hide: hide,
+          onNoCoord: () => showTxnIdsSheet(context, ref, title: 'Chưa có toạ độ (không xác định vùng)', ids: a.noCoord.ids, hide: hide),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Wrap(
+            spacing: 2,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('region-save'),
+                onPressed: _saveRegion,
+                icon: Icon(saved ? Icons.drive_file_rename_outline_rounded : Icons.bookmark_add_outlined, size: 18),
+                label: Text(saved ? 'Đổi tên' : 'Lưu vùng'),
+              ),
+              if (saved)
+                TextButton.icon(
+                  key: const ValueKey('region-budget-edit'),
+                  onPressed: () async {
+                    if (await showRegionBudgetEditor(context, ref, r) && mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.savings_outlined, size: 18),
+                  label: Text(budget == null ? 'Đặt ngân sách' : 'Sửa ngân sách'),
+                ),
+              if (others.isNotEmpty)
+                TextButton.icon(
+                  key: const ValueKey('region-compare-btn'),
+                  onPressed: () => showRegionCompare(context, ref, e: e, q: q, a: r, others: others, hide: hide),
+                  icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                  label: const Text('Đối chiếu'),
+                ),
+              if (r.kind == RegionKind.polygon)
+                TextButton.icon(
+                  key: const ValueKey('region-edit'),
+                  onPressed: () => _startDrawing(edit: r),
+                  icon: const Icon(Icons.edit_location_alt_outlined, size: 18),
+                  label: const Text('Sửa hình'),
+                ),
+              if (saved)
+                TextButton.icon(
+                  key: const ValueKey('region-delete'),
+                  onPressed: _deleteRegion,
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Xoá vùng'),
+                ),
+            ],
+          ),
+        ),
+        if (!saved)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text('Lưu vùng để đặt ngân sách. ${regionsScope(ref)}', style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+          ),
+        if (budgetSt != null)
+          RegionBudgetTile(
+            st: budgetSt,
+            f: f,
+            hide: hide,
+            onTap: () async {
+              if (await showRegionBudgetEditor(context, ref, r) && mounted) setState(() {});
+            },
+          ),
+        if (x != null)
+          ChangeExplanationView(
+            x: x,
+            f: f,
+            hide: hide,
+            onOpen: (ids) => showTxnIdsSheet(context, ref, title: 'Kỳ này trong "${r.name}"', ids: ids, hide: hide),
+          ),
+        if (level == MapSheetLevel.summary)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('region-more'),
+              onPressed: () => _setLevel(MapSheetLevel.list),
+              child: const Text('Khung giờ, nơi thường chi, chứng từ'),
+            ),
+          ),
+      ],
+      more: [
+        HourChart(a: a, hide: hide),
+        if (a.places.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(8, 8, 8, 0),
+            child: Text('Nơi thường chi', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          ),
+        for (final g in a.places)
+          ListTile(
+            key: ValueKey('region-place:${g.key}'),
+            dense: true,
+            leading: Icon(g.hasCoord ? Icons.place_rounded : Icons.label_outline_rounded),
+            title: Text(g.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text('${g.count} lần'),
+            trailing: Text(_m(f, g.total), style: const TextStyle(fontWeight: FontWeight.w700)),
+            onTap: () => _select(key: g.key),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+          child: Text('Chứng từ trong vùng (${items.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+        ),
+        for (final (i, t) in items.take(200).indexed) _txRow(t, i),
+      ],
     );
   }
 }
