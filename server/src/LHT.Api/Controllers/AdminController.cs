@@ -58,7 +58,7 @@ public class AdminController(AdminService admin, PostStreakService streaks) : Ba
     [HttpPost("users/{id:guid}/password"), HasPermission(Perm.QuanTriNguoiDung)]
     public async Task<ActionResult<ApiResponse<bool>>> ResetPassword(Guid id, ResetPasswordRequest req, CancellationToken ct)
     {
-        await admin.ResetPasswordAsync(id, req.NewPassword, ct);
+        await admin.ResetPasswordAsync(id, req.NewPassword, ct, CurrentUserId);
         return OkResponse(true);
     }
 

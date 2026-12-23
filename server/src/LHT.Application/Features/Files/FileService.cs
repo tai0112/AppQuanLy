@@ -65,10 +65,13 @@ public class FileService(IAppDbContext db, IFileStorage storage, IPermissionServ
         var blocked = db.Set<Friendship>().Where(f => f.Status == FriendshipStatus.Blocked && (f.RequesterId == me || f.AddresseeId == me))
             .Select(f => f.RequesterId == me ? f.AddresseeId : f.RequesterId);
 
-        // Tin nhắn ảnh còn hiệu lực (chưa thu hồi) trong phòng mình đang là thành viên
+        // Tin nhắn ảnh còn hiệu lực (chưa thu hồi) trong phòng mình đang là thành viên. Liên kết chờ (tin ảnh gửi khi ảnh chưa tải lên xong)
+        // gắn với NGƯỜI GỬI: chỉ mở được khi chủ tệp = người gửi tin (tin chuyển tiếp chỉ được tạo khi tệp nguồn đã tồn tại, xem ChatService).
+        var owner = file.UserId;
         var viaMessage = await (from m in db.Set<Message>()
                                 join cm in db.Set<ConversationMember>() on m.ConversationId equals cm.ConversationId
                                 where cm.MemberUserId == me && m.Type == MessageType.Image && m.RecalledAt == null && m.Content == text
+                                      && (m.SenderId == owner || m.IsForwarded)
                                 select m.Id).AnyAsync(ct);
         if (viaMessage) return true;
 

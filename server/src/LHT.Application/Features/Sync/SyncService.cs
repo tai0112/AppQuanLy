@@ -159,12 +159,14 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
             // Lượt 1: lưu cả lô. Nếu lỗi → lượt 2 lưu từng bản ghi để tách bản ghi lỗi.
             foreach (var (change, id) in ordered)
             {
-                if (change.Entity == "attachments" && !IsDebtPhotoPayload(change) && !storedDebtPhotos.Contains(id)
+                // Chỉ lệnh XOÁ mới làm tệp thành ứng viên dọn: bản ghi tạo / sửa bị từ chối không được kéo theo xoá ảnh vừa tải lên
+                // (trước đây mọi thay đổi đính kèm đều thành ứng viên → ảnh của bản ghi bị từ chối có thể bị xoá trước khi gửi lại).
+                if (change.Entity == "attachments" && !IsDebtPhotoPayload(change) && !storedDebtPhotos.Contains(id) && IsDeletePayload(change)
                     && change.Data.TryGetProperty("fileId", out var fidEl) && fidEl.TryGetGuid(out var fid))
                 {
                     candidateFileIds.Add(fid);
                 }
-                else if (change.Entity == "eventPhotos" && change.Data.TryGetProperty("fileId", out var pidEl) && pidEl.TryGetGuid(out var pid))
+                else if (change.Entity == "eventPhotos" && IsDeletePayload(change) && change.Data.TryGetProperty("fileId", out var pidEl) && pidEl.TryGetGuid(out var pid))
                 {
                     candidateFileIds.Add(pid);
                 }
@@ -792,15 +794,8 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
         {
             if (fid == Guid.Empty) continue;
 
-            // Kiểm tra xem còn entity nào còn tham chiếu đến file này không
-            var isReferenced = await db.Set<Attachment>().AnyAsync(a => a.FileId == fid && a.DeletedAt == null, ct)
-                || await db.Set<EventPhoto>().AnyAsync(p => p.FileId == fid && p.DeletedAt == null, ct)
-                || await db.Set<User>().AnyAsync(u => u.AvatarFileId == fid && u.DeletedAt == null, ct)
-                || await db.Set<Conversation>().AnyAsync(c => c.AvatarFileId == fid && c.DeletedAt == null, ct)
-                || await db.Set<Event>().AnyAsync(e => e.CoverFileId == fid && e.DeletedAt == null, ct)
-                || await db.Set<SavingsJar>().AnyAsync(j => j.CoverFileId == fid && j.DeletedAt == null, ct)
-                || await db.Set<Plan>().AnyAsync(p => p.CoverFileId == fid && p.DeletedAt == null, ct)
-                || await db.Set<LoveCounter>().AnyAsync(l => (l.MyPhotoFileId == fid || l.PartnerPhotoFileId == fid) && l.DeletedAt == null, ct);
+            // Còn tham chiếu nào (danh mục chung, gồm cả nhà trọ, tin nhắn ảnh, giữ chỗ upload) → giữ tệp
+            var isReferenced = await LHT.Application.Features.Files.FileReferences.IsReferencedAsync(db, fid, ct);
 
             if (!isReferenced)
             {
@@ -813,8 +808,7 @@ public partial class SyncService(IAppDbContext db, TimeProvider clock, IRealtime
                     {
                         // Ghi CSDL trước, xoá file vật lý sau: lỗi ghi thì file còn nguyên (không có dòng trỏ tới file đã mất).
                         // Liên kết đã xoá mềm (dấu xoá để máy khác đồng bộ) vẫn trỏ khoá ngoại tới file → chỉ đánh dấu xoá mềm dòng file.
-                        var tombstones = await db.Set<Attachment>().IgnoreQueryFilters().AnyAsync(a => a.FileId == fid, ct)
-                                         || await db.Set<EventPhoto>().IgnoreQueryFilters().AnyAsync(p => p.FileId == fid, ct);
+                        var tombstones = await LHT.Application.Features.Files.FileReferences.HasTombstonesAsync(db, fid, ct);
                         if (tombstones) storedFile.DeletedAt = clock.GetUtcNow();
                         else db.Set<StoredFile>().Remove(storedFile);
                         await db.SaveChangesAsync(ct);

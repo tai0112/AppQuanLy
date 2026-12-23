@@ -27,6 +27,7 @@ public sealed class ApiLogOptions
         "/api/v1/me",
         "/api/v1/sync",
         "/api/v1/conversations",
+        "/api/v1/posts",
         "/api/v1/devices",
         "/api/v1/files",
         "/api/v1/weather",
@@ -37,7 +38,14 @@ public sealed class ApiLogOptions
     /// Luôn không lưu nội dung, kể cả khi cấu hình máy chủ ghi đè NoBodyPaths: thời tiết (body là tọa độ người dùng),
     /// quản trị dữ liệu người dùng (body / phản hồi là dữ liệu tài chính của người khác; đã có nhật ký riêng NhatKyTruyCapDuLieu).
     /// </summary>
-    public static readonly string[] AlwaysNoBodyPaths = ["/api/v1/weather", "/api/v1/admin/data"];
+    /// Bài viết / bình luận / tin nhắn (P0.3): nội dung riêng tư của người dùng — không bao giờ lưu body, từ khoá tìm kiếm bị che.
+    public static readonly string[] AlwaysNoBodyPaths = ["/api/v1/weather", "/api/v1/admin/data", "/api/v1/posts", "/api/v1/conversations"];
+
+    /// <summary>Tham số query chứa nội dung người dùng gõ (từ khoá tìm kiếm) — giá trị được thay bằng "***" ở đường dẫn không lưu body.</summary>
+    public static readonly string[] RedactedQueryKeys = ["q", "query", "search", "content"];
+
+    /// <summary>Body JSON lớn hơn mức này (hoặc không khai Content-Length) không được đọc để ghi nhật ký (không đệm vượt trần của chính sách).</summary>
+    public const long MaxLoggedRequestBytes = 64 * 1024;
 
     public IReadOnlyList<string> EffectiveNoBodyPaths => [.. NoBodyPaths is { Length: > 0 } p ? p : DefaultNoBodyPaths, .. AlwaysNoBodyPaths];
 

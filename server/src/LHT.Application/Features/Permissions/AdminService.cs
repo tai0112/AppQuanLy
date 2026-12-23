@@ -155,9 +155,13 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
         return user.Id;
     }
 
-    /// <summary>Đặt lại mật khẩu cho người dùng; mọi phiên đăng nhập của họ bị đăng xuất.</summary>
-    public async Task ResetPasswordAsync(Guid userId, string newPassword, CancellationToken ct)
+    /// <summary>
+    /// Đặt lại mật khẩu cho người dùng; mọi phiên đăng nhập của họ bị đăng xuất. <paramref name="actorId"/>: người thao tác không có quyền
+    /// Vai trò không được đặt lại mật khẩu tài khoản có quyền vượt quyền mình (không chiếm tài khoản quản trị để nâng quyền).
+    /// </summary>
+    public async Task ResetPasswordAsync(Guid userId, string newPassword, CancellationToken ct, Guid? actorId = null)
     {
+        if (actorId is { } actor) await EnsureCanManageAsync(actor, userId, ct);
         var u = await db.Set<User>().FirstOrDefaultAsync(x => x.Id == userId, ct) ?? throw AppException.NotFound();
         if (LHT.Application.Features.Auth.AuthService.PasswordError(newPassword) is { } pe) throw AppException.Validation(new { newPassword = pe });
         u.PasswordHash = LHT.Application.Features.Auth.AuthService.HashPassword(u, newPassword);
@@ -169,6 +173,7 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
     public async Task SetLockedAsync(Guid adminId, Guid userId, bool locked, CancellationToken ct)
     {
         if (locked && userId == adminId) throw AppException.Validation(new { userId = "Không thể tự khoá tài khoản của mình" });
+        await EnsureCanManageAsync(adminId, userId, ct);
         async Task Apply()
         {
             var u = await db.Set<User>().FirstOrDefaultAsync(x => x.Id == userId, ct) ?? throw AppException.NotFound();
@@ -197,6 +202,7 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
     public async Task DeleteUserAsync(Guid adminId, Guid userId, CancellationToken ct)
     {
         if (userId == adminId) throw AppException.Validation(new { userId = "Muốn xoá tài khoản của chính mình, dùng Cài đặt → Xoá tài khoản" });
+        await EnsureCanManageAsync(adminId, userId, ct);
         await EnsureOtherAdminAsync(userId, ct);
         await accounts.SoftDeleteAsync(userId, ct);
         permissions.InvalidateAll();
@@ -227,7 +233,11 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
         async Task Apply()
         {
             var current = await db.Set<UserRole>().Where(x => x.MemberUserId == userId).ToListAsync(ct);
-            if (actorId is { } actor) await EnsureCanAssignAsync(actor, roleIds, current.Select(c => c.RoleId).ToList(), ct);
+            if (actorId is { } actor)
+            {
+                await EnsureCanManageAsync(actor, userId, ct);
+                await EnsureCanAssignAsync(actor, roleIds, current.Select(c => c.RoleId).ToList(), ct);
+            }
             // Luôn phải còn ít nhất 1 admin đang hoạt động (đọc trong khoá → hai yêu cầu đồng thời không cùng bỏ admin cuối).
             var adminRoleId = await db.Set<Role>().Where(r => r.Code == Perm.RoleAdmin).Select(r => r.Id).FirstAsync(ct);
             if (!roleIds.Contains(adminRoleId) &&
@@ -255,6 +265,22 @@ public class AdminService(IAppDbContext db, IPermissionService permissions, LHT.
         }
         else await Apply();
         permissions.InvalidateAll();
+    }
+
+    /// <summary>
+    /// Tách quyền người thao tác khỏi tài khoản được quản lý: người không có quyền Vai trò (QUAN_TRI.VAI_TRO) chỉ khoá / xoá / đặt lại
+    /// mật khẩu / đổi vai trò được tài khoản mà mọi quyền QUẢN TRỊ (QUAN_TRI.*) của tài khoản đó người thao tác cũng có — không động được
+    /// tới tài khoản quản trị cao hơn mình; người dùng thường (chỉ quyền chức năng) vẫn quản lý được như trước.
+    /// Quyền được đọc lại từ CSDL của chính người thao tác (JWT không mang quyền).
+    /// </summary>
+    private async Task EnsureCanManageAsync(Guid actor, Guid target, CancellationToken ct)
+    {
+        if (actor == target) return;
+        var mine = await permissions.GetCodesAsync(actor, ct);
+        if (mine.Contains(Perm.QuanTriVaiTro)) return;
+        var theirs = await permissions.GetCodesAsync(target, ct);
+        if (theirs.Any(c => c.StartsWith("QUAN_TRI.", StringComparison.Ordinal) && !mine.Contains(c)))
+            throw AppException.Forbidden("Không thể thao tác trên tài khoản có quyền vượt quá quyền của bạn");
     }
 
     /// <summary>Vai trò THÊM MỚI cho người dùng phải nằm trong quyền của người thao tác (trừ khi người đó có quyền Vai trò).</summary>

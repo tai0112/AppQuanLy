@@ -29,13 +29,15 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOpt
         var sw = Stopwatch.StartNew();
         var method = context.Request.Method;
         var queryString = context.Request.QueryString.HasValue ? context.Request.QueryString.Value : null;
+        if (noBody && queryString is not null) queryString = RedactQuery(context.Request.Query);
         var ip = GetClientIp(context);
         var userAgent = context.Request.Headers.UserAgent.ToString();
         if (userAgent.Length > 500) userAgent = userAgent[..500];
 
         // Đọc Request Body nếu có (JSON)
         string? requestBody = null;
-        if (!noBody && HasJsonBody(context.Request))
+        // Chỉ đọc body có Content-Length nhỏ: không đệm toàn bộ request trước khi chính sách giới hạn byte (sau xác thực) kịp chặn.
+        if (!noBody && HasJsonBody(context.Request) && context.Request.ContentLength is > 0 and <= ApiLogOptions.MaxLoggedRequestBytes)
         {
             try
             {
@@ -169,6 +171,15 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOpt
 
             queue.Queue(log);
         }
+    }
+
+    /// <summary>Giữ tên tham số, che giá trị của tham số chứa nội dung người dùng gõ.</summary>
+    public static string RedactQuery(IQueryCollection query)
+    {
+        var parts = query.Select(kv => ApiLogOptions.RedactedQueryKeys.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)
+            ? $"{Uri.EscapeDataString(kv.Key)}=***"
+            : string.Join("&", kv.Value.Select(v => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(v ?? "")}")));
+        return "?" + string.Join("&", parts);
     }
 
     private static bool HasJsonBody(HttpRequest req)
