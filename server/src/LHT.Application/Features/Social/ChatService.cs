@@ -14,8 +14,11 @@ namespace LHT.Application.Features.Social;
 ///  - Xoá phía tôi: chỉ ẩn với chính người thao tác (bảng riêng theo người + tin), đồng bộ mọi thiết bị của họ, không báo cho người khác.
 ///  - Cảm xúc: một cảm xúc / người / tin, đổi hoặc bỏ được; không cho tin đã thu hồi; không gửi thông báo đẩy (tránh spam).
 /// </summary>
-public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifier realtime, IPushOutboxSignal? pushSignal = null)
+public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifier realtime, IPushOutboxSignal? pushSignal = null,
+    Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null)
 {
+    private ContentLimitOptions Limits => ContentRules.Current(contentLimits);
+
     public const string RecalledText = "Tin nhắn đã được thu hồi";
     private const int ReplyPreviewMax = 200;
 
@@ -214,7 +217,9 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
     public async Task<CursorPage<MessageDto>> SearchMessagesAsync(Guid me, Guid conversationId, string query, DateTimeOffset? before, string? cursor, int limit, CancellationToken ct)
     {
         await EnsureMemberAsync(me, conversationId, ct);
-        var trimmed = query.Trim();
+        var trimmed = (query ?? "").Trim();
+        // Trần 200 ký tự hiển thị (422); trong trần vẫn chỉ so khớp 100 ký tự đầu như trước (mặc định nhỏ hơn được giữ).
+        ContentRules.MaxChars(trimmed, Limits.SearchMaxChars, "q", "Từ khoá tìm kiếm");
         if (trimmed.Length == 0) return new CursorPage<MessageDto>([], null);
         if (trimmed.Length > 100) trimmed = trimmed[..100];
         limit = Math.Clamp(limit, 1, 50);
@@ -253,6 +258,8 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
     /// <summary>Gửi tin nhắn (kể cả trả lời / chuyển tiếp). Idempotent theo Id do app sinh: gửi lại / bấm hai lần / mất mạng giữa chừng không tạo bản trùng.</summary>
     public async Task<MessageDto> SendAsync(Guid me, Guid conversationId, SendMessageRequest req, CancellationToken ct)
     {
+        // Trần độ dài (không truy vấn) cho tin tự soạn; tin chuyển tiếp được kiểm tra lại trên nội dung CUỐI sau khi lấy nguồn.
+        if (req.ForwardFromMessageId is null && req.Type == MessageType.Text) ContentRules.MaxChars(req.Content, Limits.MessageMaxChars, "content", "Tin nhắn");
         await EnsureMemberAsync(me, conversationId, ct);
         if (req.Id == Guid.Empty) throw AppException.Validation(new { id = "Bắt buộc" });
 
@@ -267,26 +274,37 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         var forwarded = false;
         if (req.ForwardFromMessageId is { } srcId)
         {
-            // Chuyển tiếp: nguồn phải là tin mình xem được (thành viên phòng nguồn, chưa thu hồi, chưa xoá phía mình)
-            var src = await db.Set<Message>().AsNoTracking().FirstOrDefaultAsync(m => m.Id == srcId, ct)
+            // Chuyển tiếp: nguồn phải là tin mình ĐỌC được — thành viên phòng nguồn, chưa thu hồi, chưa xoá phía mình, người gửi không chặn
+            // nhau với mình (cùng điều kiện với danh sách tin). Không phải thành viên phòng nguồn → 403 (hợp đồng cũ), không trả nội dung.
+            var srcConv = await db.Set<Message>().AsNoTracking().Where(m => m.Id == srcId).Select(m => (Guid?)m.ConversationId).FirstOrDefaultAsync(ct)
                 ?? throw AppException.NotFound("Không tìm thấy tin nhắn cần chuyển tiếp");
-            await EnsureMemberAsync(me, src.ConversationId, ct);
+            await EnsureMemberAsync(me, srcConv, ct);
+            var src = await Visible(me, db.Set<Message>().AsNoTracking()).FirstOrDefaultAsync(m => m.Id == srcId, ct)
+                ?? throw AppException.NotFound("Không tìm thấy tin nhắn cần chuyển tiếp");
             if (src.RecalledAt is not null) throw Conflict("Tin nhắn đã được thu hồi, không thể chuyển tiếp");
-            if (await Hidden(me).AnyAsync(h => h.MessageId == src.Id, ct)) throw AppException.NotFound("Không tìm thấy tin nhắn cần chuyển tiếp");
             if (src.Type is not (MessageType.Text or MessageType.Image)) throw AppException.Validation(new { forwardFromMessageId = "Không chuyển tiếp được loại tin này" });
             type = src.Type;
             content = src.Content;
             forwarded = true;
         }
+        // Giới hạn áp trên nội dung CUỐI (tin cũ trước khi có trần có thể dài hơn → không chuyển tiếp được, không tự cắt).
+        if (type == MessageType.Text) ContentRules.MaxChars(content, Limits.MessageMaxChars, "content", "Tin nhắn");
         if (string.IsNullOrWhiteSpace(content)) throw AppException.Validation(new { content = "Tin nhắn trống" });
         if (type is not (MessageType.Text or MessageType.Image)) throw AppException.Validation(new { type = "Loại tin không hợp lệ" });
         if (type == MessageType.Image)
         {
             // Ảnh gửi mới phải do chính mình tải lên (ảnh có thể đang chờ tải lên khi offline → chưa có bản ghi thì cho qua;
             // lúc tải lên server buộc chủ file là người tải). Không cho gắn mã ảnh riêng tư của người khác để "mượn" quyền xem.
-            if (!Guid.TryParse(content, out var fid)) throw AppException.Validation(new { content = "Ảnh không hợp lệ" });
-            if (!forwarded && await db.Set<StoredFile>().IgnoreQueryFilters().AnyAsync(f => f.Id == fid && f.UserId != me, ct))
-                throw AppException.Forbidden("Không thể gửi ảnh này");
+            if (!Guid.TryParse(content, out var fid) || fid == Guid.Empty)
+                throw new LimitException(ErrorCodes.AttachmentInvalid, "Ảnh không hợp lệ", 422, "content", retryable: false);
+            var file = await db.Set<StoredFile>().IgnoreQueryFilters().AsNoTracking().Where(f => f.Id == fid)
+                .Select(f => new { f.UserId, f.DeletedAt }).FirstOrDefaultAsync(ct);
+            if (!forwarded && file is not null && file.UserId != me) throw AppException.Forbidden("Không thể gửi ảnh này");
+            // Ảnh đã xoá; hoặc chuyển tiếp ảnh chưa có trên máy chủ (nguồn chỉ là liên kết chờ của người khác) → không nhận.
+            // Ảnh tự gửi chưa tải xong (offline) vẫn nhận: liên kết chờ gắn với NGƯỜI GỬI — FileService chỉ mở ảnh qua tin này khi
+            // chủ tệp sau khi tải lên đúng là người gửi (xem CanAccessAsync), nên Id bị người khác chiếm không lộ nội dung.
+            if (file is { DeletedAt: not null } || (forwarded && file is null))
+                throw new LimitException(ErrorCodes.AttachmentInvalid, "Ảnh không còn tồn tại", 422, "content", retryable: false);
             content = fid.ToString();
         }
 
@@ -523,6 +541,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         var dto = (await BuildConversationDtosAsync(me, [conv], [mine], ct))[0];
         var remaining = await db.Set<ConversationMember>().AsNoTracking()
             .Where(m => m.ConversationId == conversationId).Select(m => m.MemberUserId).ToListAsync(ct);
+        await SafeRemoveFromConversationAsync([targetUserId], conversationId, ct);
         await SafeRealtimeAsync([targetUserId], "ConversationRemoved", new { conversationId }, ct);
         await SafeRealtimeAsync(remaining, "ConversationMembersChanged", dto, ct);
         return dto;
@@ -543,6 +562,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         if (others.Count == 0) conv.DeletedAt = now;
         await db.SaveChangesAsync(ct);
 
+        await SafeRemoveFromConversationAsync([me], conversationId, ct);
         await SafeRealtimeAsync([me], "ConversationRemoved", new { conversationId }, ct);
         if (others.Count > 0)
         {
@@ -624,6 +644,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         conv.DeletedAt = now;
         await db.SaveChangesAsync(ct);
 
+        await SafeRemoveFromConversationAsync(ids, conversationId, ct);
         await SafeRealtimeAsync(ids, "ConversationRemoved", new { conversationId }, ct);
     }
 
@@ -650,6 +671,20 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         catch
         {
             // Lỗi SignalR không được làm thất bại thao tác đã commit xuống DB.
+        }
+    }
+
+    /// <summary>Gỡ mọi kết nối SignalR của người không còn là thành viên khỏi nhóm realtime của phòng (không nhận / phát "đang gõ" nữa).</summary>
+    private async Task SafeRemoveFromConversationAsync(IReadOnlyCollection<Guid> userIds, Guid conversationId, CancellationToken ct)
+    {
+        if (userIds.Count == 0) return;
+        try
+        {
+            await realtime.RemoveFromConversationAsync(userIds, conversationId, ct);
+        }
+        catch
+        {
+            // Không làm thất bại thao tác đã commit; hub vẫn kiểm tra tư cách thành viên trước khi phát "đang gõ".
         }
     }
 
@@ -706,9 +741,13 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
 
     public async Task EnsureMemberAsync(Guid me, Guid conversationId, CancellationToken ct)
     {
-        if (!await db.Set<ConversationMember>().AnyAsync(m => m.ConversationId == conversationId && m.MemberUserId == me, ct))
+        if (!await IsMemberAsync(me, conversationId, ct))
             throw AppException.Forbidden("Bạn không thuộc cuộc trò chuyện này");
     }
+
+    /// <summary>Đang là thành viên (dòng thành viên chưa xoá mềm — rời / bị xoá / giải tán đều mất tư cách).</summary>
+    public Task<bool> IsMemberAsync(Guid me, Guid conversationId, CancellationToken ct)
+        => db.Set<ConversationMember>().AnyAsync(m => m.ConversationId == conversationId && m.MemberUserId == me, ct);
 
     /// <summary>Hội thoại 1-1 mà một trong hai đã chặn người kia (bất kỳ chiều nào) → không gửi / chuyển tiếp / thả cảm xúc được. Kiểm tra lúc ghi.</summary>
     private async Task EnsureNotBlockedAsync(Guid me, Guid conversationId, CancellationToken ct)

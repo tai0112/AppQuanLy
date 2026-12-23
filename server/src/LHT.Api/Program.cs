@@ -103,6 +103,13 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Api.Common.Limits.RequestLimitOptions>, LHT.Api.Common.Limits.RequestLimitOptionsValidator>();
 builder.Services.AddSingleton<LHT.Api.Common.Limits.SlidingWindowLimiter>();
 builder.Services.AddSingleton<LHT.Api.Common.Limits.ConcurrencyGate>();
+builder.Services.AddSingleton<LHT.Api.Common.Limits.RequestLimitGuard>();
+// Trần nội dung (P0.3): bài viết / bình luận / tin nhắn / tìm kiếm, đếm theo ký tự hiển thị — mục "ContentLimits"
+builder.Services.AddOptions<LHT.Application.Common.ContentLimitOptions>().Bind(config.GetSection(LHT.Application.Common.ContentLimitOptions.Section)).ValidateOnStart();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Application.Common.ContentLimitOptions>, LHT.Application.Common.ContentLimitOptionsValidator>();
+// SignalR /hubs/chat: kết nối theo người dùng (gỡ khỏi nhóm phòng khi mất tư cách thành viên) + bộ lọc tần suất theo tài khoản
+builder.Services.AddSingleton<ChatConnectionRegistry>();
+builder.Services.AddSingleton<ChatHubLimitFilter>();
 builder.Services.AddOptions<LHT.Application.Features.Files.Uploads.UploadOptions>()
     .Bind(config.GetSection(LHT.Application.Features.Files.Uploads.UploadOptions.Section))
     .Validate(o => !IsUnderWebRoot(LHT.Application.Features.Files.Uploads.UploadTempArea.ResolveRoot(o)), "Uploads:TempRoot không được nằm trong wwwroot")
@@ -175,7 +182,8 @@ builder.Services.AddControllers()
         return new Microsoft.AspNetCore.Mvc.UnprocessableEntityObjectResult(
             LHT.Application.Common.ApiResponse<object>.Fail("VALIDATION_ERROR", "Dữ liệu không hợp lệ", errors));
     });
-builder.Services.AddSignalR();
+// Bộ lọc giới hạn CHỈ gắn cho ChatHub; NotificationHub giữ nguyên.
+builder.Services.AddSignalR().AddHubOptions<ChatHub>(o => o.AddFilter<ChatHubLimitFilter>());
 builder.Services.AddOpenApi();
 // /health = tiến trình còn sống (app dùng để biết có mạng tới máy chủ); /health/ready = kèm kiểm tra SQL Server (giám sát, smoke test sau deploy)
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database", tags: ["ready"]);

@@ -1,4 +1,5 @@
 using LHT.Api.Common;
+using LHT.Api.Common.Limits;
 using LHT.Application.Common;
 using LHT.Application.Features;
 using LHT.Application.Features.Permissions;
@@ -8,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace LHT.Api.Controllers;
 
 [HasPermission(Perm.TinNhan)]
-public class ConversationsController(ChatService chat) : BaseApiController
+public class ConversationsController(ChatService chat, RequestLimitGuard limits) : BaseApiController
 {
     [HttpGet]
     public async Task<ActionResult<ApiResponse<List<ConversationDto>>>> List(CancellationToken ct) => OkResponse(await chat.ListAsync(CurrentUserId, ct));
@@ -82,9 +83,16 @@ public class ConversationsController(ChatService chat) : BaseApiController
     public async Task<ActionResult<ApiResponse<CursorPage<MessageDto>>>> Media(Guid id, [FromQuery] DateTimeOffset? before = null, [FromQuery] int limit = 30, [FromQuery] string? cursor = null, CancellationToken ct = default)
         => OkResponse(await chat.MediaAsync(CurrentUserId, id, before, cursor, limit, ct));
 
-    [HttpPost("{id:guid}/messages")]
+    /// <summary>
+    /// Gửi tin (văn bản / ảnh / trả lời / chuyển tiếp) — đường gửi DUY NHẤT (hub SignalR chỉ phát sự kiện). chat.send: 5 / giây và
+    /// 60 / phút theo tài khoản, JSON ≤ 32 KiB; chuyển tiếp thêm chat.forward 10 / phút (vẫn tính vào chat.send).
+    /// </summary>
+    [HttpPost("{id:guid}/messages"), RequestPolicy(RequestPolicies.ChatSend)]
     public async Task<ActionResult<ApiResponse<MessageDto>>> Send(Guid id, SendMessageRequest req, CancellationToken ct)
-        => OkResponse(await chat.SendAsync(CurrentUserId, id, req, ct));
+    {
+        if (req.ForwardFromMessageId is not null) limits.Enforce(RequestPolicies.ChatForward, RequestLimitGuard.Who(User, null));
+        return OkResponse(await chat.SendAsync(CurrentUserId, id, req, ct));
+    }
 
     /// <summary>Thu hồi với mọi người (chỉ người gửi).</summary>
     [HttpPost("{id:guid}/messages/{messageId:guid}/recall")]
@@ -100,7 +108,7 @@ public class ConversationsController(ChatService chat) : BaseApiController
     }
 
     /// <summary>Thả / đổi cảm xúc; kind = null để bỏ.</summary>
-    [HttpPut("{id:guid}/messages/{messageId:guid}/reaction")]
+    [HttpPut("{id:guid}/messages/{messageId:guid}/reaction"), RequestPolicy(RequestPolicies.Reactions)]
     public async Task<ActionResult<ApiResponse<MessageReactionsDto>>> React(Guid id, Guid messageId, ReactMessageRequest req, CancellationToken ct)
         => OkResponse(await chat.ReactAsync(CurrentUserId, id, messageId, req.Kind, ct));
 
