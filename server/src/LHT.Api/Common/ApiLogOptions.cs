@@ -39,7 +39,14 @@ public sealed class ApiLogOptions
     /// quản trị dữ liệu người dùng (body / phản hồi là dữ liệu tài chính của người khác; đã có nhật ký riêng NhatKyTruyCapDuLieu).
     /// </summary>
     /// Bài viết / bình luận / tin nhắn (P0.3): nội dung riêng tư của người dùng — không bao giờ lưu body, từ khoá tìm kiếm bị che.
-    public static readonly string[] AlwaysNoBodyPaths = ["/api/v1/weather", "/api/v1/admin/data", "/api/v1/posts", "/api/v1/conversations"];
+    /// P1: thêm đăng nhập (mật khẩu / token), hồ sơ + tài chính cá nhân (/me: số tiền, ghi chú), đồng bộ, thiết bị (FCM token), tệp, lịch trình,
+    /// nhắc nhở, bạn bè, thông báo — cấu hình ghi đè NoBodyPaths không mở lại được các đường dẫn này.
+    public static readonly string[] AlwaysNoBodyPaths =
+    [
+        "/api/v1/weather", "/api/v1/admin/data", "/api/v1/posts", "/api/v1/conversations",
+        "/api/v1/auth", "/api/v1/me", "/api/v1/sync", "/api/v1/devices", "/api/v1/files", "/api/v1/events", "/api/v1/reminders",
+        "/api/v1/friends", "/api/v1/notifications",
+    ];
 
     /// <summary>Tham số query chứa nội dung người dùng gõ (từ khoá tìm kiếm) — giá trị được thay bằng "***" ở đường dẫn không lưu body.</summary>
     public static readonly string[] RedactedQueryKeys = ["q", "query", "search", "content"];

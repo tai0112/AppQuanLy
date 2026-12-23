@@ -36,7 +36,8 @@ public sealed class RequestLimitMiddleware(RequestDelegate next, IOptionsMonitor
 
         if (_guard.TryAcquire(attr.Name, who) is { } limited)
         {
-            log.LogInformation("Giới hạn tần suất {Policy}: {Who}", attr.Name, who);
+            // Dòng lặp (một client spam) bị gộp: tối đa 1 dòng / phút / chính sách + đối tượng, kèm số dòng đã gộp
+            LHT.Application.Common.LogThrottle.Shared.Info(log, $"rate:{key}", "limit.rate_limited policy={Policy} who={Who}", attr.Name, who);
             await WriteAsync(context, limited);
             return;
         }
@@ -84,6 +85,7 @@ public sealed class RequestLimitMiddleware(RequestDelegate next, IOptionsMonitor
     public static Task WriteAsync(HttpContext context, LimitException ex)
     {
         if (context.Response.HasStarted) return Task.CompletedTask;
+        Ops.RejectionCounter.Mark(context, ex.Code);
         context.Response.StatusCode = ex.StatusCode;
         if (ex.RetryAfterSeconds is { } s) context.Response.Headers.RetryAfter = s.ToString(CultureInfo.InvariantCulture);
         return context.Response.WriteAsJsonAsync(ApiResponse<object>.Fail(ex.Code, ex.Message, ex.Details));

@@ -61,6 +61,7 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
     private static Task Write(HttpContext context, int status, ApiResponse<object> body)
     {
         if (context.Response.HasStarted) return Task.CompletedTask;
+        if (body.Error?.Code is { } code) Ops.RejectionCounter.Mark(context, code);
         context.Response.StatusCode = status;
         return context.Response.WriteAsJsonAsync(body);
     }

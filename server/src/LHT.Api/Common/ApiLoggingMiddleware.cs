@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 
 namespace LHT.Api.Common;
 
-public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOptionsMonitor<ApiLogOptions> options, ILogger<ApiLoggingMiddleware> logger)
+public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOptionsMonitor<ApiLogOptions> options, ILogger<ApiLoggingMiddleware> logger,
+    Ops.RejectionCounter? rejections = null)
 {
     /// <summary>Che giá trị của mọi khoá có chứa token / password / secret (accessToken, refreshToken, fcmToken, newPassword…).</summary>
     private static readonly Regex SensitiveRegex = new(
@@ -23,6 +24,10 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOpt
             await next(context);
             return;
         }
+
+        // Mã tương quan (P1): nhận / sinh, trả ở header phản hồi, gắn vào mọi dòng log của request (scope) + cột MaTuongQuan
+        var correlationId = Ops.Correlation.Ensure(context);
+        using var scope = logger.BeginScope(new Dictionary<string, object> { ["CorrelationId"] = correlationId });
 
         // Đường dẫn nhạy cảm (đăng nhập, đồng bộ, tin nhắn…): không đọc / lưu nội dung, cũng không đệm phản hồi vào RAM.
         var noBody = options.CurrentValue.IsNoBody(path);
@@ -138,16 +143,26 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOpt
                 logger.LogError("[API] {Method} {Path} -> {StatusCode} ({DurationMs}ms) | User={User} IP={Ip} | Err={Error}",
                     method, path, statusCode, sw.ElapsedMilliseconds, username ?? "guest", ip, FirstLine(errorMessage) ?? responseBody);
             }
+            else if (statusCode is 429 or 413)
+            {
+                // Từ chối lặp (spam / client lỗi): gộp tối đa 1 dòng / phút / nhóm + mã + đối tượng; bộ đếm vẫn đếm đủ
+                var who = userId?.ToString("N") ?? ip ?? "-";
+                LHT.Application.Common.LogThrottle.Shared.Warn(logger, $"api.rejected:{statusCode}:{Ops.RejectionCounter.AreaOf(context)}:{who}",
+                    "[API] {Method} {Path} -> {StatusCode} {Code} ({DurationMs}ms) | User={User} IP={Ip}",
+                    method, path, statusCode, Ops.RejectionCounter.CodeOf(context), sw.ElapsedMilliseconds, username ?? "guest", ip);
+            }
             else if (statusCode >= 400)
             {
-                logger.LogWarning("[API] {Method} {Path} -> {StatusCode} ({DurationMs}ms) | User={User} IP={Ip}",
-                    method, path, statusCode, sw.ElapsedMilliseconds, username ?? "guest", ip);
+                logger.LogWarning("[API] {Method} {Path} -> {StatusCode} {Code} ({DurationMs}ms) | User={User} IP={Ip}",
+                    method, path, statusCode, Ops.RejectionCounter.CodeOf(context), sw.ElapsedMilliseconds, username ?? "guest", ip);
             }
             else
             {
                 logger.LogInformation("[API] {Method} {Path} -> {StatusCode} ({DurationMs}ms) | User={User} IP={Ip}",
                     method, path, statusCode, sw.ElapsedMilliseconds, username ?? "guest", ip);
             }
+
+            if (!isClientAborted) rejections?.Count(context, statusCode, DateTimeOffset.UtcNow);
 
             // Đưa vào hàng đợi ghi database bất đồng bộ
             var log = new ApiLog
@@ -167,6 +182,7 @@ public class ApiLoggingMiddleware(RequestDelegate next, IApiLogQueue queue, IOpt
                 RequestBody = requestBody,
                 ResponseBody = responseBody,
                 ErrorMessage = errorMessage,
+                CorrelationId = correlationId,
             };
 
             queue.Queue(log);
