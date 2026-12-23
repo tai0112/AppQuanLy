@@ -11,4 +11,30 @@ public static class ErrorCodes
     public const string Conflict = "CONFLICT";
     /// <summary>Tạm thời không xử lý được (VD không lấy được khoá) — thử lại sau, dữ liệu chưa bị ghi.</summary>
     public const string Busy = "BUSY";
+
+    // ── Giới hạn tài nguyên (P0.1 / P0.2). Mã ổn định cho client; xem docs/security/HANDOVER.md.
+    /// <summary>413 — toàn bộ request vượt trần byte của endpoint (kể cả request chunked không có Content-Length).</summary>
+    public const string PayloadTooLarge = "PAYLOAD_TOO_LARGE";
+    /// <summary>413 — một tệp vượt trần byte cho ảnh mới.</summary>
+    public const string FileTooLarge = "FILE_TOO_LARGE";
+    /// <summary>415 — kiểu nội dung / định dạng ảnh không hỗ trợ.</summary>
+    public const string UnsupportedMediaType = "UNSUPPORTED_MEDIA_TYPE";
+    /// <summary>422 — tệp hỏng, không giải mã được hoặc chữ ký không khớp định dạng thật.</summary>
+    public const string FileInvalid = "FILE_INVALID";
+    /// <summary>422 — ảnh vượt trần kích thước / điểm ảnh / số khung / thời gian xử lý.</summary>
+    public const string ImageTooComplex = "IMAGE_TOO_COMPLEX";
+    /// <summary>422 — quá số tệp cho phép trong một request.</summary>
+    public const string TooManyFiles = "TOO_MANY_FILES";
+    /// <summary>422 — hết dung lượng lưu trữ cá nhân (chỉ gửi lại sau khi giải phóng chỗ).</summary>
+    public const string StorageQuotaExceeded = "STORAGE_QUOTA_EXCEEDED";
+    /// <summary>429 — hết hạn mức ảnh / byte trong ngày Việt Nam; Retry-After = tới 0 giờ ngày sau.</summary>
+    public const string DailyQuotaExceeded = "DAILY_QUOTA_EXCEEDED";
+    /// <summary>429 — gửi quá nhanh (cửa sổ trượt theo tài khoản).</summary>
+    public const string RateLimited = "RATE_LIMITED";
+    /// <summary>429 — quá số thao tác đang xử lý đồng thời của tài khoản.</summary>
+    public const string TooManyConcurrent = "TOO_MANY_CONCURRENT";
+    /// <summary>429 — cùng Id tệp đang được tải lên ở request khác; gửi lại sau sẽ nhận kết quả cũ.</summary>
+    public const string UploadInProgress = "UPLOAD_IN_PROGRESS";
+    /// <summary>503 — kho lưu / vùng tạm / số dư hạn mức tạm thời không xác định → tạm dừng ghi, đọc vẫn chạy.</summary>
+    public const string StorageUnavailable = "STORAGE_UNAVAILABLE";
 }

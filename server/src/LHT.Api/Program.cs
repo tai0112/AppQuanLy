@@ -96,6 +96,14 @@ if (!Path.IsPathRooted(appUpdateOptions.Root)) appUpdateOptions.Root = Path.Comb
 builder.Services.AddSingleton(appUpdateOptions);
 builder.Services.AddSingleton<LHT.Application.Features.AppUpdates.AndroidReleaseService>();
 
+// Giới hạn tài nguyên (P0.1): chính sách theo endpoint (RequestLimits:Policies) + ngưỡng upload ảnh (Uploads) — kiểm tra khi khởi động.
+// Bộ đếm tần suất / đồng thời trong RAM TỪNG tiến trình; hạn mức lưu trữ / ngày bền trong SQL Server.
+builder.Services.AddOptions<LHT.Api.Common.Limits.RequestLimitOptions>().Bind(config.GetSection(LHT.Api.Common.Limits.RequestLimitOptions.Section)).ValidateOnStart();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<LHT.Api.Common.Limits.RequestLimitOptions>, LHT.Api.Common.Limits.RequestLimitDefaults>();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Api.Common.Limits.RequestLimitOptions>, LHT.Api.Common.Limits.RequestLimitOptionsValidator>();
+builder.Services.AddSingleton<LHT.Api.Common.Limits.SlidingWindowLimiter>();
+builder.Services.AddSingleton<LHT.Api.Common.Limits.ConcurrencyGate>();
+
 // Xác thực JWT (dùng cho cả REST và SignalR)
 var jwtKey = config["Jwt:Key"];
 if (string.IsNullOrWhiteSpace(jwtKey)) throw new InvalidOperationException("Thiếu cấu hình Jwt:Key");
@@ -143,6 +151,14 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 builder.Services.AddControllers()
     .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = ctx =>
     {
+        // Body vượt trần chính sách (đọc form / JSON dở dang) → 413 thay vì lỗi bind 422
+        if (ctx.HttpContext.Items.ContainsKey(LHT.Api.Common.Limits.RequestLimitMiddleware.BodyLimitHitKey))
+        {
+            var policy = ctx.HttpContext.GetEndpoint()?.Metadata.GetMetadata<LHT.Api.Common.Limits.RequestPolicyAttribute>()?.Name;
+            var limit = policy is null ? 0 : ctx.HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<LHT.Api.Common.Limits.RequestLimitOptions>>().CurrentValue.Policies[policy].MaxBodyBytes;
+            var tooLarge = LHT.Api.Common.Limits.RequestLimitMiddleware.TooLarge(limit);
+            return new Microsoft.AspNetCore.Mvc.ObjectResult(LHT.Application.Common.ApiResponse<object>.Fail(tooLarge.Code, tooLarge.Message, tooLarge.Details)) { StatusCode = 413 };
+        }
         var errors = ctx.ModelState.Where(x => x.Value?.Errors.Count > 0)
             .ToDictionary(x => x.Key, x => x.Value!.Errors.First().ErrorMessage);
         return new Microsoft.AspNetCore.Mvc.UnprocessableEntityObjectResult(
@@ -195,6 +211,8 @@ app.UseStaticFiles();
 
 app.UseAuthentication();
 app.UseAuthorization();
+// Chính sách giới hạn theo endpoint: sau phân quyền (biết User ID), trước khi MVC đọc form / bind DTO
+app.UseMiddleware<LHT.Api.Common.Limits.RequestLimitMiddleware>();
 
 app.MapControllers();
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
