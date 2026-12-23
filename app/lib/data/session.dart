@@ -233,7 +233,7 @@ class Session extends ChangeNotifier {
           await sync.sync();
         }
       } catch (_) {}
-      final left = sync.pending;
+      final left = sync.pendingForLogout;
       if (left > 0) return left;
     }
     try {

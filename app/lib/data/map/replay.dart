@@ -94,7 +94,21 @@ class ReplayModel {
       }
       all.add(ReplayEvent(t.id, e.f.at(t), v, c?.lat, c?.lng));
     }
-    all.sort((a, b) => a.at != b.at ? a.at.compareTo(b.at) : a.id.compareTo(b.id));
+    return assemble(all, cov, from: p.from, to: p.actualTo, unit: unit, day: day);
+  }
+
+  /// Dựng phát lại từ danh sách khoản đã quy đổi [events] cho khoảng [from, to) (Map V4: chuyến đi — khoản đặt trước nằm trước
+  /// [from] được tính vào bước đầu, khoản không phải nơi đã đến truyền toạ độ null để chỉ vào tổng luỹ kế).
+  static ReplayModel assemble(
+    List<ReplayEvent> events,
+    Coverage cov, {
+    required DateTime from,
+    required DateTime to,
+    ReplayUnit unit = ReplayUnit.day,
+    DateTime? day,
+  }) {
+    final all = [...events]..sort((a, b) => a.at != b.at ? a.at.compareTo(b.at) : a.id.compareTo(b.id));
+    final p = (from: from, actualTo: to);
     if (unit == ReplayUnit.hour) {
       final last = all.isEmpty ? p.from : all.last.at;
       final d = day ?? DateTime(last.year, last.month, last.day);

@@ -267,6 +267,10 @@ class SyncEngine extends ChangeNotifier {
         store.outbox().where((o) => o.kind != 'message_failed').length;
   }
 
+  /// Số thay đổi chờ khi ĐĂNG XUẤT: như [pending] nhưng tính cả bảng [E.warnOnLogout] mà máy chủ cũ chưa nhận (chuyến đi) — đăng xuất
+  /// sẽ hỏi lại thay vì âm thầm xoá.
+  int get pendingForLogout => pending + store.dirtyCountOf(_unsupported.intersection(E.warnOnLogout));
+
   /// Đang có lượt đồng bộ chạy.
   bool get isRunning => _running;
 

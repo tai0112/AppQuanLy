@@ -57,6 +57,9 @@ class E {
   /// Map V2b — nơi quen + mẫu ghi nhanh (đồng bộ theo tài khoản; hồ sơ khách vẫn chỉ trên máy, không qua bảng này).
   static const favoritePlaces = 'favoritePlaces';
 
+  /// Map V4 — chuyến đi (liên kết ID giao dịch, không sao chép; đồng bộ theo tài khoản; khách chỉ trên máy, không qua bảng này).
+  static const trips = 'trips';
+
   /// Thứ tự đẩy lên server (bảng cha trước).
   static const pushOrder = [
     appSettings,
@@ -100,14 +103,19 @@ class E {
     rentalBills,
     rentalAllocations,
     favoritePlaces,
+    trips,
   ];
 
   /// Bảng mới mà máy chủ CŨ có thể chưa biết: bị từ chối "unknown_entity" thì giữ nguyên chờ đồng bộ (không bỏ sau 5 lần),
   /// không gửi lại trong phiên này và không tính là "còn thay đổi chờ gửi" khi đăng xuất.
-  static const optional = {favoritePlaces};
+  static const optional = {favoritePlaces, trips};
 
   /// Bảng có phiên bản máy chủ "revision" tăng theo mỗi lần ghi từ thiết bị (xem SyncService.Places.cs).
-  static const deviceRevisioned = {favoritePlaces};
+  static const deviceRevisioned = {favoritePlaces, trips};
+
+  /// Bảng [optional] mà máy chủ cũ chưa nhận: vẫn tính là "còn thay đổi chờ gửi" KHI ĐĂNG XUẤT (để hỏi người dùng trước khi xoá
+  /// dữ liệu máy — chuyến đi là dữ liệu người dùng tự tạo, không âm thầm mất).
+  static const warnOnLogout = {trips};
 
   /// Bảng nhà cho thuê (lỗi nghiệp vụ khi đồng bộ → giữ bản nháp, báo xung đột).
   static const rental = {
@@ -563,10 +571,10 @@ class LocalStore extends ChangeNotifier {
     if (reason == 'unknown_entity' && E.optional.contains(entity)) return;
     // Nơi quen đã bị máy khác sửa / xoá trước (phiên bản cũ hơn): lấy bản máy chủ, ghi lại tên để báo người dùng, kéo lại đầy đủ
     // (bản máy chủ có thể nằm trước cursor đã lưu nếu lần kéo trước bị bỏ qua vì bản máy đang chờ đẩy).
-    if (entity == E.favoritePlaces && reason == 'conflict') {
+    if ((entity == E.favoritePlaces || entity == E.trips) && reason == 'conflict') {
       final draft = _cache[entity]?[id];
       _dirty.delete(key);
-      if (draft != null) _logPlaceConflict(draft);
+      if (draft != null) _logPlaceConflict(draft, entity == E.trips ? tripConflictsKey : placeConflictsKey);
       _cache[entity]?.remove(id);
       _bump(entity);
       _records.delete(key);
@@ -667,15 +675,18 @@ class LocalStore extends ChangeNotifier {
   /// Danh sách nơi quen có thay đổi trên máy bị thay bằng bản mới hơn từ máy khác (tối đa 20 mục mới nhất).
   static const placeConflictsKey = 'map.places.conflicts';
 
-  void _logPlaceConflict(Map<String, dynamic> draft) {
+  /// Như [placeConflictsKey] cho chuyến đi (Map V4).
+  static const tripConflictsKey = 'map.trips.conflicts';
+
+  void _logPlaceConflict(Map<String, dynamic> draft, String key) {
     List list;
     try {
-      list = jsonDecode(meta(placeConflictsKey) ?? '[]') as List;
+      list = jsonDecode(meta(key) ?? '[]') as List;
     } catch (_) {
       list = [];
     }
     list.insert(0, {'id': draft['id'], 'name': draft['name'], 'at': DateTime.now().toUtc().toIso8601String()});
-    setMeta(placeConflictsKey, jsonEncode(list.take(20).toList()));
+    setMeta(key, jsonEncode(list.take(20).toList()));
   }
 
   /// Máy chủ đã nhận bản gửi với phiên bản [sent] → phiên bản máy chủ giờ là sent + 1 (bảng [E.deviceRevisioned]).
