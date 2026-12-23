@@ -8,8 +8,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Social;
 
-public class PostService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime, PostStreakService streaks)
+public class PostService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime, PostStreakService streaks,
+    Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null)
 {
+    private ContentLimitOptions Limits => ContentRules.Current(contentLimits);
+
     /// <summary>Bảng tin: bài của mình + bài bạn bè mình được phép xem (bỏ người chặn / bị chặn).</summary>
     public Task<CursorPage<PostDto>> FeedAsync(Guid me, DateTimeOffset? before, int limit, CancellationToken ct) => FeedAsync(me, before, null, limit, ct);
 
@@ -53,17 +56,19 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
     public async Task<PostDto> CreateAsync(Guid me, CreatePostRequest req, CancellationToken ct)
     {
         if (req.Id == Guid.Empty) throw AppException.Validation(new { id = "Bắt buộc" });
+        // Trần đầu vào (không truy vấn) TRƯỚC mọi thao tác CSDL — cùng quy tắc với sửa bài.
+        var input = CheckInput(req.Content, req.AudienceIds, req.TagIds, req.PhotoFileIds, req.Location, req.Feeling);
         var existing = await db.Set<Post>().AsNoTracking().IgnoreQueryFilters().FirstOrDefaultAsync(p => p.Id == req.Id, ct);
         if (existing is not null) return await ExistingAsync(me, existing, ct);
-        if (string.IsNullOrWhiteSpace(req.Content) && (req.PhotoFileIds?.Count ?? 0) == 0)
-            throw AppException.Validation(new { content = "Bài viết cần có nội dung hoặc ảnh" });
+        var photoIds = await CheckPhotosAsync(me, input.Photos, [], ct);
+        await CheckLinksAsync(me, req.EventId, req.JarId, ct);
 
         var blocked = await lookup.BlockedIdsAsync(me, ct);
         var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
         var post = new Post
         {
-            Id = req.Id, AuthorId = me, Content = req.Content?.Trim(), Visibility = req.Visibility,
-            EventId = req.EventId, JarId = req.JarId, Location = string.IsNullOrWhiteSpace(req.Location) ? null : req.Location.Trim(), Feeling = req.Feeling,
+            Id = req.Id, AuthorId = me, Content = input.Content, Visibility = req.Visibility,
+            EventId = req.EventId, JarId = req.JarId, Location = input.Location, Feeling = input.Feeling,
         };
         db.Set<Post>().Add(post);
 
@@ -76,8 +81,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
             db.Set<PostTag>().Add(new PostTag { Id = Guid.CreateVersion7(), PostId = post.Id, TaggedUserId = t });
 
         var order = 0;
-        var myFiles = await db.Set<StoredFile>().Where(f => f.UserId == me && (req.PhotoFileIds ?? new List<Guid>()).Contains(f.Id)).Select(f => f.Id).ToListAsync(ct);
-        foreach (var fid in (req.PhotoFileIds ?? []).Distinct().Where(myFiles.Contains))
+        foreach (var fid in photoIds)
             db.Set<Attachment>().Add(new Attachment
             {
                 Id = Guid.CreateVersion7(), UserId = me, OwnerType = AttachmentOwnerType.Post, OwnerId = post.Id, FileId = fid, SortOrder = order++,
@@ -125,17 +129,19 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
     /// </summary>
     public async Task<PostDto> UpdateAsync(Guid me, Guid postId, UpdatePostRequest req, CancellationToken ct)
     {
+        // Cùng kiểm tra với đăng bài; mọi kiểm tra chạy TRƯỚC khi đổi bất cứ gì → lỗi thì bài và ảnh cũ giữ nguyên.
+        var input = CheckInput(req.Content, req.AudienceIds, req.TagIds, req.PhotoFileIds, req.Location, req.Feeling);
         var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound("Bài viết không còn tồn tại");
         if (post.AuthorId != me) throw AppException.Forbidden();
-        if (string.IsNullOrWhiteSpace(req.Content) && (req.PhotoFileIds?.Count ?? 0) == 0)
-            throw AppException.Validation(new { content = "Bài viết cần có nội dung hoặc ảnh" });
+        var oldPhotos = await db.Set<Attachment>().Where(a => a.OwnerType == AttachmentOwnerType.Post && a.OwnerId == postId).ToListAsync(ct);
+        var keep = await CheckPhotosAsync(me, input.Photos, oldPhotos.Select(o => o.FileId).ToHashSet(), ct);
 
         var blocked = await lookup.BlockedIdsAsync(me, ct);
         var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
-        post.Content = req.Content?.Trim();
+        post.Content = input.Content;
         post.Visibility = req.Visibility;
-        post.Location = string.IsNullOrWhiteSpace(req.Location) ? null : req.Location.Trim();
-        post.Feeling = req.Feeling;
+        post.Location = input.Location;
+        post.Feeling = input.Feeling;
 
         // Người xem (bài "chọn người"): so khác biệt — giữ dòng còn dùng, bỏ dòng thừa, thêm dòng mới.
         var audience = req.Visibility == PostVisibility.Custom ? (req.AudienceIds ?? []).Where(friends.Contains).Distinct().ToList() : [];
@@ -152,11 +158,8 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         foreach (var t in newTags)
             db.Set<PostTag>().Add(new PostTag { Id = Guid.CreateVersion7(), PostId = postId, TaggedUserId = t });
 
-        // Ảnh: chỉ ảnh của chính mình; ảnh cũ bị bỏ thì gỡ khỏi bài (file vẫn còn trong kho), thứ tự theo danh sách gửi lên.
-        var reqPhotos = (req.PhotoFileIds ?? []).Distinct().ToList();
-        var oldPhotos = await db.Set<Attachment>().Where(a => a.OwnerType == AttachmentOwnerType.Post && a.OwnerId == postId).ToListAsync(ct);
-        var myFiles = await db.Set<StoredFile>().Where(f => f.UserId == me && reqPhotos.Contains(f.Id)).Select(f => f.Id).ToListAsync(ct);
-        var keep = reqPhotos.Where(id => myFiles.Contains(id) || oldPhotos.Any(o => o.FileId == id)).ToList();
+        // Ảnh: đã kiểm tra ở trên (ảnh của mình / đang gắn bài này, còn hiệu lực, tổng byte); ảnh cũ bị bỏ thì gỡ khỏi bài
+        // (file vẫn còn trong kho), thứ tự theo danh sách gửi lên.
         db.Set<Attachment>().RemoveRange(oldPhotos.Where(o => !keep.Contains(o.FileId)));
         var order = 0;
         foreach (var fid in keep)
@@ -169,10 +172,13 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
                     Id = Guid.CreateVersion7(), UserId = me, OwnerType = AttachmentOwnerType.Post, OwnerId = postId, FileId = fid, SortOrder = order++,
                 });
         }
-        await db.SaveChangesAsync(ct);
+        // Gửi lại đúng nội dung đã lưu (retry / hàng đợi đồng bộ): không ghi, không phát realtime / thông báo lần nữa.
+        var changed = db.ChangeTracker.HasChanges();
+        if (changed) await db.SaveChangesAsync(ct);
 
         var dto = (await MapAsync(me, [post], ct))[0];
-        // Chuỗi đăng bài: chỉ bài MỚI được lưu (gửi lại cùng Id ở nhánh trên không tính thêm); ngày theo giờ máy chủ ghi nhận
+        if (!changed) return dto;
+        // Chuỗi đăng bài được tính lại từ bảng bài viết (idempotent), chỉ sau khi ghi thành công
         await streaks.RefreshAfterPostChangeAsync(me, ct);
         var viewers = post.Visibility switch
         {
@@ -353,9 +359,14 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
                 return new CommentDto(dup.Id, postId, await lookup.UserAsync(me, ct), dup.ParentId, dup.Content, dup.CreatedAt);
             }
         }
-        var post = await EnsureVisibleAsync(me, postId, ct);
         if (string.IsNullOrWhiteSpace(req.Content)) throw AppException.Validation(new { content = "Bình luận trống" });
-        var c = new Comment { Id = req.Id ?? Guid.CreateVersion7(), PostId = postId, AuthorId = me, ParentId = req.ParentId, Content = req.Content.Trim() };
+        var text = req.Content.Trim();
+        ContentRules.MaxChars(text, Limits.CommentMaxChars, "content", "Bình luận");
+        var post = await EnsureVisibleAsync(me, postId, ct);
+        // Trả lời bình luận: bình luận gốc phải thuộc cùng bài (không gắn vào bài khác / bình luận đã xoá)
+        if (req.ParentId is { } parentId && !await db.Set<Comment>().AnyAsync(x => x.Id == parentId && x.PostId == postId, ct))
+            throw AppException.Validation(new { parentId = "Bình luận được trả lời không thuộc bài viết này" });
+        var c = new Comment { Id = req.Id ?? Guid.CreateVersion7(), PostId = postId, AuthorId = me, ParentId = req.ParentId, Content = text };
         db.Set<Comment>().Add(c);
         db.Entry(post).State = EntityState.Unchanged; // đếm bằng câu lệnh nguyên tử bên dưới, không ghi đè số cũ
         try
@@ -375,6 +386,79 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         await notifications.NotifyAsync(post.AuthorId, NotificationType.NewComment, me, "Bình luận mới",
             $"{author.DisplayName}: {c.Content}", new { postId }, ct);
         return dto;
+    }
+
+    private sealed record PostInput(string? Content, List<Guid> Photos, string? Location, string? Feeling);
+
+    /// <summary>
+    /// Kiểm tra KHÔNG truy vấn, dùng chung cho đăng / sửa: số phần tử của từng danh sách (TÍNH CẢ Id TRÙNG), độ dài hiển thị của
+    /// nội dung / địa điểm / cảm xúc, bài không rỗng. Trả dữ liệu đã chuẩn hoá (trim, ảnh bỏ trùng giữ thứ tự).
+    /// </summary>
+    private PostInput CheckInput(string? content, List<Guid>? audience, List<Guid>? tags, List<Guid>? photos, string? location, string? feeling)
+    {
+        var o = Limits;
+        ContentRules.MaxItems(photos, o.PostMaxPhotos, "photoFileIds", "Ảnh của bài viết", ErrorCodes.TooManyFiles);
+        ContentRules.MaxItems(audience, o.PostMaxAudience, "audienceIds", "Danh sách người xem");
+        ContentRules.MaxItems(tags, o.PostMaxTags, "tagIds", "Danh sách gắn thẻ");
+        var text = string.IsNullOrWhiteSpace(content) ? null : content.Trim();
+        ContentRules.MaxChars(text, o.PostMaxChars, "content", "Bài viết");
+        var loc = string.IsNullOrWhiteSpace(location) ? null : location.Trim();
+        ContentRules.MaxChars(loc, o.PostLocationMaxChars, "location", "Địa điểm");
+        if (loc is { Length: > ContentLimitOptions.LocationColumnLength })
+            throw new LimitException(ErrorCodes.ContentTooLong, "Địa điểm quá dài", 422, "location", ContentLimitOptions.LocationColumnLength, "utf16", retryable: false);
+        var feel = string.IsNullOrWhiteSpace(feeling) ? null : feeling.Trim();
+        ContentRules.MaxChars(feel, o.PostFeelingMaxChars, "feeling", "Cảm xúc");
+        if (feel is { Length: > ContentLimitOptions.FeelingColumnLength })
+            throw new LimitException(ErrorCodes.ContentTooLong, "Cảm xúc quá dài", 422, "feeling", ContentLimitOptions.FeelingColumnLength, "utf16", retryable: false);
+        var ids = (photos ?? []).Distinct().ToList();
+        if (ids.Contains(Guid.Empty)) throw new LimitException(ErrorCodes.AttachmentInvalid, "Ảnh không hợp lệ", 422, "photoFileIds", retryable: false);
+        if (text is null && ids.Count == 0) throw AppException.Validation(new { content = "Bài viết cần có nội dung hoặc ảnh" });
+        return new PostInput(text, ids, loc, feel);
+    }
+
+    /// <summary>
+    /// Mọi ảnh phải tồn tại (bản ghi tệp còn hiệu lực, là ảnh) và thuộc người gửi — hoặc đang gắn chính bài này (sửa bài).
+    /// Ảnh đang tải lên dở (còn giữ chỗ) → 429 UPLOAD_IN_PROGRESS (gửi lại sau); ảnh không tồn tại / của người khác / đã xoá → 422
+    /// ATTACHMENT_INVALID cho CẢ bài (không âm thầm bỏ ảnh rồi đăng bài thiếu / rỗng). Tổng byte lấy từ CSDL ≤ PostMaxPhotoBytes.
+    /// </summary>
+    private async Task<List<Guid>> CheckPhotosAsync(Guid me, List<Guid> ids, HashSet<Guid> attachedToThisPost, CancellationToken ct)
+    {
+        if (ids.Count == 0) return ids;
+        var files = await db.Set<StoredFile>().AsNoTracking().Where(f => ids.Contains(f.Id))
+            .Select(f => new { f.Id, f.UserId, f.Size, f.MimeType }).ToListAsync(ct);
+        var ok = files.Where(f => (f.UserId == me || attachedToThisPost.Contains(f.Id)) && f.MimeType.StartsWith("image/")).ToDictionary(f => f.Id, f => f.Size);
+        var bad = ids.Where(id => !ok.ContainsKey(id)).ToList();
+        if (bad.Count > 0)
+        {
+            var known = files.Select(f => f.Id).ToHashSet();
+            var pending = bad.Where(id => !known.Contains(id)).ToList();
+            if (pending.Count == bad.Count &&
+                await db.Set<UploadReservation>().AsNoTracking().CountAsync(r => pending.Contains(r.Id) && r.UserId == me, ct) == pending.Count)
+                throw new LimitException(ErrorCodes.UploadInProgress, "Ảnh của bài viết đang được tải lên, vui lòng thử lại sau", 429, "photoFileIds", retryAfterSeconds: 2);
+            throw new LimitException(ErrorCodes.AttachmentInvalid, "Có ảnh không hợp lệ hoặc chưa tải lên xong; vui lòng chọn lại ảnh", 422, "photoFileIds", retryable: false);
+        }
+        var total = ok.Values.Sum();
+        if (total > Limits.PostMaxPhotoBytes)
+            throw new LimitException(ErrorCodes.AttachmentsTooLarge, $"Tổng dung lượng ảnh của bài viết tối đa {Limits.PostMaxPhotoBytes / (1024 * 1024)} MB", 422,
+                "photoFileIds", Limits.PostMaxPhotoBytes, "bytes", retryable: false);
+        return ids;
+    }
+
+    /// <summary>
+    /// Lịch trình / hũ gắn kèm bài: nếu đã có trên máy chủ thì phải là của mình (lịch trình: chủ hoặc người tham gia chưa từ chối) —
+    /// tránh gắn lịch trình của người khác để lộ tiêu đề / địa điểm / ảnh bìa cho người xem bài. Chưa có (đang chờ đồng bộ) → giữ như cũ.
+    /// </summary>
+    private async Task CheckLinksAsync(Guid me, Guid? eventId, Guid? jarId, CancellationToken ct)
+    {
+        if (eventId is { } eid)
+        {
+            var ev = await db.Set<Event>().IgnoreQueryFilters().AsNoTracking().Where(e => e.Id == eid).Select(e => new { e.UserId }).FirstOrDefaultAsync(ct);
+            if (ev is not null && ev.UserId != me &&
+                !await db.Set<EventParticipant>().AnyAsync(p => p.EventId == eid && p.ParticipantUserId == me && p.Status != ParticipantStatus.Declined, ct))
+                throw AppException.Validation(new { eventId = "Không thể gắn lịch trình này" });
+        }
+        if (jarId is { } jid && await db.Set<SavingsJar>().IgnoreQueryFilters().AsNoTracking().AnyAsync(j => j.Id == jid && j.UserId != me, ct))
+            throw AppException.Validation(new { jarId = "Không thể gắn hũ này" });
     }
 
     /// <summary>

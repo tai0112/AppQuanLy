@@ -38,6 +38,40 @@ public sealed class SlidingWindowLimiter(TimeProvider clock)
         }
     }
 
+    /// <summary>
+    /// Nhiều cửa sổ cho cùng một lượt (vd 60 / phút và 5 / giây): chỉ ghi nhận khi TẤT CẢ còn chỗ (không tiêu suất cửa sổ này khi
+    /// cửa sổ kia từ chối). retryAfter = lâu nhất trong các cửa sổ đang đầy.
+    /// </summary>
+    public bool TryAcquireAll(IReadOnlyList<(string Key, int Limit, TimeSpan Window)> windows, out TimeSpan retryAfter)
+    {
+        retryAfter = TimeSpan.Zero;
+        var now = clock.GetUtcNow();
+        lock (_gate)
+        {
+            var maxWindow = windows.Count == 0 ? TimeSpan.Zero : windows.Max(w => w.Window);
+            Sweep(now, maxWindow);
+            var blocked = false;
+            var states = new List<(Window W, int Limit)>(windows.Count);
+            foreach (var (key, limit, window) in windows)
+            {
+                if (limit <= 0) continue;
+                if (!_windows.TryGetValue(key, out var w)) _windows[key] = w = new Window();
+                while (w.Hits.Count > 0 && now - w.Hits.Peek() >= window) w.Hits.Dequeue();
+                w.LastSeen = now;
+                if (w.Hits.Count >= limit)
+                {
+                    blocked = true;
+                    var wait = w.Hits.ElementAt(w.Hits.Count - limit) + window - now;
+                    if (wait > retryAfter) retryAfter = wait;
+                }
+                states.Add((w, limit));
+            }
+            if (blocked) return false;
+            foreach (var (w, _) in states) w.Hits.Enqueue(now);
+            return true;
+        }
+    }
+
     public int TrackedKeys { get { lock (_gate) return _windows.Count; } }
 
     private void Sweep(DateTimeOffset now, TimeSpan window)

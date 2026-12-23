@@ -15,6 +15,8 @@ namespace LHT.Api.Common.Limits;
 public sealed class RequestLimitMiddleware(RequestDelegate next, IOptionsMonitor<RequestLimitOptions> options, SlidingWindowLimiter rate,
     ConcurrencyGate gate, ILogger<RequestLimitMiddleware> log)
 {
+    private readonly RequestLimitGuard _guard = new(options, rate);
+
     /// <summary>HttpContext.Items: body đã vượt trần (để chuyển lỗi bind form / JSON thành 413 thay vì 422).</summary>
     public const string BodyLimitHitKey = "LHT.BodyLimitHit";
 
@@ -29,14 +31,13 @@ public sealed class RequestLimitMiddleware(RequestDelegate next, IOptionsMonitor
         if (!options.CurrentValue.Policies.TryGetValue(attr.Name, out var p))
             throw new InvalidOperationException($"Thiếu chính sách giới hạn {attr.Name}");
 
-        var who = context.User.FindFirst("sub")?.Value is { Length: > 0 } sub ? $"u:{sub}" : $"ip:{context.Connection.RemoteIpAddress}";
+        var who = RequestLimitGuard.Who(context.User, context.Connection.RemoteIpAddress?.ToString());
         var key = $"{attr.Name}|{who}";
 
-        if (!rate.TryAcquire(key, p.PermitLimit, TimeSpan.FromSeconds(p.WindowSeconds), out var wait))
+        if (_guard.TryAcquire(attr.Name, who) is { } limited)
         {
-            var s = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds));
             log.LogInformation("Giới hạn tần suất {Policy}: {Who}", attr.Name, who);
-            await WriteAsync(context, new LimitException(ErrorCodes.RateLimited, "Thao tác quá nhanh, vui lòng thử lại sau", 429, null, p.PermitLimit, $"requests/{p.WindowSeconds}s", s));
+            await WriteAsync(context, limited);
             return;
         }
         if (!gate.TryEnter(key, p.ConcurrencyLimit))

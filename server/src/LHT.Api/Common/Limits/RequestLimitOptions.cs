@@ -20,6 +20,19 @@ public sealed class RequestLimitOptions
     {
         // P0.2: 1 ảnh / request, 6 MiB toàn request (5 MiB ảnh + chỗ cho multipart), 20 lượt / phút, 3 đang xử lý
         [RequestPolicies.FilesUpload] = new() { PermitLimit = 20, WindowSeconds = 60, ConcurrencyLimit = 3, MaxBodyBytes = 6 * 1024 * 1024 },
+        // P0.3: đăng + sửa bài dùng CHUNG 5 lượt / phút, JSON ≤ 128 KiB
+        [RequestPolicies.PostsWrite] = new() { PermitLimit = 5, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 128 * 1024 },
+        // Bình luận (gồm cả sửa nếu sau này có): 20 / phút; 1.000 ký tự ≤ 12 KiB kể cả JSON escape \uXXXX → trần 16 KiB
+        [RequestPolicies.CommentsWrite] = new() { PermitLimit = 20, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 16 * 1024 },
+        // Gửi tin (văn bản, ảnh, trả lời, chuyển tiếp): 60 / phút VÀ 5 / giây, JSON ≤ 32 KiB
+        [RequestPolicies.ChatSend] = new() { PermitLimit = 60, WindowSeconds = 60, BurstLimit = 5, BurstWindowSeconds = 1, ConcurrencyLimit = 4, MaxBodyBytes = 32 * 1024 },
+        // Chuyển tiếp: thêm 10 / phút (áp sau khi đọc body, vẫn tính vào chat.send)
+        [RequestPolicies.ChatForward] = new() { PermitLimit = 10, WindowSeconds = 60, MaxBodyBytes = 32 * 1024 },
+        // Cảm xúc (bài viết + tin nhắn, dùng chung): 30 / phút
+        [RequestPolicies.Reactions] = new() { PermitLimit = 30, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 4 * 1024 },
+        // SignalR /hubs/chat: "đang gõ" 2 / giây (vượt → bỏ lặng lẽ, không ngắt kết nối); vào phòng 60 / phút
+        [RequestPolicies.ChatTyping] = new() { PermitLimit = 2, WindowSeconds = 1, MaxBodyBytes = 4 * 1024 },
+        [RequestPolicies.ChatJoin] = new() { PermitLimit = 60, WindowSeconds = 60, MaxBodyBytes = 4 * 1024 },
     };
 }
 
@@ -28,6 +41,10 @@ public sealed class RequestPolicyOptions
     /// <summary>Số request tối đa trong cửa sổ trượt <see cref="WindowSeconds"/> (0 = không giới hạn tần suất).</summary>
     public int PermitLimit { get; set; }
     public int WindowSeconds { get; set; } = 60;
+
+    /// <summary>Cửa sổ thứ hai (ngắn, chống dồn dập) — vd 5 / 1 giây cho gửi tin. 0 = tắt. Cả hai cửa sổ phải còn chỗ thì lượt mới được tính.</summary>
+    public int BurstLimit { get; set; }
+    public int BurstWindowSeconds { get; set; } = 1;
 
     /// <summary>Số request đang xử lý cùng lúc tối đa của một tài khoản (0 = không giới hạn).</summary>
     public int ConcurrencyLimit { get; set; }
@@ -39,6 +56,13 @@ public sealed class RequestPolicyOptions
 public static class RequestPolicies
 {
     public const string FilesUpload = "files.upload";
+    public const string PostsWrite = "posts.write";
+    public const string CommentsWrite = "comments.write";
+    public const string ChatSend = "chat.send";
+    public const string ChatForward = "chat.forward";
+    public const string Reactions = "reactions";
+    public const string ChatTyping = "chat.typing";
+    public const string ChatJoin = "chat.join";
 }
 
 /// <summary>Bổ sung chính sách mặc định còn thiếu sau khi bind cấu hình.</summary>
@@ -49,7 +73,11 @@ public sealed class RequestLimitDefaults : IPostConfigureOptions<RequestLimitOpt
         o.Policies = new Dictionary<string, RequestPolicyOptions>(o.Policies ?? new(), StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in RequestLimitOptions.Defaults)
             if (!o.Policies.ContainsKey(k))
-                o.Policies[k] = new RequestPolicyOptions { PermitLimit = v.PermitLimit, WindowSeconds = v.WindowSeconds, ConcurrencyLimit = v.ConcurrencyLimit, MaxBodyBytes = v.MaxBodyBytes };
+                o.Policies[k] = new RequestPolicyOptions
+                {
+                    PermitLimit = v.PermitLimit, WindowSeconds = v.WindowSeconds, BurstLimit = v.BurstLimit, BurstWindowSeconds = v.BurstWindowSeconds,
+                    ConcurrencyLimit = v.ConcurrencyLimit, MaxBodyBytes = v.MaxBodyBytes,
+                };
     }
 }
 
@@ -65,6 +93,8 @@ public sealed class RequestLimitOptionsValidator : IValidateOptions<RequestLimit
             if (p is null) { e.Add($"RequestLimits:Policies:{k} rỗng"); continue; }
             if (p.PermitLimit is < 0 or > 100_000) e.Add($"RequestLimits:Policies:{k}:PermitLimit phải trong [0, 100000]");
             if (p.WindowSeconds is < 1 or > 86_400) e.Add($"RequestLimits:Policies:{k}:WindowSeconds phải trong [1, 86400]");
+            if (p.BurstLimit is < 0 or > 100_000) e.Add($"RequestLimits:Policies:{k}:BurstLimit phải trong [0, 100000]");
+            if (p.BurstWindowSeconds is < 1 or > 86_400) e.Add($"RequestLimits:Policies:{k}:BurstWindowSeconds phải trong [1, 86400]");
             if (p.ConcurrencyLimit is < 0 or > 1_000) e.Add($"RequestLimits:Policies:{k}:ConcurrencyLimit phải trong [0, 1000]");
             if (p.MaxBodyBytes is < 1024 or > 1024L * 1024 * 1024) e.Add($"RequestLimits:Policies:{k}:MaxBodyBytes phải trong [1 KiB, 1 GiB]");
         }

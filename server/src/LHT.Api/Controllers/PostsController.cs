@@ -1,4 +1,5 @@
 using LHT.Api.Common;
+using LHT.Api.Common.Limits;
 using LHT.Application.Common;
 using LHT.Application.Features;
 using LHT.Application.Features.Permissions;
@@ -39,11 +40,12 @@ public class PostsController(PostService posts, PostStreakService streaks) : Bas
     public async Task<ActionResult<ApiResponse<PostDto>>> Get(Guid id, CancellationToken ct)
         => OkResponse(await posts.GetAsync(CurrentUserId, id, ct));
 
-    [HttpPost]
+    /// <summary>Đăng bài: chính sách posts.write (5 / phút dùng chung với sửa bài, JSON ≤ 128 KiB) + kiểm tra nội dung ở PostService.</summary>
+    [HttpPost, RequestPolicy(RequestPolicies.PostsWrite)]
     public async Task<ActionResult<ApiResponse<PostDto>>> Create(CreatePostRequest req, CancellationToken ct)
         => OkResponse(await posts.CreateAsync(CurrentUserId, req, ct));
 
-    [HttpPut("{id:guid}")]
+    [HttpPut("{id:guid}"), RequestPolicy(RequestPolicies.PostsWrite)]
     public async Task<ActionResult<ApiResponse<PostDto>>> Update(Guid id, UpdatePostRequest req, CancellationToken ct)
         => OkResponse(await posts.UpdateAsync(CurrentUserId, id, req, ct));
 
@@ -54,11 +56,11 @@ public class PostsController(PostService posts, PostStreakService streaks) : Bas
         return OkResponse(true);
     }
 
-    [HttpPost("{id:guid}/reactions")]
+    [HttpPost("{id:guid}/reactions"), RequestPolicy(RequestPolicies.Reactions)]
     public async Task<ActionResult<ApiResponse<PostDto>>> React(Guid id, ReactRequest req, CancellationToken ct)
         => OkResponse(await posts.ReactAsync(CurrentUserId, id, req.Kind, ct));
 
-    [HttpDelete("{id:guid}/reactions")]
+    [HttpDelete("{id:guid}/reactions"), RequestPolicy(RequestPolicies.Reactions)]
     public async Task<ActionResult<ApiResponse<PostDto>>> Unreact(Guid id, CancellationToken ct)
         => OkResponse(await posts.ReactAsync(CurrentUserId, id, null, ct));
 
@@ -72,7 +74,7 @@ public class PostsController(PostService posts, PostStreakService streaks) : Bas
     public async Task<ActionResult<ApiResponse<List<CommentDto>>>> Comments(Guid id, CancellationToken ct)
         => OkResponse(await posts.CommentsAsync(CurrentUserId, id, ct));
 
-    [HttpPost("{id:guid}/comments")]
+    [HttpPost("{id:guid}/comments"), RequestPolicy(RequestPolicies.CommentsWrite)]
     public async Task<ActionResult<ApiResponse<CommentDto>>> Comment(Guid id, CreateCommentRequest req, CancellationToken ct)
         => OkResponse(await posts.AddCommentAsync(CurrentUserId, id, req, ct));
 }

@@ -37,4 +37,14 @@ public static class ErrorCodes
     public const string UploadInProgress = "UPLOAD_IN_PROGRESS";
     /// <summary>503 — kho lưu / vùng tạm / số dư hạn mức tạm thời không xác định → tạm dừng ghi, đọc vẫn chạy.</summary>
     public const string StorageUnavailable = "STORAGE_UNAVAILABLE";
+
+    // ── Nội dung (P0.3). Xem docs/security/HANDOVER.md mục P0.3.
+    /// <summary>422 — văn bản vượt số ký tự hiển thị (grapheme cluster) cho phép; details.field = tên trường.</summary>
+    public const string ContentTooLong = "CONTENT_TOO_LONG";
+    /// <summary>422 — danh sách đầu vào (người xem, gắn thẻ…) vượt số phần tử cho phép, tính cả Id trùng.</summary>
+    public const string TooManyItems = "TOO_MANY_ITEMS";
+    /// <summary>422 — ảnh đính kèm không tồn tại / không thuộc người gửi / đã xoá (không phân biệt để không lộ ảnh của người khác).</summary>
+    public const string AttachmentInvalid = "ATTACHMENT_INVALID";
+    /// <summary>422 — tổng dung lượng ảnh của một bài vượt trần (tính từ dung lượng đã lưu trong CSDL).</summary>
+    public const string AttachmentsTooLarge = "ATTACHMENTS_TOO_LARGE";
 }
