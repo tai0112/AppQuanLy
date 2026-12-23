@@ -144,9 +144,7 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
         if (categoryId is { } catId && !await db.Set<Category>().AnyAsync(c => c.Id == catId && c.UserId == uid, ct)) categoryId = null;
 
         var note = tpl.TryGetProperty("note", out var noteEl) && noteEl.ValueKind == JsonValueKind.String ? noteEl.GetString() : null;
-        var location = tpl.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.String ? locEl.GetString() : null;
-        double? latitude = tpl.TryGetProperty("latitude", out var latEl) && latEl.ValueKind == JsonValueKind.Number && latEl.TryGetDouble(out var latVal) ? latVal : null;
-        double? longitude = tpl.TryGetProperty("longitude", out var lngEl) && lngEl.ValueKind == JsonValueKind.Number && lngEl.TryGetDouble(out var lngVal) ? lngVal : null;
+        var (location, latitude, longitude) = TemplateLocation(tpl);
 
         var created = 0;
         var due = rule.NextRunAt;
@@ -203,6 +201,31 @@ public sealed class RecurringRuleWorker(IServiceScopeFactory scopeFactory, ILogg
             await db.SaveChangesAsync(ct);
         }
         return created;
+    }
+
+    /// <summary>
+    /// Map V2b — địa điểm cố định của mẫu, CÙNG quy tắc với app (<c>recurringTemplateLocation</c> trong app/lib/data/logic.dart; fixture chung
+    /// tests/LHT.Tests/Fixtures/recurring_location_parity.json). Mẫu chỉ có địa điểm khi người dùng chủ động gắn; kỳ sinh ra mang đúng địa điểm đó.
+    /// Tên cắt khoảng trắng (rỗng → không tên). Toạ độ (số hoặc chuỗi số) chỉ khi đủ hai trục, hữu hạn, trong −90…90 / −180…180 và khác (0,0);
+    /// sai thì bỏ toạ độ, giữ tên. Không sửa giao dịch đã sinh trước đây.
+    /// </summary>
+    public static (string? Location, double? Latitude, double? Longitude) TemplateLocation(JsonElement tpl)
+    {
+        string? name = tpl.ValueKind == JsonValueKind.Object && tpl.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.String
+            ? locEl.GetString()!.Trim() : null;
+        if (string.IsNullOrEmpty(name)) name = null;
+        static double? Read(JsonElement t, string key)
+        {
+            if (t.ValueKind != JsonValueKind.Object || !t.TryGetProperty(key, out var el)) return null;
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d)) return d;
+            if (el.ValueKind == JsonValueKind.String && el.GetString() is { } s && !string.IsNullOrWhiteSpace(s))
+                return double.TryParse(s.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var p) ? p : double.NaN;
+            return null;
+        }
+        var lat = Read(tpl, "latitude");
+        var lng = Read(tpl, "longitude");
+        var ok = lat is { } a && lng is { } b && double.IsFinite(a) && double.IsFinite(b) && a is >= -90 and <= 90 && b is >= -180 and <= 180 && !(a == 0 && b == 0);
+        return ok ? (name, lat, lng) : (name, null, null);
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../core/format.dart';
 import 'important_dates.dart';
 import 'local_store.dart';
+import 'map/coords.dart';
 import 'models.dart';
 import 'net_worth.dart';
 
@@ -1209,11 +1210,45 @@ String? recurringPendingReason(Finance f, RecurringRule rule, {DateTime? now}) {
     'accountName': acc.name,
     'occurredAt': toIso8601WithOffset(when),
     'note': (rule.note?.isNotEmpty == true) ? rule.note : rule.name,
+    ...recurringOccurrenceLocation(rule.template),
     'recurringRuleId': rule.id,
   });
   store.put(E.recurringRules, {...rule.m, 'nextRunAt': toIso8601WithOffset(next)});
   return (error: null, txId: txId);
 }
+
+/// Địa điểm cố định của mẫu định kỳ (Map V2b) — CÙNG quy tắc với `RecurringRuleWorker.TemplateLocation` phía máy chủ
+/// (fixture chung: server/tests/LHT.Tests/Fixtures/recurring_location_parity.json):
+/// - Mẫu chỉ có địa điểm khi người dùng chủ động bật "Gắn địa điểm này cho các kỳ sau" (vị trí tự lấy lúc tạo không vào mẫu).
+/// - Kỳ sinh ra (trên máy hay máy chủ) mang đúng địa điểm đó: tên cắt khoảng trắng (rỗng → không tên); toạ độ chỉ khi đủ hai trục,
+///   hữu hạn, trong phạm vi và khác (0,0) — sai thì bỏ toạ độ, giữ tên. Không sửa giao dịch đã sinh trước đây.
+class TemplateLocation {
+  const TemplateLocation(this.location, this.latitude, this.longitude);
+  final String? location;
+  final double? latitude, longitude;
+  bool get hasAny => location != null || latitude != null;
+
+  /// Các trường ghi vào mẫu / kỳ sinh ra (rỗng khi mẫu không có địa điểm).
+  Map<String, dynamic> toTemplate() => {'location': ?location, 'latitude': ?latitude, 'longitude': ?longitude};
+}
+
+TemplateLocation recurringTemplateLocation(Map<String, dynamic> tpl) {
+  final raw = tpl['location'];
+  final c = normalizeCoord(tpl['latitude'], tpl['longitude']);
+  final ok = c.issue == CoordIssue.ok;
+  return TemplateLocation(raw is String && raw.trim().isNotEmpty ? raw.trim() : null, ok ? c.lat : null, ok ? c.lng : null);
+}
+
+/// Giao dịch (giá trị đang hiển thị) mang đúng địa điểm của mẫu → nhãn "Theo mẫu định kỳ". Mẫu không có địa điểm → false.
+bool matchesTemplateLocation(Map<String, dynamic> tpl, String? location, double? latitude, double? longitude) {
+  final l = recurringTemplateLocation(tpl);
+  if (!l.hasAny) return false;
+  final name = location?.trim();
+  return l.location == ((name == null || name.isEmpty) ? null : name) && l.latitude == latitude && l.longitude == longitude;
+}
+
+/// Các trường địa điểm ghi vào kỳ sinh ra từ mẫu (rỗng khi mẫu không có địa điểm).
+Map<String, dynamic> recurringOccurrenceLocation(Map<String, dynamic> tpl) => recurringTemplateLocation(tpl).toTemplate();
 
 int runDueRecurringRules(LocalStore store, {DateTime? now}) {
   final current = now ?? DateTime.now();
@@ -1238,6 +1273,7 @@ int runDueRecurringRules(LocalStore store, {DateTime? now}) {
 
     final acc = accs[accountId]!;
     final cat = rule.categoryId != null ? cats[rule.categoryId] : null;
+    final place = recurringOccurrenceLocation(tpl);
     var guard = 0;
 
     final start = due;
@@ -1261,6 +1297,7 @@ int runDueRecurringRules(LocalStore store, {DateTime? now}) {
           'accountName': acc['name'],
           'occurredAt': toIso8601WithOffset(due),
           'note': (rule.note?.isNotEmpty == true) ? rule.note : rule.name,
+          ...place,
           'recurringRuleId': rule.id,
         }, notify: false);
         created++;

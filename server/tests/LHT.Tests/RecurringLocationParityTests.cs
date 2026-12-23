@@ -11,9 +11,9 @@ using Xunit;
 namespace LHT.Tests;
 
 /// <summary>
-/// Map V2a — GHI NHẬN sai khác (không sửa hành vi): máy chủ (RecurringRuleWorker) CHÉP location / latitude / longitude của mẫu
-/// vào giao dịch sinh ra, còn thiết bị (runDueRecurringRules trong app/lib/data/logic.dart) KHÔNG chép
-/// (xem app/test/recurring_location_parity_test.dart). Thống nhất quy tắc ở V2b.
+/// Map V2b — quy tắc địa điểm cố định của mẫu định kỳ đã THỐNG NHẤT giữa máy chủ (RecurringRuleWorker) và thiết bị
+/// (runDueRecurringRules trong app/lib/data/logic.dart). Cả hai đọc cùng fixture Fixtures/recurring_location_parity.json
+/// (app: app/test/recurring_location_parity_test.dart) và phải cho cùng kết quả. Giao dịch đã sinh trước đây không bị sửa.
 /// </summary>
 public sealed class RecurringLocationParityTests : IAsyncLifetime
 {
@@ -36,42 +36,87 @@ public sealed class RecurringLocationParityTests : IAsyncLifetime
         await db.Database.EnsureDeletedAsync();
     }
 
-    [Fact]
-    public async Task Server_CopiesTemplateLocation_IntoGeneratedTransaction()
+    internal static JsonElement Fixture()
+        => JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "recurring_location_parity.json"))).RootElement;
+
+    private static double? Num(JsonElement e, string key) => e.GetProperty(key).ValueKind == JsonValueKind.Null ? null : e.GetProperty(key).GetDouble();
+
+    private RecurringRuleWorker Worker(ServiceProvider sp) => new(sp.GetRequiredService<IServiceScopeFactory>(), NullLogger<RecurringRuleWorker>.Instance);
+
+    private ServiceProvider Services()
     {
-        Guid uid, acc, ruleId;
+        var s = new ServiceCollection();
+        s.AddLogging();
+        s.AddDbContext<AppDbContext>(o => o.UseSqlServer(TestDb.ConnStr(_dbName)).AddInterceptors(new AuditInterceptor(TimeProvider.System)));
+        s.AddScoped<IAppDbContext>(p => p.GetRequiredService<AppDbContext>());
+        return s.BuildServiceProvider();
+    }
+
+    [Fact]
+    public void TemplateLocation_MatchesSharedFixture()
+    {
+        foreach (var c in Fixture().GetProperty("cases").EnumerateArray())
+        {
+            var (loc, lat, lng) = RecurringRuleWorker.TemplateLocation(c.GetProperty("template"));
+            var exp = c.GetProperty("expect");
+            var name = c.GetProperty("name").GetString();
+            Assert.True(exp.GetProperty("location").ValueKind == JsonValueKind.Null ? loc is null : loc == exp.GetProperty("location").GetString(), name);
+            Assert.True(Num(exp, "latitude") == lat, name);
+            Assert.True(Num(exp, "longitude") == lng, name);
+        }
+    }
+
+    [Fact]
+    public async Task Server_GeneratesOccurrences_WithSharedRule_AndKeepsHistory()
+    {
+        var cases = Fixture().GetProperty("cases").EnumerateArray().ToList();
+        Guid uid, acc, oldTx;
+        var rules = new Dictionary<Guid, JsonElement>();
         await using (var db = new AppDbContext(Opts))
         {
             uid = Guid.CreateVersion7();
             db.Users.Add(new User { Id = uid, Email = $"loc{uid:N}@test.local", Username = $"loc{uid:N}"[..20], PasswordHash = "h", DisplayName = "loc" });
             acc = Guid.CreateVersion7();
             db.Set<Account>().Add(new Account { Id = acc, UserId = uid, Name = "Ví thử", CurrencyCode = "VND" });
-            var rule = new RecurringRule
+            foreach (var c in cases)
             {
-                Id = Guid.CreateVersion7(),
-                UserId = uid,
-                Name = "Gửi xe thử",
-                RRule = "FREQ=MONTHLY",
-                NextRunAt = DateTimeOffset.UtcNow.AddHours(-1),
-                TemplateJson = JsonSerializer.Serialize(new { type = 1, amount = 120000, currencyCode = "VND", accountId = acc, location = "Bãi xe thử", latitude = 21.0285, longitude = 105.8542 }),
-            };
-            db.Set<RecurringRule>().Add(rule);
+                var tpl = new Dictionary<string, object?> { ["type"] = 1, ["amount"] = 120000, ["currencyCode"] = "VND", ["accountId"] = acc };
+                foreach (var p in c.GetProperty("template").EnumerateObject()) tpl[p.Name] = p.Value;
+                var rule = new RecurringRule
+                {
+                    Id = Guid.CreateVersion7(),
+                    UserId = uid,
+                    Name = "Mẫu " + c.GetProperty("name").GetString(),
+                    RRule = "FREQ=MONTHLY",
+                    NextRunAt = DateTimeOffset.UtcNow.AddHours(-1),
+                    TemplateJson = JsonSerializer.Serialize(tpl),
+                };
+                db.Set<RecurringRule>().Add(rule);
+                rules[rule.Id] = c.GetProperty("expect");
+            }
+            // Kỳ cũ sinh trước V2b, không địa điểm → không được "suy đoán lại" khi mẫu có địa điểm.
+            oldTx = Guid.CreateVersion7();
+            db.Set<Transaction>().Add(new Transaction
+            {
+                Id = oldTx, UserId = uid, Type = Domain.Enums.TransactionType.Expense, Amount = 120000, CurrencyCode = "VND", AccountId = acc,
+                OccurredAt = DateTimeOffset.UtcNow.AddMonths(-1), RecurringRuleId = rules.Keys.First(),
+            });
             await db.SaveChangesAsync();
-            ruleId = rule.Id;
         }
 
-        var s = new ServiceCollection();
-        s.AddLogging();
-        s.AddDbContext<AppDbContext>(o => o.UseSqlServer(TestDb.ConnStr(_dbName)).AddInterceptors(new AuditInterceptor(TimeProvider.System)));
-        s.AddScoped<IAppDbContext>(p => p.GetRequiredService<AppDbContext>());
-        using var sp = s.BuildServiceProvider();
-        var worker = new RecurringRuleWorker(sp.GetRequiredService<IServiceScopeFactory>(), NullLogger<RecurringRuleWorker>.Instance);
-        Assert.Equal(1, await worker.ProcessDueRulesAsync(CancellationToken.None));
+        using var sp = Services();
+        Assert.Equal(cases.Count, await Worker(sp).ProcessDueRulesAsync(CancellationToken.None));
 
         await using var check = new AppDbContext(Opts);
-        var tx = await check.Set<Transaction>().SingleAsync(t => t.RecurringRuleId == ruleId);
-        Assert.Equal("Bãi xe thử", tx.Location);
-        Assert.Equal(21.0285, tx.Latitude);
-        Assert.Equal(105.8542, tx.Longitude);
+        foreach (var (ruleId, exp) in rules)
+        {
+            var tx = await check.Set<Transaction>().SingleAsync(t => t.RecurringRuleId == ruleId && t.Id != oldTx);
+            Assert.Equal(exp.GetProperty("location").ValueKind == JsonValueKind.Null ? null : exp.GetProperty("location").GetString(), tx.Location);
+            Assert.Equal(Num(exp, "latitude"), tx.Latitude);
+            Assert.Equal(Num(exp, "longitude"), tx.Longitude);
+        }
+        var old = await check.Set<Transaction>().SingleAsync(t => t.Id == oldTx);
+        Assert.Null(old.Location);
+        Assert.Null(old.Latitude);
     }
 }

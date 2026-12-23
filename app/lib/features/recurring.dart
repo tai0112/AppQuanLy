@@ -270,6 +270,9 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
       {DateTime.now().weekday};
   var nextRun = existing?.nextRunAt.toLocal() ?? DateTime.now();
   var isActive = existing?.isActive ?? true;
+  // Map V2b: địa điểm cố định của mẫu (chỉ có khi người dùng đã chủ động gắn). Sửa quy tắc giữ nguyên; người dùng có thể bỏ.
+  final tplLoc = existing == null ? null : recurringTemplateLocation(existing.template);
+  var keepLocation = tplLoc?.hasAny ?? false;
   // NV06: ngày neo lặp tháng/năm. Quy tắc mới lấy theo ngày chạy đầu; quy tắc cũ chưa có neo thì không đoán,
   // chỉ đặt khi người dùng đổi ngày / đổi kiểu lặp. Sửa tên / số tiền giữ nguyên neo.
   int? anchor = existing == null ? nextRun.day : Recurrence.anchorDay(existing.rrule);
@@ -342,6 +345,7 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
                       if (type == TxType.transfer && toAccount != null) 'toAccountId': toAccount!.id,
                       if (type != TxType.transfer && category != null) 'categoryId': category!.id,
                       if (note.text.trim().isNotEmpty) 'note': note.text.trim(),
+                      if (keepLocation) ...tplLoc!.toTemplate(),
                     });
                     store.put(E.recurringRules, {
                       if (existing != null) 'id': existing.id,
@@ -516,6 +520,15 @@ Future<void> editRecurringRule(BuildContext context, WidgetRef ref, RecurringRul
               controller: note,
               decoration: InputDecoration(labelText: 'Ghi chú (tuỳ chọn)', prefixIcon: const Icon(Icons.notes_rounded)),
             ),
+            if (tplLoc != null && tplLoc.hasAny)
+              SwitchListTile(
+                key: const ValueKey('rule-keep-location'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Gắn địa điểm này cho các kỳ sau'),
+                subtitle: Text(tplLoc.location ?? 'Toạ độ đã ghim', maxLines: 1, overflow: TextOverflow.ellipsis),
+                value: keepLocation,
+                onChanged: (v) => set(() => keepLocation = v),
+              ),
             if (existing != null)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

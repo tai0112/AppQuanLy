@@ -1,0 +1,50 @@
+{
+  "_note": "Map V2b — fixture CHUNG cho quy tắc địa điểm của mẫu định kỳ. Đọc bởi app/test/recurring_location_parity_test.dart (runDueRecurringRules) và server/tests/LHT.Tests/RecurringLocationParityTests.cs (RecurringRuleWorker). Hai phía phải cho cùng kết quả.",
+  "cases": [
+    {
+      "name": "user_pinned_name_and_coords",
+      "template": { "location": "Bãi xe thử", "latitude": 21.0285, "longitude": 105.8542 },
+      "expect": { "location": "Bãi xe thử", "latitude": 21.0285, "longitude": 105.8542 }
+    },
+    {
+      "name": "no_location_default_auto_gps_not_copied",
+      "template": {},
+      "expect": { "location": null, "latitude": null, "longitude": null }
+    },
+    {
+      "name": "name_only_trimmed",
+      "template": { "location": "  Nhà gửi xe thử  " },
+      "expect": { "location": "Nhà gửi xe thử", "latitude": null, "longitude": null }
+    },
+    {
+      "name": "null_island_dropped_name_kept",
+      "template": { "location": "Lỗi GPS thử", "latitude": 0, "longitude": 0 },
+      "expect": { "location": "Lỗi GPS thử", "latitude": null, "longitude": null }
+    },
+    {
+      "name": "out_of_range_dropped",
+      "template": { "location": "Ngoài phạm vi", "latitude": 95.5, "longitude": 105.0 },
+      "expect": { "location": "Ngoài phạm vi", "latitude": null, "longitude": null }
+    },
+    {
+      "name": "half_coordinate_dropped",
+      "template": { "location": "Thiếu kinh độ", "latitude": 21.0 },
+      "expect": { "location": "Thiếu kinh độ", "latitude": null, "longitude": null }
+    },
+    {
+      "name": "numeric_strings_accepted",
+      "template": { "location": "Chuỗi số", "latitude": "10.762622", "longitude": "106.660172" },
+      "expect": { "location": "Chuỗi số", "latitude": 10.762622, "longitude": 106.660172 }
+    },
+    {
+      "name": "blank_name_coords_kept",
+      "template": { "location": "   ", "latitude": 10.5, "longitude": 106.5 },
+      "expect": { "location": null, "latitude": 10.5, "longitude": 106.5 }
+    },
+    {
+      "name": "one_axis_zero_is_valid",
+      "template": { "location": "Kinh tuyến gốc", "latitude": 51.4779, "longitude": 0 },
+      "expect": { "location": "Kinh tuyến gốc", "latitude": 51.4779, "longitude": 0 }
+    }
+  ]
+}

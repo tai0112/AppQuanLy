@@ -2756,8 +2756,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     final ruleId = store.get(E.transactions, widget.id)?['recurringRuleId'] as String?;
     final rule = ruleId == null ? null : store.get(E.recurringRules, ruleId);
     if (rule == null) return false;
-    final tpl = RecurringRule(rule).template;
-    return tpl['location'] == location.text && tpl['latitude'] == latitude && tpl['longitude'] == longitude;
+    return matchesTemplateLocation(RecurringRule(rule).template, location.text, latitude, longitude);
   }
 
   // ---- Mở máy ảnh trước ----
