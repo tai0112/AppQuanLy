@@ -969,12 +969,21 @@ class _Locations extends StatelessWidget {
       title: 'Chi theo địa điểm',
       subtitle: 'Theo vị trí đã lưu trong giao dịch (gộp trong 100 m hoặc cùng tên) · không dùng GPS',
       coverage: r.coverage,
-      trailing: TextButton.icon(
-        key: const ValueKey('open-spend-map'),
-        onPressed: () => openSpendMap(context, c.q, hide: c.hide),
-        icon: const Icon(Icons.map_rounded, size: 18),
-        label: const Text('Xem bản đồ'),
-      ),
+      // Màn hẹp / chữ lớn: chỉ còn nút icon (có tooltip) để tiêu đề không bị tràn.
+      trailing: MediaQuery.sizeOf(context).width < 360 || MediaQuery.textScalerOf(context).scale(14) > 16
+          ? IconButton(
+              key: const ValueKey('open-spend-map'),
+              tooltip: 'Xem bản đồ',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => openSpendMap(context, c.q, hide: c.hide),
+              icon: const Icon(Icons.map_rounded, size: 20),
+            )
+          : TextButton.icon(
+              key: const ValueKey('open-spend-map'),
+              onPressed: () => openSpendMap(context, c.q, hide: c.hide),
+              icon: const Icon(Icons.map_rounded, size: 18),
+              label: const Text('Xem bản đồ'),
+            ),
       table: DataTableLite(
         header: const ['Địa điểm', 'Số lần', 'Tổng'],
         rows: [

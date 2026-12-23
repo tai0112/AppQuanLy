@@ -14,7 +14,7 @@ Các gói gián tiếp được thêm: dart_earcut, dart_polylabel2, mgrs_dart, 
 
 ## 2. Luồng người dùng
 
-1. **Thống kê → tab Danh mục → khối "Chi theo địa điểm" → nút "Xem bản đồ".** Khối "Địa điểm" mặc định ẩn như trước; người dùng bật nó trong "Tuỳ chỉnh báo cáo". Màn bản đồ dùng bộ lọc hiện tại của Thống kê, gồm kỳ, tài khoản và danh mục, nhưng giữ bản sao riêng nên quay lại Thống kê vẫn giữ bộ lọc cũ.
+1. **Thống kê → tab Danh mục → khối "Chi theo địa điểm" → nút "Xem bản đồ".** Khối "Địa điểm" **mặc định hiện** từ 12/2026 (người mới, khách, bố cục chưa lưu danh sách ẩn, bấm "Mặc định"). Bố cục lưu từ trước mà danh sách ẩn có sẵn `locations` thì giữ nguyên, vì bản cũ chép cả danh sách ẩn mặc định nên không phân biệt được "chưa từng chọn" với "đã chủ động tắt"; người dùng tự bật trong "Tuỳ chỉnh báo cáo". Từ bản này lựa chọn chủ động được ghi vào khoá `chosen` của cấu hình. Màn bản đồ dùng bộ lọc hiện tại của Thống kê, gồm kỳ, tài khoản và danh mục, nhưng giữ bản sao riêng nên quay lại Thống kê vẫn giữ bộ lọc cũ.
 2. **Lối tắt ở Tổng quan (tuỳ chọn).** Bật khối "Lối tắt bản đồ chi tiêu" trong Tuỳ chỉnh báo cáo. Thẻ này chỉ hiện số liệu và không tải tile. Với bố cục đã lưu từ trước, khối mới vẫn ẩn cho đến khi người dùng bật.
 3. **Màn "Bản đồ chi tiêu".**
    - Chip kỳ: Hôm nay, Tuần này, Tháng này, Tuỳ chỉnh. Có thêm lọc tài khoản và danh mục.
@@ -33,7 +33,7 @@ Các gói gián tiếp được thêm: dart_earcut, dart_polylabel2, mgrs_dart, 
    - Mẫu định kỳ mới chỉ lưu địa điểm khi người dùng bật "Gắn địa điểm này cho các kỳ sau" (mặc định tắt). Giao dịch sinh từ mẫu mà trùng đúng địa điểm của mẫu thì hiện nhãn "Theo mẫu định kỳ". Dữ liệu cũ không bị sửa.
 
 **Gợi ý ghi chú cho App Review** (đường dẫn giao diện cuối cùng):
-> Open "Thống kê" → tab "Danh mục" → card "Chi theo địa điểm" (enable it via "Tuỳ chỉnh báo cáo" if hidden) → tap "Xem bản đồ". The map displays expenses with previously saved coordinates. Viewing history and placing a pin manually ("Thêm/Sửa giao dịch" → "Địa điểm" → tap the map) do not require location access. The "Vị trí hiện tại" action uses foreground location only. The expense list remains available without location permission.
+> Open "Thống kê" → tab "Danh mục" → card "Chi theo địa điểm" (shown by default; re-enable it via "Tuỳ chỉnh báo cáo" if it was turned off) → tap "Xem bản đồ". The map displays expenses with previously saved coordinates. Viewing history and placing a pin manually ("Thêm/Sửa giao dịch" → "Địa điểm" → tap the map) do not require location access. The "Vị trí hiện tại" action uses foreground location only. The expense list remains available without location permission.
 
 Tài khoản review cần dữ liệu mẫu, không dùng lịch sử cá nhân thật.
 

@@ -29,7 +29,7 @@ class ReportBlocks {
     ReportBlock('drivers', 1, 'Nguyên nhân tăng giảm'),
     ReportBlock('habits', 1, 'Thói quen chi tiêu'),
     ReportBlock('anomalies', 1, 'Chi tiêu bất thường'),
-    ReportBlock('locations', 1, 'Địa điểm', byDefault: false),
+    ReportBlock('locations', 1, 'Địa điểm'),
     ReportBlock('cashflow', 2, 'Dòng tiền theo thời gian'),
     ReportBlock('heatmap', 2, 'Lịch chi tiêu'),
     ReportBlock('sankey', 2, 'Phân bổ thu nhập'),
@@ -95,6 +95,14 @@ class ReportConfig {
   /// 'order') thì vẫn ẩn — không tự chen khối mới vào màn hình của người đã tuỳ chỉnh.
   static const _lateBlocks = {'spendmap'};
 
+  /// Id khối người dùng đã CHỦ ĐỘNG bật / tắt (ô chọn hoặc mẫu bố cục) — ghi từ bản này trở đi.
+  ///
+  /// Khối "Địa điểm" chuyển sang mặc định hiện (12/2026). Bố cục lưu trước đó chép cả danh sách ẩn mặc định cũ vào 'hidden'
+  /// nên KHÔNG phân biệt được "chưa từng chọn" với "đã chủ động tắt" → giữ nguyên danh sách đã lưu (không ghi đè lựa chọn
+  /// có thể là chủ động). Bố cục không có 'hidden' (chưa lưu, chỉ sắp xếp, hoặc bấm "Mặc định") dùng mặc định mới → hiện.
+  /// Từ bản này, lựa chọn chủ động nằm ở [chosen] để lần đổi mặc định sau phân biệt được.
+  Set<String> get chosen => _set(raw['chosen']);
+
   Set<String> get hidden {
     if (raw['hidden'] is List) {
       final seen = raw['order'] is List ? (raw['order'] as List).whereType<String>().toSet() : const <String>{};
@@ -154,20 +162,30 @@ class ReportConfig {
   ReportConfig _with(Map<String, dynamic> patch) => ReportConfig({...raw, ...patch, 'v': version});
 
   /// Lưu ẩn / hiện kèm thứ tự đầy đủ hiện tại → khối mới đã được người dùng nhìn thấy trong bảng tuỳ chỉnh (xem [_lateBlocks]).
-  ReportConfig withLayout({List<String>? order, Set<String>? hidden}) =>
-      _with({'order': ?(order ?? (hidden != null ? this.order : null)), if (hidden != null) 'hidden': hidden.toList()});
+  ReportConfig withLayout({List<String>? order, Set<String>? hidden, Set<String>? chosen}) => _with({
+    'order': ?(order ?? (hidden != null ? this.order : null)),
+    if (hidden != null) 'hidden': hidden.toList(),
+    if (chosen != null) 'chosen': chosen.toList(),
+  });
+
+  /// Người dùng bật / tắt MỘT khối trong "Tuỳ chỉnh báo cáo" → ghi kèm dấu "đã chủ động chọn" ([chosen]).
+  ReportConfig withVisible(String id, bool visible) => withLayout(hidden: visible ? ({...hidden}..remove(id)) : {...hidden, id}, chosen: {...chosen, id});
 
   /// Đặt lại bố cục — KHÔNG đụng bộ lọc, phân loại, dữ liệu.
   ReportConfig resetLayout() => ReportConfig(
     {...raw}
       ..remove('order')
-      ..remove('hidden'),
+      ..remove('hidden')
+      ..remove('chosen'),
   );
+
+  /// Mẫu bố cục là lựa chọn chủ động cho MỌI khối.
   ReportConfig withPreset(Set<String> visible) => withLayout(
     hidden: {
       for (final b in ReportBlocks.all)
         if (!visible.contains(b.id)) b.id,
     },
+    chosen: {for (final b in ReportBlocks.all) b.id},
   );
   ReportConfig withCostClass(String categoryId, CostClass c) => _with({
     'costClass': {...(raw['costClass'] is Map ? (raw['costClass'] as Map) : const {}), categoryId: c.toJson()},

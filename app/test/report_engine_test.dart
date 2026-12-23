@@ -377,7 +377,7 @@ void main() {
       expect(c.visible('sankey'), isFalse);
       final r = c.resetLayout();
       expect(r.visible('sankey'), isTrue);
-      expect(r.visible('locations'), isFalse, reason: 'mặc định ẩn');
+      expect(r.visible('locations'), isTrue, reason: 'Địa điểm mặc định hiện (12/2026)');
       expect(r.costClasses['x']!.fixed, isTrue);
     });
 

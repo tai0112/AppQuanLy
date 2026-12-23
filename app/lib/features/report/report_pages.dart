@@ -586,10 +586,7 @@ void showLayoutSheet(BuildContext context, ReportConfig initial, void Function(R
                             key: ValueKey(id),
                             contentPadding: EdgeInsets.zero,
                             dense: true,
-                            leading: Checkbox(
-                              value: cfg.visible(id),
-                              onChanged: (v) => save(cfg.withLayout(hidden: v == true ? ({...cfg.hidden}..remove(id)) : {...cfg.hidden, id})),
-                            ),
+                            leading: Checkbox(value: cfg.visible(id), onChanged: (v) => save(cfg.withVisible(id, v == true))),
                             title: Text(ReportBlocks.byId(id)!.title),
                             trailing: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle_rounded)),
                           ),
