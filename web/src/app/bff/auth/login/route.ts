@@ -26,7 +26,11 @@ export async function POST(req: NextRequest) {
     const r = await gateway.login(parsed.data.login, parsed.data.password);
     if ("result" in r) {
       const status = r.result.status === 200 ? 502 : r.result.status;
-      return json(status, r.result.body ?? { success: false, data: null, error: { code: "LOGIN_FAILED", message: "Đăng nhập thất bại" } });
+      return json(
+        status,
+        r.result.body ?? { success: false, data: null, error: { code: "LOGIN_FAILED", message: "Đăng nhập thất bại" } },
+        r.result.retryAfter ? { "Retry-After": r.result.retryAfter } : undefined,
+      );
     }
     const res = json(200, { success: true, data: { userId: r.session.userId, displayName: r.session.displayName }, error: null });
     res.cookies.set(sessionCookieName(), r.session.id, { ...sessionCookieOptions(), maxAge: Math.floor(serverConfig().sessionIdleMs / 1000) });

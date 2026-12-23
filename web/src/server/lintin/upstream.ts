@@ -1,5 +1,6 @@
 import type { ApiEnvelope, UpstreamResult } from "./types";
 import { joinApiUrl } from "./url";
+import { fallbackError } from "@/lib/http-errors";
 
 export interface UpstreamRequest {
   method: string;
@@ -53,10 +54,18 @@ export async function callUpstream(base: string, req: UpstreamRequest, opts: { f
   const text = await res.text();
   if (text) {
     try {
-      body = JSON.parse(text) as ApiEnvelope;
+      const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === "object" && "success" in parsed) body = parsed as ApiEnvelope;
     } catch {
-      body = { success: false, data: null, error: { code: "BAD_UPSTREAM", message: "Máy chủ trả dữ liệu không hợp lệ" } };
+      // HTML / văn bản của proxy (NGINX, Cloudflare) — không chuyển nguyên văn cho trình duyệt
     }
+    if (!body)
+      body =
+        res.status < 400
+          ? { success: false, data: null, error: { code: "BAD_UPSTREAM", message: "Máy chủ trả dữ liệu không hợp lệ" } }
+          : { success: false, data: null, error: { ...fallbackError(res.status, req.method !== "GET"), details: null } };
+  } else if ([413, 415, 429, 502, 503, 504].includes(res.status)) {
+    body = { success: false, data: null, error: { ...fallbackError(res.status, req.method !== "GET"), details: null } };
   }
   return {
     status: res.status,

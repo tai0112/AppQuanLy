@@ -33,7 +33,7 @@ async function handle(req: NextRequest, ctx: Ctx) {
   // DELETE chỉ nhận body khi route khai báo (vd lý do xoá của quản trị viên — không đưa lên URL)
   if (req.method !== "GET" && (req.method !== "DELETE" || match.route.body)) {
     const text = await req.text();
-    if (text.length > 64_000) return fail(413, "TOO_LARGE", "Dữ liệu quá lớn");
+    if (text.length > 64_000) return fail(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên quá lớn");
     try {
       body = text ? JSON.parse(text) : undefined;
     } catch {

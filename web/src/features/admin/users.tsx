@@ -121,6 +121,7 @@ function UserDrawer({ user, roles, onClose }: { user: AdminUser | null; roles?: 
     setMsg(null);
     try {
       await fn();
+      setPw(""); // gửi xong thì không giữ mật khẩu trong form; lỗi thì giữ để sửa / gửi lại
       setMsg({ ok: true, text: ok });
       await qc.invalidateQueries({ queryKey: ["admin-users"] });
       await qc.invalidateQueries({ queryKey: ["admin-roles"] });
@@ -129,7 +130,6 @@ function UserDrawer({ user, roles, onClose }: { user: AdminUser | null; roles?: 
     } finally {
       setBusy(false);
       setConfirm(null);
-      setPw(""); // không giữ mật khẩu trong form sau khi gửi
     }
   }
 
@@ -247,7 +247,7 @@ const createSchema = z.object({
 
 function CreateUser({ open, roles, onClose }: { open: boolean; roles?: Role[]; onClose: () => void }) {
   const qc = useQueryClient();
-  const { register, handleSubmit, formState, reset, setError } = useForm<z.infer<typeof createSchema>>({
+  const { register, handleSubmit, formState, setError } = useForm<z.infer<typeof createSchema>>({
     resolver: zodResolver(createSchema),
     defaultValues: { email: "", username: "", displayName: "", password: "" },
   });
@@ -285,7 +285,7 @@ function CreateUser({ open, roles, onClose }: { open: boolean; roles?: Role[]; o
               for (const k of ["email", "username", "displayName", "password"] as const) if (fe[k]) setError(k, { message: fe[k] });
               if (!Object.keys(fe).length) setErr(e.message);
             } else setErr("Không tạo được");
-            reset((x) => ({ ...x, password: "" }));
+            // Giữ nguyên dữ liệu đã nhập (kể cả mật khẩu) để sửa / gửi lại; reset() ở đây còn xoá luôn lỗi theo trường vừa đặt
           }
         })}
       >

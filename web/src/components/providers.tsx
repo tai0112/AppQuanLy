@@ -2,7 +2,8 @@
 
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { BffError, request, setCsrf } from "@/lib/bff";
+import { BffError, request, setCsrf, shouldRetryQuery } from "@/lib/bff";
+import { retryDelayMs } from "@/lib/http-errors";
 
 export interface SessionInfo {
   userId: string;
@@ -27,7 +28,10 @@ function makeClient() {
       queries: {
         staleTime: 15_000,
         refetchOnWindowFocus: true,
-        retry: (count, err) => !(err instanceof BffError && [401, 403, 404, 422].includes(err.status)) && count < 2,
+        // Chỉ thử lại truy vấn đọc khi lỗi tạm thời / 5xx, tối đa 2 lần, luỹ thừa 2 + jitter, không sớm hơn Retry-After;
+        // Retry-After dài (> 30 giây) thì dừng và hiện lỗi kèm thời gian chờ.
+        retry: (count, err) => count < 2 && shouldRetryQuery(err),
+        retryDelay: (attempt, err) => retryDelayMs(attempt, err instanceof BffError ? err.retryAfter : undefined),
       },
       mutations: { retry: false }, // không tự gửi lại thao tác ghi
     },
