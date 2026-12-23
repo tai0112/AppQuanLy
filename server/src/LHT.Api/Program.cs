@@ -107,6 +107,7 @@ builder.Services.AddOptions<LHT.Application.Features.Files.Uploads.UploadOptions
     .Bind(config.GetSection(LHT.Application.Features.Files.Uploads.UploadOptions.Section))
     .Validate(o => !IsUnderWebRoot(LHT.Application.Features.Files.Uploads.UploadTempArea.ResolveRoot(o)), "Uploads:TempRoot không được nằm trong wwwroot")
     .ValidateOnStart();
+builder.Services.AddHostedService<UploadMaintenanceWorker>();
 bool IsUnderWebRoot(string dir)
 {
     var web = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");

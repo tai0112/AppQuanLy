@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddSingleton<LHT.Application.Features.Files.Uploads.ImageValidator>();
         services.AddScoped<LHT.Application.Features.Files.Uploads.StorageQuotaService>();
         services.AddScoped<LHT.Application.Features.Files.Uploads.ImageUploadService>();
+        services.AddScoped<LHT.Application.Features.Files.Uploads.StorageMaintenanceService>();
         // Web: đọc / ghi tài chính theo chủ dữ liệu + quản trị dữ liệu người dùng (cờ ở mục "WebData")
         services.AddOptions<LHT.Application.Features.Finance.WebDataOptions>();
         services.AddScoped<LHT.Application.Features.Finance.FinanceQueryService>();
