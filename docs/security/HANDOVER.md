@@ -472,3 +472,154 @@ Web chỉ có màn tài chính (giao dịch, tài khoản, ngân sách, hũ, dan
 - Nút huỷ riêng cho ảnh đang tải ở các module khác; hiển thị tiến độ từng ảnh ngoài màn soạn bài.
 - Khi có màn mạng xã hội / chat trên web: dùng `PUBLIC_LIMITS` + `countGraphemes` sẵn có.
 - Phần P1 còn lại theo 8 và 9.12 (đăng nhập / khôi phục, hồ sơ / bạn bè / nhóm, `Files:RequireAuth`, xoá thật tệp chưa dùng).
+
+---
+
+## 11. P1 — Giới hạn còn lại, vận hành, nhật ký (23/12/2026)
+
+Phạm vi: kế hoạch §4 (P1) + sửa 3 nhóm lỗi tồn đọng (U07, 2 test widget Flutter, 3 test `buildNav` web — commit `cdebdb8`).
+
+### 11.0 Sửa lỗi tồn đọng (commit đầu tiên của đợt)
+
+- **U07 (hai upload cùng Id song song)**: nguyên nhân thật — B giữ chỗ SAU khi A đã quyết toán, ghi đè tệp của A (`File.Move` overwrite), chèn trùng `TepTin` rồi xoá tệp A đã công bố. Sửa: (1) giữ chỗ kiểm tra `TepTin` cùng Id trong giao dịch → `AlreadyPublished`; (2) `SettleAsync` trả `bool` (dưới applock `quota:{user}`: dòng đã có → false; bắt `DbUpdateException` khoá trùng → false); (3) `finally` chỉ xoá tệp tạm / đích khi đường dẫn CHƯA được công bố. Test: `U07b` (20 vòng × 6 request song song, không rò, byte khớp) + `U07c` (tái hiện tất định ở mức dịch vụ). Chạy lặp 20 lần ⇒ 20/20 đạt.
+- `widget_editor_test` / `widget_v3_more_test`: hành vi đổi CÓ CHỦ ĐÍCH ở commit `de7e3bc` (danh sách lười + bỏ nút tìm kiếm) → sửa test (cuộn tới phần tử, bấm `we-btn-1`), không sửa code.
+- 3 test `buildNav`: commit `578a499` cố ý chỉ cho quản trị thấy "Lịch sử truy cập" → sửa kỳ vọng.
+
+### 11.1 Ngưỡng và khoá cấu hình (mặc định trong mã; `appsettings.json` có mẫu)
+
+| Khoá | Mặc định | Ghi chú |
+|---|---|---|
+| `RequestLimits:Policies:auth.login` | 60 / 60 s / **IP**, 10 đồng thời, body 8 KiB | ẩn danh → khoá theo IP thật (xem 11.7) |
+| `RequestLimits:Policies:auth.register` | 20 / giờ + 5 / phút / IP, 3 đồng thời, 8 KiB | |
+| `RequestLimits:Policies:auth.session` | 300 / phút, 20 đồng thời, 4 KiB | refresh / logout |
+| `AuthLimits:FailuresPerLoginIp` / `LoginIpWindowSeconds` | **5 / 60 s** | tên đăng nhập + IP; đúng mật khẩu xoá đếm của cặp |
+| `AuthLimits:FailuresPerLogin` / `LoginWindowSeconds` | 20 / 900 s | theo tài khoản (mọi IP) |
+| `AuthLimits:FailuresPerIp` / `IpWindowSeconds` | 50 / 300 s | theo IP (mọi tài khoản) |
+| `RequestLimits:Policies:profile.write` | 20 / phút, 2 đồng thời, 16 KiB | PUT /me, đổi mật khẩu, xoá TK |
+| `RequestLimits:Policies:social.invite` | 20 / phút, 2, 4 KiB | lời mời kết bạn / cặp đôi |
+| `RequestLimits:Policies:groups.write` | 20 / phút, 2, 32 KiB | tạo / sửa nhóm, thêm thành viên |
+| `RequestLimits:Policies:sync.push` / `sync.pull` | 120 / phút, 2, **8 MiB** / 60 / phút, 2, 4 KiB | |
+| `RequestLimits:Policies:reports.read` | 120 / phút, 4 đồng thời | summary / trends / breakdown / danh sách GD |
+| `RequestLimits:Policies:finance.write` | 60 / phút, 2, 64 KiB | GD + kế hoạch qua REST |
+| `ContentLimits:DisplayNameMaxChars` / `BioMaxChars` / `GroupNameMaxChars` | 50 / 500 / 100 ký tự hiển thị | + trần cột (100 / 500 / 100 đơn vị UTF-16) |
+| `ContentLimits:GroupMaxMembersPerRequest` | 50 | tạo nhóm + thêm thành viên |
+| `ContentLimits:FriendInvitesPerDay` / `GroupsPerDay` | 30 / 10 / ngày VN / người | đếm bền trong CSDL (kể cả lời mời đã thu hồi / nhóm đã giải tán) |
+| `ContentLimits:TransactionNoteMaxChars` / `EventDescriptionMaxChars` | 2 000 / 5 000 | REST + đồng bộ |
+| Số tiền (đồng bộ GD) | > 0, ≤ 999 999 999 999 999, làm tròn 4 chữ số | `ToAmount` (chuyển khoản) cùng luật; quy tắc hoàn tiền / chuyển khoản giữ nguyên |
+| `SyncLimits:MaxChangesPerPush` / `MaxRecordBytes` | 500 / 256 KiB | |
+| `SyncLimits:PullPageMax` / `QueryTimeoutSeconds` | 5 000 / 60 s | pull chia trang chỉ khi client gửi `limit` |
+| Báo cáo (summary / trends / breakdown / list) | timeout lệnh SQL 60 s | khoảng ngày / số dòng đã có trần từ trước (FinanceQueryService) |
+| `Uploads:PausedUntil` | trống | do Web Admin đặt; 503 `UPLOADS_PAUSED` + Retry-After |
+| `Uploads:RealDeleteEnabled` / `RealDeleteMaxPerRun` / `RealDeleteGraceHours` | **false** / 100 / 24 | xoá thật tệp chưa dùng (11.5) |
+| `Network:TrustedProxies` / `TrustedNetworks` | loopback (mặc định) | IP / CIDR được tin `X-Forwarded-For` |
+
+Tất cả có validator khi khởi động (`ValidateOnStart`) và đọc nóng (`IOptionsMonitor`).
+
+### 11.2 Mã lỗi mới (mã cũ giữ nguyên; `details` cùng định dạng P0.1)
+
+`AMOUNT_INVALID` (dự phòng REST), `DAILY_LIMIT_EXCEEDED` (429 + Retry-After tới 00:00 giờ VN), `UPLOADS_PAUSED` (503 + Retry-After), `DEPENDENCY_UNAVAILABLE` (cầu dao dịch vụ ngoài), `SETTING_INVALID` (422, Web Admin). Đồng bộ dùng lý do từ chối theo bản ghi: `too_long`, `invalid_amount`, `too_large`; lô > 500 → 422 `TOO_MANY_ITEMS`. Đăng nhập sai: luôn 401 `UNAUTHORIZED` "Sai tên đăng nhập hoặc mật khẩu" (không còn phân biệt "không có tài khoản"), vượt ngưỡng → 429 `RATE_LIMITED`, `details.login`.
+
+### 11.3 Đã thực thi theo nhóm
+
+- **Đăng nhập**: chính sách ẩn danh riêng (login / register / session); giãn sau 5 lần sai / phút (không khoá vĩnh viễn — hết cửa sổ là thử lại được); băm giả khi không có tài khoản để thời gian phản hồi như nhau. BFF Next.js gửi `X-Forwarded-For` (IP đã kiểm tra) khi gọi `/auth/login`.
+- **Khôi phục mật khẩu: N/A** — hệ thống không có API khôi phục / quên mật khẩu (không có email gửi đi). Khi thêm: 3 / 15 phút / tài khoản + IP, phản hồi chung. **Lệch kế hoạch**: vì không có luồng khôi phục, đăng ký vẫn trả 409 khi email / tên đăng nhập trùng (cần để người dùng biết chọn tên khác); trần `auth.register` 20 / giờ / IP hạn chế dò hàng loạt.
+- **Hồ sơ / bạn bè / nhóm**: ký tự hiển thị (tiếng Việt, emoji ZWJ đếm 1). Chỉ kiểm tra khi giá trị ĐỔI — hồ sơ / nhóm cũ dài hơn vẫn sửa được trường khác. Hạn mức ngày khoá `sp_getapplock` (`invites:{user}`, `groups:{user}`) → song song không vượt.
+- **Giao dịch / lịch trình**: ghi chú 2 000, mô tả 5 000 (REST + đồng bộ), số tiền dương, trần, 4 chữ số thập phân (chỉ khi số tiền đổi / bản ghi mới; xoá luôn được).
+- **Đồng bộ / báo cáo**: trần lô + byte bản ghi; pull theo trang (`?limit=`, `hasMore`) — client lưu cursor sau MỖI trang, tắt app giữa chừng lượt sau tiếp tục đúng chỗ; app cũ không gửi `limit` → một lượt như trước. Timeout SQL 60 s.
+- **Dịch vụ ngoài**: thời tiết / FX / giá vàng đã có cache + gộp request + timeout + backoff lưu CSDL (giữ nguyên). Thêm `CircuitBreaker` (5 lỗi liên tiếp → mở 60 s, gấp đôi tới 15 phút, nửa mở một lượt thử) cho thời tiết và FCM push; FCM timeout 20 s. Push khi cầu dao mở: đánh dấu lỗi tạm (hàng đợi outbox thử lại), không gọi FCM.
+- **Khoá gắn tệp ↔ dọn tệp**: `files:{chủ tệp}` — đồng bộ gắn tệp giữ khoá CHIA SẺ, dọn tệp mồ côi / xoá thật giữ khoá ĐỘC QUYỀN và kiểm tra lại tham chiếu trong khoá.
+
+### 11.4 Web Admin (`/admin/storage`, Next.js) + API `/api/v1/admin/ops/*`
+
+- Xem (quyền `QUAN_TRI.NHAT_KY`): thống kê lưu trữ (số tệp / byte, giữ chỗ, vùng tạm, top người dùng, ổ đĩa % + mức cảnh báo 80 / 90 / 95 hoặc "không đo được"), số yêu cầu bị từ chối theo ngày × mã HTTP × mã lỗi × nhóm, danh sách ngưỡng (giá trị hiện hành, biên, đã ghi đè chưa), lịch sử thay đổi.
+- Sửa (quyền MỚI `QUAN_TRI.GIOI_HAN`, nằm trong `Perm.NotAutoGranted` — **ADMIN không tự có**, người sở hữu hệ thống gán qua vai trò; cần kèm `QUAN_TRI.NHAT_KY` để xem trang): đặt / trả về mặc định ngưỡng trong danh mục cho phép (`LimitSettingCatalog`, vd ảnh 1–15 MiB), tạm dừng upload 1–10 080 phút, mở lại. Bắt buộc lý do (≤ 300). Kiểm tra: biên của danh mục + chính validator khởi động + ràng buộc chéo (`files.upload.MaxBodyBytes` > `Uploads.MaxImageBytes`). Mỗi thay đổi ghi `NhatKyGioiHan` (khoá, trước, sau, người sửa, lý do). Máy chủ kiểm quyền trên từng request (BFF kiểm thêm).
+- Xoá thật tệp: `POST /api/v1/admin/ops/files/real-delete` (QUAN_TRI.GIOI_HAN) — KHÔNG mở qua BFF / web (chỉ gọi API trực tiếp khi đã quyết định).
+- Không sửa được lúc chạy: `TempRoot`, trần giải mã, `MaxConcurrentDecodes`, `RealDeleteEnabled`, `Network:*` (cần sửa cấu hình + khởi động lại).
+
+### 11.5 Xoá thật tệp chưa dùng (mặc định TẮT)
+
+Bật: `Uploads:RealDeleteEnabled=true` (khởi động lại). Mỗi lượt gọi: (1) bước thu hồi cho tệp đã đánh dấu ≥ `RealDeleteGraceHours`: kiểm tra lại trong khoá độc quyền — có tham chiếu → **khôi phục**; còn dấu xoá mềm trỏ tới → giữ; không → xoá dòng, commit, xoá byte, hoàn "đã lưu"; (2) bước đánh dấu ứng viên mới của báo cáo dry-run (≥ 48 giờ, không tham chiếu kể cả dấu xoá mềm) → xoá mềm dòng `TepTin` (API gắn tệp không còn thấy; byte còn nguyên). Tối đa `RealDeleteMaxPerRun` / bước. Mọi tệp ghi nhật ký `Files.RealDelete.Stage/Done/Restore` kèm người gọi. Trước khi bật ở production: sao lưu CSDL + thư mục ảnh, chạy báo cáo `unused-files`, chạy `reconcile` sau đó.
+
+### 11.6 Nhật ký
+
+- Mã tương quan: nhận `X-Correlation-Id` hợp lệ (`[A-Za-z0-9._-]{1,64}`) hoặc sinh mới; trả ở header phản hồi; gắn scope log (`CorrelationId`) + cột `NhatKyApi.MaTuongQuan`.
+- Dòng log dạng mã sự kiện + Id / kích thước / lý do (`limit.rate_limited`, `upload.same_id_settled_elsewhere`, `ops.limit_changed`, `ops.disk_alert`, `files.real_delete`, `push.*`). Dòng lặp (429 / 413 cùng nguồn, lỗi push, đĩa) gộp tối đa 1 dòng / phút (đĩa: 1 / giờ / mức) kèm `log.suppressed count=`.
+- Không bao giờ lưu body: thêm `/api/v1/auth`, `/me`, `/sync`, `/devices`, `/files`, `/events`, `/reminders`, `/friends`, `/notifications` vào danh sách CỐ ĐỊNH (`AlwaysNoBodyPaths`, cấu hình không mở lại được). FCM log không còn tiêu đề / thông điệp exception.
+- Test quét log (`P1OpsTests.L01`): mật khẩu, token, ghi chú, số tiền gửi qua login / giao dịch / đường dẫn có lưu body → không xuất hiện trong bất kỳ dòng log hay bản ghi `NhatKyApi` nào.
+
+### 11.7 Nhiều tiến trình / máy
+
+- Tần suất / đồng thời / đếm đăng nhập sai / cầu dao: trong RAM TỪNG tiến trình → N tiến trình ≈ N × ngưỡng. Chạy 1 tiến trình (hiện tại) hoặc chia ngưỡng cho N.
+- Hạn mức ngày (ảnh, lời mời, nhóm), lưu trữ, khoá tệp: bền trong SQL Server (`sp_getapplock`) → đúng với mọi số tiến trình.
+- Ngưỡng ghi đè: tiến trình sửa áp ngay; tiến trình khác nạp lại ≤ 30 giây (`OpsWorker`). Bộ ghi đè không hợp lệ (vd bản cũ / dòng hỏng) → giữ bản trước + cảnh báo.
+- Đếm từ chối: cộng dồn vào cùng dòng (`ExecuteUpdate` nguyên tử) mỗi 30 giây; dừng dịch vụ cố ghi nốt. Tối đa mất ≤ 30 giây số đếm khi tiến trình chết đột ngột.
+
+### 11.8 Migration `20261223044512_GioiHanVanHanh`
+
+Chỉ THÊM: cột `NhatKyApi.MaTuongQuan nvarchar(64) NULL`; bảng `CauHinhGioiHan` (unique `KhoaCauHinh`), `NhatKyGioiHan`, `ThongKeTuChoi` (unique ngày × mã HTTP × mã lỗi × nhóm). Thứ tự trên DB thử: sao lưu → `HanMucLuuTruAnh` (P0.2, nếu chưa) → `GioiHanVanHanh` (API tự migrate khi khởi động, hoặc `dotnet ef database update -p LHT.Infrastructure -s LHT.Api` với chuỗi kết nối DB thử) → khởi động API → `GET /admin/ops/limits` + `/admin/storage/reconcile`. Quay lui: `dotnet ef database update HanMucLuuTruAnh` (Down xoá 3 bảng + cột; mất ngưỡng ghi đè / nhật ký sửa / thống kê từ chối — không đụng dữ liệu người dùng) hoặc giữ bảng và lùi bản backend (bản cũ bỏ qua bảng mới). Đối soát hạn mức: không đổi so với P0.2 (`reconcile` → `quota/backfill`); sau khi xoá thật, chạy `reconcile`.
+
+### 11.9 Tương thích client cũ + thứ tự phát hành
+
+| Tình huống | App cũ | App mới (đợt này) |
+|---|---|---|
+| Tên hiển thị / nhóm / tiểu sử dài hơn trần | 422 khi ĐỔI giá trị; giá trị cũ giữ nguyên | như cũ |
+| Ghi chú > 2 000 / số tiền ≤ 0 qua đồng bộ | bản ghi bị từ chối (`too_long` / `invalid_amount`) — app cũ hiện lỗi đồng bộ của bản ghi | như cũ (chưa có bộ đếm ký tự ở form, xem 11.12) |
+| Lô đồng bộ > 500 bản ghi | app (cũ và mới) đã chia lô 200 bản ghi + nhóm liên quan (`sync.dart` `_push`) → không chạm trần | như cũ |
+| Pull | không gửi `limit` → một lượt | chia trang 2 000 / trang |
+| Tạm dừng upload | 503 + Retry-After → lỗi tạm, thử lại | như cũ |
+| 429 lời mời / nhóm / ngày | lỗi tạm 429 | như cũ, thông báo theo `message` |
+
+Phát hành: (1) sao lưu CSDL; (2) backend (migration tự chạy) với cấu hình mặc định; (3) web Next.js (BFF gửi IP thật + trang `/admin/storage`); (4) Flutter (pull chia trang). Backend tương thích ngược nên thứ tự 3–4 tuỳ ý. Gán `QUAN_TRI.GIOI_HAN` cho vai trò vận hành SAU khi backend chạy (seed tạo mã, không gán).
+
+### 11.10 Chỉ số cần theo dõi
+
+`ThongKeTuChoi` (413 / 415 / 422 / 429 / 503 theo mã + nhóm — đặc biệt `RATE_LIMITED` ở `auth.login`, `DAILY_LIMIT_EXCEEDED`, `UPLOADS_PAUSED`), log `ops.disk_alert level=80|90|95`, `ops.disk_unmeasurable`, `log.suppressed`, `ops.settings_invalid`, `files.real_delete`, cầu dao (`TimesOpened`, log `CIRCUIT_OPEN` thời tiết / push), thời gian `/sync/pull` + `/me/finance/*` (timeout 60 s), số giữ chỗ quá hạn, dung lượng vùng tạm.
+
+### 11.11 Bảng route bổ sung cho chủ hạ tầng
+
+| Route | Method | Body tối đa (ứng dụng) | Phản hồi | IP tin cậy / ghi chú |
+|---|---|---|---|---|
+| `/api/v1/auth/login` | POST | 8 KiB | 200 / 401 / 429 + Retry-After | **khoá theo IP** → proxy PHẢI đặt `X-Forwarded-For` = IP thật (sau Cloudflare: từ `CF-Connecting-IP`), và IP của proxy phải nằm trong `Network:TrustedProxies` / `TrustedNetworks` (mặc định chỉ loopback). Không cấu hình → mọi người dùng chung một IP proxy và cùng bị giới hạn |
+| `/api/v1/auth/register` | POST | 8 KiB | 200 / 409 / 422 / 429 | như trên |
+| `/api/v1/auth/refresh`, `/logout` | POST | 4 KiB | 200 / 401 / 429 | như trên |
+| `/api/v1/sync/push` | POST | **8 MiB** | 200 / 413 / 422 / 429 | trần proxy ≥ 8 MiB + dư |
+| `/api/v1/sync/pull` | GET | — | 200 / 429 | phản hồi có thể lớn (tới 5 000 bản ghi / trang); timeout proxy ≥ 90 s |
+| `/api/v1/me/finance/*`, `/api/v1/me/transactions` | GET | — | 200 / 429 / 504 | timeout proxy ≥ 90 s |
+| `/api/v1/admin/ops/*` | GET / PUT / POST | nhỏ | 200 / 403 / 422 | chỉ quản trị |
+| `/api/v1/files` | POST | **6 MiB** request / 5 MiB tệp (giữ như §3) | + 503 `UPLOADS_PAUSED` | không đổi |
+| `/hubs/chat`, `/hubs/notifications` | WebSocket | — | | không đổi |
+
+- Next.js BFF (cùng máy, loopback) đã được tin mặc định. Nếu BFF chạy máy khác: thêm IP BFF vào `Network:TrustedProxies`.
+- Không đổi NGINX / IIS / Cloudflare / NSSM trong đợt này — chủ hệ thống tự cấu hình theo bảng.
+
+### 11.12 Không áp dụng / lệch kế hoạch / việc còn lại
+
+- N/A: khôi phục mật khẩu (không có API); xuất báo cáo (không có endpoint export — trần dòng xuất N/A, danh sách GD đã phân trang); "khoá vĩnh viễn" (cố ý không làm).
+- Lệch: đăng ký vẫn báo trùng (11.3); thời tiết / FX / vàng giữ cơ chế backoff sẵn có, chỉ thêm cầu dao cho thời tiết + push (FX / vàng đã có backoff lưu CSDL + trạng thái nguồn — tương đương); xoá thật chỉ qua API (không có nút web).
+- Còn lại: bộ đếm ký tự cho ghi chú GD / mô tả lịch trình ở Flutter; `Files:RequireAuth`; số liệu từ chối theo phiên bản app; giới hạn dùng chung nhiều tiến trình (cần kho chung — ngoài phạm vi, không dùng Redis).
+
+### 11.13 Cần build lại
+
+| Ứng dụng | Cần? | Lý do |
+|---|---|---|
+| API .NET | **Có** | toàn bộ P1 + migration |
+| Web Next.js | **Có** | BFF gửi IP thật, route `/admin/ops/*`, trang `/admin/storage`, menu |
+| Flutter web (wwwroot) | **Có** (đã build lại vào `server/src/LHT.Api/wwwroot`, không commit — thư mục bị gitignore) | pull chia trang |
+| Flutter Android / iOS | Nên | pull chia trang (không bắt buộc — backend tương thích ngược) |
+
+### 11.14 Kiểm thử (P1, 23/12/2026) + ma trận §5
+
+- Backend: `cd server && set -a && . ./.env && set +a && dotnet test tests/LHT.Tests` chạy **2 lần ⇒ 512/512 đạt cả hai** (8 m 4 s; 5 m 20 s). U07 lặp 20 lần ⇒ 20/20. Mới: `P1LimitsTests` (9) + `P1OpsTests` (11).
+- Flutter: `flutter analyze` ⇒ 83 issues (= mốc). `flutter test` ⇒ **+1580 ~3 −10** (10 lỗi đã biết: lunar_prefs_reactive ×2, midnight_route_audit MR00, notify_navigation, savings_goals_ui, ui_4_screens ×3, v5_chat_messages, weather WW06). Mới `test/p1_sync_paged_pull_test.dart` 3/3; `sync_outbox_cursor_test` cập nhật kỳ vọng (`limit`).
+- Web: `npm run lint` / `typecheck` đạt; `npm test` 83/83 (mới `tests/unit/ops.test.ts`); `npm run build` đạt; **E2E 51 đạt / 5 bỏ qua (cần `E2E_ADMIN_WRITE`)** sau khi sửa test theo thay đổi có chủ đích từ trước: nhãn "Mật khẩu" trùng nút "Hiện mật khẩu" (`exact: true`), lịch sử truy cập chỉ cho quản trị (578a499); thêm `/admin/storage` vào `admin-pages`. Tên hiển thị trong `bootstrap.mjs` rút còn ≤ 50 ký tự. API thử cần nới `auth.register` / `auth.login` theo IP: dùng `env "RequestLimits__Policies__auth.register__PermitLimit=1000" "RequestLimits__Policies__auth.register__BurstLimit=1000" "RequestLimits__Policies__auth.login__PermitLimit=1000" dotnet run …` (tên biến có dấu chấm → phải qua `env`), `Storage__Root` / `Uploads__TempRoot` trỏ thư mục tạm.
+- Kiểm tra tay trên API thử: ADMIN gọi `GET /admin/ops/limits` 200, `PUT /admin/ops/limits` 403, `POST /admin/ops/uploads/pause` 403 (quyền mới không tự cấp); `X-Correlation-Id` được trả lại; 7 lần đăng nhập sai liên tiếp ⇒ `401 ×5, 429 ×2`.
+
+| §5 | Test |
+|---|---|
+| Đúng trần / vượt một, tiếng Việt + emoji | S01 (tên 50 / 51, tiểu sử 500 / 501), S02 (tên nhóm 100 / 101, 51 thành viên), F01 (ghi chú 2 000 emoji / 2 001), F02 (500 / 501 bản ghi) |
+| Song song khi hạn mức chỉ đủ một | U07b / U07c, S02 / S03 (applock theo người dùng) |
+| Gửi lại cùng Id, khởi động lại, qua ngày VN | S03 (gửi lại lời mời cũ), F03 (context mới mỗi trang = mở lại app), S02 (23:30 → 00:01 VN) |
+| Offline / 413 không JSON / 429 / 503 | p1_sync_paged_pull (mất mạng giữa trang), A02 (429 + Retry-After), O02 (503 `UPLOADS_PAUSED`), P0.4 test sẵn có |
+| Tệp cũ > 5 MiB, nhiều tham chiếu | O05 (xoá thật kiểm tra lại tham chiếu, khôi phục), test P0.2 sẵn có |
+| Người dùng thường vs quản trị, không lộ nội dung trong log | O01 (người sửa + trước / sau), O06 (quyền không tự cấp), L01 (quét log), E2E admin-pages |
+| Ảnh hợp lệ / hỏng / huỷ, bài viết / chuyển tiếp / mất tư cách nhóm | test P0.2 / P0.3 sẵn có (chạy trong 512) — không đổi ở P1 |

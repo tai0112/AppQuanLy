@@ -31,11 +31,12 @@ test.describe("quản trị dữ liệu người dùng", () => {
     await page.screenshot({ path: "test-results/screenshots/04-admin-xem-du-lieu.png", fullPage: true, animations: "disabled" });
   });
 
-  test("A thấy lịch sử truy cập dữ liệu của mình", async ({ page }) => {
+  // Commit 578a499: lịch sử truy cập chỉ dành cho tài khoản quản trị → người dùng thường (A) bị đưa về trang đầu của mình
+  test("A (người dùng thường) không vào được lịch sử truy cập — chỉ quản trị", async ({ page }) => {
     await login(page, a);
     await page.goto("/app/history");
-    await expect(page.getByText(viewer.displayName).first()).toBeVisible();
-    await expect(page.getByText(reason).first()).toBeVisible();
+    await expect(page).not.toHaveURL(/\/app\/history/);
+    await expect(page.getByTestId("access-history")).toHaveCount(0);
   });
 
   test("API trực tiếp: thiếu phiên truy cập, phiên của người khác, sai chủ bản ghi, chỉ xem không sửa được", async ({ playwright }) => {

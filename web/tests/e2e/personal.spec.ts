@@ -104,7 +104,7 @@ test("@mobile giao diện cá nhân trên điện thoại", async ({ page }) => 
 test("sai mật khẩu → báo lỗi ngay trên form, không bị coi là hết phiên", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Email hoặc tên đăng nhập").fill(a.username);
-  await page.getByLabel("Mật khẩu").fill("sai-mat-khau");
+  await page.getByLabel("Mật khẩu", { exact: true }).fill("sai-mat-khau");
   await page.getByRole("button", { name: "Đăng nhập" }).click();
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).not.toContainText("hết hạn");
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toBeVisible();

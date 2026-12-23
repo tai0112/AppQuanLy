@@ -487,7 +487,7 @@ test("chỉ bàn phím: Tab tới menu → Phân tích, Tab tới cột biểu �
 
 // ------------------------------------------------------------------ Ảnh chụp bàn giao
 
-test("ảnh: dashboard A và quản trị xem A (1440 / 390); thu chi người dùng; lịch sử truy cập; chi tiết có ảnh", async ({ page, browser }) => {
+test("ảnh: dashboard A và quản trị xem A (1440 / 390); thu chi người dùng; chi tiết có ảnh", async ({ page, browser }) => {
   test.setTimeout(120_000);
   for (const { w, h } of [WIDTHS[4]!, WIDTHS[0]!]) {
     await page.setViewportSize({ width: w, height: h });
@@ -496,10 +496,7 @@ test("ảnh: dashboard A và quản trị xem A (1440 / 390); thu chi người d
     await page.locator("main section.panel").first().waitFor();
     await page.waitForLoadState("networkidle");
     await docShot(page, `web-dashboard-A-${w}`);
-    await page.goto("/app/history");
-    await expect(page.getByTestId("access-history")).toBeVisible();
-    await page.waitForLoadState("networkidle");
-    await docShot(page, `web-access-history-${w}`);
+    // Lịch sử truy cập: chỉ quản trị (commit 578a499) — A không có trang này
     await page.context().clearCookies();
 
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, locale: "vi-VN", timezoneId: "Asia/Ho_Chi_Minh" });

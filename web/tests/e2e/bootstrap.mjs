@@ -47,8 +47,8 @@ const users = {
   editor: await user("editor", "Admin được sửa"),
   usermgr: await user("usermgr", "Quản lý tài khoản"),
   creator: await user("creator", "Admin chỉ được thêm"),
-  // C: tên rất dài, kỳ bắt đầu ngày 15, hơn 9 danh mục chi, số tiền hàng tỷ
-  c: await user("c", "Nguyễn Thị Phương Thảo Người Dùng Có Tên Rất Dài Để Kiểm Tra Bố Cục"),
+  // C: tên dài đúng trần 50 ký tự (P1), kỳ bắt đầu ngày 15, hơn 9 danh mục chi, số tiền hàng tỷ
+  c: await user("c", "Nguyễn Thị Phương Thảo Tên Rất Dài Kiểm Tra Bố Cục"),
   // H: 1.001 khoản thu chi trải 3 năm, tháng hiện tại trống
   h: await user("h", "Người dùng lịch sử dài"),
   // D: dữ liệu tương đương mẫu V4 (tháng mốc: thu 18.500.000, chi 10.200.000, 9 khoản chi, Ăn uống 3 khoản 2.650.000)
@@ -61,7 +61,7 @@ const users = {
   np: await user("np", "Người dùng không có kế hoạch"),
   // Đợt D: BJ chỉ có quyền Định mức + Hũ (KHÔNG có Giao dịch); BIG số tiền 15 chữ số + tên nguồn dài
   bj: await user("bj", "Người dùng chỉ có kế hoạch"),
-  big: await user("big", "Người dùng số tiền mười lăm chữ số có tên hiển thị rất dài để thử bố cục"),
+  big: await user("big", "Người dùng số tiền mười lăm chữ số tên rất dài!"), // ≤ 50 ký tự (P1)
 };
 
 // Bootstrap: gán vai trò ADMIN cho tài khoản quản trị gốc trực tiếp trong CSDL thử (ADMIN không có quyền dữ liệu người dùng)

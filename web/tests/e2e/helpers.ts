@@ -41,7 +41,7 @@ export const base = process.env.E2E_BASE_URL ?? "http://localhost:3100";
 export async function login(page: Page, u: TestUser, next?: string) {
   await page.goto("/login" + (next ? `?next=${encodeURIComponent(next)}` : ""));
   await page.getByLabel("Email hoặc tên đăng nhập").fill(u.username);
-  await page.getByLabel("Mật khẩu").fill(u.password);
+  await page.getByLabel("Mật khẩu", { exact: true }).fill(u.password);
   await page.getByRole("button", { name: "Đăng nhập" }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
 }
