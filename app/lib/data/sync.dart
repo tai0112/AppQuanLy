@@ -44,6 +44,11 @@ class SyncEngine extends ChangeNotifier {
   Timer? _queuedTimer;
   bool _disposed = false;
   Timer? _debounce;
+  DateTime? _debounceDue;
+
+  /// Hẹn giờ thử lại RIÊNG (không dùng chung với gom thay đổi / lượt chờ): luôn ở mốc hợp lệ sớm nhất của ảnh và hàng đợi.
+  Timer? _retryTimer;
+  DateTime? _retryDue;
   Timer? _timer;
   StreamSubscription<List<ConnectivityResult>>? _conn;
 
@@ -62,6 +67,7 @@ class SyncEngine extends ChangeNotifier {
   set autoSync(bool v) {
     store.setMeta('autoSync', v ? null : '0');
     notifyListeners();
+    _armRetry(); // tắt → bỏ mốc của ảnh (chỉ còn bài / tin); bật → hẹn lại cả ảnh
     if (v) schedule(const Duration(milliseconds: 200));
   }
 
@@ -101,6 +107,7 @@ class SyncEngine extends ChangeNotifier {
         if (r.any((x) => x != ConnectivityResult.none)) schedule(const Duration(milliseconds: 300));
       });
     }
+    _armRetry(); // khôi phục lịch thử lại của hàng đợi còn lưu từ lần chạy trước
     _autoRun();
   }
 
@@ -111,6 +118,7 @@ class SyncEngine extends ChangeNotifier {
     _debounce?.cancel();
     _conn?.cancel();
     _clearQueued();
+    _cancelRetry();
     super.dispose();
   }
 
@@ -118,6 +126,56 @@ class SyncEngine extends ChangeNotifier {
   void resetSession() {
     _debounce?.cancel();
     _clearQueued();
+    _cancelRetry();
+  }
+
+  void _cancelRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryDue = null;
+  }
+
+  /// Mốc thử lại sớm nhất trong các mục ĐỦ ĐIỀU KIỆN cho lượt tự động (null = không có):
+  ///  - ảnh: còn chờ, chưa bị từ chối / hết lượt thử; chỉ tính khi bật tự động đồng bộ (tắt → lượt tự động không tải ảnh rời);
+  ///  - bài / tin: chỉ mục ĐẦU của mỗi làn (tin sau chờ tin trước cùng phòng — mốc riêng của nó không đánh thức gì, tránh hẹn 0 ms lặp).
+  @visibleForTesting
+  DateTime? get nextRetryAt {
+    DateTime? best;
+    void consider(DateTime? at) {
+      if (at != null && (best == null || at.isBefore(best!))) best = at;
+    }
+
+    if (autoSync) {
+      for (final f in store.pendingUploads()) {
+        if (store.uploadError(f.id) == null) consider(store.uploadRetry(f.id).at);
+      }
+    }
+    final retry = _retryItems();
+    final lanes = <String>{};
+    for (final item in store.outbox()) {
+      if (item.kind == 'message_failed') continue;
+      if (!lanes.add(_lane(item))) continue;
+      consider(DateTime.tryParse(retry[item.id]?['at'] as String? ?? ''));
+    }
+    return best;
+  }
+
+  /// Mốc đã quá hạn mà lượt vừa chạy chưa xử lý (vd mất mạng giữa chừng) → hẹn sau ít nhất ngần này, không bao giờ 0 ms lặp.
+  static const _overdueGap = Duration(seconds: 1);
+
+  /// Tính lại và đặt hẹn giờ thử lại ở mốc sớm nhất (gọi sau mỗi lượt, khi huỷ mục, đổi cài đặt, khởi động).
+  void _armRetry() {
+    if (_disposed) return;
+    final at = api.isLoggedIn ? nextRetryAt : null;
+    if (at == null) return _cancelRetry();
+    if (at == _retryDue && (_retryTimer?.isActive ?? false)) return;
+    _retryTimer?.cancel();
+    final d = at.difference(now());
+    _retryDue = at;
+    _retryTimer = newTimer(d > Duration.zero ? d : _overdueGap, () {
+      _retryDue = null;
+      unawaited(_autoRun()); // đang bận → ghi nhận lượt tự động chờ (mục 1)
+    });
   }
 
   void _clearQueued() {
@@ -131,9 +189,15 @@ class SyncEngine extends ChangeNotifier {
     _queuedForce |= forceFull;
   }
 
+  /// Hẹn một lượt tự động sau [delay] (gom thay đổi). Đã có lượt hẹn SỚM hơn thì giữ lượt đó — lịch muộn không đè lịch sớm.
   void schedule([Duration delay = const Duration(milliseconds: 1500)]) {
-    _debounce?.cancel();
-    _debounce = newTimer(delay, _autoRun);
+    final due = now().add(delay);
+    final pending = _debounceDue;
+    if (!(_debounce?.isActive ?? false) || pending == null || due.isBefore(pending)) {
+      _debounce?.cancel();
+      _debounceDue = due;
+      _debounce = newTimer(delay, _autoRun);
+    }
     notifyListeners();
   }
 
@@ -155,6 +219,7 @@ class SyncEngine extends ChangeNotifier {
     } finally {
       _running = false;
       _runQueued();
+      _armRetry();
     }
   }
 
@@ -239,6 +304,7 @@ class SyncEngine extends ChangeNotifier {
     } finally {
       _running = false;
       _runQueued();
+      _armRetry();
     }
   }
 
@@ -511,7 +577,6 @@ class SyncEngine extends ChangeNotifier {
                 store.markUploadFailed(id, '${e.message} (đã thử $n lần)', permanent: false);
               } else {
                 store.markUploadRetry(id, n, now().add(retryDelay(n, retryAfter: e.retryAfter, jitter: _jitter())));
-                _scheduleAt(store.uploadRetry(id).at!);
               }
             case ErrorKind.permanent:
               store.markUploadFailed(id, e.message);
@@ -531,13 +596,6 @@ class SyncEngine extends ChangeNotifier {
   }
 
   static double _jitter() => (Random().nextDouble() - 0.5) * 0.4;
-
-  /// Hẹn một lượt tự động ở mốc [at] (sớm hơn lượt đã hẹn thì thay).
-  void _scheduleAt(DateTime at) {
-    final d = at.difference(now());
-    _debounce?.cancel();
-    _debounce = newTimer(d.isNegative ? Duration.zero : d, _autoRun);
-  }
 
   /// Liên kết ảnh chưa nên gửi: file chưa lên máy chủ, hoặc bản ghi công nợ cha đang bị máy chủ từ chối (giữ chờ người dùng xử lý).
   bool _holdBackAttachment(Map<String, dynamic> a) {
@@ -570,7 +628,12 @@ class SyncEngine extends ChangeNotifier {
       }
       if (store.uploadError(id) != null) store.clearUploadError(id); // người dùng gửi bài → thử lại ảnh hết lượt
     }
-    final res = await _runUploads(pending);
+    final Map<String, ApiException?> res;
+    try {
+      res = await _runUploads(pending);
+    } finally {
+      if (!_running) _armRetry(); // gọi ngoài lượt đồng bộ (sửa bài) → tự hẹn lại ảnh lỗi tạm thời
+    }
     final errors = res.values.whereType<ApiException>();
     final permanent = errors.where((e) => e.kind == ErrorKind.permanent).firstOrNull;
     if (permanent != null) throw ApiException('Có ảnh không tải lên được: ${permanent.message}', code: permanent.code, status: permanent.status);
@@ -771,8 +834,12 @@ class SyncEngine extends ChangeNotifier {
     store.dequeue(id);
     final items = _retryItems()..remove(id);
     _saveRetryItems(items);
+    _armRetry(); // mục đã huỷ không bật lại; mốc kế tiếp tính lại
     notifyListeners();
   }
+
+  static String _lane(({String id, String kind, Map<String, dynamic> payload}) item) =>
+      item.kind == 'message' ? 'c:${item.payload['conversationId']}' : 'p:${item.id}';
 
   /// Gửi bài viết / tin nhắn đang chờ theo đúng thứ tự soạn. ID do máy sinh nên gửi lại (kể cả khi máy chủ đã ghi nhưng
   /// phản hồi bị mất) không tạo bản trùng.
@@ -796,7 +863,7 @@ class SyncEngine extends ChangeNotifier {
           continue;
         }
         if (!store.outbox().any((o) => o.id == item.id)) continue; // người dùng vừa huỷ
-        final lane = item.kind == 'message' ? 'c:${item.payload['conversationId']}' : 'p:${item.id}';
+        final lane = _lane(item);
         if (held.contains(lane)) continue;
         final at = DateTime.tryParse(retry[item.id]?['at'] as String? ?? '');
         if (respectBackoff && at != null && now().isBefore(at)) {
@@ -844,8 +911,6 @@ class SyncEngine extends ChangeNotifier {
       }
     } finally {
       _saveRetryItems(retry);
-      final next = outboxRetryAt;
-      if (next != null) _scheduleAt(next);
     }
   }
 

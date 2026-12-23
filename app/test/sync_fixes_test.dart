@@ -96,9 +96,11 @@ class _Clock {
   /// Đi tới [d] sau hiện tại, chạy lần lượt mọi hẹn giờ tới hạn (đúng thứ tự mốc); sau mỗi lần chạy chờ việc bất đồng bộ lắng xuống.
   Future<void> advance(Duration d, {required bool Function() busy}) async {
     final end = t.add(d);
+    var fired = 0;
     while (true) {
       final due = active.where((x) => !x.due.isAfter(end)).toList()..sort((a, b) => a.due.compareTo(b.due));
       if (due.isEmpty) break;
+      if (++fired > 200) throw StateError('Vòng lặp hẹn giờ: quá 200 lần chạy trong $d');
       final x = due.first;
       if (x.due.isAfter(t)) t = x.due;
       x._active = false;
@@ -318,6 +320,138 @@ void main() {
       await advance(const Duration(milliseconds: 200));
       expect(api.pullQueries, isEmpty, reason: 'lượt chờ của phiên cũ đã bị huỷ');
       expect(api.uploadCalls, [photo]);
+    });
+  });
+
+  // ============================================================ Test B
+  group('B · lịch thử lại chọn mốc sớm nhất', () {
+    int calls(String id) => api.uploadCalls.where((x) => x == id).length + api.sent.where((x) => x == id).length;
+
+    /// Hai ảnh + một bài độc lập, lỗi 429 với Retry-After theo [secs] (ảnh a, ảnh b, bài p) trong một lượt tự động lúc t0.
+    Future<({String a, String b, String p})> seed(List<int> secs) async {
+      final a = await addPhoto(10), b = await addPhoto(11);
+      enqueuePost('p');
+      api.failFor[a] = rateLimited(secs[0]);
+      api.failFor[b] = rateLimited(secs[1]);
+      api.failFor['p'] = rateLimited(secs[2]);
+      await engine.sync(manual: false);
+      expect((calls(a), calls(b), calls('p')), (1, 1, 1));
+      api.failFor.clear();
+      return (a: a, b: b, p: 'p');
+    }
+
+    /// Kiểm tra từng mục chạy ĐÚNG hạn, đúng một lần: ngay trước mốc chưa gửi, tới mốc gửi lại (2 lần gọi tính cả lần lỗi đầu).
+    Future<void> expectOnTime(Map<String, int> due, {Set<String> never = const {}}) async {
+      final order = due.entries.toList()..sort((x, y) => x.value.compareTo(y.value));
+      for (final e in order) {
+        await advanceTo(Duration(seconds: e.value) - const Duration(milliseconds: 100));
+        expect(calls(e.key), 1, reason: '${e.key} chưa tới hạn ${e.value}s');
+        await advanceTo(Duration(seconds: e.value));
+        expect(calls(e.key), 2, reason: '${e.key} chạy đúng mốc ${e.value}s');
+      }
+      await advanceTo(const Duration(seconds: 600));
+      for (final e in due.entries) {
+        expect(calls(e.key), 2, reason: '${e.key} chỉ gửi lại một lần');
+      }
+      for (final id in never) {
+        expect(calls(id), 1, reason: '$id không được gửi lại');
+      }
+      expect(store.outbox().where((o) => due.containsKey(o.id)), isEmpty);
+    }
+
+    test('B1: mốc 10 / 30 / 60 s theo thứ tự TĂNG (ảnh, ảnh, bài) — mỗi mục chạy đúng hạn một lần', () async {
+      final s = await seed([10, 30, 60]);
+      expect(clock.activeAt(t0).first, 10, reason: 'hẹn ở mốc sớm nhất');
+      await expectOnTime({s.a: 10, s.b: 30, s.p: 60});
+    });
+
+    test('B2: mốc 60 / 30 / 10 s theo thứ tự GIẢM — mỗi mục chạy đúng hạn một lần', () async {
+      final s = await seed([60, 30, 10]);
+      await expectOnTime({s.a: 60, s.b: 30, s.p: 10});
+    });
+
+    test('B3: huỷ mục sớm nhất → mục đó không bật lại, các mục còn lại vẫn đúng hạn', () async {
+      final s = await seed([60, 30, 10]);
+      engine.cancelOutbox(s.p);
+      expect(clock.activeAt(t0).first, 30, reason: 'tính lại mốc sau khi huỷ');
+      await expectOnTime({s.a: 60, s.b: 30}, never: {s.p});
+    });
+
+    test('B4: khởi động lại với hàng đợi còn lưu → khôi phục lịch, đúng hạn từng mục', () async {
+      final s = await seed([10, 30, 60]);
+      engine.dispose();
+      expect(clock.active, isEmpty, reason: 'dispose dọn mọi hẹn giờ');
+      engine = newEngine()..start(platformHooks: false);
+      await settle(() => engine.isRunning);
+      await expectOnTime({s.a: 10, s.b: 30, s.p: 60});
+    });
+
+    test('B5: thay đổi mới (gom 1,5 s) trước giờ hẹn không huỷ lịch sớm', () async {
+      final s = await seed([10, 30, 60]);
+      await advanceTo(const Duration(seconds: 5));
+      engine.schedule(); // sửa dữ liệu lúc 5 s → lượt gom lúc 6,5 s
+      engine.schedule(const Duration(seconds: 30)); // lịch muộn hơn không đè lịch gom sớm
+      await advanceTo(const Duration(seconds: 7));
+      expect((calls(s.a), calls(s.b), calls(s.p)), (1, 1, 1));
+      await expectOnTime({s.a: 10, s.b: 30, s.p: 60});
+    });
+
+    test('B6: tới hạn lúc đang bận → ghi nhận, chạy ngay sau lượt đang chạy (một lần)', () async {
+      final s = await seed([10, 30, 60]);
+      await advanceTo(const Duration(seconds: 9));
+      final c = await addPhoto(12);
+      final gate = Completer<void>();
+      api.holdUpload = gate;
+      held = true;
+      final run = engine.sync(manual: false);
+      await settle(() => false);
+      expect(api.uploadCalls.last, c);
+      await advanceTo(const Duration(seconds: 10)); // mốc của ảnh a tới khi lượt kia còn chạy
+      expect(calls(s.a), 1);
+      held = false;
+      gate.complete();
+      await run;
+      await settle(() => engine.isRunning);
+      await advance(const Duration(milliseconds: 200));
+      expect(calls(s.a), 2, reason: 'chạy lại ngay sau lượt bận');
+      await expectOnTime({s.b: 30, s.p: 60});
+      expect(calls(s.a), 2);
+    });
+
+    test('B7: tắt tự động đồng bộ → chỉ hẹn bài/tin, không đánh thức đồng bộ ảnh', () async {
+      final s = await seed([10, 30, 60]);
+      engine.autoSync = false;
+      await settle(() => engine.isRunning);
+      expect(clock.activeAt(t0), [60], reason: 'chỉ còn mốc của bài');
+      await advanceTo(const Duration(seconds: 120));
+      expect((calls(s.a), calls(s.b), calls(s.p)), (1, 1, 2));
+    });
+
+    test('B8: dispose / đổi tài khoản khi còn hẹn giờ → dọn sạch, không gửi gì thêm', () async {
+      final s = await seed([10, 30, 60]);
+      engine.resetSession();
+      expect(clock.active, isEmpty, reason: 'đổi phiên: không còn hẹn giờ của phiên cũ');
+      await advanceTo(const Duration(seconds: 120));
+      expect((calls(s.a), calls(s.b), calls(s.p)), (1, 1, 1));
+      engine.schedule(const Duration(seconds: 1));
+      engine.dispose();
+      expect(clock.active, isEmpty, reason: 'dispose: không còn hẹn giờ');
+      engine = newEngine();
+    });
+
+    test('B9: tin sau bị chặn bởi tin trước cùng phòng (mốc sớm hơn) → không vòng lặp hẹn 0 ms, giữ thứ tự', () async {
+      store.enqueue('message', {'id': 'm1', 'conversationId': 'c1', 'content': 'a'});
+      store.enqueue('message', {'id': 'm2', 'conversationId': 'c1', 'content': 'b'});
+      String at(int s) => t0.add(Duration(seconds: s)).toIso8601String();
+      store.setMeta('outboxRetry', '{"items":{"m1":{"n":1,"at":"${at(60)}","error":"x"},"m2":{"n":1,"at":"${at(10)}","error":"x"}}}');
+      engine.start(platformHooks: false);
+      await settle(() => engine.isRunning);
+      final before = clock.timers.length;
+      await advanceTo(const Duration(seconds: 59));
+      expect(api.sent, isEmpty, reason: 'm2 phải chờ m1');
+      expect(clock.timers.length - before, lessThan(5), reason: 'không tạo hẹn giờ liên tục');
+      await advanceTo(const Duration(seconds: 61));
+      expect(api.sent, ['m1', 'm2'], reason: 'đúng thứ tự trong phòng');
     });
   });
 }
