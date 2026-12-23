@@ -41,6 +41,7 @@ import 'holidays_view.dart';
 import 'jars.dart' show JarLinkedTxnPage;
 import 'map/favorite_places_ui.dart';
 import 'map/location_picker.dart';
+import 'map/map_form_hints.dart';
 import 'recent_photo_card.dart';
 import 'registry.dart' show HomeLayout;
 import 'txn_conflicts.dart';
@@ -3050,6 +3051,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     trace.mark(TxSaveStage.duplicateChecked);
     // Ghi xuống máy NGAY (không mất dữ liệu) nhưng CHƯA báo cho các màn khác: báo sau khi màn này trượt ra xong,
     // để các màn phía sau (Trang chủ, Giao dịch, Thống kê…) không dựng lại / tính lại đúng lúc đang chạy hiệu ứng đóng.
+    // Map V3: bản trước khi ghi (null = khoản mới) → nhắc ngân sách vùng chỉ khi CHÍNH lần lưu này vượt ngưỡng.
+    final prevRec = store.get(E.transactions, id);
+    final before = prevRec == null ? null : Map<String, dynamic>.from(prevRec);
     final saved = _writeTxn(store, id, {
       'type': type,
       'amount': value,
@@ -3150,6 +3154,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       }
     });
     if (budgeted) trace.mark(TxSaveStage.budget);
+    _afterWrite(trace, 'regionBudget', () {
+      for (final w in regionBudgetNoticesAfterSave(ref, Finance(store), before: before, after: saved)) {
+        ref.read(notifierProvider).show('Ngân sách vùng', w, inApp: false, kind: NotifyKind.finance);
+        showToast(context, w, error: w.startsWith('Đã dùng hết'));
+      }
+    });
     final now = DateTime.now();
     if (at.year != now.year || at.month != now.month) {
       showToast(context, 'Đã lưu giao dịch vào ngày ${Fmt.dateShort(at)}');
@@ -4788,6 +4798,20 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                           ),
                         )
                       : const SizedBox(width: double.infinity),
+                ),
+              // Map V3: ngân sách vùng còn lại + nhắc khoản cao bất thường tại nơi này (chỉ gợi ý, không chặn lưu).
+              if (type == TxType.expense && location.text.isNotEmpty)
+                MapFormHints(
+                  amount: amount,
+                  hintId: widget.id ?? _presetId ?? _draftId,
+                  editId: widget.id,
+                  currency: account?.currencyCode,
+                  categoryId: category?.id,
+                  lat: latitude,
+                  lng: longitude,
+                  locationName: location.text.trim(),
+                  at: at,
+                  hide: HomeLayout.of(ref.read(storeProvider)).hideMoney,
                 ),
               if (widget.id == null && repeatFreq != 'NONE' && location.text.isNotEmpty)
                 SwitchListTile(
