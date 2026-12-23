@@ -401,3 +401,74 @@ Kết quả chạy toàn bộ (2026-12-23): **488 passed, 0 failed** (trước P
 
 - **P0.4 (Flutter / Next.js)**: bộ đếm ký tự hiển thị cạnh ô nhập (bài 5 000, bình luận 1 000, tin 4 000, địa điểm 200, tìm 200), chặn 10 ảnh / 30 MiB trước khi đăng; hiển thị `CONTENT_TOO_LONG / TOO_MANY_* / ATTACHMENT_INVALID / ATTACHMENTS_TOO_LARGE`; hàng đợi đọc `Retry-After`, backoff + jitter, giới hạn số lần, không chặn cả hàng vì một mục; gửi tin offline giãn ≤ 5 / giây; giữ bản nháp khi 4xx; xử lý 413 / 429 không phải JSON từ proxy; "đang gõ" phía client tự giãn (≤ 1 / giây); xác minh app đang phát hành với các trần mới trước khi bật.
 - **P1**: sửa bình luận (nếu thêm) dùng `comments.write`; khoá phối hợp dọn tệp ↔ gắn tệp + chế độ xoá thật; bật `Files:RequireAuth`; giới hạn hồ sơ / bạn bè / nhóm (tên nhóm đã ≤ 100, thêm thành viên mỗi lần), đăng nhập / khôi phục; Web Admin xem số lần 413 / 422 / 429 theo mã và sửa ngưỡng có lịch sử; nếu chạy nhiều tiến trình cần backplane SignalR / bộ đếm chung (hiện chưa yêu cầu).
+
+---
+
+## 10. P0.4 — Client (Flutter + Next.js), 23/12/2026
+
+### 10.1 Bản app đang phát hành làm gì (kiểm kê trước khi sửa)
+
+Bản phát hành gần nhất: **1.1.4+28** (commit `92c0a46`, 19/12/2026). `app/lib/data/sync.dart`, `api.dart`, `local_store.dart` **không đổi** từ đó tới đầu đợt này ⇒ hành vi dưới đây là của bản người dùng đang chạy.
+
+| Luồng | Hành vi bản 1.1.4+28 | Rủi ro với trần mới |
+|---|---|---|
+| Hàng đợi bài / tin (outbox) | Lỗi tạm thời (408/425/429/5xx, mất mạng) ⇒ giữ mục, hẹn lại 2 s → 5 phút, **không giới hạn số lần** ⇒ **thử lại vô hạn** (mỗi 60 s / khi có mạng). Retry-After bị chặn ở 5 phút. Một mục kẹt **chặn cả hàng** (mọi phòng chat lẫn bài viết phía sau) | 429 `RATE_LIMITED` khi xả hàng offline: chậm nhưng không mất. 429 ngày / 503 kéo dài: thử mãi mỗi ≤ 5 phút |
+| Upload ảnh | Tuần tự. 4xx (kể cả 413 HTML của proxy) ⇒ lỗi riêng ảnh, đi tiếp (đúng). **Lỗi tạm thời ⇒ `rethrow` làm dừng CẢ lượt đồng bộ** (không push / gửi bài / pull), không đọc Retry-After, thử lại mỗi 60 s **vô hạn** | `DAILY_QUOTA_EXCEEDED` (429 tới 0 giờ VN) hoặc `STORAGE_UNAVAILABLE` (503) ⇒ **toàn bộ đồng bộ dữ liệu của máy đó dừng** tới khi hết lỗi |
+| Chọn ảnh | `image_picker` thu nhỏ 1600 px, JPEG q80 (ảnh thường < 1 MB; HEIC → JPEG, GIF động mất chuyển động trên một số nền tảng) | Trần 5 MiB hiếm khi chạm (ảnh từ trình chọn tệp / nhập Money Manager có thể chạm ⇒ 413 riêng ảnh) |
+| Phản hồi không phải JSON | 413 HTML ⇒ "Lỗi máy chủ (413)" (vĩnh viễn); 200 HTML (cổng wifi) ⇒ `TypeError` | |
+| Văn bản dài | Không đếm, không chặn ⇒ 422 từ máy chủ, app hiện câu báo `details` khoá đầu; tin nhắn ⇒ "message_failed" (Gửi lại / Hủy), bài ⇒ bản nháp giữ lại | không mất |
+| "Đang gõ" | Chỉ gửi khi đổi trạng thái, không giãn | máy chủ bỏ phần dư, không lỗi |
+
+### 10.2 Thứ tự phát hành (bắt buộc)
+
+1. **Backend** P0.1–P0.3 + `GET /api/v1/limits`, với cấu hình chuyển tiếp: `Uploads:MaxImageBytes` = 15 728 640 (15 MiB) và `RequestLimits:Policies:files.upload:MaxBodyBytes` ≈ 16 MiB (proxy ≥ 17 MiB). Giữ tần suất / đồng thời / hạn mức. Lưu ý: với app cũ, `DAILY_QUOTA_EXCEEDED` / `STORAGE_UNAVAILABLE` làm dừng cả lượt đồng bộ (10.1) — ảnh app cũ đã nén ~< 1 MB nên 200 ảnh / 300 MiB / ngày khó chạm; theo dõi số 429 theo mã + `Devices.AppVersion`.
+2. **App P0.4** (bản sau 1.1.4+28) lên Android + TestFlight: hàng đợi có giới hạn, không chặn chéo, đọc Retry-After, nén ảnh > 5 MiB.
+3. Khi phần lớn thiết bị đã lên bản P0.4: **mới hạ** `Uploads:MaxImageBytes` = 5 MiB, `files.upload:MaxBodyBytes` = 6 MiB (đọc nóng, không cần khởi động lại). App cũ còn lại chỉ bị 413 riêng ảnh lớn (không kẹt hàng).
+4. Sau đó mới cân nhắc `Files:RequireAuth=true` (9.9).
+Quay lui: app P0.4 tương thích máy chủ chưa có `/limits` (404 ⇒ dùng mặc định cài sẵn); nâng lại trần cấu hình nếu chặn nhầm.
+
+### 10.3 Giới hạn công khai dùng chung
+
+- Hợp đồng: `docs/security/public-limits.json` (`version`, `post.maxChars/maxPhotos/maxPhotoBytes/locationMaxChars`, `comment.maxChars`, `message.maxChars`, `search.maxChars`, `upload.maxImageBytes`). Chỉ số người dùng thấy — **không** có tần suất, hạn mức ngày / lưu trữ, trần giải mã, đường dẫn.
+- Backend: `GET /api/v1/limits` (`LimitsController`, cần đăng nhập, đọc nóng từ `ContentLimits` + `Uploads:MaxImageBytes`). Test `PublicLimitsTests`: mặc định trong mã == hợp đồng; payload không lộ khoá vận hành.
+- Flutter: `PublicLimits.defaults` (`app/lib/data/limits.dart`), lấy bản máy chủ một lần / phiên sau lượt đồng bộ đầu, lưu meta `publicLimits` (mở app offline vẫn đúng số). Test `p04_limits_queue_test.dart` so với cùng tệp JSON.
+- Web: `PUBLIC_LIMITS` (`web/src/lib/limits.ts`), test `tests/unit/limits.test.ts` so với cùng tệp JSON.
+- Ngưỡng chỉ ở client (không công khai): `ClientLimits` — 3 ảnh tải song song, 5 tin / giây, 2 "đang gõ" / giây, tối đa 8 lần thử lại / mục.
+
+### 10.4 Flutter — đã làm
+
+- **Bộ đếm** `LimitCounter` (đếm grapheme bằng package `characters`, nay là phụ thuộc trực tiếp): soạn / sửa bài 5 000 (luôn hiện) + dòng "n/10 ảnh · x/30 MB"; địa điểm 200; bình luận 1 000 và tìm tin trong nhóm 200 (hiện khi có chữ); chat 4 000 (ô chật ⇒ hiện từ 80 %). Vượt trần ⇒ chữ đỏ, bấm gửi ⇒ câu báo, **không cắt, không tự chia, ô nhập giữ nguyên chữ**. Chọn ảnh bài viết giới hạn theo số ảnh còn lại; 30 MiB tính trên byte sẽ tải lên của ảnh mới (ảnh đã lên máy chủ do máy chủ cộng).
+- **Ảnh**: bỏ thu nhỏ / nén của `image_picker` (tránh nén hai lần). `addPreparedPhoto` → `prepareImageForUpload`: ≤ 5 MiB giữ nguyên byte + định dạng thật theo chữ ký (HEIC / GIF / PNG / WebP); > 5 MiB ⇒ giải mã bằng bộ giải mã nền tảng (đọc được HEIC trên iOS / Android), thu nhỏ cạnh dài 4096 → 1600, JPEG trong isolate — **một lần** lúc chọn; bản nén lưu riêng `{id}_up` và dùng cho mọi lần gửi lại, ảnh gốc là bản xem trên máy; tải xong thì xoá bản nén. Không nén được ≤ 5 MiB ⇒ không thêm, báo người dùng. ⚠ Hệ quả: ảnh ≤ 5 MiB nay lên nguyên bản (thường 1–4 MB thay vì < 1 MB) ⇒ dung lượng / hạn mức ngày dùng nhanh hơn — quyết định sản phẩm nếu muốn giữ thu nhỏ mặc định.
+- **Upload**: hàng đợi tối đa 3 ảnh song song (cả đồng bộ lẫn trước khi đăng bài); tiến độ / lỗi / đang chờ từng ảnh (`UploadStatusBadge` trên dải ảnh soạn bài; chạm ảnh lỗi ⇒ xem lý do + thử lại nếu không phải bị từ chối hẳn). Lỗi tạm thời ⇒ hẹn lại RIÊNG ảnh đó (Retry-After / backoff + jitter), tối đa 8 lần rồi đánh dấu lỗi; vĩnh viễn ⇒ lỗi riêng ảnh; mất mạng ⇒ dừng, không tính lần. **Không còn dừng cả lượt đồng bộ** vì một ảnh.
+- **Phân loại lỗi** `ApiException.kind`: offline / canceled / temporary (408, 425, 429, 5xx, phản hồi không đọc được) / permanent (413, 415, 422, 403, 404, 4xx khác). Trang lỗi không phải JSON ⇒ `nonJsonError` với mã ổn định (`PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, `RATE_LIMITED`, `BUSY`) và câu báo tiếng Việt; 200 HTML ⇒ `BAD_RESPONSE` (tạm thời). Retry-After: giây hoặc HTTP-date, thiếu header ⇒ `details.retryAfterSeconds`.
+- **Hàng đợi bài / tin**: trạng thái thử lại theo TỪNG mục (meta `outboxRetry` = `{items:{id:{n,at,error}}}`; định dạng cũ một mốc chung bị bỏ khi nâng cấp — chỉ là lịch, không mất mục). Lỗi tạm thời chỉ giữ chân các tin sau nó **cùng phòng** (giữ thứ tự); phòng khác, bài viết vẫn gửi. Backoff 2 s → 5 phút ± 20 %, Retry-After tôn trọng đúng (≤ 24 giờ). Sau 8 lần ⇒ tin thành `message_failed` (Gửi lại / Hủy, cùng Id), bài bỏ khỏi hàng gửi nhưng **bản nháp còn** (`PostDrafts.failed` ⇒ mở Soạn bài là khôi phục) + bảng tin báo lý do. Thẻ "Đang chờ đăng" hiện giờ thử lại + nút huỷ (giữ bản nháp). Bài có ảnh bị từ chối hẳn ⇒ không đăng bài thiếu ảnh.
+- **Giãn tốc độ**: gửi tin (hàng đợi + chuyển tiếp nhiều phòng) qua `RateGate` 5 / giây; "đang gõ" 2 / giây, phần dư gộp — luôn gửi trạng thái cuối.
+- Tìm tin trong nhóm: trước đây nuốt lỗi; nay báo lỗi (offline / 422).
+
+### 10.5 Next.js
+
+Web chỉ có màn tài chính (giao dịch, tài khoản, ngân sách, hũ, danh mục, phân tích, lịch sử), quản trị và đăng nhập — **không có** soạn bài, bình luận, chat, tìm tin, upload ảnh (ảnh giao dịch chỉ xem). ⇒ Không thêm bộ đếm nào (ô tìm giao dịch `q` có trần riêng 100 ở `FinanceQueryService`, không thuộc `search.maxChars`). Đã làm: `web/src/lib/http-errors.ts` (phân loại như app, mã ổn định cho 413/415/429/502/503/504 không phải JSON, Retry-After giây / HTTP-date), BFF `upstream.ts` đổi trang HTML / rỗng của proxy sang ApiResponse chuẩn và chuyển tiếp `Retry-After` (cả `/bff/auth/login`); truy vấn đọc (react-query) thử lại ≤ 2 lần chỉ với lỗi tạm thời, backoff + jitter, tôn trọng Retry-After, bỏ nếu Retry-After > 30 s; thao tác ghi không tự thử lại. Form tạo người dùng (quản trị) trước đây `reset()` khi lỗi ⇒ mất nhập liệu — đã bỏ; form tài chính vốn giữ dữ liệu khi lỗi.
+
+### 10.6 Không áp dụng / lệch kế hoạch
+
+- Web: bộ đếm bài / bình luận / chat / tìm tin, kiểm tra 10 ảnh / 30 MiB, nén ảnh, hàng đợi upload, giãn chat / "đang gõ" — **không có màn tương ứng**.
+- Sửa bình luận: không có API / UI (9.11).
+- Huỷ upload đang bay: không thêm nút riêng; huỷ = bỏ ảnh khỏi bài / xoá bản ghi (`cancelPendingUpload`, có từ trước), ảnh hết lượt thử chờ người dùng.
+- Ảnh hết lượt thử của các module khác (giao dịch, công nợ…) hiện trạng thái lỗi qua màn sẵn có (công nợ có `DebtPhotoState.error`; màn "Trạng thái đồng bộ" liệt kê ảnh chờ); bấm "Đồng bộ" thủ công thử lại ảnh hết lượt (không thử lại ảnh bị từ chối hẳn).
+- Huy hiệu tiến độ từng ảnh chỉ gắn ở dải ảnh soạn bài (UI đổi tối thiểu); nơi khác dùng chỉ báo sẵn có.
+
+### 10.7 Kiểm thử (P0.4, 23/12/2026)
+
+- Backend: `cd server && set -a && . ./.env && set +a && dotnet test tests/LHT.Tests` ⇒ **489 passed, 1 failed** / 490: lỗi là `UploadSecurityTests.U07_SameIdConcurrent_SingleWrite` (PK `TepTin` trùng khi cùng Id upload song song) — **chập chờn**, chạy riêng 3 lần đều đạt; không liên quan `/limits` nhưng là dấu hiệu tranh chấp thật ở P0.2 (xem 10.8). `PublicLimitsTests` 2/2.
+- Flutter: `flutter analyze` ⇒ 83 issues (= mốc, không thêm). `flutter test` ⇒ **+1575 ~3 −12**: 12 lỗi đều có sẵn trước P0.4 (10 đã biết + `widget_editor_test` / `widget_v3_more_test` — chạy lại trên commit `c0b1f97` cũng hỏng). Mới: `test/p04_limits_queue_test.dart` 26/26 — hợp đồng JSON, grapheme (NFC / NFD / ZWJ / cờ / màu da, 5 000 / 5 001), bộ đếm widget (đỏ khi vượt, không cắt chữ), phân loại lỗi (413 HTML, 502 / 503 HTML + Retry-After, 429 HTTP-date / `details.retryAfterSeconds`, 200 HTML qua ApiClient thật), trần backoff + jitter, RateGate 5 / giây, "đang gõ" 2 / giây gộp, bản nháp giữ khi 413 / 422 / 429, mục lỗi không chặn phòng khác / bài viết, trần 8 lần (tin + ảnh), huỷ bài giữ nháp, 10 ảnh ≤ 3 song song, ảnh 413 / 503 không chặn ảnh khác, bài có ảnh bị từ chối không đăng thiếu ảnh, nén đúng một lần + gửi lại dùng bản nén + ảnh gốc còn, HEIC / GIF ≤ 5 MiB giữ nguyên byte. Test cũ đổi theo hành vi mới: `sync_outbox_cursor_test` (định dạng `outboxRetry` theo mục, Retry-After 1 giờ không còn bị cắt còn 5 phút, bài viết không bị tin lỗi giữ chân), `v5_social_test` P13/P15 (cuộn tới nút xoá địa điểm vì có thêm bộ đếm), 3 FakeApi thêm tham số `onProgress`.
+- Web (`cd web`): `npm run lint` 0 lỗi; `npm run typecheck` đạt; `npm test` 77 / 80 — 3 lỗi `buildNav` (`plan.test.ts`, `v4.test.ts`) có sẵn ở commit `c0b1f97`; `npm run build` đạt. E2E không chạy (không đổi luồng người dùng ngoài giữ dữ liệu form quản trị khi lỗi).
+- Bản web Flutter release đã build lại và chép vào `server/src/LHT.Api/wwwroot` (như `run.sh`). Không build APK.
+
+### 10.8 Việc còn lại (P1)
+
+- Tranh chấp `U07`: hai upload cùng Id song song đôi khi chèn trùng `TepTin` (500 thay vì kết quả cũ / 429) — cần bắt lỗi khoá trùng trong quyết toán và trả kết quả đã có.
+- Đo tỷ lệ thiết bị đã lên bản P0.4 (`Devices.AppVersion`) trước khi hạ trần 5 MiB; Web Admin hiển thị 413 / 422 / 429 theo mã và phiên bản app.
+- Quyết định sản phẩm: giữ ảnh nguyên bản ≤ 5 MiB (hiện tại, đúng yêu cầu P0.4) hay thu nhỏ mặc định để tiết kiệm dung lượng / hạn mức.
+- Nút huỷ riêng cho ảnh đang tải ở các module khác; hiển thị tiến độ từng ảnh ngoài màn soạn bài.
+- Khi có màn mạng xã hội / chat trên web: dùng `PUBLIC_LIMITS` + `countGraphemes` sẵn có.
+- Phần P1 còn lại theo 8 và 9.12 (đăng nhập / khôi phục, hồ sơ / bạn bè / nhóm, `Files:RequireAuth`, xoá thật tệp chưa dùng).
