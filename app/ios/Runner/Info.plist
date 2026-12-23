@@ -58,9 +58,9 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>LinTin chỉ thêm ảnh vào Thư viện ảnh khi bạn bấm "Tải ảnh" trong tin nhắn hoặc bài viết. Ứng dụng không đọc hay thay đổi ảnh khác trong thư viện.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình khi bạn bấm lấy vị trí, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền; bạn có thể bỏ địa điểm của từng giao dịch hoặc chọn địa điểm thủ công cho thời tiết.</string>
+	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình hoặc ghim địa điểm giao dịch trên bản đồ khi bạn bấm “Vị trí hiện tại”, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền. Xem bản đồ chi tiêu và đặt ghim bằng tay không cần quyền vị trí; bạn có thể bỏ địa điểm của từng giao dịch hoặc chọn địa điểm thủ công cho thời tiết.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình khi bạn bấm lấy vị trí, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền; bạn có thể bỏ địa điểm của từng giao dịch hoặc chọn địa điểm thủ công cho thời tiết.</string>
+	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình hoặc ghim địa điểm giao dịch trên bản đồ khi bạn bấm “Vị trí hiện tại”, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền. Xem bản đồ chi tiêu và đặt ghim bằng tay không cần quyền vị trí; bạn có thể bỏ địa điểm của từng giao dịch hoặc chọn địa điểm thủ công cho thời tiết.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
