@@ -12,6 +12,7 @@ import 'dart:math' as math;
 
 import '../local_store.dart';
 import '../logic.dart';
+import '../map/coords.dart';
 import '../models.dart';
 
 // ───────────────────────────── Bộ lọc & kỳ ─────────────────────────────
@@ -846,28 +847,48 @@ class ReportEngine {
 
   // ───────────────────────── FA13 Địa điểm ─────────────────────────
   /// Nhóm theo địa điểm ĐÃ LƯU: toạ độ gần nhau trong [radiusMeters] (mặc định 100 m) hoặc cùng tên địa điểm.
-  /// Không gọi GPS / bản đồ / geocode, không suy ra cửa hàng từ toạ độ.
+  /// Không gọi GPS / bản đồ / geocode, không suy ra cửa hàng từ toạ độ. Ba phần LOẠI TRỪ NHAU theo từng giao dịch:
+  /// nhóm có toạ độ dùng được, nhóm chỉ có tên (kể cả toạ độ lỗi nhưng có tên), [LocationReport.unlocated] (không tên, không
+  /// toạ độ dùng được). Toạ độ lỗi / (0,0) không bao giờ thành 0 hay thành ghim ([normalizeCoord]). Thiếu tỷ giá → không cộng,
+  /// ghi vào [LocationReport.coverage] (giữ quy tắc chung của báo cáo).
   LocationReport locations(ReportFilter q, {double radiusMeters = 100}) => _memo('loc|${q.key}|$radiusMeters', () {
     final p = period(q);
     final clusters = <LocationGroup>[];
     final byName = <String, LocationGroup>{};
     final none = LocationGroup('_none', 'Chưa có vị trí');
+    final cov = Coverage();
     var total = 0.0;
+    var badCoords = 0;
+    // Chênh vĩ độ (m) là cận dưới của khoảng cách → loại nhanh cụm xa trước khi tính haversine (kết quả y hệt quét tuần tự).
+    const mPerDegLat = 6371000.0 * math.pi / 180;
     for (final t in select(q, p.from, p.actualTo)) {
       if (t.type != TxType.expense) continue;
       final v = baseOf(t);
-      if (v == null) continue;
+      if (v == null) {
+        cov.miss(t.currencyCode, t.amount);
+        continue;
+      }
+      cov.counted++;
       total += v;
-      final lat = t.latitude, lng = t.longitude;
+      final c = normalizeCoord(t.m['latitude'], t.m['longitude']);
+      if (c.issue == CoordIssue.invalid || c.issue == CoordIssue.nullIsland) badCoords++;
       final name = t.location?.trim();
-      LocationGroup g;
-      if (lat != null && lng != null) {
-        g =
-            clusters.where((c) => c.lat != null && haversine(c.lat!, c.lng!, lat, lng) <= radiusMeters).firstOrNull ??
-            (LocationGroup('geo:${clusters.length}', name?.isNotEmpty == true ? name! : 'Vị trí ${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)}')
-              ..lat = lat
-              ..lng = lng);
-        if (!clusters.contains(g)) clusters.add(g);
+      LocationGroup? g;
+      if (c.issue == CoordIssue.ok) {
+        final lat = c.lat, lng = c.lng;
+        for (final k in clusters) {
+          if ((k.lat! - lat).abs() * mPerDegLat > radiusMeters) continue;
+          if (haversine(k.lat!, k.lng!, lat, lng) <= radiusMeters) {
+            g = k;
+            break;
+          }
+        }
+        if (g == null) {
+          g = LocationGroup('geo:${clusters.length}', name?.isNotEmpty == true ? name! : 'Vị trí ${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)}')
+            ..lat = lat
+            ..lng = lng;
+          clusters.add(g);
+        }
       } else if (name != null && name.isNotEmpty) {
         g = byName.putIfAbsent(name.toLowerCase(), () => LocationGroup('name:${name.toLowerCase()}', name));
       } else {
@@ -879,7 +900,7 @@ class ReportEngine {
     for (final g in [...groups, none]) {
       g.share = total > 0 ? g.total / total : 0;
     }
-    return LocationReport(groups, none, total);
+    return LocationReport(groups, none, total, coverage: cov, invalidCoords: badCoords);
   });
 
   static double haversine(double lat1, double lng1, double lat2, double lng2) {
@@ -1026,6 +1047,9 @@ class LocationGroup {
   double total = 0, share = 0;
   final List<String> txnIds = [];
   int get count => txnIds.length;
+
+  /// Nhóm có toạ độ dùng được (vẽ được ghim); false = nhóm chỉ có tên / chưa có vị trí.
+  bool get hasCoord => lat != null && lng != null;
   void add(Txn t, double v) {
     total += v;
     txnIds.add(t.id);
@@ -1033,8 +1057,18 @@ class LocationGroup {
 }
 
 class LocationReport {
-  LocationReport(this.groups, this.unlocated, this.total);
+  LocationReport(this.groups, this.unlocated, this.total, {Coverage? coverage, this.invalidCoords = 0}) : coverage = coverage ?? Coverage();
   final List<LocationGroup> groups;
+
+  /// Khoản chi không có tên địa điểm và không có toạ độ dùng được.
   final LocationGroup unlocated;
+
+  /// Tổng chi đủ điều kiện (đã quy đổi) = Σ groups + unlocated.
   final double total;
+
+  /// Khoản thiếu tỷ giá — không cộng vào [total], hiện cảnh báo "chưa đầy đủ".
+  final Coverage coverage;
+
+  /// Số khoản có toạ độ nhưng không dùng được (lỗi / ngoài phạm vi / (0,0)) — đã xếp vào "chỉ có tên" hoặc "chưa có vị trí".
+  final int invalidCoords;
 }
