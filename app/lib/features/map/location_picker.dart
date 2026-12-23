@@ -10,15 +10,19 @@ import '../../core/motion.dart';
 import '../../core/ui.dart';
 import '../../data/location.dart';
 import '../../data/map/map_tiles.dart';
+import '../../data/map/favorite_places.dart';
 import '../../data/map/spend_map.dart';
 import '../../providers.dart';
+import 'favorite_places_ui.dart';
 import 'map_base.dart';
 
 /// Kết quả chọn: [name] luôn có (tên nhập / tên đã lưu / nhãn toạ độ); [lat]/[lng] null = chỉ có tên.
+/// [placeId] = đã chọn một nơi quen (V2a, chỉ trên máy) và giữ nguyên tên của nơi đó.
 class PickedLocation {
-  const PickedLocation(this.name, this.lat, this.lng);
+  const PickedLocation(this.name, this.lat, this.lng, {this.placeId});
   final String name;
   final double? lat, lng;
+  final String? placeId;
 }
 
 /// Lấy vị trí hiện tại khi người dùng bấm (test thay bằng bản giả).
@@ -56,6 +60,10 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
   int _gen = 0;
   late final List<SavedPlace> places = savedPlaces(ref.read(financeProvider).transactions);
 
+  /// Nơi quen (V2a, chỉ trên máy) của tài khoản / khách đang dùng — tìm được cả khi mất GPS.
+  late final List<FavoritePlace> favorites = placesRepoOf(ref).all();
+  FavoritePlace? _fav;
+
   @override
   void initState() {
     super.initState();
@@ -74,12 +82,26 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
 
   void _setPin(LatLng p, {bool move = false}) {
     _gen++;
+    if (!move) _fav = null; // chạm / kéo ghim tay → không còn đúng toạ độ nơi quen
     setState(() => pin = p);
     if (move) ctrl.move(p, ctrl.camera.zoom < 15 ? 16 : ctrl.camera.zoom);
   }
 
+  void _useFavorite(FavoritePlace p) {
+    _gen++;
+    nameCtl.text = p.name;
+    _nameFocus.unfocus();
+    _fav = p;
+    if (p.hasCoord) {
+      _setPin(LatLng(p.lat!, p.lng!), move: true);
+    } else {
+      setState(() {});
+    }
+  }
+
   void _usePlace(SavedPlace p) {
     _gen++;
+    _fav = null;
     nameCtl.text = p.name;
     _nameFocus.unfocus();
     if (p.hasCoord) {
@@ -100,12 +122,14 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
     final c = normalizeCoord(r.latitude, r.longitude);
     if (c.issue != CoordIssue.ok) return;
     if (nameCtl.text.trim().isEmpty) nameCtl.text = r.address;
+    _fav = null;
     _setPin(LatLng(c.lat, c.lng), move: true);
     _gen = gen; // chính kết quả này là lựa chọn hiện tại
   }
 
   void _clearPin() {
     _gen++;
+    _fav = null;
     setState(() => pin = null);
   }
 
@@ -117,7 +141,8 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
       return;
     }
     if (name.isEmpty) name = coordLabel(p!.latitude, p.longitude);
-    Navigator.of(context).pop(PickedLocation(name, p?.latitude, p?.longitude));
+    final fav = _fav != null && _fav!.name == name ? _fav!.id : null;
+    Navigator.of(context).pop(PickedLocation(name, p?.latitude, p?.longitude, placeId: fav));
   }
 
   @override
@@ -126,6 +151,7 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
     final store = ref.read(storeProvider);
     final tilesWanted = MapTileConfig.enabled(store);
     final start = pin ?? places.where((p) => p.hasCoord).map((p) => LatLng(p.lat!, p.lng!)).firstOrNull;
+    final favMatches = _searching ? searchFavorites(favorites, nameCtl.text, limit: 4) : const <FavoritePlace>[];
     final matches = _searching ? searchPlaces(places, nameCtl.text, limit: 6) : const <SavedPlace>[];
     return Scaffold(
       appBar: AppBar(
@@ -156,13 +182,23 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
-            child: matches.isEmpty
+            child: matches.isEmpty && favMatches.isEmpty
                 ? const SizedBox(width: double.infinity)
                 : ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 220),
+                    constraints: const BoxConstraints(maxHeight: 260),
                     child: ListView(
                       shrinkWrap: true,
                       children: [
+                        for (final p in favMatches)
+                          ListTile(
+                            key: ValueKey('picker-fav:${p.id}'),
+                            dense: true,
+                            leading: Icon(placeIconOf(p.icon), color: placeColorOf(p, scheme)),
+                            title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: Text('Nơi quen${p.hasCoord ? '' : ' · chưa có toạ độ'} · chỉ trên máy này'),
+                            trailing: p.starred ? Icon(Icons.star_rounded, size: 18, color: scheme.primary) : null,
+                            onTap: () => _useFavorite(p),
+                          ),
                         for (final p in matches)
                           ListTile(
                             dense: true,

@@ -19,6 +19,8 @@ import '../data/local_store.dart';
 import '../data/location.dart';
 import '../data/logic.dart';
 import '../data/lunar.dart';
+import '../data/map/favorite_places.dart';
+import '../data/map/place_suggest.dart';
 import '../data/models.dart';
 import '../data/ocr.dart';
 import '../data/receipt_reader.dart';
@@ -37,8 +39,10 @@ import 'common.dart';
 import 'date_range_sheet.dart';
 import 'holidays_view.dart';
 import 'jars.dart' show JarLinkedTxnPage;
+import 'map/favorite_places_ui.dart';
 import 'map/location_picker.dart';
 import 'recent_photo_card.dart';
+import 'registry.dart' show HomeLayout;
 import 'txn_conflicts.dart';
 import '../core/motion.dart';
 import '../core/open_drafts.dart';
@@ -2462,6 +2466,21 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
 
   /// Mẫu định kỳ mới: chỉ lưu địa điểm vào mẫu khi người dùng chủ động bật (mặc định không sao chép vị trí tự lấy).
   bool _locToTemplate = false;
+
+  /// Map V2a: gợi ý nơi quen (chỉ từ vị trí foreground đã lấy cho giao dịch mới hôm nay); nơi quen đang dùng (hiện mẫu ghi nhanh);
+  /// người dùng đã bỏ địa điểm → không gợi ý lại.
+  PlaceSuggestion? _suggest;
+  FavoritePlace? _place;
+  List<QuickChoice> _placeChoices = const [];
+  bool _locCleared = false;
+
+  /// Đặt nơi quen đang dùng và tính sẵn các lựa chọn ghi nhanh một lần (không tính lại theo từng lần dựng form).
+  void _setPlace(FavoritePlace? p) {
+    _place = p;
+    final f = ref.read(financeProvider);
+    _placeChoices = p == null ? const [] : quickChoices(f, place: p, history: placeHistory(f, placesRepoOf(ref).all())[p.id] ?? const []);
+  }
+
   String _draft() => jsonEncode([
     type,
     amount.text,
@@ -2574,6 +2593,23 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         category = f.categories.where((c) => c.name == widget.preset['categoryName']).firstOrNull;
       }
       if (widget.preset['amount'] != null) _amountUser = true;
+      // Map V2a — bản nháp ghi nhanh ("Như lần trước" / mẫu / "Số khác"): danh mục theo id, tài khoản cũ nếu còn dùng được,
+      // số tiền chỉ giữ khi có tài khoản cùng tiền tệ. Địa điểm đã được người dùng xác nhận → coi như chọn tay.
+      if (widget.preset['categoryId'] is String) category = f.category(widget.preset['categoryId'] as String) ?? category;
+      if (widget.preset['accountId'] is String) {
+        final a = f.account(widget.preset['accountId'] as String);
+        if (_accountAllowed(a)) account = a;
+      }
+      if (widget.preset['requireAmountCurrency'] case final String cur when account?.currencyCode != cur) {
+        final alt = f.accounts.where((a) => _accountAllowed(a) && a.currencyCode == cur).firstOrNull;
+        if (alt != null) {
+          account = alt;
+        } else {
+          amount.clear();
+          _amountUser = false;
+        }
+      }
+      if (widget.preset['quick'] != null && location.text.isNotEmpty) _locSource = TxLocSource.manual;
       if (widget.preset['scan'] == true) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _pickAndScanReceipt();
@@ -2619,6 +2655,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   void _dropAutoLocation() {
     ++_locationGeneration;
     _autoLocation = null;
+    _suggest = null;
     if (_locSource == TxLocSource.auto) {
       location.clear();
       latitude = null;
@@ -2639,7 +2676,65 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       latitude = r.lat;
       longitude = r.lng;
       _locSource = TxLocSource.manual;
+      _suggest = null;
+      _setPlace(r.placeId == null ? null : placesRepoOf(ref).byId(r.placeId!));
     });
+  }
+
+  /// Gợi ý nơi quen từ vị trí vừa tự gắn (không gọi GPS thêm). Không tự áp dụng — người dùng chạm mới dùng.
+  void _suggestFrom(LocationResult r) {
+    final store = ref.read(storeProvider);
+    final places = placesRepoOf(ref).all();
+    if (places.isEmpty || type != TxType.expense) return;
+    final s = const PlaceSuggestService().suggest(
+      places: places,
+      fix: GpsFix(r.latitude, r.longitude, accuracyM: r.accuracy, at: r.at ?? DateTime.now()),
+      txnDate: at,
+      now: DateTime.now(),
+      autoLocationOn: store.meta('txAutoLocation') != 'off',
+      editing: widget.id != null,
+      manualChosen: _locSource == TxLocSource.manual,
+      cleared: _locCleared,
+    );
+    _suggest = s.isEmpty ? null : s;
+  }
+
+  /// Người dùng chạm một nơi quen gợi ý: dùng tên + toạ độ của nơi đó, danh mục mặc định chỉ điền khi chưa do người dùng / OCR chọn.
+  void _applyPlace(FavoritePlace p) {
+    Haptic.selectionClick();
+    final f = ref.read(financeProvider);
+    setState(() {
+      ++_locationGeneration;
+      _autoLocation = null;
+      location.text = p.name;
+      latitude = p.lat;
+      longitude = p.lng;
+      _locSource = TxLocSource.manual;
+      _suggest = null;
+      _setPlace(p);
+      _fillFromTemplate(f, categoryId: p.categoryId);
+    });
+  }
+
+  /// Áp mẫu / "Như lần trước" của nơi quen vào form đang mở (ưu tiên: người dùng > OCR > mẫu).
+  void _fillFromTemplate(Finance f, {double? amount, String? currency, String? categoryId}) {
+    final current = parseAmount(amount == null ? '' : this.amount.text);
+    final fill = mergeTemplate(
+      currentAmount: current.isFinite ? current : 0,
+      amountByUser: _amountUser,
+      amountByOcr: photoOcr.isNotEmpty || ocrBusy,
+      currentCategoryId: category?.id,
+      categoryByUser: category != null && _autoCategory == null,
+      categoryByOcr: _autoCategory != null && category?.id == _autoCategory?.id,
+      templateAmount: currency == null || currency == account?.currencyCode ? amount : null,
+      templateCategoryId: categoryId,
+    );
+    if (fill.amount != null) this.amount.text = amountText(fill.amount!);
+    if (fill.categoryId != null) category = f.category(fill.categoryId) ?? category;
+    if (fill.keptAmount) showToast(context, 'Giữ số tiền đã nhập / đọc từ ảnh');
+    if (amount != null && currency != null && currency != account?.currencyCode) {
+      showToast(context, 'Mẫu tính bằng $currency, khác tiền của tài khoản đang chọn — nhập số tiền');
+    }
   }
 
   void _clearLocation() => setState(() {
@@ -2650,6 +2745,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     _autoLocation = null; // không gắn lại vị trí sau khi người dùng đã bỏ
     _locSource = TxLocSource.none;
     _locToTemplate = false;
+    _suggest = null;
+    _setPlace(null);
+    _locCleared = true;
   });
 
   /// Giao dịch sinh từ mẫu định kỳ mang đúng địa điểm của mẫu → nhãn "Theo mẫu định kỳ" (không khẳng định khi không chắc).
@@ -2739,6 +2837,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         longitude = r.longitude;
         _locSource = TxLocSource.auto;
         if (clean) _initialDraft = _draft();
+        _suggestFrom(r);
       });
     });
   }
@@ -2887,27 +2986,67 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     trace.mark(TxSaveStage.validated);
     setState(() => _saving = true);
     final id = widget.id ?? _presetId ?? _draftId;
+    final live = widget.id == null ? Finance(store).transactions : const <Txn>[];
+    // Trùng kiểu cũ (cùng loại, số tiền, tài khoản, danh mục, ghi chú trong 2 phút) hoặc — Map V2a — cùng số tiền, tài khoản và
+    // NƠI trong 2 phút gần nhất. Chỉ hỏi, không tự xoá: có thể là hai lần mua thật.
     final duplicate =
-        widget.id == null &&
-        Finance(store).transactions.any(
-          (t) =>
-              t.id != id &&
-              t.type == type &&
-              t.amount == value &&
-              t.accountId == account!.id &&
-              t.categoryId == (type == TxType.transfer ? null : category?.id) &&
-              t.toAccountId == (type == TxType.transfer ? toAccount?.id : null) &&
-              (t.note ?? '').trim() == note.text.trim() &&
-              t.occurredAt.difference(at).inSeconds.abs() <= 120,
-        );
-    if (duplicate) {
-      final proceed = await confirm(
-        context,
-        'Giao dịch có thể bị trùng',
-        message: 'Đã có giao dịch tương tự trong vòng 2 phút. Bạn vẫn muốn lưu?',
-        ok: 'Vẫn lưu',
+        live
+            .where(
+              (t) =>
+                  t.id != id &&
+                  t.type == type &&
+                  t.amount == value &&
+                  t.accountId == account!.id &&
+                  t.categoryId == (type == TxType.transfer ? null : category?.id) &&
+                  t.toAccountId == (type == TxType.transfer ? toAccount?.id : null) &&
+                  (t.note ?? '').trim() == note.text.trim() &&
+                  t.occurredAt.difference(at).inSeconds.abs() <= 120,
+            )
+            .firstOrNull ??
+        (widget.id == null && type != TxType.transfer
+            ? recentDuplicate(
+                live,
+                amount: value,
+                accountId: account!.id,
+                location: location.text.trim(),
+                lat: latitude,
+                lng: longitude,
+                at: at,
+                now: DateTime.now(),
+                excludeId: id,
+                type: type,
+              )
+            : null);
+    if (duplicate != null) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Giao dịch có thể bị trùng'),
+          content: const Text('Đã có giao dịch tương tự trong vòng 2 phút. Bạn vẫn muốn lưu?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+            TextButton(key: const ValueKey('dup-view'), onPressed: () => Navigator.pop(c, 'view'), child: const Text('Xem khoản vừa ghi')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+              onPressed: () => Navigator.pop(c, 'save'),
+              child: const Text('Vẫn lưu'),
+            ),
+          ],
+        ),
       );
-      if (!mounted || !proceed) return;
+      if (!mounted) return;
+      if (choice == 'view') {
+        // Mở khoản đã ghi; form này giữ nguyên bản nháp (chưa ghi gì).
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => TransactionEditPage(id: duplicate.id, type: duplicate.type),
+            ),
+          ),
+        );
+        return;
+      }
+      if (choice != 'save') return;
     }
     trace.mark(TxSaveStage.duplicateChecked);
     // Ghi xuống máy NGAY (không mất dữ liệu) nhưng CHƯA báo cho các màn khác: báo sau khi màn này trượt ra xong,
@@ -3035,6 +3174,9 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
         longitude = null;
         _locSource = TxLocSource.none;
         _locToTemplate = false;
+        _suggest = null;
+        _setPlace(null);
+        _locCleared = false;
         category = null;
         toAccount = null;
         eventId = null;
@@ -4614,6 +4756,39 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                         ),
                     ],
                   ),
+                ),
+              // Map V2a: gợi ý nơi quen (chạm mới dùng) và mẫu ghi nhanh của nơi quen đang chọn — chỉ lưu trên máy này.
+              if (type == TxType.expense)
+                AnimatedSize(
+                  duration: Motion.d(context, const Duration(milliseconds: 250)),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: _suggest != null
+                      ? PlaceSuggestCard(
+                          suggestion: _suggest!,
+                          hide: HomeLayout.of(ref.read(storeProvider)).hideMoney,
+                          onPick: _applyPlace,
+                          onDismiss: () => setState(() => _suggest = null),
+                        )
+                      : _place != null && widget.id == null
+                      ? Padding(
+                          key: const ValueKey('place-quick'),
+                          padding: const EdgeInsets.only(top: 4),
+                          child: QuickChips(
+                            hide: HomeLayout.of(ref.read(storeProvider)).hideMoney,
+                            choices: _placeChoices,
+                            onPick: (c) {
+                              if (c.kind == QuickKind.other) {
+                                _amountFocus.requestFocus();
+                                return;
+                              }
+                              setState(
+                                () => _fillFromTemplate(ref.read(financeProvider), amount: c.amount, currency: c.currencyCode, categoryId: c.categoryId),
+                              );
+                            },
+                          ),
+                        )
+                      : const SizedBox(width: double.infinity),
                 ),
               if (widget.id == null && repeatFreq != 'NONE' && location.text.isNotEmpty)
                 SwitchListTile(

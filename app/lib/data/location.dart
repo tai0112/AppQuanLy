@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -7,11 +7,21 @@ import '../core/ui.dart';
 
 /// Kết quả lấy vị trí hiện tại gồm địa chỉ và tọa độ GPS.
 class LocationResult {
-  const LocationResult({required this.address, required this.latitude, required this.longitude});
+  const LocationResult({required this.address, required this.latitude, required this.longitude, this.accuracy, this.at});
   final String address;
   final double latitude;
   final double longitude;
+
+  /// Bán kính sai số (m) do hệ điều hành báo; null = không rõ.
+  final double? accuracy;
+
+  /// Thời điểm đo; null = không rõ.
+  final DateTime? at;
 }
+
+/// Test thay vị trí lấy ngầm (không gọi GPS thật).
+@visibleForTesting
+Future<LocationResult?> Function()? debugSilentLocation;
 
 /// Lấy vị trí hiện tại (tọa độ + địa chỉ reverse geocoding, an toàn cả khi offline / web).
 Future<LocationResult?> fetchCurrentLocation(BuildContext context) async {
@@ -56,7 +66,7 @@ Future<LocationResult?> fetchCurrentLocation(BuildContext context) async {
       } catch (_) {}
     }
 
-    return LocationResult(address: address, latitude: pos.latitude, longitude: pos.longitude);
+    return LocationResult(address: address, latitude: pos.latitude, longitude: pos.longitude, accuracy: pos.accuracy, at: pos.timestamp);
   } catch (e) {
     if (context.mounted) showToast(context, 'Không lấy được vị trí hiện tại', error: true);
     return null;
@@ -67,6 +77,7 @@ Future<LocationResult?> fetchCurrentLocation(BuildContext context) async {
 /// [mayAsk] = được phép hiện hộp thoại xin quyền (chỉ nên cho lần đầu; bị từ chối thì thôi, không hỏi lại).
 /// [onAsked] được gọi khi đã thực sự hỏi quyền, để nơi gọi ghi nhớ.
 Future<LocationResult?> fetchLocationSilently({required bool mayAsk, VoidCallback? onAsked}) async {
+  if (debugSilentLocation case final fake?) return fake();
   try {
     if (!await Geolocator.isLocationServiceEnabled()) return null;
     var perm = await Geolocator.checkPermission();
@@ -85,7 +96,7 @@ Future<LocationResult?> fetchLocationSilently({required bool mayAsk, VoidCallbac
     pos ??= await Geolocator.getCurrentPosition(
       locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 8)),
     );
-    return LocationResult(address: await _addressOf(pos), latitude: pos.latitude, longitude: pos.longitude);
+    return LocationResult(address: await _addressOf(pos), latitude: pos.latitude, longitude: pos.longitude, accuracy: pos.accuracy, at: pos.timestamp);
   } catch (_) {
     return null;
   }
