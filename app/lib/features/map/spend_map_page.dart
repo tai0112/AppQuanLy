@@ -42,6 +42,7 @@ import 'heat_layer.dart';
 import 'map_base.dart';
 import 'region_ui.dart';
 import 'replay_ui.dart';
+import 'trips_ui.dart';
 
 enum SpendMapMode { pins, heat, list }
 
@@ -370,12 +371,15 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                   _startReplay(e);
                 case 'anomaly':
                   showAnomalySettings(context, ref);
+                case 'trips':
+                  openTrips(context, hide: hide);
               }
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'places', child: Text('Nơi quen')),
               const PopupMenuItem(value: 'region', child: Text('Phân tích vùng…')),
               const PopupMenuItem(value: 'replay', child: Text('Phát lại theo thời gian')),
+              const PopupMenuItem(value: 'trips', child: Text('Chuyến đi')),
               const PopupMenuItem(value: 'cleanup', child: Text('Dọn bản đồ')),
               const PopupMenuItem(value: 'anomaly', child: Text('Nhắc khoản cao bất thường')),
               if (_mapReady && effectiveMode != SpendMapMode.list) ...[
