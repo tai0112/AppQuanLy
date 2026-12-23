@@ -93,7 +93,6 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
   final f = ref.read(financeProvider);
   final settings = AppSettingsRec(store.all(E.appSettings).firstOrNull ?? {});
   void update(Map<String, dynamic> v) => store.put(E.appSettings, {...settings.m, ...v});
-  final host = Uri.tryParse(ref.read(apiProvider).baseUrl)?.authority ?? ref.read(apiProvider).baseUrl;
   final mode = TxEntry.mode(store);
   final version = appVersionLabel;
 
@@ -594,16 +593,6 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
           subtitle: 'Từ Money Manager (.mmbackup)',
           keywords: 'nhap tu money manager import mmbackup sao luu khoi phuc chuyen du lieu',
           onTap: () => context.push('/settings/import-mm'),
-        ),
-        _S(
-          id: 'server',
-          icon: Icons.dns_rounded,
-          color: const Color(0xFF6F6E77),
-          title: 'Máy chủ',
-          value: host,
-          keywords: 'dia chi may chu server url api',
-          section: 'Nâng cao',
-          onTap: () => _serverUrl(context, ref),
         ),
       ],
     ),

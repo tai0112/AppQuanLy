@@ -292,64 +292,6 @@ Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
   }
 }
 
-Future<void> _serverUrl(BuildContext context, WidgetRef ref) async {
-  final api = ref.read(apiProvider);
-  final c = TextEditingController(text: api.baseUrl);
-  final ok = await showModalBottomSheet<bool>(
-    sheetAnimationStyle: kSheetAnim,
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (ctx) => FormSheetBody(
-      padding: FormTokens.sheetPadding,
-      action: Row(
-        children: [
-          Expanded(
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(FormTokens.ctaHeight),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
-              ),
-              onPressed: () {
-                c.text = '';
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Mặc định'),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 2,
-            child: FormSaveButton(label: 'Lưu kết nối', onPressed: () => Navigator.pop(ctx, true)),
-          ),
-        ],
-      ),
-      children: [
-        FormSheetHeader(title: 'Địa chỉ máy chủ', icon: Icons.dns_rounded, onClose: () => Navigator.pop(ctx, false)),
-        TextField(
-          controller: c,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'URL API Máy chủ',
-            hintText: AppConfig.prodApiUrl,
-            helperText: 'Để trống = dùng máy chủ mặc định',
-            prefixIcon: Icon(Icons.link_rounded),
-          ),
-        ),
-      ],
-    ),
-  );
-  if (ok == true) {
-    if (c.text.trim().isEmpty) {
-      ref.read(storeProvider).setMeta('apiUrl', null); // về địa chỉ mặc định của bản build
-    } else {
-      api.baseUrl = c.text.trim();
-    }
-    final alive = await api.ping();
-    if (context.mounted) showToast(context, alive ? 'Kết nối máy chủ thành công' : 'Không kết nối được máy chủ', error: !alive);
-  }
-}
-
 Future<void> _editProfile(BuildContext context, WidgetRef ref) async {
   final session = ref.read(sessionProvider);
   final user = session.user ?? {};
@@ -842,7 +784,17 @@ class _AuthPageState extends ConsumerState<AuthPage> {
   final name = TextEditingController();
   final password = TextEditingController();
 
+  @override
+  void dispose() {
+    for (final controller in [login, email, username, name, password]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
   Future<void> _submit() async {
+    if (busy || (register && !agree)) return;
+    FocusScope.of(context).unfocus();
     setState(() => busy = true);
     // Lấy trước khi chờ: trong lúc đăng nhập, theme / khung trang có thể đổi theo tài khoản mới.
     final router = GoRouter.of(context);
@@ -868,131 +820,185 @@ class _AuthPageState extends ConsumerState<AuthPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(24),
-            children: [
-              Icon(Icons.account_balance_wallet_rounded, size: 64, color: scheme.primary).fx().scale(duration: 500.ms, curve: Curves.easeOutBack),
-              const SizedBox(height: 12),
-              Text(
-                AppConfig.appName,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-              ),
-              Text(register ? 'Tạo tài khoản mới' : 'Đăng nhập để đồng bộ dữ liệu', textAlign: TextAlign.center),
-              const SizedBox(height: 24),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeOutCubic,
-                child: Column(
-                  children: [
-                    if (register) ...[
-                      TextField(
-                        controller: name,
-                        decoration: const InputDecoration(labelText: 'Tên hiển thị', prefixIcon: Icon(Icons.badge_rounded)),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: email,
-                        keyboardType: TextInputType.emailAddress,
-                        decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email_rounded)),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: username,
-                        decoration: const InputDecoration(
-                          labelText: 'Tên đăng nhập',
-                          helperText: 'Chữ thường, số, dấu _ hoặc .',
-                          prefixIcon: Icon(Icons.alternate_email_rounded),
+      appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: Icon(Icons.account_balance_wallet_rounded, color: scheme.onPrimary, size: 26),
+                      ).fx().scale(duration: 360.ms, curve: Curves.easeOutBack),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          AppConfig.appName,
+                          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: scheme.primary),
                         ),
                       ),
-                    ] else
-                      TextField(
-                        controller: login,
-                        decoration: const InputDecoration(labelText: 'Email hoặc tên đăng nhập', prefixIcon: Icon(Icons.person_rounded)),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: password,
-                obscureText: hide,
-                onSubmitted: (_) => _submit(),
-                decoration: InputDecoration(
-                  labelText: 'Mật khẩu',
-                  prefixIcon: const Icon(Icons.lock_rounded),
-                  suffixIcon: IconButton(
-                    tooltip: 'Hiện / ẩn mật khẩu',
-                    onPressed: () => setState(() => hide = !hide),
-                    icon: Icon(hide ? Icons.visibility_rounded : Icons.visibility_off_rounded),
+                    ],
                   ),
-                ),
-              ),
-              // Bắt buộc đồng ý điều khoản khi đăng ký (App Store 1.2: không dung thứ nội dung phản cảm)
-              AnimatedSize(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                child: !register
-                    ? const SizedBox(width: double.infinity)
-                    : Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Checkbox(value: agree, onChanged: (v) => setState(() => agree = v ?? false)),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: 12),
-                                child: Wrap(
-                                  children: [
-                                    const Text('Tôi đồng ý '),
-                                    GestureDetector(
-                                      onTap: () => context.push('/legal/terms'),
-                                      child: Text(
-                                        'Điều khoản sử dụng',
-                                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700),
-                                      ),
-                                    ),
-                                    const Text(' và '),
-                                    GestureDetector(
-                                      onTap: () => context.push('/legal/privacy'),
-                                      child: Text(
-                                        'Chính sách quyền riêng tư',
-                                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700),
-                                      ),
-                                    ),
-                                    const Text('. Không đăng nội dung phản cảm hay lạm dụng người khác.'),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
+                  const SizedBox(height: 24),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+                    decoration: BoxDecoration(
+                      color: scheme.surface,
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(color: scheme.outlineVariant),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          register ? 'Tạo tài khoản' : 'Chào mừng trở lại',
+                          style: TextStyle(color: scheme.onSurface, fontSize: 23, fontWeight: FontWeight.w800),
                         ),
-                      ),
+                        const SizedBox(height: 6),
+                        Text(
+                          register ? 'Điền thông tin để bắt đầu dùng LinTin.' : 'Đăng nhập để đồng bộ dữ liệu trên các thiết bị.',
+                          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14, height: 1.5),
+                        ),
+                        const SizedBox(height: 24),
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOutCubic,
+                          child: Column(
+                            children: [
+                              if (register) ...[
+                                TextField(
+                                  controller: name,
+                                  textInputAction: TextInputAction.next,
+                                  decoration: const InputDecoration(labelText: 'Tên hiển thị', prefixIcon: Icon(Icons.badge_rounded)),
+                                ),
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: email,
+                                  textInputAction: TextInputAction.next,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email_rounded)),
+                                ),
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: username,
+                                  textInputAction: TextInputAction.next,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Tên đăng nhập',
+                                    helperText: 'Chữ thường, số, dấu _ hoặc .',
+                                    prefixIcon: Icon(Icons.alternate_email_rounded),
+                                  ),
+                                ),
+                              ] else
+                                TextField(
+                                  controller: login,
+                                  textInputAction: TextInputAction.next,
+                                  decoration: const InputDecoration(labelText: 'Email hoặc tên đăng nhập', prefixIcon: Icon(Icons.person_rounded)),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: password,
+                          obscureText: hide,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submit(),
+                          decoration: InputDecoration(
+                            labelText: 'Mật khẩu',
+                            prefixIcon: const Icon(Icons.lock_rounded),
+                            suffixIcon: IconButton(
+                              tooltip: 'Hiện / ẩn mật khẩu',
+                              onPressed: () => setState(() => hide = !hide),
+                              icon: Icon(hide ? Icons.visibility_rounded : Icons.visibility_off_rounded),
+                            ),
+                          ),
+                        ),
+                        // Bắt buộc đồng ý điều khoản khi đăng ký (App Store 1.2: không dung thứ nội dung phản cảm)
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 250),
+                          curve: Curves.easeOutCubic,
+                          child: !register
+                              ? const SizedBox(width: double.infinity)
+                              : Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Checkbox(value: agree, onChanged: (v) => setState(() => agree = v ?? false)),
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(top: 12),
+                                          child: Wrap(
+                                            children: [
+                                              const Text('Tôi đồng ý '),
+                                              GestureDetector(
+                                                onTap: () => context.push('/legal/terms'),
+                                                child: Text(
+                                                  'Điều khoản sử dụng',
+                                                  style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700),
+                                                ),
+                                              ),
+                                              const Text(' và '),
+                                              GestureDetector(
+                                                onTap: () => context.push('/legal/privacy'),
+                                                child: Text(
+                                                  'Chính sách quyền riêng tư',
+                                                  style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700),
+                                                ),
+                                              ),
+                                              const Text('. Không đăng nội dung phản cảm hay lạm dụng người khác.'),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 52),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                          onPressed: busy || (register && !agree) ? null : _submit,
+                          child: busy
+                              ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                              : Text(register ? 'Đăng ký' : 'Đăng nhập'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () {
+                            FocusScope.of(context).unfocus();
+                            setState(() => register = !register);
+                          },
+                    child: Text(register ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký', textAlign: TextAlign.center),
+                  ),
+                ],
               ),
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: busy || (register && !agree) ? null : _submit,
-                child: busy
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-                    : Text(register ? 'Đăng ký' : 'Đăng nhập'),
-              ),
-              TextButton(
-                onPressed: () => setState(() => register = !register),
-                child: Text(register ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký'),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Máy chủ: ${ref.read(apiProvider).baseUrl}',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-            ],
+            ),
           ),
         ),
       ),
