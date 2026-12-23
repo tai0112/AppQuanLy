@@ -19,6 +19,7 @@ import '../../providers.dart';
 import '../date_range_sheet.dart';
 import '../registry.dart';
 import '../transactions.dart';
+import 'heat_layer.dart';
 import 'map_base.dart';
 
 enum SpendMapMode { pins, heat, list }
@@ -401,6 +402,13 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
       showSelectedIcon: false,
       segments: [
         const ButtonSegment(value: SpendMapMode.pins, icon: Icon(Icons.place_rounded, size: 18), label: Text('Ghim')),
+        ButtonSegment(
+          value: SpendMapMode.heat,
+          icon: const Icon(Icons.blur_on_rounded, size: 18),
+          label: const Text('Nhiệt'),
+          enabled: !hide,
+          tooltip: hide ? 'Tắt khi đang ẩn số tiền' : null,
+        ),
         const ButtonSegment(value: SpendMapMode.list, icon: Icon(Icons.list_rounded, size: 18), label: Text('Danh sách')),
       ],
       selected: {mode},
@@ -457,8 +465,22 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                 child: const Icon(Icons.fit_screen_rounded),
               ),
             ),
+            if (mode == SpendMapMode.heat)
+              Positioned(
+                left: 8,
+                top: 8,
+                child: Material(
+                  color: scheme.surface.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(8),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text('Màu đậm hơn là tổng chi cao hơn', style: TextStyle(fontSize: 11)),
+                  ),
+                ),
+              ),
           ],
           children: [
+            if (mode == SpendMapMode.heat) HeatLayer(points: heatPoints(m.pins), color: AppColors.expense),
             if (mode == SpendMapMode.pins)
               MarkerLayer(
                 markers: [
