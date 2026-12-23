@@ -14,6 +14,7 @@ import 'package:lht_money/data/api.dart';
 import 'package:lht_money/data/image_prep.dart';
 import 'package:lht_money/data/limits.dart';
 import 'package:lht_money/data/local_store.dart';
+import 'package:lht_money/data/models.dart';
 import 'package:lht_money/data/post_draft.dart';
 import 'package:lht_money/data/realtime.dart';
 import 'package:lht_money/data/sync.dart';
@@ -29,13 +30,22 @@ class _Api extends ApiClient {
   int active = 0, peak = 0;
   Duration uploadDelay = Duration.zero;
   bool pulled = false;
+  bool acceptPush = false;
+  final pushed = <({String entity, Map<String, dynamic> data})>[];
 
   @override
   bool get isLoggedIn => true;
 
   @override
   Future<T> post<T>(String path, [Object? body]) async {
-    if (path == '/sync/push') return <String, dynamic>{'accepted': <String>[], 'rejected': <dynamic>[]} as T;
+    if (path == '/sync/push') {
+      final changes = [for (final c in ((body as Map)['changes'] as List)) (entity: c['entity'] as String, data: Map<String, dynamic>.from(c['data'] as Map))];
+      pushed.addAll(changes);
+      return <String, dynamic>{
+        'accepted': acceptPush ? [for (final c in changes) c.data['id']] : <String>[],
+        'rejected': <dynamic>[],
+      } as T;
+    }
     final id = (body as Map)['id'] as String;
     sent.add(id);
     final e = failFor[id] ?? failAll;
@@ -446,6 +456,61 @@ void main() {
       api.uploadCalls.clear();
       await engine.sync(manual: false);
       expect(api.uploadCalls, isEmpty);
+    });
+
+    test('ảnh giao dịch gặp 429: giao dịch khác vẫn đồng bộ, ảnh giữ nguyên Id, chỉ thử lại sau Retry-After, thành công không tạo file trùng', () async {
+      api.acceptPush = true;
+      final acc = store.all(E.accounts).first['id'] as String;
+      Map<String, dynamic> tx(int amount) => store.put(E.transactions, {
+        'type': 1,
+        'amount': amount,
+        'currencyCode': 'VND',
+        'accountId': acc,
+        'occurredAt': DateTime.now().toUtc().toIso8601String(),
+      });
+      final withPhoto = tx(50000)['id'] as String;
+      final plain = tx(20000)['id'] as String;
+      final photo = await addPhoto(30);
+      final att = store.put(E.attachments, {'ownerType': AttachmentOwner.transaction, 'ownerId': withPhoto, 'fileId': photo})['id'] as String;
+      api.failFor[photo] = ApiException('Bạn tải ảnh quá nhanh', status: 429, code: 'RATE_LIMITED', retryAfter: const Duration(seconds: 30));
+
+      final before = DateTime.now();
+      await engine.sync(manual: false);
+      Set<String> pushedIds(String entity) => {
+        for (final c in api.pushed)
+          if (c.entity == entity) c.data['id'] as String,
+      };
+      // Lượt đồng bộ KHÔNG dừng: cả hai giao dịch (kể cả giao dịch có ảnh) đã lên, đã pull
+      expect(pushedIds(E.transactions), containsAll([withPhoto, plain]));
+      expect(api.pulled, isTrue);
+      // Liên kết ảnh được giữ lại tới khi file lên máy chủ; ảnh vẫn chờ với ĐÚNG Id cũ
+      expect(pushedIds(E.attachments), isNot(contains(att)));
+      expect(api.uploadCalls, [photo]);
+      expect(store.isPendingUpload(photo), isTrue);
+      expect(store.uploadError(photo), isNull, reason: '429 là lỗi tạm thời, không phải lỗi hẳn');
+      expect(store.uploadRejected(photo), isFalse);
+      expect(store.uploadRetry(photo).n, 1);
+      expect(store.uploadRetry(photo).at!.difference(before).inSeconds, greaterThanOrEqualTo(29), reason: 'không thử sớm hơn Retry-After');
+
+      // Lượt tự động trước mốc hẹn: không gửi lại ảnh
+      api.failFor.remove(photo);
+      await engine.sync(manual: false);
+      expect(api.uploadCalls, [photo]);
+
+      // Hết thời gian chờ → gửi lại CÙNG Id, thành công một lần, rồi liên kết ảnh lên
+      store.markUploadRetry(photo, store.uploadRetry(photo).n, DateTime.now().subtract(const Duration(seconds: 1)));
+      await engine.sync(manual: false);
+      expect(api.uploadCalls, [photo, photo]);
+      expect(api.uploaded.keys.toList(), [photo], reason: 'chỉ một file trên máy chủ, cùng Id');
+      expect(store.pendingUploads(), isEmpty);
+      final sentAtt = api.pushed.where((c) => c.entity == E.attachments && c.data['id'] == att).toList();
+      expect(sentAtt, hasLength(1));
+      expect(sentAtt.single.data['fileId'], photo);
+      expect(store.all(E.attachments).where((a) => a['ownerId'] == withPhoto), hasLength(1), reason: 'không tạo liên kết ảnh trùng');
+
+      // Lượt sau: không gửi lại ảnh đã lên
+      await engine.sync(manual: false);
+      expect(api.uploadCalls, [photo, photo]);
     });
 
     test('ảnh 503 mãi: sau ${ClientLimits.maxAttempts} lần thì dừng (đánh dấu lỗi, bấm thử lại mới gửi tiếp)', () async {
