@@ -1,4 +1,5 @@
 using LHT.Api.Common;
+using LHT.Api.Common.Limits;
 using LHT.Application.Common;
 using LHT.Application.Features;
 using LHT.Application.Features.Permissions;
@@ -27,7 +28,7 @@ public class FriendsController(FriendService friends) : BaseApiController
     public async Task<ActionResult<ApiResponse<List<FriendRequestItem>>>> Requests(CancellationToken ct)
         => OkResponse(await friends.ListRequestsAsync(CurrentUserId, ct));
 
-    [HttpPost("requests")]
+    [HttpPost("requests"), RequestPolicy(RequestPolicies.SocialInvite)]
     public async Task<ActionResult<ApiResponse<Guid>>> Send(FriendRequestCreate req, CancellationToken ct)
         => OkResponse(await friends.SendRequestAsync(CurrentUserId, req.UserId, ct));
 
@@ -50,7 +51,7 @@ public class FriendsController(FriendService friends) : BaseApiController
     [HttpGet("couple")]
     public async Task<ActionResult<ApiResponse<CoupleState>>> Couple(CancellationToken ct) => OkResponse(await friends.GetCoupleAsync(CurrentUserId, ct));
 
-    [HttpPost("{userId:guid}/couple")]
+    [HttpPost("{userId:guid}/couple"), RequestPolicy(RequestPolicies.SocialInvite)]
     public async Task<ActionResult<ApiResponse<bool>>> RequestCouple(Guid userId, CancellationToken ct)
     {
         await friends.RequestCoupleAsync(CurrentUserId, userId, ct);

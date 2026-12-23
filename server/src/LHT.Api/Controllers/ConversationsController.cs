@@ -18,7 +18,7 @@ public class ConversationsController(ChatService chat, RequestLimitGuard limits)
     public async Task<ActionResult<ApiResponse<ConversationDto>>> Direct(CreateDirectRequest req, CancellationToken ct)
         => OkResponse(await chat.GetOrCreateDirectAsync(CurrentUserId, req.UserId, ct));
 
-    [HttpPost("group")]
+    [HttpPost("group"), RequestPolicy(RequestPolicies.GroupsWrite)]
     public async Task<ActionResult<ApiResponse<ConversationDto>>> Group(CreateGroupRequest req, CancellationToken ct)
         => OkResponse(await chat.CreateGroupAsync(CurrentUserId, req, ct));
 
@@ -30,11 +30,11 @@ public class ConversationsController(ChatService chat, RequestLimitGuard limits)
     public async Task<ActionResult<ApiResponse<List<ConversationMemberDto>>>> Members(Guid id, CancellationToken ct)
         => OkResponse(await chat.MembersAsync(CurrentUserId, id, ct));
 
-    [HttpPatch("{id:guid}")]
+    [HttpPatch("{id:guid}"), RequestPolicy(RequestPolicies.GroupsWrite)]
     public async Task<ActionResult<ApiResponse<ConversationDto>>> UpdateGroup(Guid id, UpdateGroupRequest req, CancellationToken ct)
         => OkResponse(await chat.UpdateGroupAsync(CurrentUserId, id, req, ct));
 
-    [HttpPost("{id:guid}/members")]
+    [HttpPost("{id:guid}/members"), RequestPolicy(RequestPolicies.GroupsWrite)]
     public async Task<ActionResult<ApiResponse<ConversationDto>>> AddMembers(Guid id, AddMembersRequest req, CancellationToken ct)
         => OkResponse(await chat.AddMembersAsync(CurrentUserId, id, req, ct));
 

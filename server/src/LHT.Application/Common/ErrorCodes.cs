@@ -47,4 +47,16 @@ public static class ErrorCodes
     public const string AttachmentInvalid = "ATTACHMENT_INVALID";
     /// <summary>422 — tổng dung lượng ảnh của một bài vượt trần (tính từ dung lượng đã lưu trong CSDL).</summary>
     public const string AttachmentsTooLarge = "ATTACHMENTS_TOO_LARGE";
+
+    // ── P1. Xem docs/security/HANDOVER.md mục P1.
+    /// <summary>422 — số tiền ngoài biên / sai độ chính xác / sai dấu theo nghiệp vụ (details.field = trường).</summary>
+    public const string AmountInvalid = "AMOUNT_INVALID";
+    /// <summary>429 — hết hạn mức thao tác trong ngày Việt Nam (lời mời kết bạn, tạo nhóm…); Retry-After = tới 0 giờ ngày sau.</summary>
+    public const string DailyLimitExceeded = "DAILY_LIMIT_EXCEEDED";
+    /// <summary>503 — quản trị tạm dừng nhận ảnh mới (có thời hạn); Retry-After = tới lúc mở lại. Đọc ảnh vẫn chạy.</summary>
+    public const string UploadsPaused = "UPLOADS_PAUSED";
+    /// <summary>503 — dịch vụ phụ thuộc (thời tiết, push…) đang lỗi liên tiếp, máy chủ tạm ngắt gọi; Retry-After = tới lần thử lại.</summary>
+    public const string DependencyUnavailable = "DEPENDENCY_UNAVAILABLE";
+    /// <summary>422 — ngưỡng quản trị ngoài biên cho phép / khoá không được phép sửa.</summary>
+    public const string SettingInvalid = "SETTING_INVALID";
 }

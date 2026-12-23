@@ -15,8 +15,18 @@ namespace LHT.Application.Features.Social;
 ///  - Cảm xúc: một cảm xúc / người / tin, đổi hoặc bỏ được; không cho tin đã thu hồi; không gửi thông báo đẩy (tránh spam).
 /// </summary>
 public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifier realtime, IPushOutboxSignal? pushSignal = null,
-    Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null)
+    Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null, TimeProvider? clock = null)
 {
+    /// <summary>Cột TenNhom nvarchar(100) (đơn vị UTF-16).</summary>
+    private const int GroupNameColumn = 100;
+
+    /// <summary>P1: tên nhóm ≤ GroupNameMaxChars ký tự hiển thị và ≤ độ rộng cột.</summary>
+    private void CheckGroupName(string name)
+    {
+        ContentRules.MaxChars(name, Limits.GroupNameMaxChars, "name", "Tên nhóm");
+        ContentRules.MaxColumn(name, GroupNameColumn, "name", "Tên nhóm");
+    }
+
     private ContentLimitOptions Limits => ContentRules.Current(contentLimits);
 
     public const string RecalledText = "Tin nhắn đã được thu hồi";
@@ -137,7 +147,9 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
 
     public async Task<ConversationDto> CreateGroupAsync(Guid me, CreateGroupRequest req, CancellationToken ct)
     {
-        const int maxGroupNameLen = 100;
+        const int maxGroupNameLen = GroupNameColumn;
+        // P1: trần số người thêm mỗi lần (tính cả Id trùng) — trước mọi truy vấn
+        ContentRules.MaxItems(req.MemberIds, Limits.GroupMaxMembersPerRequest, "memberIds", "Số thành viên thêm mỗi lần");
         var rawMembers = req.MemberIds?
             .Where(id => id != Guid.Empty && id != me)
             .Distinct()
@@ -150,8 +162,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             throw AppException.Validation(new { memberIds = "Một số thành viên không còn là bạn bè, vui lòng chọn lại" });
 
         var trimmedName = req.Name?.Trim();
-        if (trimmedName is { Length: > maxGroupNameLen })
-            throw AppException.Validation(new { name = $"Tên nhóm tối đa {maxGroupNameLen} ký tự" });
+        if (!string.IsNullOrEmpty(trimmedName)) CheckGroupName(trimmedName);
 
         if (string.IsNullOrWhiteSpace(trimmedName))
         {
@@ -167,11 +178,22 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         var id = Guid.CreateVersion7();
         var conv = new Conversation { Id = id, Type = ConversationType.Group, Name = trimmedName, CreatedByUserId = me };
         var ownerMember = new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = me, Role = MemberRole.Owner };
-        db.Set<Conversation>().Add(conv);
-        db.Set<ConversationMember>().Add(ownerMember);
-        foreach (var m in rawMembers)
-            db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = m });
-        await db.SaveChangesAsync(ct);
+        // P1: ≤ GroupsPerDay nhóm mới / ngày VN — đếm bền trong CSDL (kể cả nhóm đã giải tán), khoá theo người tạo để hai
+        // request song song không cùng vượt.
+        await InUserLockAsync($"groups:{me:N}", async () =>
+        {
+            var now = (clock ?? TimeProvider.System).GetUtcNow();
+            var start = ContentRules.VnDayStart(now);
+            var today = await db.Set<Conversation>().IgnoreQueryFilters()
+                .CountAsync(c => c.CreatedByUserId == me && c.Type == ConversationType.Group && c.CreatedAt >= start, ct);
+            if (today >= Limits.GroupsPerDay)
+                throw ContentRules.DailyLimit("name", $"Mỗi ngày chỉ tạo được {Limits.GroupsPerDay} nhóm, vui lòng thử lại vào ngày mai", Limits.GroupsPerDay, now);
+            db.Set<Conversation>().Add(conv);
+            db.Set<ConversationMember>().Add(ownerMember);
+            foreach (var m in rawMembers)
+                db.Set<ConversationMember>().Add(new ConversationMember { Id = Guid.CreateVersion7(), ConversationId = id, MemberUserId = m });
+            await db.SaveChangesAsync(ct);
+        }, ct);
 
         var dto = (await BuildConversationDtosAsync(me, [conv], [ownerMember], ct))[0];
         try
@@ -448,9 +470,26 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
             .ToList();
     }
 
+    /// <summary>Chạy [body] trong transaction giữ khoá ứng dụng [resource] (CSDL không quan hệ trong test: chạy thẳng).</summary>
+    private async Task InUserLockAsync(string resource, Func<Task> body, CancellationToken ct)
+    {
+        if (!db.IsRelationalDatabase)
+        {
+            await body();
+            return;
+        }
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.AcquireAppLockAsync(resource, ct);
+            await body();
+            await tx.CommitAsync(ct);
+        });
+    }
+
     public async Task<ConversationDto> UpdateGroupAsync(Guid me, Guid conversationId, UpdateGroupRequest req, CancellationToken ct)
     {
-        const int maxGroupNameLen = 100;
         var (conv, mine) = await RequireGroupMemberAsync(me, conversationId, ct, tracking: true);
         if (mine.Role is not (MemberRole.Owner or MemberRole.Admin))
             throw AppException.Forbidden("Chỉ trưởng nhóm hoặc quản trị viên mới được sửa thông tin nhóm");
@@ -459,7 +498,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         {
             var trimmed = req.Name.Trim();
             if (trimmed.Length == 0) throw AppException.Validation(new { name = "Tên nhóm không được để trống" });
-            if (trimmed.Length > maxGroupNameLen) throw AppException.Validation(new { name = $"Tên nhóm tối đa {maxGroupNameLen} ký tự" });
+            if (trimmed != conv.Name) CheckGroupName(trimmed);
             conv.Name = trimmed;
         }
         if (req.ClearAvatar)
@@ -487,6 +526,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         if (mine.Role is not (MemberRole.Owner or MemberRole.Admin))
             throw AppException.Forbidden("Chỉ trưởng nhóm hoặc quản trị viên mới được thêm thành viên");
 
+        ContentRules.MaxItems(req.MemberIds, Limits.GroupMaxMembersPerRequest, "memberIds", "Số thành viên thêm mỗi lần");
         var candidates = req.MemberIds?.Where(id => id != Guid.Empty && id != me).Distinct().ToList() ?? [];
         if (candidates.Count == 0) throw AppException.Validation(new { memberIds = "Chọn ít nhất 1 người bạn để thêm" });
 

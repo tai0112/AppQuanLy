@@ -6,7 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Social;
 
-public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime)
+public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationService notifications, IRealtimeNotifier realtime,
+    TimeProvider? clock = null, Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null)
 {
     public const int SearchPageSize = 30;
 
@@ -107,6 +108,16 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
                 if (existing.AddresseeId == me) { await AcceptLockedAsync(existing, ct); return (existing.Id, "accepted"); }
                 return (existing.Id, "exists");
             }
+            // P1: ≤ FriendInvitesPerDay lời mời MỚI / ngày VN / người gửi — đếm bền (kể cả lời mời đã thu hồi / bị từ chối),
+            // khoá theo người gửi (sau khoá cặp, cùng thứ tự ở mọi request → không deadlock).
+            if (db.IsRelationalDatabase) await db.AcquireAppLockAsync($"invites:{me:N}", ct);
+            var max = ContentRules.Current(contentLimits).FriendInvitesPerDay;
+            var now = (clock ?? TimeProvider.System).GetUtcNow();
+            var start = ContentRules.VnDayStart(now);
+            var sentToday = await db.Set<Friendship>().IgnoreQueryFilters()
+                .CountAsync(x => x.RequesterId == me && x.CreatedAt >= start && x.Status != FriendshipStatus.Blocked, ct);
+            if (sentToday >= max)
+                throw ContentRules.DailyLimit("userId", $"Mỗi ngày chỉ gửi được {max} lời mời kết bạn, vui lòng thử lại vào ngày mai", max, now);
             var f = new Friendship { Id = Guid.CreateVersion7(), RequesterId = me, AddresseeId = target };
             db.Set<Friendship>().Add(f);
             await db.SaveChangesAsync(ct);

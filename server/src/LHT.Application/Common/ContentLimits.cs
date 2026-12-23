@@ -34,6 +34,26 @@ public sealed class ContentLimitOptions
     /// <summary>Từ khoá tìm kiếm (ký tự hiển thị). Vượt → 422; trong trần thì vẫn chỉ so khớp 100 ký tự đầu như trước.</summary>
     public int SearchMaxChars { get; set; } = 200;
 
+    // ── P1: hồ sơ / bạn bè / nhóm
+    /// <summary>Tên hiển thị (ký tự hiển thị). Chỉ áp khi tên ĐỔI — tên cũ dài hơn vẫn giữ được khi sửa trường khác.</summary>
+    public int DisplayNameMaxChars { get; set; } = 50;
+    /// <summary>Tiểu sử (ký tự hiển thị). Chỉ áp khi đổi.</summary>
+    public int BioMaxChars { get; set; } = 500;
+    /// <summary>Tên nhóm chat (ký tự hiển thị).</summary>
+    public int GroupNameMaxChars { get; set; } = 100;
+    /// <summary>Số người được thêm trong MỘT lần tạo nhóm / thêm thành viên (tính cả Id trùng).</summary>
+    public int GroupMaxMembersPerRequest { get; set; } = 50;
+    /// <summary>Lời mời kết bạn mới / ngày Việt Nam / người gửi (đếm bền trong CSDL, kể cả lời mời đã thu hồi).</summary>
+    public int FriendInvitesPerDay { get; set; } = 30;
+    /// <summary>Nhóm mới / ngày Việt Nam / người tạo (kể cả nhóm đã giải tán).</summary>
+    public int GroupsPerDay { get; set; } = 10;
+
+    // ── P1: tài chính / lịch
+    /// <summary>Ghi chú giao dịch (ký tự hiển thị).</summary>
+    public int TransactionNoteMaxChars { get; set; } = 2000;
+    /// <summary>Mô tả lịch trình (ký tự hiển thị).</summary>
+    public int EventDescriptionMaxChars { get; set; } = 5000;
+
     /// <summary>Số cột UTF-16 tối đa của cột Cảm xúc (PostConfig: HasMaxLength(100)).</summary>
     public const int FeelingColumnLength = 100;
 
@@ -60,6 +80,14 @@ public sealed class ContentLimitOptionsValidator : IValidateOptions<ContentLimit
         Range(nameof(o.CommentMaxChars), o.CommentMaxChars, 1, 20_000);
         Range(nameof(o.MessageMaxChars), o.MessageMaxChars, 1, 50_000);
         Range(nameof(o.SearchMaxChars), o.SearchMaxChars, 1, 2_000);
+        Range(nameof(o.DisplayNameMaxChars), o.DisplayNameMaxChars, 1, 200);
+        Range(nameof(o.BioMaxChars), o.BioMaxChars, 1, 5_000);
+        Range(nameof(o.GroupNameMaxChars), o.GroupNameMaxChars, 1, 500);
+        Range(nameof(o.GroupMaxMembersPerRequest), o.GroupMaxMembersPerRequest, 1, 1_000);
+        Range(nameof(o.FriendInvitesPerDay), o.FriendInvitesPerDay, 1, 10_000);
+        Range(nameof(o.GroupsPerDay), o.GroupsPerDay, 1, 1_000);
+        Range(nameof(o.TransactionNoteMaxChars), o.TransactionNoteMaxChars, 1, 20_000);
+        Range(nameof(o.EventDescriptionMaxChars), o.EventDescriptionMaxChars, 1, 100_000);
         return e.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(e);
     }
 }
@@ -81,11 +109,32 @@ public static class ContentRules
             throw new LimitException(ErrorCodes.ContentTooLong, $"{label} tối đa {Fmt(max)} ký tự", 422, field, max, "chars", retryable: false);
     }
 
+    /// <summary>Độ rộng cột CSDL (đơn vị UTF-16) — chặn trước khi SQL Server báo lỗi cắt chuỗi (500).</summary>
+    public static void MaxColumn(string? s, int columnLength, string field, string label)
+    {
+        if (s is null || s.Length <= columnLength) return;
+        throw new LimitException(ErrorCodes.ContentTooLong, $"{label} quá dài", 422, field, columnLength, "utf16", retryable: false);
+    }
+
     /// <summary>Danh sách đầu vào ≤ <paramref name="max"/> phần tử, TÍNH CẢ Id TRÙNG — kiểm tra trước mọi truy vấn.</summary>
     public static void MaxItems<T>(IReadOnlyCollection<T>? items, int max, string field, string label, string code = ErrorCodes.TooManyItems)
     {
         if (items is null || items.Count <= max) return;
         throw new LimitException(code, $"{label} tối đa {Fmt(max)} mục", 422, field, max, "items", retryable: false);
+    }
+
+    /// <summary>0 giờ ngày Việt Nam (UTC+7, không DST) chứa [now] — mốc đếm hạn mức ngày.</summary>
+    public static DateTimeOffset VnDayStart(DateTimeOffset now)
+    {
+        var local = now.ToOffset(TimeSpan.FromHours(7));
+        return new DateTimeOffset(local.Date, TimeSpan.FromHours(7));
+    }
+
+    /// <summary>429 DAILY_LIMIT_EXCEEDED, Retry-After = tới 0 giờ ngày Việt Nam kế tiếp.</summary>
+    public static LimitException DailyLimit(string field, string message, int limit, DateTimeOffset now)
+    {
+        var wait = Math.Max(1, (int)Math.Ceiling((VnDayStart(now).AddDays(1) - now).TotalSeconds));
+        return new LimitException(ErrorCodes.DailyLimitExceeded, message, 429, field, limit, "per_day", wait);
     }
 
     /// <summary>1.000 / 5.000 (dấu chấm phân cách nghìn, không phụ thuộc culture của máy chủ).</summary>
