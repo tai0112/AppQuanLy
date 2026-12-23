@@ -1,6 +1,6 @@
-# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a)
+# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b)
 
-V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** làm trên nhánh `feature/map-v2a` (từ `origin/main` 57f806b), chưa push, chưa merge — xem mục 9. Chỉ app Flutter đổi hành vi; phía server chỉ thêm một test ghi nhận. Backend, CSDL, Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
+V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** làm trên nhánh `feature/map-v2b` (từ `main` 48c61a0), chưa push, chưa merge — xem mục 10. V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
 
 ## 1. Gói và phiên bản
 
@@ -30,7 +30,7 @@ Các gói gián tiếp được thêm: dart_earcut, dart_polylabel2, mgrs_dart, 
    - Dòng "Địa điểm" mở màn "Chọn địa điểm". Ở đó người dùng chạm bản đồ để đặt ghim, kéo ghim, nhập tên, tìm trong tên địa điểm đã lưu trên máy (bỏ dấu), dùng "Vị trí hiện tại" (chỉ lúc này mới xin GPS) hoặc bấm "Bỏ ghim". Xác nhận bằng "Dùng địa điểm này". Huỷ thì giữ nguyên địa điểm cũ.
    - Nút X bỏ vị trí: xoá cả ba trường `location`, `latitude`, `longitude`.
    - Chỉ tự gắn GPS cho giao dịch mới có ngày hôm nay, khi công tắc Cài đặt → "Vị trí giao dịch" đang bật. Đổi sang ngày khác thì điểm tự gắn bị bỏ và lượt GPS đang chờ bị huỷ; điểm chọn tay vẫn giữ. GPS hoặc tra địa chỉ về muộn không ghi đè lựa chọn tay.
-   - Mẫu định kỳ mới chỉ lưu địa điểm khi người dùng bật "Gắn địa điểm này cho các kỳ sau" (mặc định tắt). Giao dịch sinh từ mẫu mà trùng đúng địa điểm của mẫu thì hiện nhãn "Theo mẫu định kỳ". Dữ liệu cũ không bị sửa.
+   - Mẫu định kỳ mới chỉ lưu địa điểm khi người dùng bật "Gắn địa điểm này cho các kỳ sau" (mặc định tắt). Từ V2b, kỳ sinh từ mẫu có địa điểm mang đúng địa điểm đó **dù do thiết bị hay máy chủ sinh** (mục 10.4). Giao dịch sinh từ mẫu mà trùng đúng địa điểm của mẫu thì hiện nhãn "Theo mẫu định kỳ". Dữ liệu cũ không bị sửa.
 
 **Gợi ý ghi chú cho App Review** (đường dẫn giao diện cuối cùng):
 > Open "Thống kê" → tab "Danh mục" → card "Chi theo địa điểm" (shown by default; re-enable it via "Tuỳ chỉnh báo cáo" if it was turned off) → tap "Xem bản đồ". The map displays expenses with previously saved coordinates. Viewing history and placing a pin manually ("Thêm/Sửa giao dịch" → "Địa điểm" → tap the map) do not require location access. The "Vị trí hiện tại" action uses foreground location only. The expense list remains available without location permission.
@@ -72,6 +72,7 @@ Nếu lưu lượng lớn hoặc bị hạn chế, tắt nền bằng kill switc
 - Toạ độ được chuẩn hoá ở lớp đọc (`lib/data/map/coords.dart`). Giá trị thiếu, chuỗi lỗi, NaN hoặc ngoài phạm vi không bao giờ thành 0. (0,0) bị coi là giá trị mặc định lỗi; nếu chỉ một trục bằng 0 thì vẫn hợp lệ. Điểm vượt ±85,0511° được liệt kê ở "Ngoài vùng bản đồ" và không bị dịch ghim.
 - Tổng trên bản đồ cộng phần chưa ghim luôn bằng tổng chi đủ điều kiện của `ReportEngine.locations`. Khoản thiếu tỷ giá bị loại và hiện cảnh báo "Chưa đầy đủ".
 - Đồng bộ: đã có test (`map_location_sync_test.dart`) cho trường hợp sửa rồi xoá vị trí khi offline, sau đó kéo về và đăng nhập máy khác. Không phát hiện mất toạ độ nên không sửa đường đồng bộ hay server.
+- V2b: nơi quen + mẫu ghi nhanh của **tài khoản** đồng bộ lên máy chủ (bảng `NoiQuen`: tên, toạ độ tuỳ chọn, bán kính, biểu tượng, màu, danh mục mặc định, cờ tên nhạy cảm / yêu thích, bí danh, tối đa 3 mẫu số tiền). Đây là luồng dữ liệu mới ra khỏi máy (cùng máy chủ, cùng tài khoản như giao dịch) — xem mục 10.6 về chính sách riêng tư / App Privacy. Hồ sơ khách vẫn chỉ trên máy.
 - Đã cập nhật `app/assets/legal/legal.json`; `app/web/privacy.html` đọc cùng tệp này và có thêm `<noscript>`. Nội dung mới bỏ cam kết tuyệt đối "không chia sẻ bên thứ ba" và tách riêng các luồng: đồng bộ giao dịch, ảnh nền OSM, tra địa chỉ của hệ điều hành, thời tiết, thông báo đẩy.
 - Info.plist: chỉ sửa câu chữ của mô tả vị trí. Không thêm Background Location hay Maps Capability, khoá Always giữ nguyên.
 - PrivacyInfo.xcprivacy: không đổi. PreciseLocation (linked, App Functionality) đã được khai báo.
@@ -107,13 +108,13 @@ Nếu lưu lượng lớn hoặc bị hạn chế, tắt nền bằng kill switc
 
 - iOS chưa được build hay chạy vì không có macOS. Chưa có ảnh chụp màn hình trên thiết bị thật.
 - Kéo ghim trong màn chọn dùng `GestureDetector` trên marker. Thao tác chạm-đặt đã có test; thao tác kéo trên thiết bị thật chưa được thử.
-- Thiết bị tạo kỳ định kỳ (`runDueRecurringRules`) vẫn không chép địa điểm của mẫu, trong khi máy chủ (`RecurringRuleWorker`) có chép. Hành vi này có từ trước và giữ nguyên. V2a đã ghi nhận bằng test hai phía (mục 9.1); thống nhất ở V2b.
+- ~~Thiết bị không chép địa điểm mẫu định kỳ, máy chủ có chép~~ — đã thống nhất ở V2b (mục 10.4).
 - Bộ đệm tile tồn tại qua lần mở lại app là hành vi của `BuiltInMapCachingProvider` (thư mục cache hệ điều hành); chưa được kiểm trên thiết bị.
 - Chưa có remote config để đổi nguồn tile mà không cập nhật app.
 
-## 9. Map V2a — Nơi quen và ghi nhanh (chỉ trên máy)
+## 9. Map V2a — Nơi quen và ghi nhanh
 
-Theo "Lệnh mặc định — Thực hiện V2a" của prompt và plan §3. **Mọi dữ liệu V2a chỉ lưu trên máy này cho tới V2b**; giao diện ghi rõ "Chỉ lưu trên máy này… chưa đồng bộ sang máy khác; đăng xuất sẽ xoá" ở bảng sửa, danh bạ và bảng nơi quen.
+Theo "Lệnh mặc định — Thực hiện V2a" của prompt và plan §3. Ở V2a mọi dữ liệu chỉ lưu trên máy. **Từ V2b (mục 10) nơi quen của tài khoản đồng bộ giữa các máy**; chỉ hồ sơ khách còn chỉ trên máy (giao diện ghi "Hồ sơ khách: chỉ lưu trên máy này…", tài khoản ghi "Đồng bộ theo tài khoản…"). Các mô tả "chỉ trên máy" bên dưới là trạng thái V2a.
 
 ### 9.1. Đã làm
 
@@ -124,7 +125,7 @@ Theo "Lệnh mặc định — Thực hiện V2a" của prompt và plan §3. **M
 | Dịch vụ gợi ý | `app/lib/data/map/place_suggest.dart` | `PlaceSuggestService` thuần Dart: chặn khi tắt "Vị trí giao dịch", sửa giao dịch cũ, lùi ngày, đã chọn tay, đã bỏ địa điểm, GPS yếu (> 100 m) hoặc cũ (> 2 phút). Nhiều nơi đủ điều kiện → cho chọn. Không bao giờ tự áp dụng. `typicalAmount` = trung vị tối đa 10 khoản gần nhất cùng nơi + cùng tiền tệ, cần ≥ 3 mẫu. `mergeTemplate`: người dùng > OCR > mẫu. `recentDuplicate`: cùng số tiền + tài khoản + nơi trong 2 phút. `quickDraft`: bản nháp mới, không mang id / ảnh / ghi chú / liên kết. |
 | Ghi nhanh + form | `app/lib/features/map/favorite_places_ui.dart`, `app/lib/features/transactions.dart`, `app/lib/data/location.dart` | "Như lần trước", tối đa 3 mẫu, "Số khác" mở form hiện có bằng bản nháp mới; chỉ ghi khi bấm Lưu, ID giữ qua retry (sẵn có). Hộp thoại trùng có "Xem khoản vừa ghi" / "Vẫn lưu" / "Huỷ". Form mới hôm nay: thẻ "Gợi ý nơi quen" từ vị trí foreground đã lấy (không gọi GPS thêm). `LocationResult` có thêm `accuracy`, `at`. |
 | Bản đồ | `app/lib/features/map/spend_map_page.dart`, `location_picker.dart` | Lớp ghim số tiền / icon danh mục / ảnh hoá đơn (chỉ ảnh đã có trên máy, giải mã 96 px, ảnh lỗi → icon); lớp "Nơi quen"; ô tìm kiếm nổi (nơi quen + địa điểm trong kỳ, chỉ dữ liệu máy); nhấn giữ → "Thêm khoản chi tại đây" / "Lưu nơi quen tại đây" (menu ⋮ có mục tương đương tại tâm bản đồ); bảng dưới ba mức (thu gọn / tóm tắt / danh sách, kéo hoặc chạm tay nắm, có nút); chế độ riêng tư = ẩn số tiền (che tiền, nhiệt, ảnh, tên nhạy cảm, nhãn trợ năng). Không tự căn lại camera khi dữ liệu đổi (giữ tâm / zoom khi quay lại từ form). "Chọn địa điểm" tìm cả nơi quen. |
-| Định kỳ | `app/test/recurring_location_parity_test.dart`, `server/tests/LHT.Tests/RecurringLocationParityTests.cs` | Chỉ ghi nhận: thiết bị **không** chép địa điểm mẫu, máy chủ **có** chép. Không đổi hành vi. |
+| Định kỳ | `app/test/recurring_location_parity_test.dart`, `server/tests/LHT.Tests/RecurringLocationParityTests.cs` | V2a chỉ ghi nhận sai khác; V2b đã thống nhất (mục 10.4). |
 
 Không thêm gói, không migration, không đổi API / CSDL / Info.plist / AndroidManifest / chính sách riêng tư (không có luồng dữ liệu mới ra khỏi máy).
 
@@ -133,7 +134,7 @@ Không thêm gói, không migration, không đổi API / CSDL / Info.plist / And
 - **Khối "Địa điểm":** Thống kê → tab Danh mục → "Chi theo địa điểm" (hiện sẵn với người mới / khách / bố cục chưa lưu danh sách ẩn). Bật / tắt ở "Tuỳ chỉnh báo cáo".
 - **Bản đồ:** khối trên → "Xem bản đồ" (màn hẹp / chữ lớn: nút icon bản đồ).
 - **Lưu nơi quen:** chạm ghim → "Lưu địa điểm"; hoặc nhấn giữ bản đồ → "Lưu nơi quen tại đây"; hoặc ⋮ → "Lưu tâm bản đồ làm nơi quen".
-- **Danh bạ nơi quen:** bản đồ → ⋮ → "Nơi quen (chỉ trên máy này)". Chạm một nơi → bảng nơi quen (tổng tháng, mức thường chi, ghi nhanh, "Ghim lần trước làm mẫu", Sửa, Xoá).
+- **Danh bạ nơi quen:** bản đồ → ⋮ → "Nơi quen". Chạm một nơi → bảng nơi quen (tổng tháng, mức thường chi, ghi nhanh, "Ghim lần trước làm mẫu", Sửa, Xoá).
 - **Ghi nhanh:** chạm ghim hoặc ghim nơi quen (hình tròn có icon) → "Như lần trước", mẫu, "Số khác" → form → kiểm tra → Lưu.
 - **Lớp ghim:** bản đồ → nút lớp (icon chồng lớp) → Số tiền / Biểu tượng danh mục / Ảnh hoá đơn; bật / tắt "Nơi quen".
 - **Tìm kiếm:** ô "Tìm địa điểm" góc trên trái bản đồ.
@@ -164,11 +165,85 @@ Không thêm gói, không migration, không đổi API / CSDL / Info.plist / And
 - Revert các commit của `feature/map-v2a`. Không có migration. Khoá meta `map.places.v1.*` và khoá `chosen` trong `report.config.*` bị bản cũ bỏ qua (ReportConfig giữ khoá lạ). Giao dịch tạo bằng ghi nhanh là giao dịch thường.
 - Chỉ cần build lại mobile (và web nếu dùng bản web). Backend không cần build / deploy (chỉ thêm test).
 
-### 9.6. Lệnh tiếp tục (chưa làm — chạy từng đợt khi người dùng yêu cầu)
+### 9.6. Lệnh tiếp tục
+
+V2b đã làm (mục 10). Lệnh cho các đợt sau xem mục 10.9.
+
+## 10. Map V2b — Đồng bộ nơi quen, thống nhất địa điểm mẫu định kỳ
+
+Theo "Triển khai V2b" của prompt và plan §3.1, §3.3, §8. Nhánh `feature/map-v2b` (từ `main` 48c61a0), các commit đều "Cập nhật", chưa push / merge / deploy.
+
+### 10.1. Đã làm
+
+| Nhóm | File chính | Ghi chú |
+|---|---|---|
+| Backend + migration | `server/src/LHT.Domain/Entities/Finance/FavoritePlace.cs`, `LHT.Infrastructure/Persistence/Configurations/FavoritePlaceConfig.cs`, `DbNames.cs`, `AppDbContext.cs`, `LHT.Application/Features/Sync/SyncService.cs` + `SyncService.Places.cs`, `AccountDeletion/AccountService.cs`, `Migrations/20261223111022_NoiQuen*.cs` | Bảng `NoiQuen` (cột tiếng Việt không dấu: `Ten`, `ViDo`, `KinhDo`, `BanKinhMet`, `BieuTuong`, `MauSac` bigint ARGB, `DanhMucId`, `TenNhayCam`, `YeuThich`, `TenKhacJson`, `MauGhiNhanhJson`, `PhienBan`, `PhienBanDongBo` rowversion). Entity đồng bộ `favoritePlaces` (sau `categories`). Xoá tài khoản xoá luôn nơi quen. |
+| Flutter sync | `app/lib/data/map/favorite_places.dart`, `app/lib/data/local_store.dart`, `app/lib/data/sync.dart`, `app/lib/features/map/favorite_places_ui.dart`, `spend_map_page.dart`, `location_picker.dart` | Tài khoản: mỗi nơi quen = bản ghi `favoritePlaces` trong LocalStore (mẫu nhúng `templatesJson`, bí danh `aliasesJson`, `revision`). Khách: giữ meta `map.places.v1.guest`, không bao giờ đẩy lên. Nhập V2a một lần. Báo xung đột trong danh bạ. Bản đồ tự đọc lại danh bạ khi bảng đổi (kéo từ máy khác). Bỏ chữ "chỉ trên máy này" với tài khoản. |
+| Định kỳ | `app/lib/data/logic.dart` (`recurringTemplateLocation`, `matchesTemplateLocation`), `app/lib/features/recurring.dart`, `server/src/LHT.Api/Services/RecurringRuleWorker.cs` (`TemplateLocation`), fixture `server/tests/LHT.Tests/Fixtures/recurring_location_parity.json` | Mục 10.4. |
+| Chính sách riêng tư | `app/assets/legal/legal.json` | Thêm mục "Nơi quen" (khách chỉ trên máy; tài khoản đồng bộ lên máy chủ LinTin). |
+| Chia hoá đơn | — | **Không làm** — sổ hiện tại không hỗ trợ (mục 10.5). |
+
+### 10.2. Cách mở
+
+- **Đồng bộ nơi quen:** đăng nhập tài khoản → tạo / sửa / xoá nơi quen như V2a (bản đồ → chạm ghim → "Lưu địa điểm"; nhấn giữ; ⋮ → "Nơi quen"). Máy khác cùng tài khoản thấy sau lượt đồng bộ (tự động hoặc nút "Đồng bộ"). Mẫu ghi nhanh ("Ghim lần trước làm mẫu", sửa mẫu trong bảng sửa nơi quen) đi kèm nơi quen.
+- **Nhập dữ liệu V2a:** tự động ở lượt đồng bộ đầu tiên (hoặc lần đầu mở danh bạ) sau khi cài V2b, chỉ cho tài khoản đang đăng nhập.
+- **Thông báo xung đột:** bản đồ → ⋮ → "Nơi quen" → khung "Đã lấy bản mới hơn từ máy khác cho: …" → "Đã hiểu".
+- **Địa điểm cố định của mẫu định kỳ:** tạo giao dịch có "Lặp lại" + bật "Gắn địa điểm này cho các kỳ sau"; sửa quy tắc (Giao dịch định kỳ → chạm quy tắc) có công tắc "Gắn địa điểm này cho các kỳ sau" để giữ / bỏ (trước đây sửa quy tắc làm mất địa điểm mẫu). Mở một kỳ đã sinh → dòng Địa điểm ghi "· Theo mẫu định kỳ".
+- **Khách:** danh bạ ghi "Hồ sơ khách: chỉ lưu trên máy này, không tự chép sang tài khoản khi đăng nhập."
+
+### 10.3. Hợp đồng API / đồng bộ (`/sync/push`, `/sync/pull`)
+
+- Entity `"favoritePlaces"`; JSON (camelCase): `id` (UUID v7 do app sinh), `name`, `lat`, `lng` (cả hai hoặc không), `radiusM`, `icon`, `color` (số ARGB, có thể > 2^31), `categoryId`, `sensitive`, `starred`, `aliasesJson` (chuỗi JSON mảng tên), `templatesJson` (chuỗi JSON mảng ≤ 3 `{id, amount, currencyCode, categoryId?, label?}`), `revision`, `createdAt`, `updatedAt`, `deletedAt`. Pull trả thêm `userId`.
+- **Chủ sở hữu:** Id đã thuộc người khác → `forbidden` (không ghi gì, kể cả gửi revision lớn). Pull chỉ trả bản ghi của mình. App bỏ bản máy khi bị `forbidden`.
+- **Phiên bản:** app gửi `revision` = phiên bản máy chủ nó biết. Nhận → máy chủ đặt `revision = bản lưu + 1`; app tự đặt `revision = gửi + 1` khi được nhận (`LocalStore.acceptRevision`) nên sửa liên tiếp trên cùng máy không tự xung đột. Gửi nhỏ hơn bản lưu → `conflict`; app bỏ bản máy, ghi tên vào meta `map.places.conflicts` (hiện ở danh bạ), đặt `needFullPull` để kéo bản máy chủ. Thiếu `revision` = 0. Gửi lại đúng nội dung đang lưu (mất phản hồi) → nhận, không đổi.
+- **Xoá mềm thắng:** lệnh xoá luôn được nhận (bản cũ hơn chỉ đặt `deletedAt`, giữ nội dung mới nhất); sửa bản cũ lên nơi đã xoá → `conflict`; xoá lại → nhận; bỏ xoá chỉ khi đã thấy dấu xoá. Giao dịch không tham chiếu nơi quen nên không bị đụng.
+- **Hợp lệ (máy chủ):** tên 1–150; toạ độ trong phạm vi, (0,0) → bỏ toạ độ; bán kính kẹp 20–300; biểu tượng ≤ 50; màu 0…0xFFFFFFFF; danh mục không thuộc mình → bỏ (không từ chối); bí danh ≤ 20 × 150; mẫu ≤ 3, id duy nhất ≤ 64, số tiền > 0, mã tiền 1–10, nhãn ≤ 50. Sai → `invalid` (app thử tối đa 5 lần như bảng khác). Trường vắng mặt giữ giá trị đã lưu.
+- **Tương thích:** app cũ không biết bảng → không đẩy; bản kéo về (`changes.favoritePlaces`) được LocalStore cũ cất mà không dùng. App mới gặp **máy chủ cũ** (`unknown_entity`) → giữ bản ghi chờ, không gửi lại trong phiên, không tính vào "còn thay đổi chờ" lúc đăng xuất; phiên sau gửi lại.
+- **Đăng xuất / đổi tài khoản:** như mọi bảng — `Session.logout` đẩy nốt rồi `LocalStore.wipe`; đổi tài khoản xoá dữ liệu máy. Bản ghi có `_owner` / `userId`, repo chỉ đọc của chủ đang dùng.
+- **Nhập V2a đúng một lần:** `FavoritePlacesRepo.importLegacy` — chỉ khi chủ = `lastUserId`, chỉ đọc meta `map.places.v1.<userId>`, bỏ nơi đã xoá / Id đã có, đặt cờ `map.places.imported.<userId>`; meta V2a giữ nguyên (quay lui về V2a vẫn đọc được). Meta khách không bao giờ được nhập. Hai máy V2a cùng tài khoản → hợp nhất theo Id (tên trùng vẫn là hai nơi, không đoán gộp).
+- Không thêm quyền chức năng riêng: giống giao dịch / danh mục, chỉ kiểm chủ sở hữu.
+
+### 10.4. Quy tắc địa điểm mẫu định kỳ (thống nhất)
+
+- Mẫu chỉ có địa điểm khi người dùng chủ động bật "Gắn địa điểm này cho các kỳ sau"; vị trí tự lấy lúc tạo không vào mẫu (giữ từ V2a).
+- Kỳ sinh từ mẫu (thiết bị `runDueRecurringRules` / `runRecurringNow` **và** máy chủ `RecurringRuleWorker`) mang đúng địa điểm mẫu: tên cắt khoảng trắng (rỗng → không tên); toạ độ (số hoặc chuỗi số) chỉ khi đủ hai trục, hữu hạn, trong phạm vi và khác (0,0) — sai thì bỏ toạ độ, giữ tên. Thay đổi hành vi: thiết bị nay **có** chép (trước không); máy chủ nay chuẩn hoá (trước chép thô).
+- Không suy đoán lại lịch sử: kỳ đã sinh trước giữ nguyên. Mẫu cũ có sẵn địa điểm (không phân biệt được tự lấy hay chủ động) giữ hành vi máy chủ trước đây (chép); người dùng tắt bằng công tắc trong form sửa quy tắc.
+- Hai phía đọc chung `server/tests/LHT.Tests/Fixtures/recurring_location_parity.json` (9 ca).
+
+### 10.5. "Chia hoá đơn tại đây" — chưa làm (lý do)
+
+Sổ hiện tại không phân bổ một khoản thanh toán cho nhiều danh mục: `Transaction` có đúng một `CategoryId`, không có dòng chi tiết hay liên kết cha–con. `OperationId` đã dành cho nghiệp vụ hũ và máy chủ chỉ chấp nhận nhóm gồm **đúng một** giao dịch chi + lần rút hũ (`ValidateOperationAsync`). Ảnh chứng từ gắn theo một `OwnerId`. Tách thành nhiều giao dịch rời sẽ mất tính nguyên tử khi sửa / xoá và lặp chứng từ. Cần một đợt riêng thêm mô hình phân bổ (vd bảng dòng chi tiết của giao dịch + báo cáo theo dòng) trước khi làm.
+
+### 10.6. Cần xác nhận trước khi phát hành V2b
+
+1. **Thứ tự deploy: API (kèm migration `NoiQuen`) trước, app sau.** App mới gặp API cũ vẫn chạy (giữ chờ), nhưng nơi quen chưa sang máy khác tới khi API có bảng.
+2. Áp migration trên CSDL thật theo quy trình của dự án (chỉ thêm bảng `NoiQuen`; agent chỉ áp trên CSDL test tạm của bộ test).
+3. Chính sách riêng tư / App Privacy: nơi quen (tên, toạ độ, mẫu số tiền) nay lưu trên máy chủ theo tài khoản. Đã thêm một mục "Nơi quen" vào `app/assets/legal/legal.json` (mục vị trí). Precise Location đã khai "linked, App Functionality" nên không cần loại dữ liệu mới; chủ dự án tự đánh giá lại và deploy web để `/privacy.html` có nội dung mới.
+4. Trên hai máy thật cùng tài khoản: tạo / đổi tên / xoá nơi quen, sửa offline cả hai rồi bật mạng, kiểm tra thông báo xung đột; đăng xuất khi máy chủ cũ.
+5. Quy tắc định kỳ: người dùng có mẫu cũ chứa địa điểm sẽ thấy kỳ sinh trên **thiết bị** nay có địa điểm (máy chủ vốn đã chép).
+6. Còn từ V2a: nối thao tác nhanh của widget với mẫu nơi quen (cần đổi widget native), "Vùng riêng tư", build iOS qua ios-validate.
+
+### 10.7. Kiểm thử V2b
+
+| Ca | Test |
+|---|---|
+| Hai máy đổi tên / xoá cùng nơi khi offline, sửa liên tiếp không tự xung đột, máy chủ cũ `unknown_entity`, Id của tài khoản khác, nhập V2a một lần (tài khoản / khách / tài khoản khác), đăng xuất + đổi tài khoản, đối chiếu 300.000 ₫ trên máy thứ hai | `app/test/map_v2b_sync_test.dart` (máy chủ giả theo hợp đồng) |
+| Bản ghi đồng bộ giữ khoá lạ, không tự tăng revision; khách vẫn meta | `app/test/map_v2a_data_test.dart` |
+| Danh bạ tài khoản: "Đồng bộ theo tài khoản", thông báo xung đột, "Đã hiểu" | `app/test/map_v2a_ui_test.dart` |
+| Máy chủ: vòng đẩy / kéo, chủ sở hữu, đổi tên hai máy + retry, xoá thắng / không hồi sinh / khôi phục, bản cũ thiếu revision / thiếu trường, kiểm tra dữ liệu | `server/tests/LHT.Tests/FavoritePlaceSyncTests.cs` (CSDL test tạm) |
+| Địa điểm mẫu định kỳ hai phía cùng fixture, chạy ngay, nhãn "Theo mẫu định kỳ", không sửa lịch sử | `app/test/recurring_location_parity_test.dart`, `server/tests/LHT.Tests/RecurringLocationParityTests.cs` |
+
+### 10.8. Quay lui V2b
+
+- **App:** revert các commit Flutter của `feature/map-v2b` và build lại mobile. Bản V2a đọc lại meta `map.places.v1.<userId>` (được giữ nguyên lúc nhập) — nơi tạo / sửa sau khi lên V2b không hiện ở V2a. Bản ghi `favoritePlaces` trên máy bị bản cũ bỏ qua.
+- **Định kỳ:** revert commit định kỳ (app + `RecurringRuleWorker`) → về hành vi V2a (thiết bị không chép, máy chủ chép thô). Giao dịch đã sinh không đổi.
+- **API / CSDL:** có thể để nguyên bảng `NoiQuen` (app cũ không dùng). Nếu buộc gỡ: deploy API bản trước rồi `dotnet ef database update GioiHanVanHanh` (migration liền trước) chỉ sau khi chắc không cần dữ liệu nơi quen (lệnh Down xoá bảng). Không revert API trước app mới đang dùng — app sẽ chỉ giữ chờ, không mất dữ liệu trên máy.
+
+### 10.9. Lệnh tiếp tục (chưa làm — chạy từng đợt khi người dùng yêu cầu)
 
 Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh:
 
-- **V2b:** "Triển khai V2b theo prompt và plan §3: đồng bộ nơi quen + mẫu ghi nhanh qua cơ chế sync hiện có (chủ sở hữu, ID ổn định, xoá mềm, xung đột, bản cũ, nhập dữ liệu cục bộ `map.places.v1.<owner>` đúng một lần, không nhập dữ liệu khách vào tài khoản khác). Thống nhất quy tắc địa điểm mẫu định kỳ giữa `runDueRecurringRules` và `RecurringRuleWorker` (xem `RecurringLocationParityTests`), không suy đoán lại lịch sử. Nối thao tác nhanh của widget nếu khả thi. Tách 'Chia hoá đơn' nếu sổ hỗ trợ phân bổ."
+- **V2c (tuỳ chọn, còn lại của V2):** "Nối thao tác nhanh widget màn hình chính với mẫu nơi quen (đổi widget native, test iOS / Android) và làm 'Chia hoá đơn' sau khi thêm mô hình phân bổ dòng chi tiết cho giao dịch (tổng các phần bằng hoá đơn, tính tiền một lần)."
 - **V3:** "Triển khai V3 theo prompt và plan §4: vùng nhìn / bán kính / đa giác / vùng lưu, lọc từng giao dịch trước khi gom cụm, so sánh cùng kỳ + giải thích biến động (test 110.000 ₫ = 80.000 số khoản + 30.000 bình quân), ngân sách theo vùng, dọn bản đồ có xem trước và hoàn tác, phát lại, khung giờ, nhắc bất thường; chỉ dùng dữ liệu địa giới có nguồn, phiên bản, giấy phép rõ ràng."
 - **V4:** "Triển khai V4 theo prompt và plan §5: chuyến đi (liên kết ID giao dịch, không tạo khoản mới), album riêng, ngân sách ngày, bản đồ Việt Nam ('Có giao dịch' khác 'Đã ghé'), thẻ tổng kết đã ẩn thông tin riêng; không dựng đường đi từ ghim rời rạc; xác minh dữ liệu ranh giới và quyền xuất ảnh trước khi bật."
 - **V5:** "Triển khai V5 theo prompt và plan §6: ghim tĩnh trong chat, điểm hẹn, bình chọn, check-in gắn bài, bản đồ bạn bè, địa điểm chung — dữ liệu chia sẻ riêng do người dùng chọn, không lấy từ lịch sử tài chính; kiểm quyền ở API, realtime, reconnect; test ba tài khoản (chặn, thu hồi, đổi quyền, rời nhóm); không tự gửi tin thật."
