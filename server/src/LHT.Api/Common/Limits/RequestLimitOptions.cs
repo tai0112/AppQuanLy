@@ -33,6 +33,21 @@ public sealed class RequestLimitOptions
         // SignalR /hubs/chat: "đang gõ" 2 / giây (vượt → bỏ lặng lẽ, không ngắt kết nối); vào phòng 60 / phút
         [RequestPolicies.ChatTyping] = new() { PermitLimit = 2, WindowSeconds = 1, MaxBodyBytes = 4 * 1024 },
         [RequestPolicies.ChatJoin] = new() { PermitLimit = 60, WindowSeconds = 60, MaxBodyBytes = 4 * 1024 },
+        // ── P1: API ẩn danh — khoá theo IP (sau ForwardedHeaders tin cậy, xem Network:TrustedProxies). Rộng cho NAT / CGNAT di động;
+        // chặn dò mật khẩu nằm ở AuthLimits (số lần SAI), không ở đây.
+        [RequestPolicies.AuthLogin] = new() { PermitLimit = 60, WindowSeconds = 60, ConcurrencyLimit = 10, MaxBodyBytes = 8 * 1024 },
+        [RequestPolicies.AuthRegister] = new() { PermitLimit = 20, WindowSeconds = 3600, BurstLimit = 5, BurstWindowSeconds = 60, ConcurrencyLimit = 3, MaxBodyBytes = 8 * 1024 },
+        [RequestPolicies.AuthSession] = new() { PermitLimit = 300, WindowSeconds = 60, ConcurrencyLimit = 20, MaxBodyBytes = 4 * 1024 },
+        // ── P1: hồ sơ / bạn bè / nhóm (theo tài khoản). Hạn mức NGÀY (30 lời mời, 10 nhóm) đếm bền trong SQL Server.
+        [RequestPolicies.ProfileWrite] = new() { PermitLimit = 20, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 16 * 1024 },
+        [RequestPolicies.SocialInvite] = new() { PermitLimit = 20, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 4 * 1024 },
+        [RequestPolicies.GroupsWrite] = new() { PermitLimit = 20, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 32 * 1024 },
+        // ── P1: đồng bộ / báo cáo. App gửi lô 200 bản ghi; trần 8 MiB / lô, 500 bản ghi (SyncLimits).
+        [RequestPolicies.SyncPush] = new() { PermitLimit = 120, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 8 * 1024 * 1024 },
+        [RequestPolicies.SyncPull] = new() { PermitLimit = 60, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 4 * 1024 },
+        [RequestPolicies.ReportsRead] = new() { PermitLimit = 120, WindowSeconds = 60, ConcurrencyLimit = 4, MaxBodyBytes = 4 * 1024 },
+        // ── P1: ghi tài chính từ web (giao dịch / hũ / ngân sách)
+        [RequestPolicies.FinanceWrite] = new() { PermitLimit = 60, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 64 * 1024 },
     };
 }
 
@@ -63,6 +78,16 @@ public static class RequestPolicies
     public const string Reactions = "reactions";
     public const string ChatTyping = "chat.typing";
     public const string ChatJoin = "chat.join";
+    public const string AuthLogin = "auth.login";
+    public const string AuthRegister = "auth.register";
+    public const string AuthSession = "auth.session";
+    public const string ProfileWrite = "profile.write";
+    public const string SocialInvite = "social.invite";
+    public const string GroupsWrite = "groups.write";
+    public const string SyncPush = "sync.push";
+    public const string SyncPull = "sync.pull";
+    public const string ReportsRead = "reports.read";
+    public const string FinanceWrite = "finance.write";
 }
 
 /// <summary>Bổ sung chính sách mặc định còn thiếu sau khi bind cấu hình.</summary>

@@ -33,8 +33,13 @@ export class Gateway {
     await this.raw({ method: "POST", path: "/auth/logout", body: { refreshToken } });
   };
 
-  async login(login: string, password: string): Promise<{ session: WebSession } | { result: UpstreamResult }> {
-    const r = await this.raw({ method: "POST", path: "/auth/login", body: { login, password } });
+  /**
+   * Đăng nhập. [clientIp] (IP thật của người dùng, chỉ khi TRUST_PROXY) được chuyển cho API qua X-Forwarded-For để giới hạn đăng nhập
+   * sai của API tính theo người dùng thay vì theo máy chủ web — API chỉ tin header này từ proxy khai báo (loopback mặc định).
+   */
+  async login(login: string, password: string, clientIp?: string): Promise<{ session: WebSession } | { result: UpstreamResult }> {
+    const ip = clientIp && clientIp !== "direct" && clientIp !== "unknown" && /^[0-9a-fA-F:.]{2,45}$/.test(clientIp) ? clientIp : undefined;
+    const r = await this.raw({ method: "POST", path: "/auth/login", body: { login, password }, headers: ip ? { "X-Forwarded-For": ip } : undefined });
     if (r.status !== 200 || !r.body?.success || !r.body.data) return { result: r };
     return { session: this.store.create(r.body.data as AuthPayload) };
   }

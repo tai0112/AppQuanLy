@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return fail(422, "VALIDATION_ERROR", "Nhập tên đăng nhập và mật khẩu");
   try {
-    const r = await gateway.login(parsed.data.login, parsed.data.password);
+    const r = await gateway.login(parsed.data.login, parsed.data.password, ip);
     if ("result" in r) {
       const status = r.result.status === 200 ? 502 : r.result.status;
       return json(

@@ -11,9 +11,27 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LHT.Application.Features.Auth;
 
-public partial class AuthService(IAppDbContext db, ITokenService tokens, TimeProvider clock, IRealtimeNotifier realtime)
+public partial class AuthService(IAppDbContext db, ITokenService tokens, TimeProvider clock, IRealtimeNotifier realtime,
+    Microsoft.Extensions.Options.IOptionsMonitor<ContentLimitOptions>? contentLimits = null)
 {
+    /// <summary>Cột TenHienThi nvarchar(100); TieuSu theo quy ước nvarchar(500).</summary>
+    private const int DisplayNameColumn = 100, BioColumn = 500;
+
+    private void CheckDisplayName(string? name)
+    {
+        var max = ContentRules.Current(contentLimits).DisplayNameMaxChars;
+        ContentRules.MaxChars(name, max, "displayName", "Tên hiển thị");
+        ContentRules.MaxColumn(name, DisplayNameColumn, "displayName", "Tên hiển thị");
+    }
+
     private static readonly PasswordHasher<User> Hasher = new();
+    private static readonly User DummyUser = new() { Id = Guid.Empty, Email = "", Username = "", DisplayName = "" };
+    private static readonly string DummyHash = Hasher.HashPassword(DummyUser, Guid.NewGuid().ToString("N"));
+
+    /// <summary>Câu báo chung cho mọi lần đăng nhập sai (không lộ tài khoản có tồn tại hay không).</summary>
+    public const string InvalidCredentialsMessage = "Sai tên đăng nhập hoặc mật khẩu";
+
+    private static AppException InvalidCredentials() => new(ErrorCodes.Unauthorized, InvalidCredentialsMessage, 401);
     private const int RefreshDays = 30;
 
     [GeneratedRegex(@"^[a-z0-9_.]{3,30}$")] private static partial Regex UsernameRegex();
@@ -41,6 +59,7 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
         if (PasswordError(password) is { } pe) errors["password"] = pe;
         if (string.IsNullOrWhiteSpace(displayName)) errors["displayName"] = "Bắt buộc";
         if (errors.Count > 0) throw AppException.Validation(errors);
+        CheckDisplayName(displayName.Trim());
 
         if (await db.Set<User>().AnyAsync(u => u.Email == email, ct))
             throw new AppException(ErrorCodes.Conflict, "Email đã được sử dụng", 409);
@@ -97,12 +116,17 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
 
     public async Task<AuthResponse> LoginAsync(LoginRequest req, CancellationToken ct)
     {
-        var login = req.Login.Trim().ToLowerInvariant();
-        var user = await db.Set<User>().FirstOrDefaultAsync(u => u.Email == login || u.Username == login, ct);
-        // Không có tài khoản đang hoạt động (chưa từng có, hoặc đã xoá mềm — bảng người dùng lọc sẵn bản ghi đã xoá)
-        if (user is null) throw new AppException(ErrorCodes.Unauthorized, "Tài khoản không tồn tại", 401);
-        if (Hasher.VerifyHashedPassword(user, user.PasswordHash, req.Password) == PasswordVerificationResult.Failed)
-            throw new AppException(ErrorCodes.Unauthorized, "Sai tên đăng nhập hoặc mật khẩu", 401);
+        var login = (req.Login ?? "").Trim().ToLowerInvariant();
+        var user = login.Length == 0 ? null : await db.Set<User>().FirstOrDefaultAsync(u => u.Email == login || u.Username == login, ct);
+        // P1: không phân biệt "không có tài khoản" (chưa từng có / đã xoá mềm) với "sai mật khẩu" — cùng mã, cùng câu báo, và vẫn băm
+        // mật khẩu với một băm giả để thời gian phản hồi không lộ tài khoản có tồn tại hay không.
+        if (user is null)
+        {
+            Hasher.VerifyHashedPassword(DummyUser, DummyHash, req.Password ?? "");
+            throw InvalidCredentials();
+        }
+        if (Hasher.VerifyHashedPassword(user, user.PasswordHash, req.Password ?? "") == PasswordVerificationResult.Failed)
+            throw InvalidCredentials();
         if (user.IsLocked) throw new AppException(ErrorCodes.Forbidden, "Tài khoản đã bị khoá. Vui lòng liên hệ quản trị viên.", 403);
         user.LastSeenAt = clock.GetUtcNow();
         return await IssueAsync(user, ct);
@@ -145,7 +169,15 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
     {
         var u = await db.Set<User>().FirstOrDefaultAsync(x => x.Id == userId, ct) ?? throw AppException.NotFound();
         if (string.IsNullOrWhiteSpace(req.DisplayName)) throw AppException.Validation(new { displayName = "Bắt buộc" });
-        u.DisplayName = req.DisplayName.Trim();
+        // P1: chỉ áp trần khi giá trị ĐỔI — dữ liệu cũ dài hơn trần vẫn sửa được các trường khác (không chặn người dùng cũ).
+        var name = req.DisplayName.Trim();
+        if (name != u.DisplayName) CheckDisplayName(name);
+        if (req.Bio != u.Bio)
+        {
+            ContentRules.MaxChars(req.Bio, ContentRules.Current(contentLimits).BioMaxChars, "bio", "Tiểu sử");
+            ContentRules.MaxColumn(req.Bio, BioColumn, "bio", "Tiểu sử");
+        }
+        u.DisplayName = name;
         u.Bio = req.Bio;
         if (req.AvatarFileId is Guid avatarId && !await db.Set<StoredFile>().AnyAsync(f => f.Id == avatarId && f.UserId == userId && f.MimeType.StartsWith("image/"), ct))
             throw AppException.Validation(new { avatarFileId = "Ảnh đại diện không hợp lệ" });

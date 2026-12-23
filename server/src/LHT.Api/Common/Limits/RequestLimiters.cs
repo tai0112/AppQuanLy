@@ -10,6 +10,8 @@ public sealed class SlidingWindowLimiter(TimeProvider clock)
     {
         public readonly Queue<DateTimeOffset> Hits = new();
         public DateTimeOffset LastSeen;
+        /// <summary>Cửa sổ dài nhất từng dùng với khoá này — khoá rảnh chỉ bị dọn sau max(cửa sổ, 1 giờ).</summary>
+        public TimeSpan Span;
     }
 
     private readonly Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
@@ -25,7 +27,7 @@ public sealed class SlidingWindowLimiter(TimeProvider clock)
         lock (_gate)
         {
             Sweep(now, window);
-            if (!_windows.TryGetValue(key, out var w)) _windows[key] = w = new Window();
+            var w = Get(key, window);
             while (w.Hits.Count > 0 && now - w.Hits.Peek() >= window) w.Hits.Dequeue();
             w.LastSeen = now;
             if (w.Hits.Count < limit)
@@ -55,7 +57,7 @@ public sealed class SlidingWindowLimiter(TimeProvider clock)
             foreach (var (key, limit, window) in windows)
             {
                 if (limit <= 0) continue;
-                if (!_windows.TryGetValue(key, out var w)) _windows[key] = w = new Window();
+                var w = Get(key, window);
                 while (w.Hits.Count > 0 && now - w.Hits.Peek() >= window) w.Hits.Dequeue();
                 w.LastSeen = now;
                 if (w.Hits.Count >= limit)
@@ -72,14 +74,61 @@ public sealed class SlidingWindowLimiter(TimeProvider clock)
         }
     }
 
+    /// <summary>
+    /// Đếm SỰ KIỆN đã xảy ra (vd đăng nhập sai) — khác <see cref="TryAcquire"/>: luôn ghi nhận, giữ tối đa [limit] mốc gần nhất.
+    /// </summary>
+    public void Record(string key, int limit, TimeSpan window)
+    {
+        if (limit <= 0) return;
+        var now = clock.GetUtcNow();
+        lock (_gate)
+        {
+            Sweep(now, window);
+            var w = Get(key, window);
+            while (w.Hits.Count > 0 && (now - w.Hits.Peek() >= window || w.Hits.Count >= limit)) w.Hits.Dequeue();
+            w.Hits.Enqueue(now);
+            w.LastSeen = now;
+        }
+    }
+
+    /// <summary>Đã đủ [limit] sự kiện trong cửa sổ? (không ghi nhận). retryAfter = tới khi sự kiện cũ nhất rời cửa sổ.</summary>
+    public bool IsFull(string key, int limit, TimeSpan window, out TimeSpan retryAfter)
+    {
+        retryAfter = TimeSpan.Zero;
+        if (limit <= 0) return false;
+        var now = clock.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_windows.TryGetValue(key, out var w)) return false;
+            while (w.Hits.Count > 0 && now - w.Hits.Peek() >= window) w.Hits.Dequeue();
+            if (w.Hits.Count < limit) return false;
+            retryAfter = w.Hits.ElementAt(w.Hits.Count - limit) + window - now;
+            return true;
+        }
+    }
+
+    /// <summary>Xoá bộ đếm của khoá (vd đăng nhập đúng → xoá số lần sai của cặp tài khoản + IP đó).</summary>
+    public void Clear(string key)
+    {
+        lock (_gate) _windows.Remove(key);
+    }
+
     public int TrackedKeys { get { lock (_gate) return _windows.Count; } }
+
+    private Window Get(string key, TimeSpan window)
+    {
+        if (!_windows.TryGetValue(key, out var w)) _windows[key] = w = new Window();
+        if (window > w.Span) w.Span = window;
+        return w;
+    }
 
     private void Sweep(DateTimeOffset now, TimeSpan window)
     {
         if (now < _nextSweep) return;
         _nextSweep = now.AddMinutes(1);
-        var keep = TimeSpan.FromTicks(Math.Max(window.Ticks, TimeSpan.FromHours(1).Ticks));
-        foreach (var k in _windows.Where(kv => now - kv.Value.LastSeen > keep).Select(kv => kv.Key).ToList()) _windows.Remove(k);
+        var hour = TimeSpan.FromHours(1);
+        foreach (var k in _windows.Where(kv => now - kv.Value.LastSeen > (kv.Value.Span > hour ? kv.Value.Span : hour)).Select(kv => kv.Key).ToList())
+            _windows.Remove(k);
     }
 }
 
