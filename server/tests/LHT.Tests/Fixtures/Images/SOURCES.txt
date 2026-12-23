@@ -1,0 +1,4 @@
+Ảnh mẫu cho UploadSecurityTests (chép nguyên bản, không sửa):
+- grill_chicken.heic: Flutter engine, flutter/testing/resources (BSD-3-Clause, The Flutter Authors) — ảnh HEIC thật (lưới ô HEVC).
+- heicImage.heic, gifImage.gif (GIF động 3 khung), jpgImageWithRightOrientation.jpg (EXIF Orientation), webpImage.webp:
+  gói image_picker_ios 0.8.13+16, example/ios/TestImages (BSD-3-Clause, The Flutter Authors).

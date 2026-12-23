@@ -30,6 +30,8 @@ server/src/LHT.Api/uploads/
 
 
 *.md
+# Tài liệu bàn giao bảo mật (P0/P1) được theo dõi
+!docs/security/*.md
 wwwroot.zip
 dist/
 
