@@ -1,6 +1,6 @@
-# Bản đồ chi tiêu LinTin: bàn giao (P0–P3)
+# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a)
 
-Nhánh `feature/spending-map` được tạo từ `origin/main` 9493f72 và chưa push. Chỉ app Flutter thay đổi. Backend, CSDL, Web Admin, NGINX, Codemagic và chứng chỉ giữ nguyên.
+V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** làm trên nhánh `feature/map-v2a` (từ `origin/main` 57f806b), chưa push, chưa merge — xem mục 9. Chỉ app Flutter đổi hành vi; phía server chỉ thêm một test ghi nhận. Backend, CSDL, Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
 
 ## 1. Gói và phiên bản
 
@@ -107,6 +107,69 @@ Nếu lưu lượng lớn hoặc bị hạn chế, tắt nền bằng kill switc
 
 - iOS chưa được build hay chạy vì không có macOS. Chưa có ảnh chụp màn hình trên thiết bị thật.
 - Kéo ghim trong màn chọn dùng `GestureDetector` trên marker. Thao tác chạm-đặt đã có test; thao tác kéo trên thiết bị thật chưa được thử.
-- Thiết bị tạo kỳ định kỳ (`runDueRecurringRules`) vẫn không chép địa điểm của mẫu, trong khi máy chủ (`RecurringRuleWorker`) có chép. Hành vi này có từ trước và giữ nguyên.
+- Thiết bị tạo kỳ định kỳ (`runDueRecurringRules`) vẫn không chép địa điểm của mẫu, trong khi máy chủ (`RecurringRuleWorker`) có chép. Hành vi này có từ trước và giữ nguyên. V2a đã ghi nhận bằng test hai phía (mục 9.1); thống nhất ở V2b.
 - Bộ đệm tile tồn tại qua lần mở lại app là hành vi của `BuiltInMapCachingProvider` (thư mục cache hệ điều hành); chưa được kiểm trên thiết bị.
 - Chưa có remote config để đổi nguồn tile mà không cập nhật app.
+
+## 9. Map V2a — Nơi quen và ghi nhanh (chỉ trên máy)
+
+Theo "Lệnh mặc định — Thực hiện V2a" của prompt và plan §3. **Mọi dữ liệu V2a chỉ lưu trên máy này cho tới V2b**; giao diện ghi rõ "Chỉ lưu trên máy này… chưa đồng bộ sang máy khác; đăng xuất sẽ xoá" ở bảng sửa, danh bạ và bảng nơi quen.
+
+### 9.1. Đã làm
+
+| Nhóm | File chính | Ghi chú |
+|---|---|---|
+| Khối "Địa điểm" mặc định hiện | `app/lib/data/report/report_config.dart`, `report_pages.dart`, `report_blocks.dart` | `locations` bật mặc định; khoá mới `chosen` ghi lựa chọn chủ động; bố cục cũ có `locations` trong danh sách ẩn được giữ nguyên (không phân biệt được với tắt chủ động). `spendmap` vẫn ẩn. Màn hẹp / chữ lớn: nút "Xem bản đồ" thành nút icon. |
+| Danh bạ nơi quen | `app/lib/data/map/favorite_places.dart` | `FavoritePlace` (ID UUID v7, tên, toạ độ tuỳ chọn, bán kính 20–300 m mặc định 50, icon, màu, danh mục mặc định, tên nhạy cảm, yêu thích, bí danh, tối đa 3 mẫu, xoá mềm, giữ khoá lạ). Lưu ở meta máy `map.places.v1.<userId|guest>`; JSON hỏng → sao lưu `.bak`. Tìm bỏ dấu; lọc Tất cả / Yêu thích / Gần đây / Gần điểm đã chọn. `assignToPlaces` gán mỗi khoản chi vào tối đa một nơi (chi nhánh cùng tên tách bằng bán kính; quán sát nhau không gộp; tên trùng không toạ độ → không đoán). |
+| Dịch vụ gợi ý | `app/lib/data/map/place_suggest.dart` | `PlaceSuggestService` thuần Dart: chặn khi tắt "Vị trí giao dịch", sửa giao dịch cũ, lùi ngày, đã chọn tay, đã bỏ địa điểm, GPS yếu (> 100 m) hoặc cũ (> 2 phút). Nhiều nơi đủ điều kiện → cho chọn. Không bao giờ tự áp dụng. `typicalAmount` = trung vị tối đa 10 khoản gần nhất cùng nơi + cùng tiền tệ, cần ≥ 3 mẫu. `mergeTemplate`: người dùng > OCR > mẫu. `recentDuplicate`: cùng số tiền + tài khoản + nơi trong 2 phút. `quickDraft`: bản nháp mới, không mang id / ảnh / ghi chú / liên kết. |
+| Ghi nhanh + form | `app/lib/features/map/favorite_places_ui.dart`, `app/lib/features/transactions.dart`, `app/lib/data/location.dart` | "Như lần trước", tối đa 3 mẫu, "Số khác" mở form hiện có bằng bản nháp mới; chỉ ghi khi bấm Lưu, ID giữ qua retry (sẵn có). Hộp thoại trùng có "Xem khoản vừa ghi" / "Vẫn lưu" / "Huỷ". Form mới hôm nay: thẻ "Gợi ý nơi quen" từ vị trí foreground đã lấy (không gọi GPS thêm). `LocationResult` có thêm `accuracy`, `at`. |
+| Bản đồ | `app/lib/features/map/spend_map_page.dart`, `location_picker.dart` | Lớp ghim số tiền / icon danh mục / ảnh hoá đơn (chỉ ảnh đã có trên máy, giải mã 96 px, ảnh lỗi → icon); lớp "Nơi quen"; ô tìm kiếm nổi (nơi quen + địa điểm trong kỳ, chỉ dữ liệu máy); nhấn giữ → "Thêm khoản chi tại đây" / "Lưu nơi quen tại đây" (menu ⋮ có mục tương đương tại tâm bản đồ); bảng dưới ba mức (thu gọn / tóm tắt / danh sách, kéo hoặc chạm tay nắm, có nút); chế độ riêng tư = ẩn số tiền (che tiền, nhiệt, ảnh, tên nhạy cảm, nhãn trợ năng). Không tự căn lại camera khi dữ liệu đổi (giữ tâm / zoom khi quay lại từ form). "Chọn địa điểm" tìm cả nơi quen. |
+| Định kỳ | `app/test/recurring_location_parity_test.dart`, `server/tests/LHT.Tests/RecurringLocationParityTests.cs` | Chỉ ghi nhận: thiết bị **không** chép địa điểm mẫu, máy chủ **có** chép. Không đổi hành vi. |
+
+Không thêm gói, không migration, không đổi API / CSDL / Info.plist / AndroidManifest / chính sách riêng tư (không có luồng dữ liệu mới ra khỏi máy).
+
+### 9.2. Cách mở từng tính năng
+
+- **Khối "Địa điểm":** Thống kê → tab Danh mục → "Chi theo địa điểm" (hiện sẵn với người mới / khách / bố cục chưa lưu danh sách ẩn). Bật / tắt ở "Tuỳ chỉnh báo cáo".
+- **Bản đồ:** khối trên → "Xem bản đồ" (màn hẹp / chữ lớn: nút icon bản đồ).
+- **Lưu nơi quen:** chạm ghim → "Lưu địa điểm"; hoặc nhấn giữ bản đồ → "Lưu nơi quen tại đây"; hoặc ⋮ → "Lưu tâm bản đồ làm nơi quen".
+- **Danh bạ nơi quen:** bản đồ → ⋮ → "Nơi quen (chỉ trên máy này)". Chạm một nơi → bảng nơi quen (tổng tháng, mức thường chi, ghi nhanh, "Ghim lần trước làm mẫu", Sửa, Xoá).
+- **Ghi nhanh:** chạm ghim hoặc ghim nơi quen (hình tròn có icon) → "Như lần trước", mẫu, "Số khác" → form → kiểm tra → Lưu.
+- **Lớp ghim:** bản đồ → nút lớp (icon chồng lớp) → Số tiền / Biểu tượng danh mục / Ảnh hoá đơn; bật / tắt "Nơi quen".
+- **Tìm kiếm:** ô "Tìm địa điểm" góc trên trái bản đồ.
+- **Gợi ý trong form:** Cài đặt → "Vị trí giao dịch" bật; thêm khoản chi hôm nay khi đứng trong bán kính một nơi quen → thẻ "Gợi ý nơi quen" dưới dòng Địa điểm. Mất GPS: dòng Địa điểm → gõ tên nơi quen (không dấu cũng được).
+- **Chế độ riêng tư:** nút mắt trên thanh tiêu đề bản đồ (cùng cài đặt ẩn số tiền của trang chủ). Đánh dấu "Tên nhạy cảm" trong bảng sửa nơi quen.
+
+### 9.3. Kiểm thử V2a
+
+| Ca | Test |
+|---|---|
+| Hai chi nhánh trùng tên, hai quán sát nhau, GPS yếu / cũ, lùi ngày, sửa giao dịch cũ, chọn rồi xoá ghim, xoá nơi quen, đổi tài khoản / khách, trung vị, bản nháp không mang dữ liệu riêng, lưu đúp, ưu tiên OCR / người dùng, đối chiếu 300.000 ₫ (bản đồ 250k + chưa ghim 50k; thu / chuyển khoản / đã xoá không cộng; mỗi khoản thuộc tối đa một nơi) | `app/test/map_v2a_data_test.dart` |
+| Lưu nơi quen từ ghim, mẫu → form → lưu đúp → "Xem khoản vừa ghi" / "Vẫn lưu", retry dùng một ID, nhấn giữ, lớp icon / ảnh khi ẩn tiền, bảng ba mức, tên nhạy cảm, 320 dp chữ 200% theme tối, đổi tài khoản, tìm nơi quen khi không GPS, gợi ý hai quán sát nhau, GPS yếu, OCR / số đã nhập được giữ, bản nháp có địa điểm không gọi GPS | `app/test/map_v2a_ui_test.dart` |
+| Khối Địa điểm mặc định (mới, khách, chỉ sắp xếp, bố cục mới, bố cục cũ, tắt chủ động, mẫu bố cục, theo chủ sở hữu) | `app/test/report_locations_default_test.dart` |
+| Sai khác địa điểm mẫu định kỳ thiết bị / máy chủ | `app/test/recurring_location_parity_test.dart`, `server/tests/LHT.Tests/RecurringLocationParityTests.cs` |
+
+### 9.4. Cần xác nhận trước khi phát hành V2a
+
+1. Trên iPhone và Android thật: nhấn giữ bản đồ, kéo tay nắm bảng ba mức, lớp ảnh (ảnh đã tải về máy), gợi ý nơi quen với GPS thật (độ chính xác > 100 m sẽ không gợi ý), VoiceOver / TalkBack trên ghim nơi quen và tay nắm.
+2. Chấp nhận phạm vi "chỉ trên máy": đăng xuất xoá nơi quen (giống cấu hình báo cáo); máy khác không thấy; khách đăng nhập không tự chép sang tài khoản.
+3. Bố cục báo cáo cũ có `locations` trong danh sách ẩn vẫn ẩn khối Địa điểm — nếu muốn bật cho mọi người cần quyết định riêng (sẽ ghi đè lựa chọn có thể là chủ động).
+4. Nhóm báo cáo 100 m của V1 vẫn có thể gộp hai quán sát nhau thành **một ghim chi tiêu**; nơi quen thì tách riêng (ghim tròn). Thống kê theo nơi quen ưu tiên nơi đã xác nhận.
+5. Hộp thoại trùng có thêm nút "Xem khoản vừa ghi" cho mọi giao dịch mới (không chỉ ghi nhanh).
+6. Chưa nối "thao tác nhanh" của widget màn hình chính với mẫu nơi quen (cần đổi widget native — để V2b / lớp Widget ở V6). "Chọn làm tâm phân tích" khi nhấn giữ và "Vùng riêng tư" thuộc V3 / bản tổng kết chia sẻ, chưa làm. "Chia hoá đơn tại đây" chưa làm (sổ chưa hỗ trợ phân bổ).
+7. Build iOS qua **ios-validate** (chưa build được iOS trên máy Linux này).
+
+### 9.5. Quay lui V2a
+
+- Revert các commit của `feature/map-v2a`. Không có migration. Khoá meta `map.places.v1.*` và khoá `chosen` trong `report.config.*` bị bản cũ bỏ qua (ReportConfig giữ khoá lạ). Giao dịch tạo bằng ghi nhanh là giao dịch thường.
+- Chỉ cần build lại mobile (và web nếu dùng bản web). Backend không cần build / deploy (chỉ thêm test).
+
+### 9.6. Lệnh tiếp tục (chưa làm — chạy từng đợt khi người dùng yêu cầu)
+
+Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh:
+
+- **V2b:** "Triển khai V2b theo prompt và plan §3: đồng bộ nơi quen + mẫu ghi nhanh qua cơ chế sync hiện có (chủ sở hữu, ID ổn định, xoá mềm, xung đột, bản cũ, nhập dữ liệu cục bộ `map.places.v1.<owner>` đúng một lần, không nhập dữ liệu khách vào tài khoản khác). Thống nhất quy tắc địa điểm mẫu định kỳ giữa `runDueRecurringRules` và `RecurringRuleWorker` (xem `RecurringLocationParityTests`), không suy đoán lại lịch sử. Nối thao tác nhanh của widget nếu khả thi. Tách 'Chia hoá đơn' nếu sổ hỗ trợ phân bổ."
+- **V3:** "Triển khai V3 theo prompt và plan §4: vùng nhìn / bán kính / đa giác / vùng lưu, lọc từng giao dịch trước khi gom cụm, so sánh cùng kỳ + giải thích biến động (test 110.000 ₫ = 80.000 số khoản + 30.000 bình quân), ngân sách theo vùng, dọn bản đồ có xem trước và hoàn tác, phát lại, khung giờ, nhắc bất thường; chỉ dùng dữ liệu địa giới có nguồn, phiên bản, giấy phép rõ ràng."
+- **V4:** "Triển khai V4 theo prompt và plan §5: chuyến đi (liên kết ID giao dịch, không tạo khoản mới), album riêng, ngân sách ngày, bản đồ Việt Nam ('Có giao dịch' khác 'Đã ghé'), thẻ tổng kết đã ẩn thông tin riêng; không dựng đường đi từ ghim rời rạc; xác minh dữ liệu ranh giới và quyền xuất ảnh trước khi bật."
+- **V5:** "Triển khai V5 theo prompt và plan §6: ghim tĩnh trong chat, điểm hẹn, bình chọn, check-in gắn bài, bản đồ bạn bè, địa điểm chung — dữ liệu chia sẻ riêng do người dùng chọn, không lấy từ lịch sử tài chính; kiểm quyền ở API, realtime, reconnect; test ba tài khoản (chặn, thu hồi, đổi quyền, rời nhóm); không tự gửi tin thật."
+- **V6:** "Triển khai V6 theo prompt và plan §7: chia sẻ vị trí foreground 15 phút / 1 giờ / 8 giờ, server thực thi hạn cuối và quyền nhận, hiện cập nhật / dừng / tạm dừng / mất mạng / thu hồi, không lưu đường đi, test hết hạn khi offline và sau reconnect; tách lớp Đi chợ, Lịch trình, Nhà trọ, Thời tiết, Widget theo dữ liệu thực có; không bật GPS nền."
