@@ -28,6 +28,14 @@ public static class DependencyInjection
         services.AddScoped<EventShareService>();
         services.AddScoped<SyncService>();
         services.AddScoped<FileService>();
+        // Upload ảnh (P0.2): ngưỡng ở mục "Uploads" (bind + ValidateOnStart ở Program.cs)
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Application.Features.Files.Uploads.UploadOptions>,
+            LHT.Application.Features.Files.Uploads.UploadOptionsValidator>();
+        services.AddSingleton<LHT.Application.Features.Files.Uploads.ImageDecodeBudget>();
+        services.AddSingleton<LHT.Application.Features.Files.Uploads.UploadTempArea>();
+        services.AddSingleton<LHT.Application.Features.Files.Uploads.ImageValidator>();
+        services.AddScoped<LHT.Application.Features.Files.Uploads.StorageQuotaService>();
+        services.AddScoped<LHT.Application.Features.Files.Uploads.ImageUploadService>();
         // Web: đọc / ghi tài chính theo chủ dữ liệu + quản trị dữ liệu người dùng (cờ ở mục "WebData")
         services.AddOptions<LHT.Application.Features.Finance.WebDataOptions>();
         services.AddScoped<LHT.Application.Features.Finance.FinanceQueryService>();

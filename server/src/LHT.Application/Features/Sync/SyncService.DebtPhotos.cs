@@ -88,7 +88,7 @@ public partial class SyncService
         var file = await db.Set<StoredFile>().IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(f => f.Id == a.FileId, ct);
         if (file is null || file.DeletedAt is not null) return "file_missing";
         if (file.UserId != me) return "forbidden";
-        if (file.Size <= 0 || file.Size > FileService.MaxSize || !file.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return "file_invalid";
+        if (file.Size <= 0 || file.Size > FileService.LegacyReadMaxBytes || !file.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return "file_invalid";
         // Cùng kiểm tra nội dung như ảnh giao dịch: chỉ ảnh raster đã biết theo chữ ký đầu file (không tin Content-Type lúc upload).
         await using var stream = await storage.OpenReadAsync(file.Path, ct);
         if (stream is null) return "file_missing";

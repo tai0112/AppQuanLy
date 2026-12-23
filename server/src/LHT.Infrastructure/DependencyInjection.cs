@@ -24,6 +24,8 @@ public static class DependencyInjection
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddSingleton<IFileStorage, Services.LocalFileStorage>();
+        // Kiểm tra ảnh upload có giới hạn tài nguyên (SkiaSharp + bộ đọc cấu trúc HEIF)
+        services.AddSingleton<LHT.Application.Features.Files.Uploads.IImageInspector, Services.SkiaImageInspector>();
         services.AddSingleton<IPushSender, Services.FcmPushSender>();
         return services;
     }

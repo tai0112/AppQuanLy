@@ -46,7 +46,7 @@ public sealed class TransactionImageService(IAppDbContext db, IFileStorage stora
                                  ?? throw new AppException("FILE_GONE", "Tệp ảnh không còn trên máy chủ", 410);
         using var ms = new MemoryStream();
         await stream.CopyToAsync(ms, ct);
-        if (ms.Length > FileService.MaxSize) throw new AppException("FILE_TOO_LARGE", "Ảnh vượt quá dung lượng cho phép", 422);
+        if (ms.Length > FileService.LegacyReadMaxBytes) throw new AppException("FILE_TOO_LARGE", "Ảnh vượt quá dung lượng cho phép", 422);
         var bytes = ms.ToArray();
         var mime = FileService.SniffImage(bytes) ?? throw new AppException("FILE_INVALID", "Tệp ảnh bị hỏng hoặc không đúng định dạng", 422);
         return (bytes, mime);

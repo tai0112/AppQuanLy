@@ -63,8 +63,8 @@ public sealed partial class DebtSyncIntegrationTests
     {
         await using var db = CreateDb();
         var content = bytes ?? Jpeg;
-        var dto = await new FileService(db, _files).UploadAsync(user, Guid.NewGuid(), new MemoryStream(content), "a.jpg", mime, content.Length, CancellationToken.None);
-        return dto.Id;
+        // Ghi thẳng như bản cũ (dữ liệu sẵn có, có thể hỏng) — test luồng đồng bộ, không test kiểm tra upload (xem UploadSecurityTests)
+        return await LegacyFiles.SeedAsync(db, _files, user, content, mime);
     }
 
     private static object Debt(Guid id, int kind, Guid? acc, DateTimeOffset at, decimal amount = 10_000_000m, DateTimeOffset? deletedAt = null)
@@ -262,7 +262,7 @@ public sealed partial class DebtSyncIntegrationTests
         {
             var lostFile = await db.StoredFiles.SingleAsync(f => f.Id == lost);
             _files.Files.TryRemove(lostFile.Path, out _);
-            (await db.StoredFiles.SingleAsync(f => f.Id == big)).Size = FileService.MaxSize + 1; // ảnh quá lớn lọt qua (bản cũ / sửa tay)
+            (await db.StoredFiles.SingleAsync(f => f.Id == big)).Size = FileService.LegacyReadMaxBytes + 1; // ảnh quá lớn lọt qua (bản cũ / sửa tay)
             await db.SaveChangesAsync();
         }
 

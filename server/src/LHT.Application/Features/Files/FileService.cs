@@ -9,34 +9,12 @@ namespace LHT.Application.Features.Files;
 
 public class FileService(IAppDbContext db, IFileStorage storage, IPermissionService? perms = null)
 {
-    public const long MaxSize = 15 * 1024 * 1024;
-
-    /// <summary>Trần ĐỌC ảnh cũ (15 MiB — ngưỡng ghi của các bản trước). Trần GHI ảnh mới ở Uploads:MaxImageBytes.</summary>
+    /// <summary>
+    /// Trần ĐỌC ảnh cũ (15 MiB — ngưỡng ghi của các bản trước). Ảnh đã lưu lớn hơn trần ghi mới vẫn xem / tải được.
+    /// Trần GHI ảnh mới ở <see cref="Uploads.UploadOptions.MaxImageBytes"/> (mặc định 5 MiB). Không dùng chung hai hằng số.
+    /// Ghi ảnh mới: <see cref="Uploads.ImageUploadService"/> (đường ghi duy nhất).
+    /// </summary>
     public const long LegacyReadMaxBytes = 15 * 1024 * 1024;
-
-    private static readonly Dictionary<string, string> AllowedTypes = new()
-    {
-        ["image/jpeg"] = ".jpg", ["image/png"] = ".png", ["image/webp"] = ".webp", ["image/gif"] = ".gif", ["image/heic"] = ".heic",
-    };
-
-    /// <summary>Upload ảnh. Id do app sinh để có thể gắn vào bản ghi trước khi upload (offline). Gửi lại cùng Id không bị trùng.</summary>
-    public async Task<FileDto> UploadAsync(Guid me, Guid? fileId, Stream content, string? fileName, string contentType, long length, CancellationToken ct)
-    {
-        if (length <= 0 || length > MaxSize) throw AppException.Validation(new { file = "Ảnh tối đa 15MB" });
-        if (!AllowedTypes.TryGetValue(contentType.ToLowerInvariant(), out var ext))
-            throw AppException.Validation(new { file = "Chỉ hỗ trợ ảnh JPG, PNG, WEBP, GIF, HEIC" });
-
-        var id = fileId is { } g && g != Guid.Empty ? g : Guid.CreateVersion7();
-        var existing = await db.Set<StoredFile>().IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(f => f.Id == id, ct);
-        if (existing is not null)
-            return existing.UserId == me ? ToDto(existing) : throw AppException.Forbidden();
-
-        var path = await storage.SaveAsync(me, id, ext, content, ct);
-        var file = new StoredFile { Id = id, UserId = me, Path = path, OriginalName = fileName, MimeType = contentType, Size = length };
-        db.Set<StoredFile>().Add(file);
-        await db.SaveChangesAsync(ct);
-        return ToDto(file);
-    }
 
     public async Task<(StoredFile File, Stream Content)?> OpenAsync(Guid id, CancellationToken ct)
     {
@@ -59,7 +37,7 @@ public class FileService(IAppDbContext db, IFileStorage storage, IPermissionServ
         await using var stream = await storage.OpenReadAsync(file.Path, ct) ?? throw AppException.NotFound("Ảnh không còn tồn tại");
         using var ms = new MemoryStream();
         await stream.CopyToAsync(ms, ct);
-        if (ms.Length > MaxSize) throw new AppException(ErrorCodes.Validation, "Ảnh vượt quá dung lượng cho phép", 422);
+        if (ms.Length > LegacyReadMaxBytes) throw new AppException(ErrorCodes.Validation, "Ảnh vượt quá dung lượng cho phép", 422);
         var bytes = ms.ToArray();
         var mime = SniffImage(bytes) ?? throw new AppException(ErrorCodes.Validation, "File ảnh bị hỏng hoặc không đúng định dạng", 422);
         return (file, bytes, mime);
@@ -133,5 +111,5 @@ public class FileService(IAppDbContext db, IFileStorage storage, IPermissionServ
         return null;
     }
 
-    private static FileDto ToDto(StoredFile f) => new(f.Id, $"/files/{f.Id}", f.MimeType, f.Size);
+    public static FileDto ToDto(StoredFile f) => new(f.Id, $"/files/{f.Id}", f.MimeType, f.Size);
 }

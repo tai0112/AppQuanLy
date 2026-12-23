@@ -103,6 +103,16 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<LHT.Api.Common.Limits.RequestLimitOptions>, LHT.Api.Common.Limits.RequestLimitOptionsValidator>();
 builder.Services.AddSingleton<LHT.Api.Common.Limits.SlidingWindowLimiter>();
 builder.Services.AddSingleton<LHT.Api.Common.Limits.ConcurrencyGate>();
+builder.Services.AddOptions<LHT.Application.Features.Files.Uploads.UploadOptions>()
+    .Bind(config.GetSection(LHT.Application.Features.Files.Uploads.UploadOptions.Section))
+    .Validate(o => !IsUnderWebRoot(LHT.Application.Features.Files.Uploads.UploadTempArea.ResolveRoot(o)), "Uploads:TempRoot không được nằm trong wwwroot")
+    .ValidateOnStart();
+bool IsUnderWebRoot(string dir)
+{
+    var web = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
+    var root = Path.GetFullPath(web).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+    return (Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+}
 
 // Xác thực JWT (dùng cho cả REST và SignalR)
 var jwtKey = config["Jwt:Key"];

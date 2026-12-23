@@ -340,7 +340,7 @@ public sealed class V5Chat_MessageActionsTests : IAsyncLifetime
     private async Task<Guid> UploadAsync(AppDbContext db, Guid owner, byte[] bytes, string mime = "image/jpeg")
     {
         var id = Guid.CreateVersion7();
-        await Files(db).UploadAsync(owner, id, new MemoryStream(bytes), "IMG secret chat.jpg", mime, bytes.Length, default);
+        await LegacyFiles.SeedAsync(db, _storage, owner, bytes, mime, id, "IMG secret chat.jpg");
         return id;
     }
 
