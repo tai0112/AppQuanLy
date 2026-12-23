@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "post": { "maxChars": 5000, "maxPhotos": 10, "maxPhotoBytes": 31457280, "locationMaxChars": 200 },
+  "comment": { "maxChars": 1000 },
+  "message": { "maxChars": 4000 },
+  "search": { "maxChars": 200 },
+  "upload": { "maxImageBytes": 5242880 }
+}
