@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import '../core/config.dart';
 import 'api.dart';
@@ -87,7 +88,7 @@ class SyncEngine extends ChangeNotifier {
   /// Giãn gửi tin ≤ 5 / giây (cả hàng đợi lẫn chuyển tiếp) — khớp chính sách chat.send của máy chủ.
   RateGate chatGate = RateGate(ClientLimits.chatSendsPerSecond, const Duration(seconds: 1));
 
-  bool _limitsFetched = false;
+  AppLifecycleListener? _lifecycle;
 
   /// Đồng hồ của bộ đồng bộ (test thay bằng đồng hồ giả).
   @visibleForTesting
@@ -102,13 +103,21 @@ class SyncEngine extends ChangeNotifier {
     PublicLimits.loadCached(store);
     store.onLocalChange = schedule;
     if (platformHooks) {
+      // App trở lại foreground → làm mới giới hạn công khai nếu bản đang dùng đã cũ (không chặn gì).
+      _lifecycle = AppLifecycleListener(onResume: refreshLimits);
       _timer = Timer.periodic(AppConfig.syncInterval, (_) => _autoRun());
       _conn = Connectivity().onConnectivityChanged.listen((r) {
         if (r.any((x) => x != ConnectivityResult.none)) schedule(const Duration(milliseconds: 300));
       });
     }
     _armRetry(); // khôi phục lịch thử lại của hàng đợi còn lưu từ lần chạy trước
+    refreshLimits(); // đầu phiên: dùng ngay bản đã lưu, làm mới ngầm
     _autoRun();
+  }
+
+  /// Làm mới giới hạn công khai khi cần (cache 5 phút, nghỉ 30 s sau lỗi, dùng chung request đang bay). Không bao giờ chặn đồng bộ.
+  void refreshLimits() {
+    if (!_disposed && api.isLoggedIn) unawaited(PublicLimits.refresh(api, store));
   }
 
   @override
@@ -117,6 +126,7 @@ class SyncEngine extends ChangeNotifier {
     _timer?.cancel();
     _debounce?.cancel();
     _conn?.cancel();
+    _lifecycle?.dispose();
     _clearQueued();
     _cancelRetry();
     super.dispose();
@@ -127,6 +137,7 @@ class SyncEngine extends ChangeNotifier {
     _debounce?.cancel();
     _clearQueued();
     _cancelRetry();
+    PublicLimits.resetSession(); // phản hồi /limits của phiên cũ không ghi đè phiên mới
   }
 
   void _cancelRetry() {
@@ -206,6 +217,7 @@ class SyncEngine extends ChangeNotifier {
   Future<void> _autoRun() async {
     if (autoSync) return sync(manual: false);
     if (!api.isLoggedIn) return;
+    refreshLimits(); // tắt tự động đồng bộ vẫn giữ giới hạn mới (timer 60 s gọi tới đây)
     if (_running) {
       _queue(manual: false); // tới hạn lúc đang bận → chạy lại sau, vẫn là lượt tự động
       return;
@@ -285,10 +297,7 @@ class SyncEngine extends ChangeNotifier {
       runDueRecurringRules(store);
       ensureActivityTemplates(store);
       ensureEventCategories(store); // tài khoản cũ chưa có danh mục lịch trình → tạo sau khi đã lấy dữ liệu server
-      if (!_limitsFetched) {
-        _limitsFetched = true;
-        await PublicLimits.refresh(api, store); // một request nhỏ mỗi phiên; lỗi / máy chủ cũ → giữ số đang dùng
-      }
+      refreshLimits(); // làm mới khi bản đang dùng đã cũ; chạy ngầm, lỗi / máy chủ cũ → giữ số tốt gần nhất
       lastSyncedAt = now();
       lastError = null;
       _setState(SyncState.idle);

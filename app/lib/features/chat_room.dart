@@ -1408,11 +1408,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                         // Ô chat chật: bộ đếm chỉ hiện khi đã gần chạm trần (≥ 80%).
                         Padding(
                           padding: const EdgeInsets.only(right: 12, bottom: 14),
-                          child: LimitCounter(
-                            controller: text,
-                            max: PublicLimits.current.messageMaxChars,
-                            showFrom: (PublicLimits.current.messageMaxChars * 0.8).floor(),
-                          ),
+                          child: LimitCounter(controller: text, maxOf: (l) => l.messageMaxChars, showFromFraction: 0.8),
                         ),
                       ],
                     ),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:characters/characters.dart';
+import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'local_store.dart';
@@ -10,8 +11,8 @@ import 'local_store.dart';
 int graphemeLength(String s) => s.isEmpty ? 0 : s.characters.length;
 
 /// Giới hạn công khai (P0.4): chỉ các con số người dùng thấy cạnh ô nhập. Mặc định cài sẵn = hợp đồng chung
-/// `docs/security/public-limits.json` (test đồng bộ với backend và web); khi có mạng thì lấy bản máy chủ qua `GET /limits`.
-/// Máy chủ vẫn là nơi quyết định — số ở client chỉ để báo sớm.
+/// `docs/security/public-limits.json` (test đồng bộ với backend và web); khi có mạng thì lấy bản máy chủ qua `GET /limits`
+/// và làm mới khi cần ([refresh]: cache [ttl], nghỉ [errorCooldown] sau lỗi). Máy chủ vẫn là nơi quyết định — số ở client chỉ để báo sớm.
 class PublicLimits {
   const PublicLimits({
     required this.postMaxChars,
@@ -46,20 +47,27 @@ class PublicLimits {
     uploadMaxImageBytes: 5 * 1024 * 1024,
   );
 
+  static final _value = ValueNotifier<PublicLimits>(defaults);
+
   /// Giới hạn đang dùng (mặc định cài sẵn cho tới khi lấy được bản máy chủ).
-  static PublicLimits current = defaults;
+  static PublicLimits get current => _value.value;
+  static set current(PublicLimits v) => _value.value = v;
+
+  /// Báo khi ngưỡng đổi (màn hình đang mở cập nhật bộ đếm; không đụng tới chữ / ảnh người dùng đang soạn).
+  static ValueListenable<PublicLimits> get listenable => _value;
 
   static const metaKey = 'publicLimits';
 
-  /// Đọc từ JSON máy chủ / bộ đệm; trường thiếu / sai kiểu / ≤ 0 → giữ mặc định (máy chủ cũ, dữ liệu hỏng).
-  factory PublicLimits.fromJson(Map<String, dynamic> m) {
+  /// Đọc từ JSON máy chủ / bộ đệm; trường thiếu / sai kiểu / ≤ 0 → giữ số của [fallback] (mặc định cài sẵn; khi làm mới là
+  /// bản tốt gần nhất) — máy chủ cũ, dữ liệu hỏng.
+  factory PublicLimits.fromJson(Map<String, dynamic> m, {PublicLimits fallback = defaults}) {
     int pick(String group, String key, int fallback) {
       final g = m[group];
       final v = g is Map ? g[key] : null;
       return v is num && v > 0 ? v.toInt() : fallback;
     }
 
-    const d = defaults;
+    final d = fallback;
     return PublicLimits(
       postMaxChars: pick('post', 'maxChars', d.postMaxChars),
       postMaxPhotos: pick('post', 'maxPhotos', d.postMaxPhotos),
@@ -81,6 +89,13 @@ class PublicLimits {
     'upload': {'maxImageBytes': uploadMaxImageBytes},
   };
 
+  @override
+  bool operator ==(Object other) => other is PublicLimits && jsonEncode(other.toJson()) == jsonEncode(toJson());
+
+  @override
+  int get hashCode =>
+      Object.hash(postMaxChars, postMaxPhotos, postMaxPhotoBytes, postLocationMaxChars, commentMaxChars, messageMaxChars, searchMaxChars, uploadMaxImageBytes);
+
   /// Nạp bản đã lưu lần trước (mở app offline vẫn dùng đúng số của máy chủ).
   static void loadCached(LocalStore store) {
     final raw = store.meta(metaKey);
@@ -90,14 +105,69 @@ class PublicLimits {
     } catch (_) {}
   }
 
-  /// Lấy bản máy chủ (mỗi phiên một lần). Máy chủ cũ chưa có `/limits` / lỗi mạng → giữ số đang dùng.
-  static Future<void> refresh(ApiClient api, LocalStore store) async {
+  /// Bản máy chủ còn mới trong ngần này kể từ lần tải THÀNH CÔNG gần nhất.
+  static const ttl = Duration(minutes: 5);
+
+  /// Lỗi tải (mất mạng, máy chủ cũ, phản hồi hỏng) → chỉ thử lại ở lần kích hoạt sau ngần này.
+  static const errorCooldown = Duration(seconds: 30);
+
+  /// Đồng hồ (test thay bằng đồng hồ giả).
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
+
+  static DateTime? _okAt;
+  static DateTime? _failAt;
+  static Future<void>? _inFlight;
+  static int _epoch = 0;
+
+  /// Làm mới khi cần (đầu phiên, app trở lại, mỗi lượt đồng bộ): còn trong [ttl] / đang nghỉ sau lỗi → không gọi; nhiều nơi gọi
+  /// cùng lúc → dùng chung MỘT request. Lỗi / phản hồi không hợp lệ → giữ bản tốt gần nhất. Không bao giờ ném lỗi.
+  static Future<void> refresh(ApiClient api, LocalStore store) {
+    final running = _inFlight;
+    if (running != null) return running;
+    final now = clock();
+    final ok = _okAt, fail = _failAt;
+    if (ok != null && now.difference(ok) < ttl) return Future.value();
+    if (fail != null && now.difference(fail) < errorCooldown) return Future.value();
+    final epoch = _epoch;
+    late final Future<void> f;
+    f = _fetch(api, store, epoch).whenComplete(() {
+      if (identical(_inFlight, f)) _inFlight = null;
+    });
+    _inFlight = f;
+    return f;
+  }
+
+  static Future<void> _fetch(ApiClient api, LocalStore store, int epoch) async {
     try {
       final m = await api.get<Map<String, dynamic>>('/limits');
-      current = PublicLimits.fromJson(m);
-      final json = jsonEncode(current.toJson());
+      if (epoch != _epoch) return; // phản hồi của phiên cũ → bỏ
+      if (!const ['post', 'comment', 'message', 'search', 'upload'].any((k) => m[k] is Map)) throw const FormatException('Phản hồi /limits không hợp lệ');
+      final next = PublicLimits.fromJson(m, fallback: current);
+      _okAt = clock();
+      _failAt = null;
+      current = next;
+      final json = jsonEncode(next.toJson());
       if (store.meta(metaKey) != json) store.setMeta(metaKey, json);
-    } catch (_) {}
+    } catch (_) {
+      if (epoch == _epoch) _failAt = clock(); // giữ số đang dùng
+    }
+  }
+
+  /// Đổi phiên người dùng: bỏ request đang bay của phiên cũ (phản hồi về sẽ bị bỏ qua), lần kích hoạt sau tải lại.
+  static void resetSession() {
+    _epoch++;
+    _inFlight = null;
+    _okAt = null;
+    _failAt = null;
+  }
+
+  /// Chỉ test: về trạng thái ban đầu.
+  @visibleForTesting
+  static void debugReset() {
+    resetSession();
+    clock = DateTime.now;
+    current = defaults;
   }
 }
 

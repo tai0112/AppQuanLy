@@ -10,18 +10,25 @@ String overLimitMessage(String what, int count, int max) => '$what dài ${_n(cou
 /// Bộ đếm "đã nhập / tối đa" đặt cạnh ô nhập, đếm theo ký tự hiển thị ([graphemeLength]). Chỉ dựng lại chính nó khi gõ.
 /// Không bao giờ chặn gõ hay cắt chữ; vượt trần → chữ đỏ (nút gửi tự kiểm tra và báo).
 /// [showFrom]: chỉ hiện khi đã nhập ít nhất ngần này ký tự (0 = luôn hiện; ô chat chật nên hiện khi gần chạm trần).
+/// [maxOf]: lấy trần từ giới hạn công khai HIỆN HÀNH — máy chủ đổi ngưỡng lúc màn hình đang mở thì bộ đếm tự cập nhật (không đụng chữ).
+/// [showFromFraction]: như [showFrom] nhưng theo tỉ lệ của trần.
 class LimitCounter extends StatelessWidget {
-  const LimitCounter({super.key, required this.controller, required this.max, this.showFrom = 0, this.padding = EdgeInsets.zero});
+  const LimitCounter({super.key, required this.controller, this.max = 0, this.maxOf, this.showFrom = 0, this.showFromFraction, this.padding = EdgeInsets.zero})
+    : assert(max > 0 || maxOf != null);
   final TextEditingController controller;
   final int max;
+  final int Function(PublicLimits)? maxOf;
   final int showFrom;
+  final double? showFromFraction;
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<TextEditingValue>(
-    valueListenable: controller,
-    builder: (context, v, _) {
-      final n = graphemeLength(v.text);
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: maxOf == null ? controller : Listenable.merge([controller, PublicLimits.listenable]),
+    builder: (context, _) {
+      final max = maxOf?.call(PublicLimits.current) ?? this.max;
+      final showFrom = showFromFraction == null ? this.showFrom : (max * showFromFraction!).floor();
+      final n = graphemeLength(controller.text);
       if (n < showFrom || (showFrom > 0 && n == 0)) return const SizedBox.shrink();
       final scheme = Theme.of(context).colorScheme;
       final over = n > max;

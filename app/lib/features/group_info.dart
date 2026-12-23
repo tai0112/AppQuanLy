@@ -733,7 +733,7 @@ class _GroupSearchSheetState extends ConsumerState<_GroupSearchSheet> {
             suffixIcon: IconButton(icon: const Icon(Icons.search_rounded), onPressed: _search),
           ),
         ),
-        LimitCounter(controller: _ctrl, max: PublicLimits.current.searchMaxChars, showFrom: 1, padding: const EdgeInsets.only(top: 4, right: 4)),
+        LimitCounter(controller: _ctrl, maxOf: (l) => l.searchMaxChars, showFrom: 1, padding: const EdgeInsets.only(top: 4, right: 4)),
         const SizedBox(height: 12),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),

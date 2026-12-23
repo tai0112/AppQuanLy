@@ -1778,7 +1778,7 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                             textInputAction: TextInputAction.newline,
                             decoration: const InputDecoration(hintText: 'Viết bình luận...'),
                           ),
-                          LimitCounter(controller: text, max: PublicLimits.current.commentMaxChars, showFrom: 1, padding: const EdgeInsets.only(top: 2, right: 6)),
+                          LimitCounter(controller: text, maxOf: (l) => l.commentMaxChars, showFrom: 1, padding: const EdgeInsets.only(top: 2, right: 6)),
                         ],
                       ),
                     ),
@@ -2397,9 +2397,10 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
       _photoStrip(scheme),
       Padding(
         padding: const EdgeInsets.only(top: 4),
-        child: Builder(
-          builder: (_) {
-            final l = PublicLimits.current;
+        // Máy chủ đổi trần lúc đang soạn → bộ đếm cập nhật ngay (bản nháp, ảnh giữ nguyên; nút Đăng tự kiểm tra lại).
+        child: ValueListenableBuilder<PublicLimits>(
+          valueListenable: PublicLimits.listenable,
+          builder: (_, l, _) {
             final mb = _newPhotoBytes / (1024 * 1024);
             final over = photos.length > l.postMaxPhotos || _newPhotoBytes > l.postMaxPhotoBytes;
             return Text(
@@ -2603,7 +2604,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                     contentPadding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                 ),
-                LimitCounter(controller: content, max: PublicLimits.current.postMaxChars, padding: const EdgeInsets.only(bottom: 6)),
+                LimitCounter(controller: content, maxOf: (l) => l.postMaxChars, padding: const EdgeInsets.only(bottom: 6)),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 300),
                   curve: Curves.easeOutCubic,
@@ -2743,7 +2744,7 @@ class _ComposePostPageState extends ConsumerState<ComposePostPage> {
                             ),
                             LimitCounter(
                               controller: location,
-                              max: PublicLimits.current.postLocationMaxChars,
+                              maxOf: (l) => l.postLocationMaxChars,
                               showFrom: 1,
                               padding: const EdgeInsets.only(top: 4),
                             ),
