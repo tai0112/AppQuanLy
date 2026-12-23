@@ -31,6 +31,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<NetWorthValuation> NetWorthValuations => Set<NetWorthValuation>();
     public DbSet<NetWorthSnapshot> NetWorthSnapshots => Set<NetWorthSnapshot>();
     public DbSet<FavoritePlace> FavoritePlaces => Set<FavoritePlace>();
+    public DbSet<Trip> Trips => Set<Trip>();
 
     // File
     public DbSet<StoredFile> StoredFiles => Set<StoredFile>();

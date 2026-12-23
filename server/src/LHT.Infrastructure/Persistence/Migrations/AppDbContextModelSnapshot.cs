@@ -8510,6 +8510,134 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.Trip", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<decimal?>("Budget")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("NganSach")
+                        .HasComment("Ngân sách cả chuyến (NULL = không đặt)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<string>("CurrencyCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasDefaultValue("VND")
+                        .HasColumnName("MaTienTe")
+                        .HasComment("Mã tiền tệ của ngân sách và tổng chuyến đi");
+
+                    b.Property<decimal?>("DailyBudget")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)")
+                        .HasColumnName("NganSachNgay")
+                        .HasComment("Ngân sách mỗi ngày (NULL = chia đều ngân sách cả chuyến)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayKetThuc")
+                        .HasComment("Ngày kết thúc (gồm cả ngày này)");
+
+                    b.Property<string>("ExcludedIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("BoGoiYIdsJson")
+                        .HasComment("ID giao dịch người dùng đã bỏ khỏi gợi ý (JSON mảng GUID)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("Ten")
+                        .HasComment("Tên chuyến đi");
+
+                    b.Property<string>("RegionJson")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("VungGoiYJson")
+                        .HasComment("Vùng dùng để gợi ý giao dịch (JSON hình vùng V3; NULL = không giới hạn vùng)");
+
+                    b.Property<string>("RemoteIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("DatTruocIdsJson")
+                        .HasComment("ID giao dịch đặt trước / mua online (JSON mảng GUID) — không tính là nơi đã đến");
+
+                    b.Property<int>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("PhienBan")
+                        .HasComment("Phiên bản sửa: máy chủ tăng mỗi lần ghi; thiết bị gửi bản cũ hơn bị từ chối conflict");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("NgayBatDau")
+                        .HasComment("Ngày bắt đầu (theo giờ máy người dùng)");
+
+                    b.Property<byte[]>("SyncVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("PhienBanDongBo")
+                        .HasComment("Phiên bản đồng bộ (rowversion) - cursor pull theo thứ tự commit");
+
+                    b.Property<string>("TxIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("GiaoDichIdsJson")
+                        .HasComment("ID giao dịch thuộc chuyến (JSON mảng GUID) — chỉ liên kết, không sao chép");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.Property<string>("VisitsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("DaGheJson")
+                        .HasComment("Nơi người dùng tự đánh dấu đã ghé (JSON mảng: id, name, lat, lng, day)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "SyncVersion");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("ChuyenDi", null, t =>
+                        {
+                            t.HasComment("Chuyến đi trên bản đồ chi tiêu (liên kết ID giao dịch, ngân sách, nơi người dùng đánh dấu đã ghé)");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.UploadReservation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9572,6 +9700,15 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.Navigation("Account");
 
                     b.Navigation("Category");
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.Trip", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("LHT.Domain.Entities.UploadReservation", b =>
