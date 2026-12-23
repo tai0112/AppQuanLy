@@ -213,3 +213,191 @@ Giới hạn đã biết: ảnh đã upload nhưng bản ghi tham chiếu còn n
 - **P0.3**: áp `[RequestPolicy]` cho tạo / sửa bài (5 / phút, 128 KiB), bình luận, gửi tin (5 / giây + 60 / phút, 32 KiB), chuyển tiếp, cảm xúc, gõ (SignalR — cần bộ lọc hub riêng vì middleware HTTP không thấy từng lời gọi hub); tổng byte ảnh / bài 30 MiB lấy từ `TepTin.DungLuong`; kiểm tra quyền đọc ảnh mọi đường phục vụ (`/files/{id}` khi `Files:RequireAuth=false`).
 - **P0.4**: app đọc `Retry-After` + backoff có jitter cho upload, xử lý 413 HTML từ proxy, hiển thị mã lỗi mới, nén ảnh > 5 MiB trước khi gửi, hàng đợi 3 ảnh đồng thời; đồng bộ ngưỡng công khai.
 - **P1**: Web Admin cho thống kê dung lượng / số lần từ chối / tạm dừng upload / sửa ngưỡng có lịch sử; cảnh báo đĩa 80/90/95 %; xoá thật tệp chưa dùng với khoá phối hợp; xử lý EXIF GPS phía client; `SyncService.CleanOrphanFilesAsync` chưa xét tham chiếu `RentalReading` / `RentalBill` (báo cáo mới đã xét); giới hạn ảnh Đi chợ / APK theo cùng hợp đồng.
+
+---
+
+## 9. P0.3 — Nội dung và quyền (backend, 23/12/2026)
+
+Dùng lại hạ tầng P0.1 (`RequestLimits:Policies`, `RequestLimitMiddleware`, `LimitException`, `ErrorCodes`) — chỉ thêm chính sách, cửa sổ phụ và một
+`RequestLimitGuard` dùng chung cho middleware HTTP, bộ lọc hub SignalR và giới hạn phụ cần đọc body (chuyển tiếp).
+
+### 9.1 Kiểm kê trước khi sửa (HEAD ecefdb7)
+
+| Luồng | Trước P0.3 |
+|---|---|
+| Đăng / sửa bài | không trần ký tự / ảnh / byte / tần suất; ảnh của người khác / không tồn tại bị **âm thầm bỏ** — bài chỉ có ảnh sai thành **bài rỗng**; sửa lỗi giữa chừng không đổi gì (một SaveChanges) |
+| Bình luận | không trần; không có API sửa bình luận (⇒ "sửa" **không áp dụng**, chính sách đã sẵn sàng nếu thêm) |
+| Gửi tin | chỉ REST `POST /conversations/{id}/messages` (hub không có phương thức gửi); không trần ký tự / tần suất; chuyển tiếp kiểm tra thành viên phòng nguồn, chưa xét chặn |
+| Hub `/hubs/chat` | `Typing` phát cho nhóm phòng **không kiểm tra thành viên**; người bị xoá khỏi nhóm vẫn ở nhóm SignalR của phòng |
+| Tìm tin | cắt lặng lẽ 100 ký tự, trang ≤ 50 (tin ≤ 100, media ≤ 50) |
+| Nhật ký API | **lưu body** của `/api/v1/posts` (nội dung bài, bình luận); đọc toàn bộ body JSON TRƯỚC khi chính sách giới hạn byte kịp chặn |
+| `CleanOrphanFiles` | bỏ sót nhà trọ (công tơ / hoá đơn), tin nhắn ảnh, upload đang giữ chỗ; mọi thay đổi đính kèm (kể cả bị từ chối) đều thành ứng viên xoá |
+| Quản trị | `[HasPermission]` đủ trên mọi route admin; nhưng người có `QUAN_TRI.NGUOI_DUNG` đặt lại được mật khẩu / khoá / xoá **tài khoản ADMIN** (chiếm quyền) |
+
+### 9.2 Ngưỡng và khoá cấu hình
+
+Chính sách tần suất / byte (`RequestLimits:Policies:{tên}`, mặc định trong mã `RequestLimitOptions.Defaults`, mẫu trong `appsettings.json`; khoá theo `sub`, dùng chung mọi thiết bị / kết nối):
+
+| Chính sách | PermitLimit / WindowSeconds | BurstLimit / BurstWindowSeconds | ConcurrencyLimit | MaxBodyBytes | Gắn ở |
+|---|---|---|---|---|---|
+| `posts.write` | 5 / 60 | — | 2 | 131 072 (128 KiB) | `POST /api/v1/posts`, `PUT /api/v1/posts/{id}` (dùng CHUNG) |
+| `comments.write` | 20 / 60 | — | 2 | 16 384 (16 KiB) | `POST /api/v1/posts/{id}/comments` (sửa bình luận: chưa có API) |
+| `chat.send` | 60 / 60 | **5 / 1** | 4 | 32 768 (32 KiB) | `POST /api/v1/conversations/{id}/messages` (văn bản, ảnh, trả lời, chuyển tiếp) |
+| `chat.forward` | 10 / 60 | — | — | 32 768 | trong action gửi khi có `forwardFromMessageId` (lượt đã tính vào `chat.send`) |
+| `reactions` | 30 / 60 | — | 2 | 4 096 | `POST/DELETE /api/v1/posts/{id}/reactions`, `PUT …/messages/{mid}/reaction` (dùng CHUNG) |
+| `chat.typing` | 2 / 1 | — | — | 4 096 (không dùng) | hub `Typing` — vượt thì **bỏ lặng lẽ** |
+| `chat.join` | 60 / 60 | — | — | 4 096 (không dùng) | hub `JoinConversation` — vượt thì `HubException` cho lời gọi đó |
+
+- `BurstLimit` / `BurstWindowSeconds` (mới, 0 = tắt, validator [0, 100000] / [1, 86400]): hai cửa sổ trượt kiểm tra **nguyên tử** — một lượt chỉ được tính khi cả hai còn chỗ (`SlidingWindowLimiter.TryAcquireAll`); `Retry-After` = lâu nhất trong các cửa sổ đang đầy, `details.limit/unit` báo đúng cửa sổ đang chặn.
+- Lượt bị 429 không tính; mọi lượt khác (kể cả gửi lại cùng Id) đều tính — như P0.1.
+
+Trần nội dung (`ContentLimits`, mới, đọc nóng qua `IOptionsMonitor`, `ContentLimitOptionsValidator` + `ValidateOnStart`):
+
+| Khoá | Mặc định | Ghi chú |
+|---|---|---|
+| `ContentLimits:PostMaxChars` | 5 000 | ký tự hiển thị sau trim |
+| `ContentLimits:PostMaxPhotos` | 10 | đếm **cả Id trùng** trong request |
+| `ContentLimits:PostMaxPhotoBytes` | 31 457 280 (30 MiB) | SUM `TepTin.DungLuong` từ CSDL, không tin client |
+| `ContentLimits:PostMaxAudience` | 500 | `audienceIds`, cả Id trùng |
+| `ContentLimits:PostMaxTags` | 50 | `tagIds`, cả Id trùng |
+| `ContentLimits:PostLocationMaxChars` | 200 | + cột `DiaDiem` nvarchar(500) ⇒ chặn > 500 đơn vị UTF-16 (trước đây là lỗi 500 của CSDL) |
+| `ContentLimits:PostFeelingMaxChars` | 50 | + cột `CamXuc` nvarchar(100) ⇒ chặn > 100 đơn vị UTF-16 |
+| `ContentLimits:CommentMaxChars` | 1 000 | |
+| `ContentLimits:MessageMaxChars` | 4 000 | áp trên nội dung CUỐI (sau khi lấy nguồn chuyển tiếp) |
+| `ContentLimits:SearchMaxChars` | 200 | > 200 ⇒ 422; trong trần vẫn **chỉ so khớp 100 ký tự đầu** như trước (giữ mặc định nhỏ hơn) |
+
+**Đếm ký tự** = extended grapheme cluster (`StringInfo.LengthInTextElements`, UAX #29, .NET 5+) — cùng quy ước với package `characters` (Flutter) và `Intl.Segmenter` (web). "ệ" NFC hay NFD, emoji ZWJ (👨‍👩‍👧‍👦), cờ, màu da đều = 1. Không cắt chữ, không tự chia tin. Trần byte JSON độc lập với độ dài hiển thị: 4 000 ký tự tiếng Việt viết `\uXXXX` (≈ 24 KB) lọt 32 KiB; 4 000 emoji viết `\uD83D\uDE00` (≈ 48 KB) bị **413** — client mới gửi UTF-8 thô (Dart `jsonEncode` không escape) ⇒ 4 000 emoji ≈ 16 KB.
+
+**Phân trang**: giữ trần sẵn có (tin 100, tìm 50, media 50, bảng tin / người thả cảm xúc 50) — đều ≤ 100.
+
+**Vì sao chọn trần danh sách** (UI hiện tại: chọn người xem / gắn thẻ từ danh sách bạn bè, không giới hạn; cảm xúc là 8 nhãn cố định dạng `"vui vẻ 😄"` ≤ 12 ký tự; địa điểm = tên địa danh gợi ý / gõ tay):
+- 500 người xem: đủ cho danh sách bạn bè lớn (bài cho mọi bạn bè dùng chế độ "Bạn bè", không cần liệt kê); 500 × 39 byte ≈ 20 KB ≪ 128 KiB.
+- 50 thẻ: gắn thẻ là thao tác thủ công; 50 đủ cho ảnh nhóm đông.
+- Địa điểm 200 / cảm xúc 50 ký tự: gấp nhiều lần dữ liệu UI tạo ra, vẫn dưới độ rộng cột.
+- **Chưa đo trên dữ liệu thật** (không được truy cập). Trước khi phát hành chạy trên bản sao CSDL:
+  `SELECT MAX(LEN(DiaDiem)), MAX(LEN(CamXuc)) FROM BaiViet;`
+  `SELECT TOP 5 BaiVietId, COUNT(*) FROM NguoiXemBaiViet GROUP BY BaiVietId ORDER BY 2 DESC;` (tương tự bảng gắn thẻ) — nếu vượt thì nâng cấu hình, không cần build lại.
+
+### 9.3 Mã lỗi mới (thêm vào `ErrorCodes`, mã cũ giữ nguyên; `details` cùng định dạng P0.1, khoá đầu = `{field: câu báo}`)
+
+| HTTP | Mã | Khi nào | `details` |
+|---|---|---|---|
+| 422 | `CONTENT_TOO_LONG` | văn bản vượt ký tự hiển thị / độ rộng cột | `field` (`content`/`location`/`feeling`/`q`), `limit`, `unit=chars` (hoặc `utf16` khi chạm độ rộng cột), `retryable=false` |
+| 422 | `TOO_MANY_ITEMS` | `audienceIds` / `tagIds` quá số phần tử (cả Id trùng) | `field`, `limit`, `unit=items` |
+| 422 | `TOO_MANY_FILES` (P0.2, dùng lại) | `photoFileIds` > 10 (cả Id trùng) | `field=photoFileIds`, `limit` |
+| 422 | `ATTACHMENT_INVALID` | ảnh bài viết không tồn tại / của người khác / đã xoá / không phải ảnh; tin ảnh có nội dung không phải Guid, ảnh đã xoá, chuyển tiếp ảnh chưa có trên máy chủ | `field=photoFileIds` hoặc `content` |
+| 422 | `ATTACHMENTS_TOO_LARGE` | tổng byte ảnh của bài > 30 MiB | `field=photoFileIds`, `limit` (byte) |
+| 429 | `UPLOAD_IN_PROGRESS` (P0.2, dùng lại) | ảnh của bài còn đang tải lên (giữ chỗ của chính người gửi) | `Retry-After: 2` |
+| 429 | `RATE_LIMITED` (P0.1) | mọi chính sách ở 9.2 | `limit`, `unit`, `retryAfterSeconds` |
+| 413 | `PAYLOAD_TOO_LARGE` (P0.1) | JSON vượt trần byte của chính sách | `limit` |
+| 403 | `FORBIDDEN` (cũ) | gửi tin khi không còn là thành viên; chuyển tiếp từ phòng mình không thuộc; tin ảnh dùng tệp của người khác; người quản lý tài khoản thao tác lên tài khoản có quyền quản trị vượt mình | |
+| 404 | `NOT_FOUND` (cũ) | nguồn chuyển tiếp không tồn tại / đã ẩn phía mình / người gửi chặn nhau với mình | |
+| 422 | `VALIDATION_ERROR` (cũ) | gắn lịch trình / hũ của người khác (`eventId` / `jarId`); bình luận trả lời bình luận của bài khác (`parentId`); bài rỗng | |
+
+Hub: lỗi tần suất của `JoinConversation` là `HubException("RATE_LIMITED: … (thử lại sau N giây)")` — kết nối giữ nguyên.
+
+### 9.4 Quy tắc và quyền đã thực thi
+
+**Bài viết (tạo và sửa dùng chung `PostService.CheckInput` + `CheckPhotosAsync`)**
+1. Không truy vấn: trần số phần tử (cả Id trùng) → độ dài nội dung / địa điểm / cảm xúc → bài không rỗng. Chạy TRƯỚC truy vấn đầu tiên (kể cả truy vấn kiểm tra Id đã tồn tại).
+2. Ảnh: mọi Id phải là dòng `TepTin` còn hiệu lực, `image/*`, của người gửi (sửa bài: hoặc đang gắn chính bài này). Thiếu một ảnh ⇒ cả request bị từ chối (không âm thầm bỏ, không ra bài thiếu ảnh / rỗng). Ảnh còn giữ chỗ upload ⇒ 429 tạm thời. Tổng byte từ CSDL ≤ 30 MiB.
+3. `eventId` đã có trên máy chủ phải là lịch của mình / mình tham gia (chưa từ chối); `jarId` đã có phải là hũ của mình (tránh lộ tiêu đề / địa điểm / ảnh bìa lịch của người khác qua bài). Chưa có (đang chờ đồng bộ) ⇒ giữ như cũ.
+4. Sửa: mọi kiểm tra chạy trước khi đổi thực thể; một `SaveChanges` ⇒ lỗi thì bài, ảnh, người xem, thẻ cũ giữ nguyên.
+
+**Bình luận**: ≤ 1 000 ký tự; `parentId` phải là bình luận của cùng bài.
+
+**Tin nhắn**
+- Thành viên (dòng thành viên chưa xoá mềm) kiểm tra đầu tiên; mất tư cách ⇒ 403, không ghi tin / hàng đợi push.
+- Chuyển tiếp: nguồn tồn tại (404) → mình là thành viên phòng nguồn (403, hợp đồng cũ) → nguồn đọc được (chưa ẩn phía mình, người gửi không chặn nhau với mình — cùng điều kiện danh sách tin; 404) → chưa thu hồi (409) → loại tin hợp lệ → **trần áp trên nội dung cuối** (tin cũ dài hơn 4 000 ⇒ 422, không tự cắt). Ảnh nguồn phải còn trên máy chủ.
+- Trả lời: tin gốc cùng phòng, chưa thu hồi (như cũ).
+- Tin ảnh: nội dung phải là Guid khác rỗng; tệp đã có ⇒ phải của người gửi (403) và chưa xoá (422). **Ảnh offline chưa tải xong** vẫn nhận (liên kết chờ): `FileService.CanAccessAsync` chỉ mở ảnh qua tin này khi **chủ tệp = người gửi tin** (tin chuyển tiếp chỉ tạo được khi tệp nguồn đã tồn tại) ⇒ Id bị người khác "chiếm" lúc upload không lộ nội dung cho phòng.
+- Thu hồi / ẩn phía tôi: không đổi.
+
+**Phục vụ tệp** (kiểm kê mọi đường đọc): `GET /files/{id}` có token ⇒ `CanAccessAsync` (đã thêm ràng buộc liên kết chờ); `GET /api/v1/files/{id}/download` ⇒ `CanAccessAsync`; ảnh giao dịch web cá nhân / quản trị ⇒ `TransactionImageService` (chủ + giao dịch + phiên + quyền); ảnh Đi chợ / APK ⇒ công khai theo thiết kế. **Phạm vi ảnh công khai giữ nguyên**: `/files/{id}` không token vẫn mở khi `Files:RequireAuth=false` (app cũ chưa gửi token), trừ ảnh chỉ thuộc công nợ — xem 9.9.
+
+**Quản trị**: test phản chiếu (`A02`) bảo đảm mọi action có "admin" trong route đều có `[HasPermission]` (trừ `AdminDataController.Capabilities` / `Close` — dịch vụ tự kiểm tra người gọi). Mới: `AdminService.EnsureCanManageAsync` — người không có `QUAN_TRI.VAI_TRO` chỉ đặt lại mật khẩu / khoá / xoá / đổi vai trò được tài khoản mà mọi quyền `QUAN_TRI.*` của tài khoản đó mình cũng có (quyền đọc lại từ CSDL của **người thao tác**, không từ tài khoản được quản lý). Người dùng thường vẫn quản lý được như trước.
+
+**Dọn tệp (`SyncService.CleanOrphanFilesAsync`)** — danh mục tham chiếu chung mới `FileReferences.IsReferencedAsync`: đính kèm, ảnh lịch trình, avatar người dùng / nhóm, ảnh bìa lịch / kế hoạch / hũ, đếm ngày yêu (2), **nhà trọ: ảnh công tơ + ảnh hoá đơn**, **tin nhắn ảnh chưa thu hồi** (so khớp cả chữ hoa), **giữ chỗ upload**. Chỉ lệnh **xoá** (`deletedAt`) đính kèm / ảnh lịch trình mới đưa tệp vào ứng viên — trước đây mọi thay đổi (kể cả bị từ chối) đều đưa vào, nên ảnh vừa tải của bản ghi bị từ chối có thể bị xoá. Test `F01` đối chiếu danh mục với **mọi** thuộc tính `*FileId` của Domain (thêm module mới có cột tệp ⇒ test hỏng cho tới khi cập nhật `FileReferences` và `StorageMaintenanceService.UnusedFilesReportAsync`). Các module tham chiếu tệp đã kiểm kê: Attachment, EventPhoto, User, Conversation, Event, SavingsJar, Plan, LoveCounter, RentalReading, RentalBill, Message (chuỗi), UploadReservation. Xoá tài khoản (`AccountService`) xoá tệp của CHÍNH tài khoản đó — giữ nguyên.
+
+### 9.5 Tác dụng phụ đúng một lần
+
+| Tác dụng | Bảo đảm |
+|---|---|
+| Bài mới (realtime `PostCreated`, thông báo gắn thẻ, tính lại chuỗi) | idempotent theo Id bài: gửi lại / song song trả bài đã có, **không** phát lại; chuỗi luôn TÍNH LẠI từ bảng bài viết (không cộng dồn) |
+| Sửa bài | gửi lại đúng nội dung đã lưu ⇒ không ghi, không `PostUpdated` / tính chuỗi lần hai; chỉ người MỚI được gắn thẻ nhận thông báo |
+| Tin nhắn (push, `MessageReceived`) | `PushOutbox` ghi CÙNG giao dịch với tin; gửi lại cùng Id (kể cả song song) trả tin cũ, không thêm outbox / realtime |
+| Bình luận | idempotent theo Id; bộ đếm cộng bằng lệnh nguyên tử chỉ khi chèn được |
+| Cảm xúc | như cũ (khoá theo bài, một thông báo / người / bài) |
+| Lượt bị từ chối (4xx) | không ghi gì, không phát gì (test kiểm tra số dòng, outbox, thông báo, realtime) |
+
+### 9.6 SignalR — ghi chú cho chủ hạ tầng
+
+- `/hubs/chat` CHỈ phát sự kiện (vào / rời nhóm phòng, "đang gõ"). Gửi tin luôn qua REST — hub không có phương thức gửi (test `S03` khoá danh sách phương thức).
+- `ChatHubLimitFilter` (`IHubFilter`) chỉ gắn cho `ChatHub` (`AddHubOptions<ChatHub>`); **`/hubs/notifications` không đổi**.
+- Trước khi vào nhóm và trước MỖI "đang gõ": kiểm tra thành viên (một truy vấn chỉ mục; ≤ 2 / giây / tài khoản). Không còn là thành viên ⇒ bỏ sự kiện + gỡ kết nối khỏi nhóm phòng. Bị xoá / rời / giải tán ⇒ `ChatConnectionRegistry` gỡ mọi kết nối của người đó khỏi nhóm phòng.
+- "Đang gõ" dư bị bỏ lặng lẽ (không lỗi, không log từng phím, không ngắt kết nối). Bộ đếm theo tài khoản (mọi kết nối).
+- Giới hạn trong RAM **từng tiến trình**, cũng như nhóm SignalR (không backplane): web garden / nhiều máy ⇒ mức thực ≤ N × cấu hình và việc gỡ khỏi nhóm chỉ chạm kết nối cùng tiến trình (người đã bị xoá có thể còn nhận "đang gõ" — chỉ `userId`/`isTyping`, không có nội dung — cho tới khi kết nối lại; tin nhắn luôn gửi theo danh sách thành viên đọc từ CSDL lúc ghi).
+- WebSocket: proxy cần cho phép Upgrade trên `/hubs/chat` và `/hubs/notifications`; kích thước khung mặc định của SignalR (32 KB) không đổi — sự kiện hub đều nhỏ.
+
+### 9.7 Nhật ký
+
+- `/api/v1/posts` và `/api/v1/conversations` vào `AlwaysNoBodyPaths` (không lưu body kể cả khi cấu hình máy chủ ghi đè `NoBodyPaths`); mẫu cấu hình thêm `/api/v1/posts`.
+- Đường không lưu body: giá trị tham số `q / query / search / content` của query string bị thay bằng `***` (từ khoá tìm tin).
+- Đường còn lưu body: chỉ đọc khi có `Content-Length` ≤ 64 KiB (không đệm cả request trước khi chính sách giới hạn byte chạy).
+- Log mới chỉ ghi mã chính sách + Id người dùng; thông điệp lỗi không lặp lại nội dung người dùng.
+
+### 9.8 Bảng route bổ sung cho chủ hạ tầng
+
+| Route | Method | Body tối đa (ứng dụng) | Phản hồi mong đợi | Ghi chú |
+|---|---|---|---|---|
+| `/api/v1/posts` | POST | **128 KiB** | 200 / 413 / 422 / 429 / 403 | dùng chung 5 / phút với PUT |
+| `/api/v1/posts/{id}` | PUT | **128 KiB** | 200 / 404 / 403 / 413 / 422 / 429 | |
+| `/api/v1/posts/{id}/comments` | POST | **16 KiB** | 200 / 404 / 413 / 422 / 429 | 20 / phút |
+| `/api/v1/posts/{id}/reactions` | POST / DELETE | **4 KiB** | 200 / 404 / 429 | 30 / phút chung với cảm xúc tin |
+| `/api/v1/conversations/{id}/messages` | POST | **32 KiB** | 200 / 403 / 404 / 409 / 413 / 422 / 429 | 5 / giây + 60 / phút; chuyển tiếp thêm 10 / phút |
+| `/api/v1/conversations/{id}/messages/{mid}/reaction` | PUT | **4 KiB** | 200 / 403 / 404 / 409 / 429 | |
+| `/api/v1/conversations/{id}/messages/search?q=` | GET | — (q ≤ 200 ký tự) | 200 / 403 / 422 | query string chứa từ khoá: không log ở proxy nếu được |
+| `/hubs/chat` | WebSocket (+ negotiate POST) | khung SignalR mặc định 32 KB | 101 / 401 | Upgrade + giữ kết nối lâu; không đặt rate limit theo IP chặt hơn mức ứng dụng |
+| `/hubs/notifications` | WebSocket | như trên | 101 / 401 | không đổi |
+
+Nếu proxy đặt trần body chung: các route trên đều ≤ 128 KiB, **không** được thấp hơn trần ứng dụng (vd ≥ 256 KiB), và upload ảnh vẫn cần ≥ 6 MiB (mục 3). Giữ header `Retry-After`.
+
+### 9.9 Tương thích client cũ, phát hành, quay lui
+
+| Tình huống | App hiện hành | Ảnh hưởng |
+|---|---|---|
+| Bài có ảnh lỗi / chưa tải (trước: ảnh bị bỏ, bài vẫn đăng) | 422 `ATTACHMENT_INVALID` | hàng đợi giữ bản nháp (có sẵn `PostDrafts` + `pendingId`), người dùng chọn lại ảnh; ảnh còn đang tải ⇒ 429 tạm thời |
+| Xếp hàng offline nhiều bài / tin rồi gửi dồn | 429 `RATE_LIMITED` + `Retry-After` | app coi 429 là lỗi tạm, gửi lại cùng Id ở lượt sau ⇒ không mất, không trùng; tin > 5 / giây chậm lại. App chưa đọc `Retry-After` (P0.4) |
+| Văn bản quá dài | 422 | app cũ hiện `details` khoá đầu (câu báo tiếng Việt) |
+| "Đang gõ" > 2 / giây | bị bỏ | không lỗi, không ngắt kết nối |
+| `JoinConversation` > 60 / phút | `HubException` | app gọi khi mở phòng — không chạm trong dùng thường |
+
+Phát hành: không có migration. Backend trước, cấu hình mặc định an toàn với app hiện hành. Quay lui: nâng / tắt từng chính sách trong cấu hình (đọc nóng: `PermitLimit` 0 = tắt tần suất, `BurstLimit` 0 = tắt cửa sổ ngắn) và `ContentLimits:*` (đọc nóng); hoặc lùi bản backend — không đổi schema.
+`Files:RequireAuth` vẫn `false` (app cũ); đặt `true` khi mọi bản app đã gửi token cho `/files/{id}` để đóng hẳn đường đọc ẩn danh.
+
+### 9.10 Kiểm thử (P0.3)
+
+`cd server && set -a && . ./.env && set +a && dotnet test tests/LHT.Tests` — SQL Server test DB tạm theo lớp, đồng hồ giả.
+
+Kết quả chạy toàn bộ (2026-12-23): **488 passed, 0 failed** (trước P0.3: 461 / 0), ~5 phút.
+
+- `ContentSecurityTests` (P01–P06, C01, M01–M06): đúng trần / vượt 1 cho bài (5 000), địa điểm, cảm xúc (cả độ rộng cột), người xem / thẻ (đếm Id trùng), ảnh (10 / 11 với Id trùng, 30 MiB / +1 byte từ CSDL), bình luận (1 000), tin (4 000), tìm kiếm (200) — chuỗi trộn "ệ" NFD + NFC + emoji ZWJ + cờ; ảnh của người khác / đã xoá / không tồn tại / đang tải khi tạo và sửa (bài cũ giữ nguyên, không bài rỗng, không realtime / thông báo / streak); lịch trình của người khác; gửi lại cùng Id (song song) không trùng bài / ảnh / thông báo / realtime / streak / outbox; chuyển tiếp không quyền / bị chặn / thu hồi / quá dài / ảnh đã xoá; gửi sau khi bị xoá khỏi nhóm; liên kết ảnh chờ gắn đúng chủ.
+- `ContentPolicyHttpTests` (Kestrel thật, chính sách mặc định trong mã): 5 / phút chung tạo + sửa (`Retry-After` 56), 128 KiB đúng biên / +1 byte ⇒ 413, JSON `\uXXXX` của client cũ (5 000 / 5 001), 5 / giây + 60 / phút, 32 KiB đúng biên / +1, 4 000 ký tự escape lọt, chuyển tiếp 10 / phút và vẫn tính vào gửi chung, cảm xúc 30 / phút chung bài + tin, bình luận 20 / phút.
+- `RealtimeAndPermissionTests`: "đang gõ" 2 / giây qua 2 kết nối cùng tài khoản, dư bị bỏ không lỗi / không log / không ngắt; người ngoài không vào được nhóm / không phát; người bị xoá bị gỡ khỏi nhóm; join 60 / phút ⇒ HubException; hub không có phương thức gửi; NotificationHub không có chính sách; người quản lý tài khoản không đụng được ADMIN (mật khẩu / khoá / xoá / vai trò — dữ liệu không đổi), admin thì được; mọi route admin có quyền; danh mục tham chiếu tệp phủ mọi `*FileId`; dọn tệp giữ ảnh công tơ / hoá đơn nhà trọ / tin ảnh / ảnh đang tải / ảnh của lượt bị từ chối (đã xác nhận test này **hỏng** trên mã cũ); nhật ký không lưu body bài / tin kể cả khi cấu hình ghi đè, từ khoá bị che.
+- Test cũ đổi: `V5SocialTests.Edit_Post_Updates_Content_Photos_Tags_Keeps_Reactions` — trước khẳng định ảnh của người khác bị bỏ qua lặng lẽ; nay khẳng định 422 + bài cũ giữ nguyên rồi mới sửa hợp lệ (đúng yêu cầu kế hoạch).
+
+### 9.11 Lệch kế hoạch (P0.3) và lý do
+
+- **Sửa bình luận**: không có API ⇒ không áp dụng; chính sách `comments.write` sẵn sàng để gắn.
+- **`/files/{id}` ẩn danh** vẫn mở khi `Files:RequireAuth=false` (giữ phạm vi ảnh công khai hiện có cho app cũ không gửi token); có token thì luôn kiểm tra quyền. Đề nghị bật `RequireAuth` sau khi app P0.4 phổ biến.
+- **Tìm kiếm**: trần 200 ký tự (422) nhưng vẫn chỉ so khớp 100 ký tự đầu như cũ (yêu cầu giữ mặc định nhỏ hơn).
+- **Chuyển tiếp không thuộc phòng nguồn trả 403** (hợp đồng / test cũ), nguồn bị chặn / ẩn trả 404.
+- **`chat.forward` kiểm tra trong action** (sau khi bind body, cần biết có `forwardFromMessageId`) — trần byte / tần suất chung vẫn chặn trước khi đọc body.
+- **Quyền quản trị**: so khớp theo quyền `QUAN_TRI.*` (không phải mọi quyền) — nếu so toàn bộ thì người quản lý tài khoản không còn quản lý được người dùng thường.
+- **Dọn tệp**: chưa có khoá phối hợp giữa kiểm tra tham chiếu và luồng gắn tệp đồng thời (cửa sổ rất nhỏ trong cùng lượt đồng bộ) — ghi vào P1 cùng chế độ xoá thật.
+- **Đếm ký tự**: StringInfo của .NET theo bảng Unicode của runtime; khác biệt rất nhỏ có thể có với Flutter / trình duyệt ở emoji mới nhất — P0.4 cần test đồng bộ cùng bộ chuỗi mẫu ở 9.10.
+
+### 9.12 Việc còn lại
+
+- **P0.4 (Flutter / Next.js)**: bộ đếm ký tự hiển thị cạnh ô nhập (bài 5 000, bình luận 1 000, tin 4 000, địa điểm 200, tìm 200), chặn 10 ảnh / 30 MiB trước khi đăng; hiển thị `CONTENT_TOO_LONG / TOO_MANY_* / ATTACHMENT_INVALID / ATTACHMENTS_TOO_LARGE`; hàng đợi đọc `Retry-After`, backoff + jitter, giới hạn số lần, không chặn cả hàng vì một mục; gửi tin offline giãn ≤ 5 / giây; giữ bản nháp khi 4xx; xử lý 413 / 429 không phải JSON từ proxy; "đang gõ" phía client tự giãn (≤ 1 / giây); xác minh app đang phát hành với các trần mới trước khi bật.
+- **P1**: sửa bình luận (nếu thêm) dùng `comments.write`; khoá phối hợp dọn tệp ↔ gắn tệp + chế độ xoá thật; bật `Files:RequireAuth`; giới hạn hồ sơ / bạn bè / nhóm (tên nhóm đã ≤ 100, thêm thành viên mỗi lần), đăng nhập / khôi phục; Web Admin xem số lần 413 / 422 / 429 theo mã và sửa ngưỡng có lịch sử; nếu chạy nhiều tiến trình cần backplane SignalR / bộ đếm chung (hiện chưa yêu cầu).

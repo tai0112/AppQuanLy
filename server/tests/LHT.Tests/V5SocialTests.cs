@@ -539,9 +539,20 @@ public sealed class V5SocialTests : IAsyncLifetime
         await s.Posts.ReactAsync(friend, id, ReactionKind.Love, default);
         var countBefore = _rt.Sent.Count(x => x.Method == "Notification" && x.User == friend);
 
-        // Bỏ f1, đổi thứ tự, thêm f3; ảnh của người khác bị bỏ qua. Bỏ thẻ friend, thêm thẻ newbie + stranger (không phải bạn → bỏ qua).
+        // P0.3: ảnh của người khác KHÔNG còn bị âm thầm bỏ qua — cả lần sửa bị từ chối (422), bài và ảnh cũ giữ nguyên.
+        var rejected = await Assert.ThrowsAsync<LimitException>(() => s.Posts.UpdateAsync(author, id,
+            new UpdatePostRequest("  Đã sửa  ", PostVisibility.Friends, null, [newbie, stranger], [f3, f2, foreign], null, "😄 vui"), default));
+        Assert.Equal((422, ErrorCodes.AttachmentInvalid), (rejected.StatusCode, rejected.Code));
+        await using (var chk = Make())
+        {
+            var kept = await chk.Posts.GetAsync(author, id, default);
+            Assert.Equal("Bản đầu", kept.Content);
+            Assert.Equal([f1, f2], kept.PhotoFileIds);
+        }
+
+        // Bỏ f1, đổi thứ tự, thêm f3. Bỏ thẻ friend, thêm thẻ newbie + stranger (không phải bạn → bỏ qua).
         var dto = await s.Posts.UpdateAsync(author, id,
-            new UpdatePostRequest("  Đã sửa  ", PostVisibility.Friends, null, [newbie, stranger], [f3, f2, foreign], null, "😄 vui"), default);
+            new UpdatePostRequest("  Đã sửa  ", PostVisibility.Friends, null, [newbie, stranger], [f3, f2], null, "😄 vui"), default);
         Assert.Equal("Đã sửa", dto.Content);
         Assert.Equal([f3, f2], dto.PhotoFileIds);
         Assert.Equal([newbie], dto.Tagged.Select(t => t.Id));
