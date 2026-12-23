@@ -169,6 +169,7 @@ class Session extends ChangeNotifier {
     final newUser = (r['user'] as Map)['id'] as String;
     // Đăng nhập tài khoản khác với dữ liệu đang có trên máy → xoá dữ liệu cũ.
     if (previousUser != null && previousUser != newUser) {
+      sync.resetSession();
       await store.wipe();
       ReportEngine.clearCache();
     WidgetRuntimeCache.weather = null;
@@ -205,6 +206,7 @@ class Session extends ChangeNotifier {
     if (deletedId != null) await HomeStyleRepo.instance?.purge(HomeStyleRepo.ownerOf(deletedId)); // ảnh nền / phong cách trên máy
     await realtime.disconnect();
     api.clearTokens();
+    sync.resetSession();
     await store.wipe();
     ReportEngine.clearCache();
     WidgetRuntimeCache.weather = null;
@@ -241,6 +243,7 @@ class Session extends ChangeNotifier {
     } catch (_) {}
     await realtime.disconnect();
     api.clearTokens();
+    sync.resetSession();
     await store.wipe();
     ReportEngine.clearCache();
     WidgetRuntimeCache.weather = null;

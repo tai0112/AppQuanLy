@@ -35,7 +35,14 @@ class SyncEngine extends ChangeNotifier {
   String? lastError;
   DateTime? lastSyncedAt;
   bool _running = false;
-  bool _again = false;
+
+  /// Yêu cầu đến lúc đang bận → gộp thành tối đa MỘT lượt kế tiếp. Lượt đó chỉ là "thủ công" nếu thật sự có yêu cầu thủ công đang chờ;
+  /// forceFull gộp riêng bằng OR. Đọc rồi xoá ngay trước khi chạy.
+  bool _queued = false;
+  bool _queuedManual = false;
+  bool _queuedForce = false;
+  Timer? _queuedTimer;
+  bool _disposed = false;
   Timer? _debounce;
   Timer? _timer;
   StreamSubscription<List<ConnectivityResult>>? _conn;
@@ -76,27 +83,57 @@ class SyncEngine extends ChangeNotifier {
 
   bool _limitsFetched = false;
 
-  void start() {
+  /// Đồng hồ của bộ đồng bộ (test thay bằng đồng hồ giả).
+  @visibleForTesting
+  DateTime Function() now = DateTime.now;
+
+  /// Tạo hẹn giờ một lần (test thay bằng hẹn giờ giả chạy theo đồng hồ giả).
+  @visibleForTesting
+  Timer Function(Duration, void Function()) newTimer = Timer.new;
+
+  /// [platformHooks] = false (chỉ test): không tạo timer định kỳ / theo dõi mạng của nền tảng.
+  void start({@visibleForTesting bool platformHooks = true}) {
     PublicLimits.loadCached(store);
     store.onLocalChange = schedule;
-    _timer = Timer.periodic(AppConfig.syncInterval, (_) => _autoRun());
-    _conn = Connectivity().onConnectivityChanged.listen((r) {
-      if (r.any((x) => x != ConnectivityResult.none)) schedule(const Duration(milliseconds: 300));
-    });
+    if (platformHooks) {
+      _timer = Timer.periodic(AppConfig.syncInterval, (_) => _autoRun());
+      _conn = Connectivity().onConnectivityChanged.listen((r) {
+        if (r.any((x) => x != ConnectivityResult.none)) schedule(const Duration(milliseconds: 300));
+      });
+    }
     _autoRun();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _timer?.cancel();
     _debounce?.cancel();
     _conn?.cancel();
+    _clearQueued();
     super.dispose();
+  }
+
+  /// Đổi phiên người dùng (đăng nhập tài khoản khác / đăng xuất / xoá tài khoản): bỏ các lượt đang chờ của phiên cũ.
+  void resetSession() {
+    _debounce?.cancel();
+    _clearQueued();
+  }
+
+  void _clearQueued() {
+    _queuedTimer?.cancel();
+    _queued = _queuedManual = _queuedForce = false;
+  }
+
+  void _queue({required bool manual, bool forceFull = false}) {
+    _queued = true;
+    _queuedManual |= manual;
+    _queuedForce |= forceFull;
   }
 
   void schedule([Duration delay = const Duration(milliseconds: 1500)]) {
     _debounce?.cancel();
-    _debounce = Timer(delay, _autoRun);
+    _debounce = newTimer(delay, _autoRun);
     notifyListeners();
   }
 
@@ -104,7 +141,12 @@ class SyncEngine extends ChangeNotifier {
   /// Tự động thì tôn trọng thời gian chờ thử lại của hàng đợi (lỗi tạm thời trước đó); bấm "Đồng bộ" thì gửi ngay.
   Future<void> _autoRun() async {
     if (autoSync) return sync(manual: false);
-    if (!api.isLoggedIn || _running || store.outbox().isEmpty) return;
+    if (!api.isLoggedIn) return;
+    if (_running) {
+      _queue(manual: false); // tới hạn lúc đang bận → chạy lại sau, vẫn là lượt tự động
+      return;
+    }
+    if (store.outbox().isEmpty) return;
     _running = true;
     try {
       await _sendOutbox(respectBackoff: true);
@@ -116,12 +158,22 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  /// Có yêu cầu "Đồng bộ" đến lúc đang chạy → chạy lại đồng bộ ĐẦY ĐỦ (yêu cầu tường minh, không phụ thuộc tự động).
+  /// Có yêu cầu đến lúc đang chạy → sau 200 ms chạy MỘT lượt kế tiếp đúng loại: có yêu cầu "Đồng bộ" (thủ công) → đồng bộ đầy đủ
+  /// bỏ qua thời gian chờ như trước; chỉ có lượt tự động → lượt tự động (tôn trọng Retry-After; tắt tự động đồng bộ thì chỉ gửi hàng đợi).
   void _runQueued() {
-    if (!_again) return;
-    _again = false;
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 200), sync);
+    if (!_queued || _disposed || (_queuedTimer?.isActive ?? false)) return;
+    _queuedTimer = newTimer(const Duration(milliseconds: 200), _fireQueued);
+  }
+
+  void _fireQueued() {
+    if (!_queued || _disposed) return;
+    final manual = _queuedManual, force = _queuedForce;
+    _queued = _queuedManual = _queuedForce = false;
+    if (manual || force) {
+      unawaited(sync(manual: manual, forceFull: force));
+    } else {
+      unawaited(_autoRun());
+    }
   }
 
   /// Số thay đổi chờ đồng bộ (không tính dữ liệu chu kỳ khi người dùng tắt đồng bộ chu kỳ).
@@ -150,7 +202,7 @@ class SyncEngine extends ChangeNotifier {
       return;
     }
     if (_running) {
-      _again = true;
+      _queue(manual: manual, forceFull: forceFull);
       return;
     }
     _running = true;
@@ -172,7 +224,7 @@ class SyncEngine extends ChangeNotifier {
         _limitsFetched = true;
         await PublicLimits.refresh(api, store); // một request nhỏ mỗi phiên; lỗi / máy chủ cũ → giữ số đang dùng
       }
-      lastSyncedAt = DateTime.now();
+      lastSyncedAt = now();
       lastError = null;
       _setState(SyncState.idle);
 
@@ -397,11 +449,11 @@ class SyncEngine extends ChangeNotifier {
   ///  - Mất mạng → dừng nhận ảnh mới, ném lỗi offline (lượt sau / có mạng lại thì gửi tiếp), không tính vào số lần thử.
   /// Ảnh lỗi chỉ thử lại khi người dùng bấm thử lại hoặc đồng bộ thủ công ([retryFailed]). Ảnh không bao giờ bị xoá khỏi máy.
   Future<void> _uploadFiles({bool retryFailed = false, bool respectBackoff = false}) async {
-    final now = DateTime.now();
+    final t = now();
     final todo = [
       for (final f in store.pendingUploads())
         if ((retryFailed && !store.uploadRejected(f.id)) || store.uploadError(f.id) == null)
-          if (!respectBackoff || !(store.uploadRetry(f.id).at?.isAfter(now) ?? false)) f.id,
+          if (!respectBackoff || !(store.uploadRetry(f.id).at?.isAfter(t) ?? false)) f.id,
     ];
     if (retryFailed) {
       for (final id in todo) {
@@ -458,7 +510,7 @@ class SyncEngine extends ChangeNotifier {
               if (n >= ClientLimits.maxAttempts) {
                 store.markUploadFailed(id, '${e.message} (đã thử $n lần)', permanent: false);
               } else {
-                store.markUploadRetry(id, n, DateTime.now().add(retryDelay(n, retryAfter: e.retryAfter, jitter: _jitter())));
+                store.markUploadRetry(id, n, now().add(retryDelay(n, retryAfter: e.retryAfter, jitter: _jitter())));
                 _scheduleAt(store.uploadRetry(id).at!);
               }
             case ErrorKind.permanent:
@@ -482,9 +534,9 @@ class SyncEngine extends ChangeNotifier {
 
   /// Hẹn một lượt tự động ở mốc [at] (sớm hơn lượt đã hẹn thì thay).
   void _scheduleAt(DateTime at) {
-    final d = at.difference(DateTime.now());
+    final d = at.difference(now());
     _debounce?.cancel();
-    _debounce = Timer(d.isNegative ? Duration.zero : d, _autoRun);
+    _debounce = newTimer(d.isNegative ? Duration.zero : d, _autoRun);
   }
 
   /// Liên kết ảnh chưa nên gửi: file chưa lên máy chủ, hoặc bản ghi công nợ cha đang bị máy chủ từ chối (giữ chờ người dùng xử lý).
@@ -513,8 +565,8 @@ class SyncEngine extends ChangeNotifier {
         throw ApiException('Có ảnh không tải lên được: ${store.uploadError(id)}', code: 'ATTACHMENT_INVALID', status: 422);
       }
       final at = store.uploadRetry(id).at;
-      if (respectBackoff && at != null && at.isAfter(DateTime.now())) {
-        throw ApiException('Ảnh đang chờ gửi lại', status: 503, retryAfter: at.difference(DateTime.now()));
+      if (respectBackoff && at != null && at.isAfter(now())) {
+        throw ApiException('Ảnh đang chờ gửi lại', status: 503, retryAfter: at.difference(now()));
       }
       if (store.uploadError(id) != null) store.clearUploadError(id); // người dùng gửi bài → thử lại ảnh hết lượt
     }
@@ -747,7 +799,7 @@ class SyncEngine extends ChangeNotifier {
         final lane = item.kind == 'message' ? 'c:${item.payload['conversationId']}' : 'p:${item.id}';
         if (held.contains(lane)) continue;
         final at = DateTime.tryParse(retry[item.id]?['at'] as String? ?? '');
-        if (respectBackoff && at != null && DateTime.now().isBefore(at)) {
+        if (respectBackoff && at != null && now().isBefore(at)) {
           held.add(lane);
           continue;
         }
@@ -772,14 +824,14 @@ class SyncEngine extends ChangeNotifier {
         } on ApiException catch (e) {
           if (e.kind == ErrorKind.offline || e.kind == ErrorKind.canceled) {
             final n = (retry[item.id]?['n'] as int?) ?? 0;
-            retry[item.id] = {'n': n, 'at': DateTime.now().add(retryDelay(n < 1 ? 1 : n, jitter: _jitter())).toIso8601String(), 'error': e.message};
+            retry[item.id] = {'n': n, 'at': now().add(retryDelay(n < 1 ? 1 : n, jitter: _jitter())).toIso8601String(), 'error': e.message};
             rethrow; // mất mạng: lượt đồng bộ báo "ngoại tuyến", có mạng lại sẽ tự chạy
           }
           if (e.kind == ErrorKind.temporary) {
             final n = ((retry[item.id]?['n'] as int?) ?? 0) + 1;
             if (n < ClientLimits.maxAttempts) {
               final wait = retryDelay(n, retryAfter: e.retryAfter, jitter: _jitter());
-              retry[item.id] = {'n': n, 'at': DateTime.now().add(wait).toIso8601String(), 'error': e.message};
+              retry[item.id] = {'n': n, 'at': now().add(wait).toIso8601String(), 'error': e.message};
               held.add(lane);
               continue;
             }
