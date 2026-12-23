@@ -113,7 +113,7 @@ describe("Kế hoạch: điều hướng theo quyền", () => {
   it("nhóm Kế hoạch chỉ hiện mục có quyền; thiếu cả hai quyền → ẩn nhóm", () => {
     expect(PERSONAL_CODES).toEqual(expect.arrayContaining(["TAI_CHINH.DINH_MUC", "TAI_CHINH.HU_TIET_KIEM"]));
     const both = buildNav(["TAI_CHINH.GIAO_DICH", "TAI_CHINH.DINH_MUC", "TAI_CHINH.HU_TIET_KIEM"]);
-    expect(both.map((g) => g.key)).toEqual(["finance", "plan", "admin"]);
+    expect(both.map((g) => g.key)).toEqual(["finance", "plan"]); // 578a499: không có quyền quản trị ⇒ không có nhóm Quản trị
     expect(both[1]!.items.map((i) => i.href)).toEqual(planNav.map((i) => i.href));
     const onlyJars = buildNav(["TAI_CHINH.GIAO_DICH", "TAI_CHINH.HU_TIET_KIEM"]);
     expect(onlyJars.find((g) => g.key === "plan")!.items.map((i) => i.label)).toEqual(["Hũ tiết kiệm"]);

@@ -72,7 +72,8 @@ public sealed class StorageQuotaService(IAppDbContext db, IOptionsMonitor<Upload
         });
     }
 
-    public enum ReserveResult { Reserved, InProgress }
+    /// <summary>Reserved = đã giữ chỗ; InProgress = cùng Id đang tải ở request khác; AlreadyPublished = Id đã có dòng tệp (request khác vừa công bố).</summary>
+    public enum ReserveResult { Reserved, InProgress, AlreadyPublished }
 
     /// <summary>Giữ chỗ [size] byte cho tệp [fileId]. Hết chỗ → LimitException (422 lưu trữ / 429 ngày). Cùng Id đang giữ → InProgress.</summary>
     public async Task<ReserveResult> ReserveAsync(Guid user, Guid fileId, long size, CancellationToken ct)
@@ -100,6 +101,14 @@ public sealed class StorageQuotaService(IAppDbContext db, IOptionsMonitor<Upload
                 await tx.RollbackAsync(CancellationToken.None);
                 db.ChangeTracker.Clear();
                 return (ReserveResult?)ReserveResult.InProgress;
+            }
+            // Request cùng Id vừa quyết toán xong (xoá giữ chỗ + thêm tệp trong một transaction đã commit) → lệnh INSERT ở trên chỉ chạy
+            // được SAU commit đó, nên kiểm tra ở đây luôn thấy dòng tệp: không giữ chỗ lần hai, không ghi đè tệp đã công bố.
+            if (await db.Set<StoredFile>().IgnoreQueryFilters().AnyAsync(f => f.Id == fileId, ct))
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                db.ChangeTracker.Clear();
+                return ReserveResult.AlreadyPublished;
             }
             var rows = await db.Set<StorageQuota>()
                 .Where(q => q.UserId == user
@@ -152,20 +161,39 @@ public sealed class StorageQuotaService(IAppDbContext db, IOptionsMonitor<Upload
     /// Quyết toán + công bố trong MỘT transaction: xoá dòng giữ chỗ, thêm dòng tệp (byte thực), chuyển byte sang "đã lưu".
     /// Dòng giữ chỗ đã mất (bị bảo trì hoàn vì quá hạn) → 503, tầng gọi xoá tệp đã chép.
     /// </summary>
-    public async Task SettleAsync(Guid user, StoredFile file, CancellationToken ct)
+    /// <returns>false nếu Id đã có dòng tệp (request khác đã công bố) — không ghi gì, tầng gọi hoàn giữ chỗ và trả kết quả cũ.</returns>
+    public async Task<bool> SettleAsync(Guid user, StoredFile file, CancellationToken ct)
     {
         var strategy = db.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
+        return await strategy.ExecuteAsync(async () =>
         {
             db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.AcquireAppLockAsync($"quota:{user:N}", ct);
+            if (await db.Set<StoredFile>().IgnoreQueryFilters().AnyAsync(f => f.Id == file.Id, ct))
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                db.ChangeTracker.Clear();
+                return false;
+            }
             var r = await db.Set<UploadReservation>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == file.Id && x.UserId == user, ct);
             if (r is null || await db.Set<UploadReservation>().Where(x => x.Id == file.Id && x.UserId == user).ExecuteDeleteAsync(ct) == 0)
                 throw new LimitException(ErrorCodes.StorageUnavailable, "Phiên tải ảnh đã hết hạn, vui lòng thử lại", 503, retryAfterSeconds: 2);
             var now = clock.GetUtcNow();
             db.Set<StoredFile>().Add(file);
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                // Lưới an toàn: khoá chính trùng (Id vừa được công bố ở chỗ khác) → không ghi, rollback trả lại dòng giữ chỗ
+                db.ChangeTracker.Clear();
+                var exists = await FileRowExistsAsync(file.Id);
+                await tx.RollbackAsync(CancellationToken.None);
+                if (exists) return false;
+                throw;
+            }
             await db.Set<StorageQuota>().Where(q => q.UserId == user).ExecuteUpdateAsync(s => s
                 .SetProperty(q => q.ReservedBytes, q => q.ReservedBytes >= r.ReservedSize ? q.ReservedBytes - r.ReservedSize : 0)
                 .SetProperty(q => q.ReservedCount, q => q.ReservedCount > 0 ? q.ReservedCount - 1 : 0)
@@ -173,8 +201,23 @@ public sealed class StorageQuotaService(IAppDbContext db, IOptionsMonitor<Upload
                 .SetProperty(q => q.UpdatedAt, now), ct);
             await tx.CommitAsync(ct);
             db.ChangeTracker.Clear();
+            return true;
         });
     }
+
+    private async Task<bool> FileRowExistsAsync(Guid id)
+    {
+        try
+        {
+            // Kết nối riêng không cần: lệnh trong transaction hiện tại vẫn đọc được dòng đã commit của request khác
+            return await db.Set<StoredFile>().IgnoreQueryFilters().AsNoTracking().AnyAsync(f => f.Id == id, CancellationToken.None);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Đường dẫn lưu trữ đã thuộc một dòng tệp đã công bố? (không xoá nhầm tệp của request khác khi dọn tệp chưa công bố)</summary>
+    public Task<bool> IsPathPublishedAsync(string path, CancellationToken ct)
+        => db.Set<StoredFile>().IgnoreQueryFilters().AsNoTracking().AnyAsync(f => f.Path == path, ct);
 
     /// <summary>Hoàn giữ chỗ (lỗi / huỷ / quá hạn). Gọi lặp an toàn: chỉ lần xoá được dòng giữ chỗ mới trừ số dư. Bộ đếm ngày chỉ hoàn nếu cùng ngày.</summary>
     public async Task<bool> ReleaseAsync(Guid fileId, CancellationToken ct = default)

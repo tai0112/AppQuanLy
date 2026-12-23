@@ -262,6 +262,75 @@ public sealed class UploadSecurityTests : IAsyncLifetime
         Assert.Equal(id, (await UploadAsync(u, img, "image/png", id)).Id);
     }
 
+    /// <summary>
+    /// Tranh chấp thật của U07 (lặp 20 vòng, có request đến lệch nhịp để rơi đúng vào lúc request kia vừa quyết toán): không bao giờ
+    /// chèn trùng dòng tệp (500), mọi request nhận kết quả cũ hoặc 429 UPLOAD_IN_PROGRESS, giữ chỗ được hoàn, tệp tạm bị dọn,
+    /// tệp đã công bố không bị xoá / ghi đè.
+    /// </summary>
+    [Fact]
+    public async Task U07b_SameIdConcurrent_Repeated20_NoDuplicate_NoLeak()
+    {
+        var u = await _kit.UserAsync("f2");
+        var img = UploadTestKit.Encode(160, 160, SkiaSharp.SKEncodedImageFormat.Png, noise: true);
+        long total = 0;
+        for (var round = 1; round <= 20; round++)
+        {
+            var id = Guid.CreateVersion7();
+            var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+            {
+                if (i >= 3) await Task.Delay(i * 7 + round % 5);
+                return await UploadAsync(u, img, "image/png", id);
+            }));
+            Assert.Contains(results, r => r.Error is null && r.Id == id);
+            Assert.All(results, r => Assert.True(r.Error is null ? r.Id == id && r.Size == img.Length
+                : r.Error.Code == ErrorCodes.UploadInProgress && r.Error.StatusCode == 429, $"vòng {round}: {r.Error?.Code}"));
+            total += img.Length;
+            var st = await _kit.StateAsync(u);
+            AssertNoLeak(st, round, total);
+            Assert.Equal(round, st.DayImages);
+            await using var s = _kit.Create();
+            Assert.Equal(img, (await s.Files.OpenForDownloadAsync(u, id, default)).Bytes);
+        }
+    }
+
+    /// <summary>
+    /// Tái hiện TẤT ĐỊNH khe hở của U07: request B đã qua bước "Id chưa có" rồi mới giữ chỗ, đúng lúc request A vừa quyết toán xong.
+    /// Mã cũ: giữ chỗ thành công → B ghi đè tệp của A, chèn trùng dòng tệp (500) rồi xoá mất tệp đã công bố.
+    /// </summary>
+    [Fact]
+    public async Task U07c_ReserveAfterPublish_IsRejected_SettleConflict_KeepsPublishedFile()
+    {
+        var u = await _kit.UserAsync("f3");
+        var img = UploadTestKit.Png(40, 40);
+        var id = Guid.CreateVersion7();
+        Assert.Null((await UploadAsync(u, img, "image/png", id)).Error);
+        await using (var s = _kit.Create())
+            Assert.Equal(StorageQuotaService.ReserveResult.AlreadyPublished, await s.Quota.ReserveAsync(u, id, img.Length, default));
+        var st = await _kit.StateAsync(u);
+        AssertNoLeak(st, 1, img.Length);
+        Assert.Equal(1, st.DayImages);
+
+        // Lưới an toàn ở bước quyết toán: dòng tệp xuất hiện trong lúc đang giữ chỗ → không chèn trùng, giữ chỗ được hoàn, tệp đã công bố còn nguyên
+        var id2 = Guid.CreateVersion7();
+        StoredFile published;
+        await using (var s = _kit.Create())
+        {
+            Assert.Equal(StorageQuotaService.ReserveResult.Reserved, await s.Quota.ReserveAsync(u, id2, img.Length, default));
+            var path = await s.Storage.SaveAsync(u, id2, ".png", new MemoryStream(img));
+            published = new StoredFile { Id = id2, UserId = u, Path = path, MimeType = "image/png", Size = img.Length, CreatedAt = _kit.Clock.GetUtcNow() };
+            s.Db.StoredFiles.Add(published);
+            await s.Db.SaveChangesAsync();
+            s.Db.ChangeTracker.Clear();
+            var dup = new StoredFile { Id = id2, UserId = u, Path = path, MimeType = "image/png", Size = img.Length, CreatedAt = _kit.Clock.GetUtcNow() };
+            Assert.False(await s.Quota.SettleAsync(u, dup, default));
+            Assert.True(await s.Quota.IsPathPublishedAsync(path, default));
+            Assert.True(await s.Quota.ReleaseAsync(id2));
+        }
+        st = await _kit.StateAsync(u);
+        Assert.Equal((2, 0L, 0, 0), (st.Files, st.QuotaReserved, st.ReservedCount, st.Reservations));
+        Assert.Equal(2, st.DiskFiles);
+    }
+
     [Fact]
     public async Task U08_SameIdResend_ReturnsOld_EvenWhenQuotaFull_AfterRestart_NeverReplacesContent()
     {

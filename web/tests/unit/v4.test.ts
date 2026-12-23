@@ -45,12 +45,12 @@ describe("transfer-free list filter (Còn lại)", () => {
 
 describe("V4 navigation by permission", () => {
   const personal = ["TAI_CHINH.GIAO_DICH", "TAI_CHINH.TAI_KHOAN", "TAI_CHINH.DANH_MUC"];
-  it("personal user: Tài chính + Quản trị (own access history) only", () => {
+  // 578a499: Lịch sử truy cập chỉ dành cho quản trị ⇒ người dùng cá nhân không còn nhóm Quản trị
+  it("personal user: Tài chính only (access history is admin-only)", () => {
     const g = buildNav(personal);
-    expect(g.map((x) => x.key)).toEqual(["finance", "admin"]);
+    expect(g.map((x) => x.key)).toEqual(["finance"]);
     expect(g[0]!.items.map((i) => i.href)).toEqual(["/app", "/app/transactions", "/app/analysis", "/app/accounts", "/app/categories"]);
-    expect(g[1]!.items.map((i) => i.href)).toEqual(["/app/history"]);
-    expect(g[1]!.more).toEqual([]);
+    expect(g.flatMap((x) => x.items).map((i) => i.href)).not.toContain("/app/history");
   });
   it("hides items without permission; no empty groups", () => {
     const g = buildNav(["TAI_CHINH.GIAO_DICH"]);
@@ -65,7 +65,7 @@ describe("V4 navigation by permission", () => {
     expect(admin.more!.map((i) => i.href)).toContain("/admin/logs");
     expect(g.some((x) => x.key === "plan")).toBe(false);
     const withPlan = buildNav(personal, [{ href: "/app/budgets", label: "Ngân sách", icon: "target", codes: ["TAI_CHINH.GIAO_DICH"] }]);
-    expect(withPlan.map((x) => x.key)).toEqual(["finance", "plan", "admin"]);
+    expect(withPlan.map((x) => x.key)).toEqual(["finance", "plan"]);
   });
   it("bottom nav: Trang chủ, Giao dịch, Phân tích, Tài khoản by permission", () => {
     expect(bottomNav(personal).map((i) => i.short ?? i.label)).toEqual(["Trang chủ", "Giao dịch", "Phân tích", "Tài khoản"]);

@@ -475,8 +475,12 @@ void main() {
       expect(st.draft.sizeConfig(WidgetSize.medium).sectionOrder, isNull);
 
       // Khách chưa đăng nhập: Tin nhắn không có quyền → mục tìm kiếm mờ, chạm không chọn
-      await t.ensureVisible(find.byKey(const Key('we-btn-search-1'), skipOffstage: false));
-      await t.tap(find.byKey(const Key('we-btn-search-1')));
+      // Từ de7e3bc: chạm chính dòng nút mở bảng chọn rộng có ô tìm (bỏ nút kính lúp riêng)
+      await t.ensureVisible(find.byKey(const Key('we-btn-1'), skipOffstage: false));
+      // Đưa dòng nút ra giữa vùng cuộn (mép trên bị preview ghim che)
+      await Scrollable.ensureVisible(t.element(find.byKey(const Key('we-btn-1'))), alignment: 0.5);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('we-btn-1')));
       await t.pumpAndSettle();
       await t.enterText(find.byKey(const Key('we-pick-search')), 'tin nhắn');
       await t.pumpAndSettle();
@@ -484,7 +488,7 @@ void main() {
       await t.tap(find.byKey(const Key('we-pick-chat')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('we-pick-chat')), findsOneWidget, reason: 'không đóng hộp thoại, không chọn');
-      await t.tap(find.text('Đóng'));
+      await t.tap(find.byTooltip('Đóng').last);
       await t.pumpAndSettle();
       expect(st.draft.sizeConfig(WidgetSize.medium).quickActionIds, isNot(contains('chat')));
 

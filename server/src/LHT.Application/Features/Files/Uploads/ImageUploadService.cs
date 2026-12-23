@@ -70,6 +70,8 @@ public sealed class ImageUploadService(
                 throw new LimitException(ErrorCodes.StorageUnavailable, "Chưa xác định được hạn mức lưu trữ, vui lòng thử lại sau", 503, retryAfterSeconds: 30);
             }
             if (reserved == StorageQuotaService.ReserveResult.Reserved) break;
+            if (reserved == StorageQuotaService.ReserveResult.AlreadyPublished && attempt > 0)
+                throw new LimitException(ErrorCodes.UploadInProgress, "Ảnh này đang được tải lên, vui lòng thử lại sau giây lát", 429, "file", retryAfterSeconds: 2);
 
             // Cùng Id: request khác vừa công bố xong → trả kết quả cũ; còn đang chạy → báo thử lại (không ghi lần hai)
             if (await FindExistingAsync(me, id, ct) is { } done) return done;
@@ -92,7 +94,13 @@ public sealed class ImageUploadService(
                 Id = id, UserId = me, Path = savedPath, MimeType = mime, Size = staged.Size, Width = image.Width, Height = image.Height,
                 OriginalName = SafeName(fileName), CreatedAt = clock.GetUtcNow(),
             };
-            await quota.SettleAsync(me, file, ct);
+            if (!await quota.SettleAsync(me, file, ct))
+            {
+                // Request cùng Id đã công bố trước: không ghi lần hai; finally hoàn giữ chỗ (tệp đã chép trùng đường dẫn thì không xoá)
+                log.LogInformation("upload.same_id_settled_elsewhere file={File}", id);
+                return await FindExistingAsync(me, id, CancellationToken.None)
+                       ?? throw new LimitException(ErrorCodes.UploadInProgress, "Ảnh này đang được tải lên, vui lòng thử lại sau giây lát", 429, "file", retryAfterSeconds: 2);
+            }
             published = true;
             return FileService.ToDto(file);
         }
@@ -105,7 +113,11 @@ public sealed class ImageUploadService(
                 catch (Exception ex) { log.LogError(ex, "Không hoàn được giữ chỗ upload {File} (bảo trì sẽ hoàn khi quá hạn)", id); }
                 if (savedPath is not null)
                 {
-                    try { await storage.DeleteAsync(savedPath, CancellationToken.None); }
+                    try
+                    {
+                        if (!await quota.IsPathPublishedAsync(savedPath, CancellationToken.None))
+                            await storage.DeleteAsync(savedPath, CancellationToken.None);
+                    }
                     catch (Exception ex) { log.LogError(ex, "Không xoá được tệp chưa công bố {File}", id); }
                 }
             }

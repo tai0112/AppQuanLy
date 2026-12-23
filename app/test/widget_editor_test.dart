@@ -320,12 +320,16 @@ void main() {
     expect(previewButtons(t), hasLength(4));
 
     // Giao diện: cỡ chữ lớn + màu nhấn (preview vẽ lại, không ghi kho)
+    // Danh sách chỉnh dựng lười: từ de7e3bc (bảng chọn thao tác rộng) khối nút cao hơn ⇒ cuộn tới mục trước khi chạm
+    final list = find.descendant(of: find.byKey(const Key('we-list')), matching: find.byType(Scrollable)).first;
     for (final k in ['we-font', 'we-accent-sky']) {
+      await t.scrollUntilVisible(find.byKey(Key(k)), 200, scrollable: list);
       await t.ensureVisible(find.byKey(Key(k)));
       await settle(t);
     }
     await t.tap(find.descendant(of: find.byKey(const Key('we-font')), matching: find.text('Lớn')));
     await settle(t);
+    await t.scrollUntilVisible(find.byKey(const Key('we-accent-sky')), 200, scrollable: list);
     await t.tap(find.byKey(const Key('we-accent-sky')));
     await settle(t);
     expect(st(t).cfg.style.font, WidgetFontScale.large);
