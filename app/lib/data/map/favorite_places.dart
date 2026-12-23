@@ -1,10 +1,15 @@
-// Danh bạ nơi quen (Map V2a) — CHỈ LƯU TRÊN MÁY NÀY, theo chủ sở hữu (id tài khoản hoặc hồ sơ khách 'guest').
-// Chưa đồng bộ giữa các thiết bị (V2b). Đăng xuất xoá dữ liệu trên máy (LocalStore.wipe) → nơi quen của phiên đó cũng mất,
-// giống cấu hình báo cáo. Không gửi gì lên máy chủ / dịch vụ bản đồ.
+// Danh bạ nơi quen (Map V2a → V2b), theo chủ sở hữu (id tài khoản hoặc hồ sơ khách 'guest').
+// - Tài khoản (V2b): mỗi nơi quen là một bản ghi `favoritePlaces` trong LocalStore → đồng bộ qua /sync như dữ liệu khác
+//   (mẫu ghi nhanh nhúng trong `templatesJson`). Đăng xuất xoá bản trên máy; máy khác kéo về theo tài khoản.
+// - Khách: vẫn CHỈ trên máy này (meta `map.places.v1.guest`), không bao giờ tự chép sang tài khoản khi đăng nhập.
+// - Dữ liệu V2a của tài khoản (meta `map.places.v1.<userId>`) được nhập vào bản ghi đồng bộ ĐÚNG MỘT LẦN (cờ
+//   `map.places.imported.<userId>`), chỉ khi đúng tài khoản đang đăng nhập; meta cũ giữ nguyên để quay lui về bản V2a vẫn đọc được.
 //
 // Quy ước:
 // - ID ổn định (UUID v7), KHÔNG dùng tên làm khoá → hai chi nhánh cùng tên là hai bản ghi độc lập.
-// - Xoá = xoá mềm (deletedAt), giữ bia mộ cho V2b; giao dịch KHÔNG bị đụng tới (giao dịch giữ bản chụp tên + toạ độ lúc lưu).
+// - Xoá = xoá mềm (deletedAt); giao dịch KHÔNG bị đụng tới (giao dịch giữ bản chụp tên + toạ độ lúc lưu).
+// - `revision` do máy chủ quản lý (xem SyncService.Places.cs): sửa trên máy gửi kèm phiên bản máy đang biết; máy khác đã sửa / xoá
+//   trước → máy chủ từ chối "conflict", máy này lấy bản máy chủ (ghi lại tên nơi bị thay để báo người dùng).
 // - Giữ khoá lạ của bản mới hơn khi bản cũ đọc / ghi lại.
 import 'dart:convert';
 
@@ -59,6 +64,7 @@ class FavoritePlace {
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.revision = 0,
     this.extra = const {},
   }) : radiusM = clampRadius(radiusM);
 
@@ -93,6 +99,9 @@ class FavoritePlace {
   final DateTime createdAt, updatedAt;
   final DateTime? deletedAt;
 
+  /// Phiên bản máy chủ mà máy này biết (V2b). 0 = chưa từng lên máy chủ / dữ liệu khách.
+  final int revision;
+
   /// Khoá lạ (bản mới hơn thêm) — giữ nguyên khi ghi lại.
   final Map<String, dynamic> extra;
 
@@ -123,6 +132,7 @@ class FavoritePlace {
     List<QuickTemplate>? templates,
     DateTime? updatedAt,
     DateTime? Function()? deletedAt,
+    int? revision,
   }) => FavoritePlace(
     id: id,
     name: name ?? this.name,
@@ -139,6 +149,7 @@ class FavoritePlace {
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt != null ? deletedAt() : this.deletedAt,
+    revision: revision ?? this.revision,
     extra: extra,
   );
 
@@ -161,6 +172,38 @@ class FavoritePlace {
     'deletedAt': deletedAt?.toUtc().toIso8601String(),
   };
 
+  /// Bản ghi đồng bộ (`favoritePlaces`, V2b): danh sách lưu dạng chuỗi JSON (`aliasesJson`, `templatesJson`) như các bảng khác.
+  /// Mọi trường đều có mặt (kể cả null) để LocalStore.put không giữ lại giá trị cũ.
+  Map<String, dynamic> toRecord() => {
+    ...extra,
+    'id': id,
+    'name': name,
+    'lat': lat,
+    'lng': lng,
+    'radiusM': radiusM,
+    'icon': icon,
+    'color': color,
+    'categoryId': categoryId,
+    'sensitive': sensitive,
+    'starred': starred,
+    'aliasesJson': jsonEncode(aliases),
+    'templatesJson': jsonEncode([for (final t in templates) t.toJson()]),
+    'revision': revision,
+    'createdAt': createdAt.toUtc().toIso8601String(),
+    'deletedAt': deletedAt?.toUtc().toIso8601String(),
+  };
+
+  static List<Object?> _list(Object? arr, Object? str) {
+    if (arr is List) return arr;
+    if (str is String && str.isNotEmpty) {
+      try {
+        final v = jsonDecode(str);
+        if (v is List) return v;
+      } catch (_) {}
+    }
+    return const [];
+  }
+
   static const _known = {
     'id',
     'name',
@@ -177,6 +220,9 @@ class FavoritePlace {
     'createdAt',
     'updatedAt',
     'deletedAt',
+    'aliasesJson',
+    'templatesJson',
+    'revision',
   };
 
   /// Đọc một bản ghi; dữ liệu hỏng (thiếu id / tên) → null. Toạ độ lỗi → bỏ toạ độ (không thành 0).
@@ -198,11 +244,12 @@ class FavoritePlace {
       categoryId: j['categoryId'] is String ? j['categoryId'] as String : null,
       sensitive: j['sensitive'] == true,
       starred: j['starred'] == true,
-      aliases: j['aliases'] is List ? (j['aliases'] as List).whereType<String>().toList() : const [],
-      templates: [if (j['templates'] is List) ...(j['templates'] as List).map(QuickTemplate.fromJson).whereType<QuickTemplate>().take(maxTemplates)],
+      aliases: _list(j['aliases'], j['aliasesJson']).whereType<String>().toList(),
+      templates: _list(j['templates'], j['templatesJson']).map(QuickTemplate.fromJson).whereType<QuickTemplate>().take(maxTemplates).toList(),
       createdAt: created,
       updatedAt: dt(j['updatedAt']) ?? created,
       deletedAt: dt(j['deletedAt']),
+      revision: j['revision'] is num ? (j['revision'] as num).toInt() : 0,
       extra: {
         for (final e in j.entries)
           if (e.key is String && !_known.contains(e.key)) e.key as String: e.value,
@@ -211,15 +258,24 @@ class FavoritePlace {
   }
 }
 
-/// Đọc / ghi danh bạ nơi quen của MỘT chủ sở hữu trong meta máy. Khách = 'guest'. Không tự chép dữ liệu khách sang tài khoản.
+/// Đọc / ghi danh bạ nơi quen của MỘT chủ sở hữu. Tài khoản → bản ghi đồng bộ `favoritePlaces`; khách ('guest') → meta máy.
+/// Không tự chép dữ liệu khách sang tài khoản.
 class FavoritePlacesRepo {
   FavoritePlacesRepo(this.store, String? owner) : owner = owner == null || owner.isEmpty ? 'guest' : owner;
   final LocalStore store;
   final String owner;
 
   static const version = 1;
+
+  /// Khoá meta V2a (khách vẫn dùng; tài khoản chỉ đọc một lần để nhập).
   static String keyOf(String owner) => 'map.places.v$version.$owner';
+
+  /// Cờ "đã nhập dữ liệu V2a của tài khoản này vào bản ghi đồng bộ".
+  static String importedKeyOf(String owner) => 'map.places.imported.$owner';
   String get _key => keyOf(owner);
+
+  /// Đồng bộ theo tài khoản (false = hồ sơ khách, chỉ trên máy).
+  bool get synced => owner != 'guest';
 
   /// Đồng hồ (test thay được).
   DateTime Function() clock = DateTime.now;
@@ -237,14 +293,30 @@ class FavoritePlacesRepo {
     return {'v': version};
   }
 
+  /// Bản ghi đồng bộ thuộc chủ sở hữu này (tạo trên máy: `_owner`; kéo về: `userId`).
+  bool _mine(Map<String, dynamic> r) {
+    final o = r['_owner'] ?? r['userId'];
+    return o == null ? store.meta('lastUserId') == owner : o == owner;
+  }
+
   /// Mọi nơi quen (mặc định bỏ bản đã xoá), yêu thích trước rồi mới cập nhật gần nhất.
   List<FavoritePlace> all({bool includeDeleted = false}) {
-    final raw = _raw()['items'];
-    final out = [
-      if (raw is List)
-        for (final j in raw)
-          if (FavoritePlace.fromJson(j) case final p? when includeDeleted || !p.deleted) p,
-    ];
+    final List<FavoritePlace> out;
+    if (synced) {
+      importLegacy(store, owner);
+      out = [
+        for (final r in store.all(E.favoritePlaces, includeDeleted: true))
+          if (_mine(r))
+            if (FavoritePlace.fromJson(r) case final p? when includeDeleted || !p.deleted) p,
+      ];
+    } else {
+      final raw = _raw()['items'];
+      out = [
+        if (raw is List)
+          for (final j in raw)
+            if (FavoritePlace.fromJson(j) case final p? when includeDeleted || !p.deleted) p,
+      ];
+    }
     out.sort((a, b) => a.starred != b.starred ? (a.starred ? -1 : 1) : b.updatedAt.compareTo(a.updatedAt));
     return out;
   }
@@ -262,6 +334,25 @@ class FavoritePlacesRepo {
       }),
     );
   }
+
+  /// Ghi một nơi quen: tài khoản → bản ghi đồng bộ (chờ đẩy lên); khách → meta.
+  void _store(FavoritePlace p) {
+    if (synced) {
+      store.put(E.favoritePlaces, {...p.toRecord(), '_owner': owner});
+      return;
+    }
+    final items = all(includeDeleted: true);
+    final i = items.indexWhere((x) => x.id == p.id);
+    if (i < 0) {
+      items.add(p);
+    } else {
+      items[i] = p;
+    }
+    _write(items);
+  }
+
+  /// Phiên bản máy chủ máy này đang biết cho [id] (sửa từ bản chụp cũ trên màn hình vẫn gửi đúng phiên bản mới nhất của máy).
+  int _knownRevision(FavoritePlace p) => synced ? ((store.getAny(E.favoritePlaces, p.id)?['revision'] as num?)?.toInt() ?? p.revision) : p.revision;
 
   /// Tạo nơi quen mới với ID mới.
   FavoritePlace create({
@@ -296,33 +387,55 @@ class FavoritePlacesRepo {
       createdAt: now,
       updatedAt: now,
     );
-    _write([...all(includeDeleted: true), p]);
+    _store(p);
     return p;
   }
 
   /// Ghi đè theo ID (đổi tên / toạ độ / mẫu…). Không có ID trong danh bạ → thêm.
   FavoritePlace save(FavoritePlace p) {
-    final n = p.copyWith(updatedAt: clock());
-    final items = all(includeDeleted: true);
-    final i = items.indexWhere((x) => x.id == p.id);
-    if (i < 0) {
-      items.add(n);
-    } else {
-      items[i] = n;
-    }
-    _write(items);
+    final n = p.copyWith(updatedAt: clock(), revision: _knownRevision(p));
+    _store(n);
     return n;
   }
 
   /// Xoá mềm: ẩn khỏi danh bạ, bỏ mẫu ghi nhanh; GIAO DỊCH và lịch sử địa điểm giữ nguyên.
   void remove(String id) {
-    final items = all(includeDeleted: true);
-    final i = items.indexWhere((x) => x.id == id);
-    if (i < 0) return;
+    final cur = all(includeDeleted: true).where((x) => x.id == id).firstOrNull;
+    if (cur == null) return;
     final now = clock();
-    items[i] = items[i].copyWith(deletedAt: () => now, updatedAt: now, templates: const []);
-    _write(items);
+    _store(cur.copyWith(deletedAt: () => now, updatedAt: now, templates: const [], revision: _knownRevision(cur)));
   }
+
+  /// Nhập danh bạ V2a (meta `map.places.v1.<owner>`) của tài khoản [owner] vào bản ghi đồng bộ — ĐÚNG MỘT LẦN, chỉ khi [owner]
+  /// là tài khoản đang đăng nhập trên máy (`lastUserId`). Không bao giờ nhập dữ liệu khách. Bỏ qua nơi đã xoá và ID đã có.
+  /// Không báo thay đổi (an toàn khi gọi trong lúc dựng giao diện); lượt đồng bộ kế tiếp đẩy lên. Trả về số nơi đã nhập.
+  static int importLegacy(LocalStore store, String? owner) {
+    if (owner == null || owner.isEmpty || owner == 'guest' || store.meta('lastUserId') != owner) return 0;
+    final raw = store.meta(keyOf(owner));
+    if (raw == null || store.meta(importedKeyOf(owner)) != null) return 0;
+    var n = 0;
+    try {
+      final m = jsonDecode(raw);
+      final items = m is Map ? m['items'] : null;
+      if (items is List) {
+        for (final j in items) {
+          final p = FavoritePlace.fromJson(j);
+          if (p == null || p.deleted || store.getAny(E.favoritePlaces, p.id) != null) continue;
+          store.put(E.favoritePlaces, {...p.copyWith(revision: 0).toRecord(), '_owner': owner}, notify: false);
+          n++;
+        }
+      }
+    } catch (_) {
+      store.setMeta('${keyOf(owner)}.bak', raw); // hỏng: giữ bản sao, không nhập gì
+    }
+    store.setMeta(importedKeyOf(owner), DateTime.now().toUtc().toIso8601String());
+    return n;
+  }
+
+  /// Tên các nơi quen mà thay đổi trên máy này bị thay bằng bản mới hơn từ máy khác (xung đột đồng bộ), mới nhất trước.
+  List<String> conflicts() => [for (final c in (jsonDecode(store.meta(LocalStore.placeConflictsKey) ?? '[]') as List).whereType<Map>()) '${c['name'] ?? ''}'];
+
+  void clearConflicts() => store.setMeta(LocalStore.placeConflictsKey, null);
 }
 
 /// Bộ lọc danh bạ.

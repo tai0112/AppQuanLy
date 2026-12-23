@@ -1,7 +1,7 @@
 // Bản đồ chi tiêu: Thống kê → Chi theo địa điểm → "Xem bản đồ".
 // Số liệu lấy nguyên từ ReportEngine.locations (cùng bộ lọc, quy đổi, nhóm 100 m, txnIds) — bản đồ chỉ là cách hiển thị.
 // Không xin GPS, không gửi tiền / tên / toạ độ giao dịch tới dịch vụ bản đồ: ghim, số tiền và lớp nhiệt vẽ trên máy.
-// Map V2a: lớp ghim tiền / icon danh mục / ảnh hoá đơn (chỉ ảnh đã có trên máy, thu nhỏ), nơi quen (chỉ trên máy), tìm kiếm nổi,
+// Map V2a: lớp ghim tiền / icon danh mục / ảnh hoá đơn (chỉ ảnh đã có trên máy, thu nhỏ), nơi quen (V2b: đồng bộ theo tài khoản), tìm kiếm nổi,
 // nhấn giữ để ghi tại điểm (có mục menu tương đương), bảng dưới ba mức, chế độ riêng tư (ẩn số tiền → che tiền, nhiệt, ảnh,
 // tên nhạy cảm và nhãn trợ năng).
 import 'dart:math' as math;
@@ -77,12 +77,15 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
   String? selectedKey;
   List<String>? selectedCluster;
 
-  /// Nơi quen đang xem (V2a, chỉ trên máy).
+  /// Nơi quen đang xem (V2a; V2b đồng bộ theo tài khoản).
   String? selectedPlaceId;
   MapSheetLevel level = MapSheetLevel.summary;
   PinLayer layer = PinLayer.money;
   bool showPlaces = true;
   late List<FavoritePlace> places = placesRepoOf(ref).all();
+
+  /// Phiên bản bảng nơi quen lúc đọc — đổi (kéo đồng bộ từ máy khác) thì đọc lại danh bạ, không đọc lại mỗi khung hình.
+  int? _placesVer;
 
   // Hình ghim theo (model, lớp) — không tính lại khi kéo / phóng.
   SpendMapModel? _lookModel;
@@ -238,6 +241,11 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
     final e = ReportEngine(f, owner: owner);
     final model = SpendMapModel.from(e.locations(q));
     final store = ref.read(storeProvider);
+    final placesVer = store.entityVersion(E.favoritePlaces);
+    if (_placesVer != placesVer) {
+      if (_placesVer != null) places = placesRepoOf(ref).all();
+      _placesVer = placesVer;
+    }
     final tilesWanted = MapTileConfig.enabled(store);
     if (hide && mode == SpendMapMode.heat) mode = SpendMapMode.pins;
     final hasMap = !model.isEmpty || _placePts.isNotEmpty;
@@ -308,7 +316,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(value: 'places', child: Text('Nơi quen (chỉ trên máy này)')),
+              const PopupMenuItem(value: 'places', child: Text('Nơi quen')),
               if (_mapReady && effectiveMode != SpendMapMode.list) ...[
                 const PopupMenuItem(value: 'addCenter', child: Text('Thêm khoản chi tại tâm bản đồ')),
                 const PopupMenuItem(value: 'saveCenter', child: Text('Lưu tâm bản đồ làm nơi quen')),
@@ -975,7 +983,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
     final saved = await showFavoriteEditor(context, ref, name: name, lat: p.latitude, lng: p.longitude, alias: name, categoryId: categoryId);
     if (saved == null || !mounted) return;
     _reloadPlaces();
-    showToast(context, 'Đã lưu nơi quen "${saved.name}" trên máy này');
+    showToast(context, 'Đã lưu nơi quen "${saved.name}"');
     _select(place: saved.id);
   }
 
@@ -1019,7 +1027,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                 key: const ValueKey('lp-save'),
                 leading: const Icon(Icons.bookmark_add_rounded),
                 title: const Text('Lưu nơi quen tại đây'),
-                subtitle: const Text('Chỉ lưu trên máy này'),
+                subtitle: Text(placesScope(ref)),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   _savePlaceAt(p);
@@ -1290,7 +1298,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
                       );
                       if (saved == null || !mounted) return;
                       _reloadPlaces();
-                      showToast(context, 'Đã lưu nơi quen "${saved.name}" trên máy này');
+                      showToast(context, 'Đã lưu nơi quen "${saved.name}"');
                       _select(place: saved.id);
                     },
                     icon: const Icon(Icons.bookmark_add_outlined, size: 18),

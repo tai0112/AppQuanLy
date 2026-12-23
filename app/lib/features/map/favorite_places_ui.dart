@@ -1,6 +1,6 @@
-// Giao diện nơi quen + ghi nhanh (Map V2a): sửa nơi quen, danh bạ (tìm bỏ dấu, lọc), bảng nơi quen (tổng tháng, mức thường
+// Giao diện nơi quen + ghi nhanh (Map V2a/V2b): sửa nơi quen, danh bạ (tìm bỏ dấu, lọc), bảng nơi quen (tổng tháng, mức thường
 // chi, "Như lần trước", tối đa 3 mẫu, "Số khác"), thẻ gợi ý nơi quen trong form giao dịch.
-// CHỈ LƯU TRÊN MÁY NÀY (theo tài khoản / hồ sơ khách) cho tới V2b — luôn ghi rõ trên giao diện.
+// V2b: tài khoản đồng bộ nơi quen + mẫu ghi nhanh giữa các máy; hồ sơ khách vẫn chỉ trên máy — ghi rõ phạm vi trên giao diện.
 // Không mở menu cấp cao mới: vào từ bản đồ chi tiêu (ghim, nhấn giữ, menu ⋮) và form giao dịch.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,8 +18,10 @@ import '../../data/models.dart';
 import '../../providers.dart';
 import '../transactions.dart';
 
-/// Ghi chú phạm vi V2a — hiện ở mọi nơi tạo / xem nơi quen.
-const kPlacesLocalOnly = 'Chỉ lưu trên máy này cho tài khoản (hoặc hồ sơ khách) đang dùng — chưa đồng bộ sang máy khác; đăng xuất sẽ xoá.';
+/// Ghi chú phạm vi — hiện ở mọi nơi tạo / xem nơi quen.
+const kPlacesSynced = 'Đồng bộ theo tài khoản giữa các máy đã đăng nhập.';
+const kPlacesGuest = 'Hồ sơ khách: chỉ lưu trên máy này, không tự chép sang tài khoản khi đăng nhập.';
+String placesScope(WidgetRef ref) => ref.read(sessionProvider).userId == null ? kPlacesGuest : kPlacesSynced;
 
 FavoritePlacesRepo placesRepoOf(WidgetRef ref) => FavoritePlacesRepo(ref.read(storeProvider), ref.read(sessionProvider).userId);
 
@@ -238,7 +240,7 @@ class PlaceQuickPanel extends ConsumerWidget {
             ),
           ],
         ),
-        Text(kPlacesLocalOnly, style: muted.copyWith(fontSize: 11)),
+        Text(placesScope(ref), style: muted.copyWith(fontSize: 11)),
       ],
     );
   }
@@ -330,6 +332,7 @@ Future<void> showFavoritesDirectory(
   final f = ref.read(financeProvider);
   final repo = placesRepoOf(ref);
   var all = repo.all();
+  var conflicts = repo.synced ? repo.conflicts() : const <String>[];
   final hist = placeHistory(f, all);
   final lastUsed = <String, DateTime>{
     for (final e in hist.entries)
@@ -366,7 +369,32 @@ Future<void> showFavoritesDirectory(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
               children: [
                 const Text('Nơi quen', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                Text(kPlacesLocalOnly, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                Text(placesScope(ref), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                if (conflicts.isNotEmpty)
+                  Container(
+                    key: const ValueKey('places-conflicts'),
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                    decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(12)),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Đã lấy bản mới hơn từ máy khác cho: ${conflicts.toSet().take(3).join(', ')}'
+                            '${conflicts.toSet().length > 3 ? '…' : ''}. Thay đổi cùng lúc trên máy này không được lưu.',
+                            style: TextStyle(fontSize: 12, color: scheme.onSecondaryContainer),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => setSheet(() {
+                            repo.clearConflicts();
+                            conflicts = const [];
+                          }),
+                          child: const Text('Đã hiểu'),
+                        ),
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 TextField(
                   key: const ValueKey('places-search'),
@@ -513,7 +541,7 @@ Future<FavoritePlace?> showFavoriteEditor(
           ),
           children: [
             Text(place == null ? 'Lưu nơi quen' : 'Sửa nơi quen', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            Text(kPlacesLocalOnly, style: muted),
+            Text(placesScope(ref), style: muted),
             const SizedBox(height: 10),
             TextField(
               key: const ValueKey('place-name-field'),

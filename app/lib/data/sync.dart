@@ -11,6 +11,7 @@ import 'api.dart';
 import 'limits.dart';
 import 'local_store.dart';
 import 'logic.dart';
+import 'map/favorite_places.dart';
 import 'models.dart' show AttachmentOwner;
 import 'post_draft.dart';
 import 'seed.dart';
@@ -36,6 +37,9 @@ class SyncEngine extends ChangeNotifier {
   String? lastError;
   DateTime? lastSyncedAt;
   bool _running = false;
+
+  /// Bảng mới máy chủ chưa biết (bị từ chối "unknown_entity") — không gửi lại trong phiên này. Xem [E.optional].
+  final _unsupported = <String>{};
 
   /// Yêu cầu đến lúc đang bận → gộp thành tối đa MỘT lượt kế tiếp. Lượt đó chỉ là "thủ công" nếu thật sự có yêu cầu thủ công đang chờ;
   /// forceFull gộp riêng bằng OR. Đọc rồi xoá ngay trước khi chạy.
@@ -134,6 +138,7 @@ class SyncEngine extends ChangeNotifier {
 
   /// Đổi phiên người dùng (đăng nhập tài khoản khác / đăng xuất / xoá tài khoản): bỏ các lượt đang chờ của phiên cũ.
   void resetSession() {
+    _unsupported.clear();
     _debounce?.cancel();
     _clearQueued();
     _cancelRetry();
@@ -256,7 +261,10 @@ class SyncEngine extends ChangeNotifier {
   /// Số thay đổi chờ đồng bộ (không tính dữ liệu chu kỳ khi người dùng tắt đồng bộ chu kỳ).
   int get pending {
     final cycleOk = _cycleSyncEnabled;
-    return store.dirtyCount(includeCycle: cycleOk) + store.pendingUploads().length + store.outbox().where((o) => o.kind != 'message_failed').length;
+    return store.dirtyCount(includeCycle: cycleOk) -
+        store.dirtyCountOf(_unsupported) +
+        store.pendingUploads().length +
+        store.outbox().where((o) => o.kind != 'message_failed').length;
   }
 
   /// Đang có lượt đồng bộ chạy.
@@ -286,6 +294,8 @@ class SyncEngine extends ChangeNotifier {
     _setState(SyncState.syncing);
     try {
       runDueRecurringRules(store);
+      // Map V2b: danh bạ nơi quen V2a của tài khoản đang đăng nhập → bản ghi đồng bộ (một lần; không bao giờ lấy dữ liệu khách).
+      FavoritePlacesRepo.importLegacy(store, store.meta('lastUserId'));
       await _uploadFiles(retryFailed: manual, respectBackoff: !manual);
       await _push();
       await _sendOutbox(respectBackoff: !manual);
@@ -704,11 +714,18 @@ class SyncEngine extends ChangeNotifier {
     final cycleOk = _cycleSyncEnabled;
     final dirty = store
         .dirtyRecords()
-        .where((r) => (cycleOk || !r.entity.startsWith('cycle')) && !(r.entity == E.attachments && _holdBackAttachment(r.data)))
+        .where(
+          (r) => (cycleOk || !r.entity.startsWith('cycle')) && !(r.entity == E.attachments && _holdBackAttachment(r.data)) && !_unsupported.contains(r.entity),
+        )
         .toList();
     // Chụp phiên bản sửa CÙNG lúc với nội dung sẽ gửi (không có await ở giữa): người dùng sửa tiếp trong lúc request đang bay
     // thì phiên bản đổi → phản hồi không bỏ cờ chờ đồng bộ của bản mới (không mất thay đổi).
     final seqs = {for (final r in dirty) '${r.entity}|${r.data['id']}': store.editSeq(r.entity, r.data['id'] as String)};
+    // Phiên bản máy chủ gửi kèm (nơi quen) — chụp cùng lúc với nội dung gửi đi.
+    final revs = {
+      for (final r in dirty)
+        if (E.deviceRevisioned.contains(r.entity)) '${r.entity}|${r.data['id']}': (r.data['revision'] as num?)?.toInt() ?? 0,
+    };
     // Bản ghi cùng nghiệp vụ tiền (operationId) phải tới server trong CÙNG một lần đẩy → tách riêng, đẩy sau các bản ghi thường
     // (tài khoản / danh mục / hũ mới tạo offline đã có trên server trước).
     String? opOf(({String entity, Map<String, dynamic> data}) r) =>
@@ -747,7 +764,11 @@ class SyncEngine extends ChangeNotifier {
       final accepted = (res['accepted'] as List?)?.map((x) => x.toString()).toSet() ?? <String>{};
       for (final r in chunk) {
         if (skipPre && r.entity == E.savingsJars && preCreated.contains(r.data['id'])) continue;
-        if (accepted.contains(r.data['id'])) store.markSynced(r.entity, r.data['id'] as String, seq: seqs['${r.entity}|${r.data['id']}']);
+        if (accepted.contains(r.data['id'])) {
+          // Máy chủ tăng phiên bản khi nhận (nơi quen): cập nhật bản máy trước khi bỏ cờ, kể cả khi người dùng đã sửa tiếp.
+          if (E.deviceRevisioned.contains(r.entity)) store.acceptRevision(r.entity, r.data['id'] as String, revs['${r.entity}|${r.data['id']}'] ?? 0);
+          store.markSynced(r.entity, r.data['id'] as String, seq: seqs['${r.entity}|${r.data['id']}']);
+        }
       }
       final rejList = res['rejected'] as List?;
       if (rejList != null) {
@@ -755,6 +776,8 @@ class SyncEngine extends ChangeNotifier {
           if (raw is Map) {
             final rej = Map<String, dynamic>.from(raw);
             if (skipPre && rej['entity'] == E.savingsJars && preCreated.contains(rej['id'])) continue;
+            // Máy chủ cũ chưa có bảng mới → thôi gửi bảng đó trong phiên này (bản ghi vẫn chờ, không mất).
+            if (rej['reason'] == 'unknown_entity' && E.optional.contains(rej['entity'])) _unsupported.add(rej['entity'] as String);
             store.markRejected(rej['entity'] as String, rej['id'] as String, rej['reason'] as String, seq: seqs['${rej['entity']}|${rej['id']}']);
           }
         }

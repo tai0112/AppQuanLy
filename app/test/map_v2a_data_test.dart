@@ -52,7 +52,7 @@ void main() {
   const branch1 = (lat: 21.02850, lng: 105.85420), branch2 = (lat: 21.04650, lng: 105.85420);
   const shopA = (lat: 21.03000, lng: 105.80000), shopB = (lat: 21.03027, lng: 105.80000);
 
-  group('Danh bạ nơi quen (chỉ trên máy)', () {
+  group('Danh bạ nơi quen (tài khoản: bản ghi đồng bộ; khách: chỉ trên máy)', () {
     test('ID ổn định, hai chi nhánh trùng tên lưu độc lập, bán kính kẹp 20–300', () {
       final repo = FavoritePlacesRepo(store, 'u1');
       final a = repo.create(name: 'Cà phê Thử', lat: branch1.lat, lng: branch1.lng);
@@ -76,9 +76,9 @@ void main() {
       expect(store.meta(FavoritePlacesRepo.keyOf('guest')), isNotNull);
     });
 
-    test('giữ khoá lạ của bản mới hơn; JSON hỏng → sao lưu, bắt đầu rỗng; toạ độ lỗi không thành 0', () {
+    test('khách (meta): giữ khoá lạ của bản mới hơn; JSON hỏng → sao lưu, bắt đầu rỗng; toạ độ lỗi không thành 0', () {
       store.setMeta(
-        FavoritePlacesRepo.keyOf('u1'),
+        FavoritePlacesRepo.keyOf('guest'),
         jsonEncode({
           'v': 1,
           'future': 'x',
@@ -88,16 +88,44 @@ void main() {
           ],
         }),
       );
-      final repo = FavoritePlacesRepo(store, 'u1');
+      final repo = FavoritePlacesRepo(store, null);
       final p = repo.all().single;
       expect(p.hasCoord, isFalse);
       repo.save(p.copyWith(starred: true));
-      final raw = jsonDecode(store.meta(FavoritePlacesRepo.keyOf('u1'))!) as Map;
+      final raw = jsonDecode(store.meta(FavoritePlacesRepo.keyOf('guest'))!) as Map;
       expect(raw['future'], 'x');
       expect((raw['items'] as List).single['syncVersion'], 7);
-      store.setMeta(FavoritePlacesRepo.keyOf('u1'), '{bad');
-      expect(FavoritePlacesRepo(store, 'u1').all(), isEmpty);
-      expect(store.meta('${FavoritePlacesRepo.keyOf('u1')}.bak'), '{bad');
+      store.setMeta(FavoritePlacesRepo.keyOf('guest'), '{bad');
+      expect(FavoritePlacesRepo(store, null).all(), isEmpty);
+      expect(store.meta('${FavoritePlacesRepo.keyOf('guest')}.bak'), '{bad');
+    });
+
+    test('tài khoản (bản ghi đồng bộ): giữ khoá lạ, toạ độ lỗi không thành 0, mẫu / bí danh lưu dạng chuỗi JSON', () {
+      store.applyRemote(E.favoritePlaces, {
+        'id': 'p2',
+        'userId': 'u1',
+        'name': 'Từ máy chủ',
+        'lat': 'abc',
+        'lng': 106,
+        'futureField': 'x',
+        'revision': 4,
+        'aliasesJson': '["Tên cũ"]',
+        'templatesJson': '[{"id":"t","amount":35000,"currencyCode":"VND"}]',
+        'createdAt': '2026-12-01T00:00:00Z',
+      });
+      final repo = FavoritePlacesRepo(store, 'u1');
+      final p = repo.all().single;
+      expect(p.hasCoord, isFalse);
+      expect(p.revision, 4);
+      expect(p.aliases, ['Tên cũ']);
+      expect(p.templates.single.amount, 35000);
+      repo.save(p.copyWith(starred: true));
+      final rec = store.get(E.favoritePlaces, 'p2')!;
+      expect(rec['futureField'], 'x');
+      expect(rec['revision'], 4, reason: 'thiết bị không tự tăng phiên bản');
+      expect(rec['templatesJson'], isA<String>());
+      expect(store.isDirty(E.favoritePlaces, 'p2'), isTrue);
+      expect(FavoritePlacesRepo(store, 'u2').all(), isEmpty, reason: 'bản ghi của u1 không hiện cho u2');
     });
 
     test('xoá nơi quen: ẩn khỏi danh bạ, giữ bia mộ, KHÔNG đụng giao dịch và lịch sử địa điểm', () {

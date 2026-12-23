@@ -17,7 +17,7 @@ import 'favorite_places_ui.dart';
 import 'map_base.dart';
 
 /// Kết quả chọn: [name] luôn có (tên nhập / tên đã lưu / nhãn toạ độ); [lat]/[lng] null = chỉ có tên.
-/// [placeId] = đã chọn một nơi quen (V2a, chỉ trên máy) và giữ nguyên tên của nơi đó.
+/// [placeId] = đã chọn một nơi quen (đồng bộ theo tài khoản; khách: chỉ trên máy) và giữ nguyên tên của nơi đó.
 class PickedLocation {
   const PickedLocation(this.name, this.lat, this.lng, {this.placeId});
   final String name;
@@ -60,7 +60,7 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
   int _gen = 0;
   late final List<SavedPlace> places = savedPlaces(ref.read(financeProvider).transactions);
 
-  /// Nơi quen (V2a, chỉ trên máy) của tài khoản / khách đang dùng — tìm được cả khi mất GPS.
+  /// Nơi quen (đồng bộ theo tài khoản; khách: chỉ trên máy) của tài khoản / khách đang dùng — tìm được cả khi mất GPS.
   late final List<FavoritePlace> favorites = placesRepoOf(ref).all();
   FavoritePlace? _fav;
 
@@ -195,7 +195,7 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
                             dense: true,
                             leading: Icon(placeIconOf(p.icon), color: placeColorOf(p, scheme)),
                             title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text('Nơi quen${p.hasCoord ? '' : ' · chưa có toạ độ'} · chỉ trên máy này'),
+                            subtitle: Text('Nơi quen${p.hasCoord ? '' : ' · chưa có toạ độ'}'),
                             trailing: p.starred ? Icon(Icons.star_rounded, size: 18, color: scheme.primary) : null,
                             onTap: () => _useFavorite(p),
                           ),

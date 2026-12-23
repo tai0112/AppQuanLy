@@ -4756,7 +4756,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                     ],
                   ),
                 ),
-              // Map V2a: gợi ý nơi quen (chạm mới dùng) và mẫu ghi nhanh của nơi quen đang chọn — chỉ lưu trên máy này.
+              // Map V2a/V2b: gợi ý nơi quen (chạm mới dùng) và mẫu ghi nhanh của nơi quen đang chọn (đồng bộ theo tài khoản).
               if (type == TxType.expense)
                 AnimatedSize(
                   duration: Motion.d(context, const Duration(milliseconds: 250)),

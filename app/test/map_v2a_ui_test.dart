@@ -180,7 +180,7 @@ void main() {
     return templates.isEmpty ? x : repo.save(x.copyWith(templates: templates));
   }
 
-  testWidgets('ghim → "Lưu địa điểm" → nơi quen chỉ trên máy; ghim nơi quen hiện, danh bạ tìm bỏ dấu', (t) async {
+  testWidgets('ghim → "Lưu địa điểm" → nơi quen của khách chỉ trên máy; ghim nơi quen hiện, danh bạ tìm bỏ dấu', (t) async {
     setSize(t);
     tx(35000, lat: shopA.lat, lng: shopA.lng, name: 'Cà phê Thử', cat: drink);
     store.commit();
@@ -192,7 +192,7 @@ void main() {
     expect(find.byKey(const ValueKey('quick-last')), findsOneWidget, reason: '"Như lần trước" từ lịch sử ghim');
     await t.tap(find.byKey(const ValueKey('save-place')));
     await frames(t, 40);
-    expect(find.textContaining('Chỉ lưu trên máy này'), findsWidgets);
+    expect(find.textContaining('Hồ sơ khách: chỉ lưu trên máy này'), findsWidgets, reason: 'khách: vẫn chỉ trên máy (V2b chỉ đồng bộ tài khoản)');
     expect(t.widget<TextField>(find.byKey(const ValueKey('place-name-field'))).controller!.text, 'Cà phê Thử');
     await t.tap(find.byKey(const ValueKey('place-save')));
     await frames(t, 60);
@@ -206,7 +206,7 @@ void main() {
     // Danh bạ (menu ⋮) → tìm không dấu
     await t.tap(find.byTooltip('Tuỳ chọn bản đồ'));
     await frames(t, 20);
-    await t.tap(find.text('Nơi quen (chỉ trên máy này)'));
+    await t.tap(find.text('Nơi quen'));
     await frames(t, 40);
     await t.enterText(find.byKey(const ValueKey('places-search')), 'ca phe thu');
     await frames(t, 20);
@@ -394,6 +394,34 @@ void main() {
     await frames(t, 40);
     expect(find.byKey(ValueKey('fav:${p.id}')), findsNothing);
     expect(FavoritePlacesRepo(store, 'u2').all(), isEmpty, reason: 'không tự chép danh bạ khách sang tài khoản');
+    services.session.updateUser({'id': '', 'userName': ''});
+  });
+
+  testWidgets('V2b — tài khoản: danh bạ ghi "Đồng bộ theo tài khoản", báo nơi quen bị thay bằng bản máy khác, "Đã hiểu" xoá thông báo', (t) async {
+    setSize(t);
+    services.session.updateUser({'id': 'u2', 'userName': 'u2'});
+    store.setMeta('lastUserId', 'u2');
+    store.setMeta(
+      LocalStore.placeConflictsKey,
+      jsonEncode([
+        {'id': 'x', 'name': 'Quán A (Hồ Gươm)', 'at': '2026-12-23T00:00:00Z'},
+      ]),
+    );
+    await t.pumpWidget(app(page()));
+    await frames(t, 60);
+    await t.tap(find.byTooltip('Tuỳ chọn bản đồ'));
+    await frames(t, 20);
+    await t.tap(find.text('Nơi quen'));
+    await frames(t, 40);
+    expect(find.textContaining('Đồng bộ theo tài khoản'), findsWidgets);
+    expect(find.textContaining('chỉ lưu trên máy này'), findsNothing);
+    expect(find.byKey(const ValueKey('places-conflicts')), findsOneWidget);
+    expect(find.textContaining('Quán A (Hồ Gươm)'), findsOneWidget);
+    await t.tap(find.text('Đã hiểu'));
+    await frames(t, 20);
+    expect(find.byKey(const ValueKey('places-conflicts')), findsNothing);
+    expect(store.meta(LocalStore.placeConflictsKey), isNull);
+    store.setMeta('lastUserId', null);
     services.session.updateUser({'id': '', 'userName': ''});
   });
 

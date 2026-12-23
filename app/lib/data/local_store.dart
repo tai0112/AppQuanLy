@@ -54,6 +54,9 @@ class E {
   static const rentalBills = 'rentalBills';
   static const rentalAllocations = 'rentalAllocations';
 
+  /// Map V2b — nơi quen + mẫu ghi nhanh (đồng bộ theo tài khoản; hồ sơ khách vẫn chỉ trên máy, không qua bảng này).
+  static const favoritePlaces = 'favoritePlaces';
+
   /// Thứ tự đẩy lên server (bảng cha trước).
   static const pushOrder = [
     appSettings,
@@ -96,7 +99,15 @@ class E {
     rentalStatements,
     rentalBills,
     rentalAllocations,
+    favoritePlaces,
   ];
+
+  /// Bảng mới mà máy chủ CŨ có thể chưa biết: bị từ chối "unknown_entity" thì giữ nguyên chờ đồng bộ (không bỏ sau 5 lần),
+  /// không gửi lại trong phiên này và không tính là "còn thay đổi chờ gửi" khi đăng xuất.
+  static const optional = {favoritePlaces};
+
+  /// Bảng có phiên bản máy chủ "revision" tăng theo mỗi lần ghi từ thiết bị (xem SyncService.Places.cs).
+  static const deviceRevisioned = {favoritePlaces};
 
   /// Bảng nhà cho thuê (lỗi nghiệp vụ khi đồng bộ → giữ bản nháp, báo xung đột).
   static const rental = {
@@ -548,6 +559,21 @@ class LocalStore extends ChangeNotifier {
     final key = '$entity|$id';
     // Bị từ chối là bản CŨ; người dùng đã sửa tiếp → giữ bản mới để lần sau gửi lại, không áp lỗi của bản cũ.
     if (_changedSince(key, seq)) return;
+    // Máy chủ cũ chưa biết bảng mới (deploy API trước app): giữ nguyên bản chờ đồng bộ, không tính lần thử.
+    if (reason == 'unknown_entity' && E.optional.contains(entity)) return;
+    // Nơi quen đã bị máy khác sửa / xoá trước (phiên bản cũ hơn): lấy bản máy chủ, ghi lại tên để báo người dùng, kéo lại đầy đủ
+    // (bản máy chủ có thể nằm trước cursor đã lưu nếu lần kéo trước bị bỏ qua vì bản máy đang chờ đẩy).
+    if (entity == E.favoritePlaces && reason == 'conflict') {
+      final draft = _cache[entity]?[id];
+      _dirty.delete(key);
+      if (draft != null) _logPlaceConflict(draft);
+      _cache[entity]?.remove(id);
+      _bump(entity);
+      _records.delete(key);
+      setMeta('needFullPull', '1');
+      notifyListeners();
+      return;
+    }
     const debtErrors = {'overpayment', 'locked_has_payments', 'amount_below_paid', 'currency_mismatch', 'debt_deleted', 'invalid_date', 'invalid_due_date'};
     // Ảnh chứng từ công nợ bị từ chối: KHÔNG bỏ ảnh trên máy — gắn lỗi để người dùng thử lại / gỡ.
     if (entity == E.attachments && debtPhotoRejections.contains(reason)) {
@@ -636,6 +662,41 @@ class LocalStore extends ChangeNotifier {
     } else {
       _dirty.put(key, tries);
     }
+  }
+
+  /// Danh sách nơi quen có thay đổi trên máy bị thay bằng bản mới hơn từ máy khác (tối đa 20 mục mới nhất).
+  static const placeConflictsKey = 'map.places.conflicts';
+
+  void _logPlaceConflict(Map<String, dynamic> draft) {
+    List list;
+    try {
+      list = jsonDecode(meta(placeConflictsKey) ?? '[]') as List;
+    } catch (_) {
+      list = [];
+    }
+    list.insert(0, {'id': draft['id'], 'name': draft['name'], 'at': DateTime.now().toUtc().toIso8601String()});
+    setMeta(placeConflictsKey, jsonEncode(list.take(20).toList()));
+  }
+
+  /// Máy chủ đã nhận bản gửi với phiên bản [sent] → phiên bản máy chủ giờ là sent + 1 (bảng [E.deviceRevisioned]).
+  /// Chỉ đổi trường `revision` (không đánh dấu chờ đồng bộ, không đổi cờ hiện có), để lần sửa kế tiếp không tự xung đột với chính mình.
+  void acceptRevision(String entity, String id, int sent) {
+    final rec = _cache[entity]?[id];
+    if (rec == null) return;
+    final cur = (rec['revision'] as num?)?.toInt() ?? 0;
+    if (cur != sent) return;
+    _write(entity, {...rec, 'revision': sent + 1});
+  }
+
+  /// Số bản ghi chờ đẩy của các bảng [entities].
+  int dirtyCountOf(Set<String> entities) {
+    if (entities.isEmpty) return 0;
+    var n = 0;
+    for (final k in _dirty.keys) {
+      final key = k as String;
+      if (entities.contains(key.substring(0, key.indexOf('|')))) n++;
+    }
+    return n;
   }
 
   /// Ghi dữ liệu từ server. Bỏ qua nếu local đang có sửa đổi chưa đẩy lên.
