@@ -10,6 +10,7 @@ import 'core/config.dart';
 import 'core/theme.dart';
 import 'core/ui.dart';
 import 'data/local_store.dart';
+import 'features/map/live_share_ui.dart' show LiveShareSenderShell;
 import 'features/accounts.dart';
 import 'features/admin.dart';
 import 'features/admin_streaks.dart';
@@ -334,7 +335,8 @@ class LhtApp extends ConsumerWidget {
           Motion.system = mq.disableAnimations;
           return MediaQuery(
             data: mq.copyWith(disableAnimations: reduced || mq.disableAnimations),
-            child: KeyboardDismissShell(child: child),
+            // Map V6: thanh "Đang chia sẻ vị trí" (còn lại + Dừng) luôn hiện ở mọi màn khi có phiên.
+            child: LiveShareSenderShell(child: KeyboardDismissShell(child: child)),
           );
         },
       ),

@@ -19,6 +19,7 @@ import '../../data/map/regions.dart';
 import '../../data/map/shared_places.dart';
 import '../../data/map/trip_share.dart' show PrivateZones, PrivateZonesRepo;
 import '../../providers.dart';
+import 'live_share_ui.dart';
 import 'location_picker.dart';
 import 'map_base.dart';
 
@@ -85,6 +86,7 @@ Future<Map<String, dynamic>?> showShareLocationMenu(BuildContext context, Widget
               child: Text('Chia sẻ địa điểm', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
             ),
             tile('pin', Icons.place_rounded, 'Gửi ghim vị trí', 'Một điểm cố định do bạn chọn'),
+            tile('live', Icons.share_location_rounded, 'Chia sẻ vị trí trực tiếp', '15 phút / 1 giờ / 8 giờ · dừng bất cứ lúc nào'),
             tile('meeting', Icons.event_available_rounded, 'Tạo điểm hẹn', 'Địa điểm + thời gian cho ${isGroup ? 'nhóm' : 'hai người'}'),
             tile('vote', Icons.how_to_vote_rounded, 'Bình chọn địa điểm', 'Mỗi người một phiếu, đổi được'),
             tile('places', Icons.bookmarks_rounded, 'Địa điểm chung', 'Danh sách nơi chung của cuộc trò chuyện'),
@@ -92,8 +94,8 @@ Future<Map<String, dynamic>?> showShareLocationMenu(BuildContext context, Widget
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: Text(
-                'Chỉ gửi địa điểm tĩnh bạn tự chọn — không chia sẻ vị trí trực tiếp, không lấy từ lịch sử chi tiêu. '
-                'Người nhận có thể đã xem hoặc chụp màn hình trước khi bạn thu hồi.',
+                'Ghim / điểm hẹn / bình chọn là địa điểm tĩnh bạn tự chọn, không lấy từ lịch sử chi tiêu. Vị trí trực tiếp chỉ chạy khi '
+                'bạn bắt đầu, có thời hạn và nút Dừng. Người nhận có thể đã xem hoặc chụp màn hình trước khi bạn thu hồi.',
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
             ),
@@ -109,6 +111,9 @@ Future<Map<String, dynamic>?> showShareLocationMenu(BuildContext context, Widget
       return null;
     case 'friends':
       await openFriendMap(context);
+      return null;
+    case 'live':
+      await showLiveShareStartSheet(context, ref, conversation: conversation);
       return null;
   }
   final kind = switch (pick) {
@@ -788,6 +793,9 @@ Future<void> addMeetingToSchedule(BuildContext context, WidgetRef ref, SharedPla
     'endAt': toIso8601WithOffset(start.add(const Duration(hours: 1))),
     'isAllDay': false,
     'location': p.address ?? p.name,
+    // V6: giữ toạ độ (đúng độ chính xác người gửi đã chọn) để lớp "Lịch trình sắp tới" trên bản đồ chi tiêu vẽ được.
+    if (p.hasCoord) 'latitude': p.lat,
+    if (p.hasCoord) 'longitude': p.lng,
     'note': p.note,
     'kind': 1,
   });
@@ -1206,7 +1214,27 @@ class _FriendMapPageState extends ConsumerState<FriendMapPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Bản đồ bạn bè'),
-        actions: [IconButton(tooltip: 'Tải lại', onPressed: _load, icon: const Icon(Icons.refresh_rounded))],
+        actions: [
+          // Map V6: vị trí trực tiếp là lớp RIÊNG (màn riêng), không trộn với ghim tĩnh ở đây.
+          IconButton(
+            key: const ValueKey('fm-live'),
+            tooltip: 'Vị trí trực tiếp',
+            onPressed: () => openLiveMap(context),
+            icon: Badge(
+              isLabelVisible: ref.watch(liveSharesProvider).visible().isNotEmpty,
+              label: Text('${ref.watch(liveSharesProvider).visible().length}'),
+              child: const Icon(Icons.share_location_rounded),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Tuỳ chọn',
+            onSelected: (v) {
+              if (v == 'live-start') showLiveShareStartSheet(context, ref);
+            },
+            itemBuilder: (_) => const [PopupMenuItem(value: 'live-start', child: Text('Chia sẻ vị trí trực tiếp với bạn bè…'))],
+          ),
+          IconButton(tooltip: 'Tải lại', onPressed: _load, icon: const Icon(Icons.refresh_rounded)),
+        ],
       ),
       body: Column(
         children: [
@@ -1216,7 +1244,7 @@ class _FriendMapPageState extends ConsumerState<FriendMapPage> {
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
               child: Text(
                 'Chỉ hiện nơi bạn bè chủ động chia sẻ với bạn (ghim, điểm hẹn, địa điểm chung, check-in). '
-                'Không có vị trí trực tiếp, không lấy từ chi tiêu, nơi quen hay chuyến đi.',
+                'Vị trí trực tiếp ở màn riêng; không lấy từ chi tiêu, nơi quen, chuyến đi.',
                 key: const ValueKey('fm-note'),
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),

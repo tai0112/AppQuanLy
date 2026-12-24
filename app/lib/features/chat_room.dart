@@ -26,6 +26,7 @@ import '../providers.dart';
 import 'chat_actions.dart';
 import 'chat_gestures.dart';
 import 'common.dart';
+import 'map/live_share_ui.dart' show LiveShareRoomStrip;
 import 'map/social_places_ui.dart';
 import 'group_info.dart';
 import 'media_viewer.dart';
@@ -1190,6 +1191,15 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           ),
           child: Column(
             children: [
+              // Map V6: ai đang chia sẻ vị trí trực tiếp với mình trong phòng này ("Cập nhật lần cuối …" / "Tạm dừng")
+              LiveShareRoomStrip(
+                conversationId: id,
+                directOwners: {
+                  if (!isGroup)
+                    for (final o in others)
+                      if (o['id'] is String) o['id'] as String,
+                },
+              ),
               Expanded(
                 child: messages.isEmpty
                     ? Center(

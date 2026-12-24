@@ -376,17 +376,17 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('U06 nút chia sẻ địa điểm trong ô soạn mở bảng 5 lựa chọn, ghi rõ chỉ địa điểm tĩnh', (t) async {
+  testWidgets('U06 nút chia sẻ địa điểm trong ô soạn mở bảng lựa chọn (V6 thêm vị trí trực tiếp), ghi rõ địa điểm tĩnh / trực tiếp', (t) async {
     await pump(t, ChatRoomPage(conversation: _conv()), small: true);
     await t.tap(find.byKey(const ValueKey('chat-share-place')));
     await t.pumpAndSettle();
     final sheet = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first;
-    for (final k in ['pin', 'meeting', 'vote', 'places', 'friends']) {
+    for (final k in ['pin', 'live', 'meeting', 'vote', 'places', 'friends']) {
       await t.scrollUntilVisible(find.byKey(ValueKey('share-menu:$k')), 60, scrollable: sheet);
       expect(find.byKey(ValueKey('share-menu:$k')), findsOneWidget);
     }
-    await t.scrollUntilVisible(find.textContaining('không chia sẻ vị trí trực tiếp'), 60, scrollable: sheet);
-    expect(find.textContaining('không chia sẻ vị trí trực tiếp'), findsOneWidget);
+    await t.scrollUntilVisible(find.textContaining('Vị trí trực tiếp chỉ chạy khi'), 60, scrollable: sheet);
+    expect(find.textContaining('Vị trí trực tiếp chỉ chạy khi'), findsOneWidget);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
