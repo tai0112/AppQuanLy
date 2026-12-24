@@ -13,7 +13,8 @@ public sealed record PostDto(
     EventBrief? Event, string? Location, string? Feeling,
     int ReactionCount, int CommentCount, ReactionKind? MyReaction, DateTimeOffset CreatedAt,
     IReadOnlyList<ReactionCountDto>? ReactionBreakdown = null,
-    IReadOnlyList<Guid>? AudienceIds = null);
+    IReadOnlyList<Guid>? AudienceIds = null,
+    SharedPlaceDto? CheckIn = null);
 
 /// <summary>Số cảm xúc của một loại trên một bài.</summary>
 public sealed record ReactionCountDto(ReactionKind Kind, int Count);

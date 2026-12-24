@@ -86,6 +86,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Reaction> Reactions => Set<Reaction>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<Report> Reports => Set<Report>();
+    // Địa điểm chia sẻ (Map V5) — kho riêng, không lấy từ lịch sử tài chính
+    public DbSet<SharedPlace> SharedPlaces => Set<SharedPlace>();
+    public DbSet<SharedPlaceOption> SharedPlaceOptions => Set<SharedPlaceOption>();
+    public DbSet<SharedPlaceVote> SharedPlaceVotes => Set<SharedPlaceVote>();
+    public DbSet<SharedPlaceRsvp> SharedPlaceRsvps => Set<SharedPlaceRsvp>();
 
     // Phân quyền động
     public DbSet<LHT.Domain.Entities.Module> Modules => Set<LHT.Domain.Entities.Module>();

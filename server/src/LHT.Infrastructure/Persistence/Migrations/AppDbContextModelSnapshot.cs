@@ -8019,6 +8019,296 @@ namespace LHT.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlace", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("DiaChi")
+                        .HasComment("Địa chỉ do người gửi nhập (tuỳ chọn)");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("DongBinhChonLuc")
+                        .HasComment("Thời điểm đóng bình chọn (NULL = đang mở)");
+
+                    b.Property<Guid?>("ConversationId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("HoiThoaiId")
+                        .HasComment("Phòng chat (ghim / điểm hẹn / bình chọn / địa điểm chung)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("PhanLoai")
+                        .HasComment("Loại: 1=ghim, 2=điểm hẹn, 3=bình chọn, 4=check-in bài viết, 5=địa điểm chung của nhóm");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("float")
+                        .HasColumnName("ViDo")
+                        .HasComment("Vĩ độ (đã làm tròn theo mức chính xác)");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("float")
+                        .HasColumnName("KinhDo")
+                        .HasComment("Kinh độ (đã làm tròn theo mức chính xác)");
+
+                    b.Property<DateTimeOffset?>("MeetAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("HenLuc")
+                        .HasComment("Thời gian hẹn (UTC)");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("TinNhanId")
+                        .HasComment("Tin nhắn mang địa điểm (ghim / điểm hẹn / bình chọn)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("Ten")
+                        .HasComment("Tên địa điểm / tiêu đề điểm hẹn, bình chọn");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("GhiChu")
+                        .HasComment("Ghi chú");
+
+                    b.Property<Guid?>("PostId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("BaiVietId")
+                        .HasComment("Bài viết (check-in)");
+
+                    b.Property<byte>("Precision")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("DoChinhXac")
+                        .HasComment("Mức chính xác: 1=chính xác, 2=gần đúng (~1 km)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDungId")
+                        .HasComment("Người dùng sở hữu bản ghi");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId")
+                        .HasFilter("[TinNhanId] IS NOT NULL");
+
+                    b.HasIndex("PostId")
+                        .HasFilter("[BaiVietId] IS NOT NULL AND [NgayXoa] IS NULL");
+
+                    b.HasIndex("ConversationId", "Kind")
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.HasIndex("UserId", "UpdatedAt");
+
+                    b.ToTable("ChiaSeDiaDiem", null, t =>
+                        {
+                            t.HasComment("Địa điểm chia sẻ (ghim, điểm hẹn, bình chọn, check-in, địa điểm chung)");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlaceOption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasColumnName("DiaChi")
+                        .HasComment("Địa chỉ (tuỳ chọn)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("float")
+                        .HasColumnName("ViDo")
+                        .HasComment("Vĩ độ (đã làm tròn)");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("float")
+                        .HasColumnName("KinhDo")
+                        .HasComment("Kinh độ (đã làm tròn)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)")
+                        .HasColumnName("Ten")
+                        .HasComment("Tên địa điểm");
+
+                    b.Property<byte>("Precision")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("DoChinhXac")
+                        .HasComment("Mức chính xác: 1=chính xác, 2=gần đúng");
+
+                    b.Property<Guid>("ProposedByUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiDeXuatId")
+                        .HasComment("Người đề xuất");
+
+                    b.Property<Guid>("SharedPlaceId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ChiaSeDiaDiemId")
+                        .HasComment("Bình chọn (ChiaSeDiaDiem)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int")
+                        .HasColumnName("ThuTu")
+                        .HasComment("Thứ tự hiển thị");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("SharedPlaceId", "SortOrder");
+
+                    b.ToTable("LuaChonBinhChon", null, t =>
+                        {
+                            t.HasComment("Lựa chọn của bình chọn địa điểm");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlaceRsvp", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<Guid>("ResponderUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiTraLoiId")
+                        .HasComment("Người trả lời");
+
+                    b.Property<Guid>("SharedPlaceId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ChiaSeDiaDiemId")
+                        .HasComment("Điểm hẹn (ChiaSeDiaDiem)");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("TrangThai")
+                        .HasComment("Trả lời: 1=đi, 2=không đi, 3=chưa chắc");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("SharedPlaceId", "ResponderUserId")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.ToTable("TraLoiDiemHen", null, t =>
+                        {
+                            t.HasComment("Trả lời điểm hẹn");
+                        });
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlaceVote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("Id")
+                        .HasComment("Khoá chính (UUID v7 do app sinh)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayTao")
+                        .HasComment("Thời điểm tạo (UTC)");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayXoa")
+                        .HasComment("Thời điểm xoá mềm (UTC), NULL = chưa xoá");
+
+                    b.Property<Guid>("OptionId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("LuaChonId")
+                        .HasComment("Lựa chọn đã bầu");
+
+                    b.Property<Guid>("SharedPlaceId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ChiaSeDiaDiemId")
+                        .HasComment("Bình chọn (ChiaSeDiaDiem)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("NgayCapNhat")
+                        .HasComment("Thời điểm sửa gần nhất (UTC) - dùng để đồng bộ");
+
+                    b.Property<Guid>("VoterUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("NguoiBauId")
+                        .HasComment("Người bầu");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OptionId");
+
+                    b.HasIndex("UpdatedAt");
+
+                    b.HasIndex("SharedPlaceId", "VoterUserId")
+                        .IsUnique()
+                        .HasFilter("[NgayXoa] IS NULL");
+
+                    b.ToTable("PhieuBinhChon", null, t =>
+                        {
+                            t.HasComment("Phiếu bình chọn địa điểm");
+                        });
+                });
+
             modelBuilder.Entity("LHT.Domain.Entities.ShoppingItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9627,6 +9917,63 @@ namespace LHT.Infrastructure.Persistence.Migrations
                     b.HasOne("LHT.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlace", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("LHT.Domain.Entities.Message", null)
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("LHT.Domain.Entities.Post", null)
+                        .WithMany()
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("LHT.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlaceOption", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.SharedPlace", null)
+                        .WithMany()
+                        .HasForeignKey("SharedPlaceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlaceRsvp", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.SharedPlace", null)
+                        .WithMany()
+                        .HasForeignKey("SharedPlaceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LHT.Domain.Entities.SharedPlaceVote", b =>
+                {
+                    b.HasOne("LHT.Domain.Entities.SharedPlaceOption", null)
+                        .WithMany()
+                        .HasForeignKey("OptionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("LHT.Domain.Entities.SharedPlace", null)
+                        .WithMany()
+                        .HasForeignKey("SharedPlaceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

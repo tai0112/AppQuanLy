@@ -413,10 +413,15 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         msg.Content = null; // không giữ nội dung cũ → API, realtime, trích dẫn, tìm kiếm đều không thể lộ lại
         var reactions = await db.Set<Reaction>().Where(r => r.TargetType == ReactionTarget.Message && r.TargetId == messageId).ToListAsync(ct);
         db.Set<Reaction>().RemoveRange(reactions);
+        // Map V5: thu hồi tin địa điểm = thu hồi luôn địa điểm (bản đồ bạn bè, tải lại, kết nối lại đều không còn)
+        var places = msg.Type == MessageType.Location ? await SharedPlaceService.RevokeForMessageAsync(db, messageId, ct) : [];
         await db.SaveChangesAsync(ct);
 
         var dto = ToDto(msg);
-        await realtime.ToUsersChatAsync(await MemberIdsAsync(conversationId, ct), "MessageUpdated", dto, ct);
+        var members = await MemberIdsAsync(conversationId, ct);
+        await realtime.ToUsersChatAsync(members, "MessageUpdated", dto, ct);
+        foreach (var p in places)
+            await SafeRealtimeAsync(members, "SharedPlaceRemoved", new { id = p.Id, kind = p.Kind, conversationId, postId = (Guid?)null, messageId = (Guid?)messageId }, ct);
         return dto;
     }
 
@@ -840,6 +845,9 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         var replyIds = items.Where(m => m.ReplyToMessageId != null).Select(m => m.ReplyToMessageId!.Value).Distinct().ToList();
         var replies = replyIds.Count == 0 ? [] : await db.Set<Message>().IgnoreQueryFilters().AsNoTracking().Where(m => replyIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
         var hiddenReplies = replyIds.Count == 0 ? [] : await Hidden(me).Where(h => replyIds.Contains(h.MessageId)).Select(h => h.MessageId).ToListAsync(ct);
+        // Map V5: tin địa điểm → địa điểm theo quyền hiện tại của người xem (đã thu hồi → không có, app hiện "không còn được chia sẻ")
+        var locIds = items.Where(m => m.Type == MessageType.Location && m.RecalledAt is null).Select(m => m.Id).ToList();
+        var places = await SharedPlaceService.ForMessagesAsync(db, me, locIds, ct);
 
         return items.Select(m =>
         {
@@ -857,11 +865,12 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
                 ReplyTo = reply,
                 Reactions = counts.GetValueOrDefault(m.Id) ?? [],
                 MyReaction = mine.TryGetValue(m.Id, out var k) ? k : null,
+                SharedPlace = places.GetValueOrDefault(m.Id),
             };
         }).ToList();
     }
 
-    private static MessageDto ToDto(Message m) => m.RecalledAt is not null
+    internal static MessageDto ToDto(Message m) => m.RecalledAt is not null
         ? new(m.Id, m.ConversationId, m.SenderId, MessageType.Text, RecalledText, null, m.ClientSentAt, m.ServerReceivedAt,
             IsRecalled: true, RecalledAt: m.RecalledAt, Reactions: [])
         : new(m.Id, m.ConversationId, m.SenderId, m.Type, m.Content, m.ReplyToMessageId, m.ClientSentAt, m.ServerReceivedAt,

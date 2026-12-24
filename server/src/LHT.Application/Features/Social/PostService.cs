@@ -199,6 +199,9 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
         if (post.AuthorId != me) throw AppException.Forbidden();
         db.Set<Post>().Remove(post);
+        // Map V5: check-in gắn bài bị gỡ cùng bài (người xem mất ngay, kể cả khi tải lại / kết nối lại)
+        var checkIns = await db.Set<SharedPlace>().Where(x => x.PostId == postId).ToListAsync(ct);
+        db.Set<SharedPlace>().RemoveRange(checkIns);
         await db.SaveChangesAsync(ct);
         await streaks.RefreshAfterPostChangeAsync(me, ct);
     }
@@ -465,13 +468,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
     /// Quyền xem một bài: tác giả; hoặc bạn bè hiện tại (không chặn nhau) với bài "Bạn bè" / bài "Chọn người" có tên mình.
     /// Hủy kết bạn hay chặn → mất quyền xem kể cả khi còn trong danh sách "Chọn người" cũ.
     /// </summary>
-    private async Task<bool> CanViewAsync(Guid me, Post post, CancellationToken ct)
-    {
-        if (post.AuthorId == me) return true;
-        if (post.Visibility is not (PostVisibility.Friends or PostVisibility.Custom)) return false;
-        if (!await lookup.AreFriendsAsync(me, post.AuthorId, ct) || await lookup.IsBlockedEitherWayAsync(me, post.AuthorId, ct)) return false;
-        return post.Visibility == PostVisibility.Friends || await db.Set<PostAudience>().AnyAsync(a => a.PostId == post.Id && a.ViewerUserId == me, ct);
-    }
+    private Task<bool> CanViewAsync(Guid me, Post post, CancellationToken ct) => PostAccess.CanViewAsync(db, lookup, me, post, ct);
 
     private async Task<Post> EnsureVisibleAsync(Guid me, Guid postId, CancellationToken ct)
     {
@@ -512,6 +509,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         var events = await db.Set<Event>().AsNoTracking().IgnoreQueryFilters().Where(e => eventIds.Contains(e.Id))
             .ToDictionaryAsync(e => e.Id, e => new EventBrief(e.Id, e.Title, e.StartAt, e.Location, e.CoverFileId), ct);
         var users = await lookup.UsersAsync(posts.Select(p => p.AuthorId).Concat(tags.Select(t => t.TaggedUserId)), ct);
+        var checkIns = await SharedPlaceService.CheckInsForPostsAsync(db, ids, ct);
         var customMine = posts.Where(p => p.AuthorId == me && p.Visibility == PostVisibility.Custom).Select(p => p.Id).ToList();
         var audiences = customMine.Count == 0 ? [] : await db.Set<PostAudience>().AsNoTracking()
             .Where(a => customMine.Contains(a.PostId)).Select(a => new { a.PostId, a.ViewerUserId }).ToListAsync(ct);
@@ -525,7 +523,8 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
                 p.EventId is { } e && events.TryGetValue(e, out var ev) ? ev : null,
                 p.Location, p.Feeling, breakdown.Sum(b => b.Count), p.CommentCount,
                 mine.TryGetValue(p.Id, out var k) ? k : null, p.CreatedAt, breakdown,
-                customMine.Contains(p.Id) ? audiences.Where(a => a.PostId == p.Id).Select(a => a.ViewerUserId).ToList() : null);
+                customMine.Contains(p.Id) ? audiences.Where(a => a.PostId == p.Id).Select(a => a.ViewerUserId).ToList() : null,
+                checkIns.GetValueOrDefault(p.Id));
         }).ToList();
     }
 }

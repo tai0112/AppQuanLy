@@ -99,7 +99,13 @@ public sealed class ChatPushDispatcher(IAppDbContext db, IPushSender push, TimeP
 
         var senderName = await db.Set<User>().IgnoreQueryFilters().Where(u => u.Id == sender).Select(u => u.DisplayName).FirstOrDefaultAsync(ct) ?? "";
         var isGroup = conv!.Type == ConversationType.Group;
-        var preview = msg.Type == MessageType.Image ? "Đã gửi một ảnh" : (msg.Content ?? "");
+        // Tin địa điểm (Map V5): không đưa tên / toạ độ vào thông báo đẩy
+        var preview = msg.Type switch
+        {
+            MessageType.Image => "Đã gửi một ảnh",
+            MessageType.Location => "Đã chia sẻ một địa điểm",
+            _ => msg.Content ?? "",
+        };
         var data = new Dictionary<string, string>
         {
             ["type"] = "chat",

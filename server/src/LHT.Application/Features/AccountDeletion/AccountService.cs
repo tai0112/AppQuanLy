@@ -102,6 +102,13 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
             await db.Set<PostStreak>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
             await db.Set<PostStreakRecovery>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
             await db.Set<PostStreakAudit>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
+            // Map V5: địa điểm mình chia sẻ (+ lựa chọn / phiếu / trả lời gắn với chúng) và phiếu / trả lời / lựa chọn mình để lại ở chỗ người khác
+            var myShares = db.Set<SharedPlace>().IgnoreQueryFilters().Where(x => x.UserId == me).Select(x => x.Id);
+            await db.Set<SharedPlaceVote>().IgnoreQueryFilters().Where(v => v.VoterUserId == me || myShares.Contains(v.SharedPlaceId)
+                || db.Set<SharedPlaceOption>().IgnoreQueryFilters().Any(o => o.Id == v.OptionId && o.ProposedByUserId == me)).ExecuteDeleteAsync(ct);
+            await db.Set<SharedPlaceRsvp>().IgnoreQueryFilters().Where(r => r.ResponderUserId == me || myShares.Contains(r.SharedPlaceId)).ExecuteDeleteAsync(ct);
+            await db.Set<SharedPlaceOption>().IgnoreQueryFilters().Where(o => o.ProposedByUserId == me || myShares.Contains(o.SharedPlaceId)).ExecuteDeleteAsync(ct);
+            await db.Set<SharedPlace>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
             await db.Set<Conversation>().IgnoreQueryFilters().Where(c => c.AvatarFileId != null && fileIds.Contains(c.AvatarFileId.Value))
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.AvatarFileId, (Guid?)null), ct);
 
