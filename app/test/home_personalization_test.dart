@@ -234,7 +234,7 @@ void main() {
 
   // ------------------------------------------------------------------ HP05
   testWidgets('HP05 khôi phục phong cách mặc định: không đụng thứ tự / ẩn / mật độ / ẩn số tiền', (t) async {
-    phone(t, const Size(390, 2600));
+    phone(t, const Size(390, 3600));
     final custom = HomeLayout(order: HomeLayout.labels.keys.toList().reversed.toList(), hidden: {'love'}, compact: false, detailed: true, hideMoney: true);
     await t.runAsync(() async {
       custom.save(store);

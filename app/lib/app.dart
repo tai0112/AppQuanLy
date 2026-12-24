@@ -27,6 +27,7 @@ import 'features/electricity.dart';
 import 'features/rental.dart';
 import 'features/import_mm.dart';
 import 'features/notify_settings.dart';
+import 'features/home_plan.dart';
 import 'features/jars.dart';
 import 'features/net_worth.dart';
 import 'features/net_worth_items.dart';
@@ -153,6 +154,9 @@ final router = GoRouter(
       path: '/accounts/edit',
       pageBuilder: (c, s) => _page(s, AccountEditPage(id: _extra(s)['id'] as String?)),
     ),
+    GoRoute(path: '/plan/forecast', pageBuilder: (c, s) => _page(s, const PlanForecastPage())),
+    GoRoute(path: '/plan/spend', pageBuilder: (c, s) => _page(s, const PlanSpendPage())),
+    GoRoute(path: '/plan/upcoming', pageBuilder: (c, s) => _page(s, const PlanUpcomingPage())),
     GoRoute(path: '/currencies', pageBuilder: (c, s) => _page(s, const CurrenciesPage())),
     GoRoute(path: '/market', pageBuilder: (c, s) => _page(s, const MarketPage())),
     GoRoute(

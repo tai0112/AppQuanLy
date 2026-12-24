@@ -10,6 +10,7 @@ import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../core/ui.dart';
+import '../../data/home_plan.dart';
 import '../../data/holidays.dart';
 import '../../data/local_store.dart';
 import '../../data/map/spend_map.dart';
@@ -1260,7 +1261,7 @@ class ForecastChart extends StatelessWidget {
           children: [
             Expanded(child: Text('Hôm nay ${c.m(fc.startBalance)}', style: const TextStyle(fontSize: 12))),
             Text(
-              'Sau ${pts.length} ngày ${c.m(fc.endBalance)}',
+              'Hết ${pts.isEmpty ? 'hôm nay' : Fmt.dateShort(pts.last.date)} ${c.m(fc.endBalance)}',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fc.endBalance < 0 ? AppColors.expense : scheme.primary),
             ),
           ],
@@ -1275,86 +1276,90 @@ class ForecastChart extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 8),
-        SizedBox(
-          height: 160,
-          child: Semantics(
-            label: 'Dự báo số dư: hôm nay ${c.m(fc.startBalance)}, cuối kỳ ${c.m(fc.endBalance)}',
-            child: LineChart(
-              LineChartData(
-                minY: minY - span * 0.1,
-                maxY: maxY + span * 0.1,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  getDrawingHorizontalLine: (v) => FlLine(color: scheme.outlineVariant.withValues(alpha: 0.3), strokeWidth: 1),
-                ),
-                borderData: FlBorderData(show: false),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(),
-                  rightTitles: const AxisTitles(),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: !c.hide,
-                      reservedSize: 40,
-                      getTitlesWidget: (v, meta) => v == meta.min || v == meta.max
-                          ? const SizedBox.shrink()
-                          : Text(Fmt.compact(v), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant)),
+        // Ẩn tiền: không vẽ đường vì hình dạng cũng lộ biến động
+        if (c.hide)
+          const SizedBox(height: 60, child: Center(child: Text('Biểu đồ đang ẩn cùng số tiền')))
+        else
+          SizedBox(
+            height: 160,
+            child: Semantics(
+              label: 'Dự báo số dư: hôm nay ${c.m(fc.startBalance)}, cuối kỳ ${c.m(fc.endBalance)}',
+              child: LineChart(
+                LineChartData(
+                  minY: minY - span * 0.1,
+                  maxY: maxY + span * 0.1,
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    getDrawingHorizontalLine: (v) => FlLine(color: scheme.outlineVariant.withValues(alpha: 0.3), strokeWidth: 1),
+                  ),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(),
+                    rightTitles: const AxisTitles(),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: !c.hide,
+                        reservedSize: 40,
+                        getTitlesWidget: (v, meta) => v == meta.min || v == meta.max
+                            ? const SizedBox.shrink()
+                            : Text(Fmt.compact(v), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant)),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 18,
+                        interval: 7,
+                        getTitlesWidget: (v, _) {
+                          final i = v.toInt();
+                          if (i <= 0 || i > pts.length) return const SizedBox.shrink();
+                          return Text(Fmt.dateShort(pts[i - 1].date), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant));
+                        },
+                      ),
                     ),
                   ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 18,
-                      interval: 7,
-                      getTitlesWidget: (v, _) {
-                        final i = v.toInt();
-                        if (i <= 0 || i > pts.length) return const SizedBox.shrink();
-                        return Text(Fmt.dateShort(pts[i - 1].date), style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant));
-                      },
-                    ),
+                  lineTouchData: const LineTouchData(enabled: false),
+                  extraLinesData: ExtraLinesData(
+                    horizontalLines: [
+                      if (minY < 0) HorizontalLine(y: 0, color: AppColors.expense.withValues(alpha: 0.5), strokeWidth: 1, dashArray: [4, 4]),
+                    ],
                   ),
-                ),
-                lineTouchData: const LineTouchData(enabled: false),
-                extraLinesData: ExtraLinesData(
-                  horizontalLines: [
-                    if (minY < 0) HorizontalLine(y: 0, color: AppColors.expense.withValues(alpha: 0.5), strokeWidth: 1, dashArray: [4, 4]),
+                  lineBarsData: [
+                    if (pts.isNotEmpty && pts.first.low != null) ...[
+                      LineChartBarData(
+                        spots: [s(0, fc.startBalance), for (final (i, p) in pts.indexed) s(i + 1, p.high!)],
+                        color: Colors.transparent,
+                        dotData: const FlDotData(show: false),
+                      ),
+                      LineChartBarData(
+                        spots: [s(0, fc.startBalance), for (final (i, p) in pts.indexed) s(i + 1, p.low!)],
+                        color: Colors.transparent,
+                        dotData: const FlDotData(show: false),
+                      ),
+                    ],
+                    if (compare != null)
+                      LineChartBarData(
+                        spots: [s(0, compare!.startBalance), for (final (i, p) in compare!.points.indexed) s(i + 1, p.base)],
+                        color: scheme.outline,
+                        barWidth: 1.5,
+                        dashArray: [5, 4],
+                        dotData: const FlDotData(show: false),
+                      ),
+                    LineChartBarData(
+                      spots: [s(0, fc.startBalance), for (final (i, p) in pts.indexed) s(i + 1, p.base)],
+                      color: scheme.primary,
+                      barWidth: 2.5,
+                      dotData: const FlDotData(show: false),
+                    ),
+                  ],
+                  betweenBarsData: [
+                    if (pts.isNotEmpty && pts.first.low != null) BetweenBarsData(fromIndex: 0, toIndex: 1, color: scheme.primary.withValues(alpha: 0.10)),
                   ],
                 ),
-                lineBarsData: [
-                  if (pts.isNotEmpty && pts.first.low != null) ...[
-                    LineChartBarData(
-                      spots: [s(0, fc.startBalance), for (final (i, p) in pts.indexed) s(i + 1, p.high!)],
-                      color: Colors.transparent,
-                      dotData: const FlDotData(show: false),
-                    ),
-                    LineChartBarData(
-                      spots: [s(0, fc.startBalance), for (final (i, p) in pts.indexed) s(i + 1, p.low!)],
-                      color: Colors.transparent,
-                      dotData: const FlDotData(show: false),
-                    ),
-                  ],
-                  if (compare != null)
-                    LineChartBarData(
-                      spots: [s(0, compare!.startBalance), for (final (i, p) in compare!.points.indexed) s(i + 1, p.base)],
-                      color: scheme.outline,
-                      barWidth: 1.5,
-                      dashArray: [5, 4],
-                      dotData: const FlDotData(show: false),
-                    ),
-                  LineChartBarData(
-                    spots: [s(0, fc.startBalance), for (final (i, p) in pts.indexed) s(i + 1, p.base)],
-                    color: scheme.primary,
-                    barWidth: 2.5,
-                    dotData: const FlDotData(show: false),
-                  ),
-                ],
-                betweenBarsData: [
-                  if (pts.isNotEmpty && pts.first.low != null) BetweenBarsData(fromIndex: 0, toIndex: 1, color: scheme.primary.withValues(alpha: 0.10)),
-                ],
               ),
             ),
           ),
-        ),
         if (fc.items.isNotEmpty) ...[
           const SizedBox(height: 8),
           for (final i in fc.items.take(5))
@@ -1389,12 +1394,12 @@ class ForecastChart extends StatelessWidget {
 
 final _fcCache = <String, Forecast>{};
 
-/// Dự báo cơ sở nhớ theo phiên bản dữ liệu + ngày (mô phỏng không nhớ).
+/// Dự báo cơ sở nhớ theo phiên bản dữ liệu + ngày (mô phỏng không nhớ). Cùng ví và giả định với Tổng quan ([PlanConfig]).
 Forecast forecastCached(RCtx c, {int days = 30}) {
   final k =
-      '${c.e.owner}|${c.f.store.versionKey(const [E.transactions, E.accounts, E.recurringRules, E.debts, E.debtPayments, E.savingsJars, E.jarTransactions, E.exchangeRates])}|${c.e.asOf.year}-${c.e.asOf.month}-${c.e.asOf.day}|$days';
+      '${c.e.owner}|${c.f.store.versionKey(const [E.transactions, E.accounts, E.recurringRules, E.debts, E.debtPayments, E.savingsJars, E.jarTransactions, E.exchangeRates, E.appSettings])}|${c.e.asOf.year}-${c.e.asOf.month}-${c.e.asOf.day}|$days';
   if (_fcCache.length > 20) _fcCache.clear();
-  return _fcCache[k] ??= ForecastEngine(c.f, asOf: c.e.asOf).run(days: days);
+  return _fcCache[k] ??= ForecastEngine(c.f, asOf: c.e.asOf).run(days: days, assume: PlanConfig.of(c.f.store).assumptions(c.f));
 }
 
 class _Fixed extends StatelessWidget {

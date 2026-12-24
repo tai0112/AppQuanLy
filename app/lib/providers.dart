@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/painting.dart' show PaintingBinding;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -8,6 +10,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import 'data/app_update.dart';
 import 'data/api.dart';
 import 'data/couple.dart';
+import 'data/home_plan.dart';
 import 'data/home_style.dart';
 import 'data/local_store.dart';
 import 'data/logic.dart';
@@ -106,6 +109,49 @@ const financeTables = [
 final financeProvider = Provider<Finance>((ref) {
   ref.watch(storeProvider.select((s) => s.versionKey(financeTables)));
   return Finance(ref.read(storeProvider));
+});
+
+/// Ngày hôm nay theo lịch máy; đổi khi qua 0 giờ hoặc khi mở lại app sang ngày khác. Chỉ chạy khi có màn đang dùng.
+final todayProvider = NotifierProvider.autoDispose<TodayNotifier, DateTime>(TodayNotifier.new);
+
+class TodayNotifier extends Notifier<DateTime> {
+  Timer? _timer;
+
+  @override
+  DateTime build() {
+    final life = AppLifecycleListener(onResume: _check);
+    ref.onDispose(() {
+      _timer?.cancel();
+      life.dispose();
+    });
+    _arm();
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    final now = DateTime.now();
+    _timer = Timer(DateTime(now.year, now.month, now.day + 1).difference(now) + const Duration(seconds: 1), _check);
+  }
+
+  void _check() {
+    final now = DateTime.now(), d = DateTime(now.year, now.month, now.day);
+    if (d != state) state = d;
+    _arm();
+  }
+}
+
+/// Dự báo + mức chi + cảnh báo của Tổng quan: một kết quả dùng chung cho mọi khối, tính lại khi dữ liệu tài chính, cấu hình,
+/// ngày hoặc quyền đổi. Không giữ bản cũ khi đổi tài khoản. null = không có quyền xem tài khoản + giao dịch.
+final homePlanProvider = Provider.autoDispose<HomePlan?>((ref) {
+  final f = ref.watch(financeProvider);
+  final today = ref.watch(todayProvider);
+  final (ok, debts, jars, budgets, _) = ref.watch(
+    sessionProvider.select((s) => (s.can(Perm.taiKhoan) && s.can(Perm.giaoDich), s.can(Perm.congNo), s.can(Perm.huTietKiem), s.can(Perm.dinhMuc), s.userId)),
+  );
+  if (!ok) return null;
+  return HomePlan(f, PlanConfig.of(f.store), today, perms: PlanPerms(debts: debts, jars: jars, budgets: budgets));
 });
 
 /// Số tin nhắn chưa đọc (huy hiệu trên menu "Tin nhắn").

@@ -19,6 +19,7 @@ import 'app_update_banner.dart';
 import 'budgets.dart';
 import '../core/app_style.dart';
 import 'style_backdrop.dart';
+import 'home_plan.dart';
 import 'important_dates.dart';
 import 'jars.dart';
 import 'market.dart';
@@ -96,6 +97,12 @@ class HomePage extends ConsumerWidget {
     final todayEvents = occurrencesIn(store, today, today.add(const Duration(days: 1)));
     final budgets = f.budgets.take(homeLayout.detailed ? 6 : 3).toList();
     final name = session.user?['displayName'] as String?;
+    // Dự báo dùng chung: chỉ tính khi có khối / dòng cần tới đang bật
+    bool on(String id) => !homeLayout.hidden.contains(id);
+    final plan = on('alert') || on('spendtoday') || on('upcoming') || (on('balance') && homeLayout.balanceCard.anyForecast)
+        ? ref.watch(homePlanProvider)
+        : null;
+    final interactive = previewLayout == null;
 
     final blocks = <String, List<Widget>>{
       'balance': <Widget>[
@@ -109,7 +116,30 @@ class HomePage extends ConsumerWidget {
           compact: homeLayout.compact,
           interactive: previewLayout == null,
           onCustomize: previewLayout == null ? () => showBalanceCardSettings(context) : null,
+          plan: plan,
         ).fx().fadeIn(duration: 400.ms).scale(begin: const Offset(0.97, 0.97), curve: Curves.easeOutCubic),
+      ],
+      // Cảnh báo tách riêng: tắt ở đây thì không khối nào khác trên Tổng quan nhắc lại
+      'alert': <Widget>[
+        if (plan != null && on('alert') && plan.alert != null) PlanAlertCard(plan: plan, hide: homeLayout.hideMoney, interactive: interactive),
+      ],
+      'spendtoday': <Widget>[
+        if (plan != null && on('spendtoday')) SpendTodayCard(plan: plan, hide: homeLayout.hideMoney, interactive: interactive),
+      ],
+      'upcoming': <Widget>[
+        if (plan != null && on('upcoming')) ...[
+          SectionTitle(
+            'Sắp tới',
+            onTap: interactive ? () => context.push('/plan/upcoming') : null,
+          ),
+          UpcomingCard(
+            plan: plan,
+            hide: homeLayout.hideMoney,
+            interactive: interactive,
+            max: homeLayout.detailed ? 6 : 3,
+            walletWarning: on('alert'),
+          ),
+        ],
       ],
       'quick': <Widget>[
         // Thao tác nhanh: luôn hiện, không phụ thuộc cấu hình menu

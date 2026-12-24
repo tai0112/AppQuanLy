@@ -392,6 +392,51 @@ class Finance {
     return m;
   });
 
+  /// Biến động số dư theo ngày của tập ví [set] kể từ [from] (tiền chính, tỷ giá hiện tại) từ bút toán đã ghi — cùng nguồn với
+  /// [_moves]. [earlier] = còn bút toán trước [from]. null = có bút toán thiếu tỷ giá (không dựng lịch sử giả).
+  ({Map<DateTime, double> byDay, bool earlier})? dailyMoves(Set<String> set, DateTime from) {
+    final out = <DateTime, double>{};
+    var ok = true, earlier = false;
+    void add(String? acc, double v, DateTime when) {
+      if (acc == null || !set.contains(acc)) return;
+      if (when.isBefore(from)) {
+        earlier = true;
+        return;
+      }
+      final code = account(acc)?.currencyCode ?? baseCurrency;
+      final b = code == baseCurrency ? v : tryConvert(v, code, baseCurrency);
+      if (b == null) {
+        ok = false;
+        return;
+      }
+      final d = DateTime(when.year, when.month, when.day);
+      out[d] = (out[d] ?? 0) + b;
+    }
+
+    for (final t in transactions) {
+      final w = at(t);
+      if (earlier && w.isBefore(from)) break; // danh sách mới → cũ: đủ dữ liệu thì dừng, không quét cả sổ
+      add(t.accountId, t.type == TxType.income ? t.amount : -t.amount, w);
+      if (t.type == TxType.transfer) add(t.toAccountId, t.toAmount ?? t.amount, w);
+    }
+    for (final j in _liveJarTxns) {
+      add(j.accountId, -j.amount, j.occurredAt);
+    }
+    for (final d in debts) {
+      add(d.accountId, d.isLend ? -d.amount : d.amount, d.occurredAt);
+    }
+    for (final p in _liveDebtPayments) {
+      final parent = _debtById[p.debtId];
+      if (parent != null) add(p.accountId, parent.isLend ? p.amount : -p.amount, p.occurredAt);
+    }
+    return ok ? (byDay: out, earlier: earlier) : null;
+  }
+
+  /// Tiền nạp ròng (nạp − rút) vào hũ trong [from, to).
+  double jarNetIn(String jarId, DateTime from, DateTime to) => _liveJarTxns
+      .where((j) => j.jarId == jarId && !j.occurredAt.isBefore(from) && j.occurredAt.isBefore(to))
+      .fold(0.0, (s, j) => s + j.amount);
+
   double balance(Account a) => a.openingBalance + (_moves[a.id] ?? 0);
 
   late final double totalBalance = accounts

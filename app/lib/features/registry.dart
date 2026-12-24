@@ -444,8 +444,11 @@ class HomeLayout {
 
   static const specs = <HomeBlockSpec>[
     HomeBlockSpec('balance', 'Tổng quan tài chính', 'Tổng quan'),
+    HomeBlockSpec('alert', 'Cảnh báo thiếu tiền', 'Tổng quan', defaultVisible: false),
     HomeBlockSpec('quick', 'Thao tác nhanh', 'Tổng quan'),
     HomeBlockSpec('entry', 'Nhập nhanh bằng câu', 'Tổng quan'),
+    HomeBlockSpec('spendtoday', 'Hôm nay còn có thể chi', 'Tổng quan', defaultVisible: false),
+    HomeBlockSpec('upcoming', 'Khoản sắp tới', 'Tổng quan', defaultVisible: false),
     HomeBlockSpec('utilities', 'Tiện ích', 'Tiện ích'),
     HomeBlockSpec('budgets', 'Định mức chi tiêu', 'Tài chính'),
     HomeBlockSpec('chart', 'Biểu đồ thu chi', 'Tài chính'),
@@ -466,7 +469,7 @@ class HomeLayout {
   static final Map<String, String> labels = {for (final s in specs) s.id: s.label};
 
   /// Khối mới thêm sau này: chèn ngay sau khối anh em (vàng / xăng sau Tỷ giá) thay vì cuối danh sách.
-  static const _insertAfter = {'entry': 'quick', 'gold': 'rates', 'fuel': 'gold', 'rental': 'debts', 'weather': 'utilities'};
+  static const _insertAfter = {'alert': 'balance', 'entry': 'quick', 'spendtoday': 'entry', 'upcoming': 'spendtoday', 'gold': 'rates', 'fuel': 'gold', 'rental': 'debts', 'weather': 'utilities'};
 
   factory HomeLayout.defaults() =>
       HomeLayout(order: [for (final s in specs) s.id], hidden: {for (final s in specs) if (!s.defaultVisible) s.id});

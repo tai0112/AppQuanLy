@@ -7,6 +7,7 @@ import '../../core/format.dart';
 import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../core/ui.dart';
+import '../../data/home_plan.dart';
 import '../../data/local_store.dart';
 import '../../data/models.dart';
 import '../../data/report/report_config.dart';
@@ -159,8 +160,12 @@ class WrappedPage extends StatelessWidget {
 // ───────────────────────── Mô phỏng kịch bản ─────────────────────────
 
 class ScenarioPage extends StatefulWidget {
-  const ScenarioPage({super.key, required this.c});
+  const ScenarioPage({super.key, required this.c, this.until, this.assume});
   final RCtx c;
+
+  /// Mốc và giả định của màn vừa mở (Tổng quan → Mô phỏng). null = 30 ngày với giả định đã lưu.
+  final DateTime? until;
+  final ForecastAssumptions? assume;
 
   @override
   State<ScenarioPage> createState() => _ScenarioPageState();
@@ -168,10 +173,11 @@ class ScenarioPage extends StatefulWidget {
 
 class _ScenarioPageState extends State<ScenarioPage> {
   Scenario sc = const Scenario();
-  int days = 30;
+  late int days = widget.until == null ? 30 : 0; // 0 = tới hết ngày widget.until
   final once = TextEditingController(), monthly = TextEditingController(), goal = TextEditingController();
   double flex = 0;
-  bool collect = false;
+  late final ForecastAssumptions assume = widget.assume ?? PlanConfig.of(widget.c.f.store).assumptions(widget.c.f);
+  late bool collect = assume.includeDebtCollect;
 
   @override
   void dispose() {
@@ -199,8 +205,15 @@ class _ScenarioPageState extends State<ScenarioPage> {
   Widget build(BuildContext context) {
     final c = widget.c;
     final fe = ForecastEngine(c.f, asOf: c.e.asOf);
-    final base = fe.run(days: days, includeDebtCollect: collect);
-    final run = sc.isBaseline ? base : fe.run(days: days, scenario: sc, includeDebtCollect: collect);
+    final a = ForecastAssumptions(
+      accountIds: assume.accountIds,
+      includeDebtCollect: collect,
+      includeUnconfirmed: assume.includeUnconfirmed,
+      payFrom: assume.payFrom,
+    );
+    final until = days == 0 ? widget.until : null;
+    final base = fe.run(days: days, until: until, assume: a);
+    final run = sc.isBaseline ? base : fe.run(days: days, until: until, scenario: sc, assume: a);
     final cmp = ScenarioComparison(base, run);
     final scheme = Theme.of(context).colorScheme;
     InputDecoration dec(String l, String h) => InputDecoration(labelText: l, helperText: h);
@@ -228,20 +241,16 @@ class _ScenarioPageState extends State<ScenarioPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text('Khoảng dự báo', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                    SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment(value: 30, label: Text('30 ngày')),
-                        ButtonSegment(value: 90, label: Text('90 ngày')),
-                      ],
-                      selected: {days},
-                      onSelectionChanged: (s) => setState(() => days = s.first),
-                    ),
+                const Text('Khoảng dự báo', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                SegmentedButton<int>(
+                  segments: [
+                    if (widget.until != null) ButtonSegment(value: 0, label: Text('Đến ${Fmt.dateShort(widget.until!)}')),
+                    const ButtonSegment(value: 30, label: Text('30 ngày')),
+                    const ButtonSegment(value: 90, label: Text('90 ngày')),
                   ],
+                  selected: {days},
+                  onSelectionChanged: (s) => setState(() => days = s.first),
                 ),
                 const SizedBox(height: 10),
                 ForecastChart(fc: run, c: c, compare: sc.isBaseline ? null : base),
