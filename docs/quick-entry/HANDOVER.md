@@ -56,13 +56,11 @@ Toàn bộ ví dụ của kế hoạch nằm trong `app/test/quick_entry_parser_
 |---|---|
 | Test Nhập nhanh (phân tích, lưu, giao diện) | 106/106 đạt |
 | Test giao dịch, biên lai, bố cục Tổng quan, nơi quen | 93/93 đạt |
-| `flutter test -j 1` cả bộ, chạy tuần tự | 1.863 đạt, 3 bỏ qua, 10 hỏng |
+| `flutter test` cả bộ | 1.874 đạt, 3 bỏ qua, 1 hỏng (`widget_layout` golden); ca này đã sửa sau đó và cả tệp đạt 7/7 |
 | `flutter analyze` | Không có lỗi; 83 mục như bản gốc |
 | `git diff --check`, format tệp đã đổi | Đạt. Không format `home.dart`, `registry.dart`, `settings.dart` vì bản gốc chưa format |
 
-**10 ca hỏng đều đã hỏng trên bản gốc f4e3892**: `lunar_prefs_reactive` ×2, `ui_4_screens` ×3, `midnight_route_audit` MR00 (thiếu ca cho `/chat/room` và `/settings/widgets`, hai route có từ trước), `notify_navigation` N01–N03, `weather` WW06, `v5_chat_messages` M01, `savings_goals_ui`.
-
-Khi chia hai phần chạy song song có thêm 3 ca hỏng: `tx_edit` (5.000 giao dịch), `sync_fixes` B6, `widget_layout` golden. Cả ba đạt khi chạy tuần tự, nên đọc kết quả từ lượt tuần tự.
+10 ca hỏng có từ trước ở f4e3892 (`lunar_prefs_reactive` ×2, `ui_4_screens` ×3, `midnight_route_audit` MR00, `notify_navigation`, `weather` WW06, `v5_chat_messages` M01, `savings_goals_ui`) đều do test cũ hoặc sai, đã sửa trong test, không đổi mã app. `widget_layout` golden từng phụ thuộc ca chạy trước nạp ảnh nền hộ; nay tự nạp.
 
 Giao diện đã thử bằng test ở 320 dp, chữ ×1, ×1,6 và ×2, sáng và tối, bàn phím mở và đóng.
 

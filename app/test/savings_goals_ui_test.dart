@@ -69,7 +69,8 @@ void main() {
     addTearDown(t.view.reset);
   }
 
-  Finder chip(String label) => find.text(label);
+  // Chỉ tìm trong bảng lọc: nhãn "Đã đạt" còn nằm trên thẻ hũ phía sau
+  Finder chip(String label) => find.descendant(of: find.byType(BottomSheet), matching: find.text(label));
   Finder card(String name) => find.descendant(of: find.byType(OpenCard), matching: find.text(name));
 
   testWidgets('danh sách: lọc trạng thái, danh mục, chưa phân loại; bấm biểu đồ lọc đúng danh mục', (t) async {

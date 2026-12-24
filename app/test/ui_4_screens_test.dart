@@ -65,6 +65,13 @@ void main() {
     ),
   );
 
+  /// Sóng nước trong hũ chạy liên tục nên pumpAndSettle không bao giờ dừng → chờ đủ thời gian mở / đóng bảng.
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 20; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
   testWidgets('H1 & U1: JarsPage dùng 1 cột, nút Bộ lọc và không tràn ở màn 320 / chữ 160%', (t) async {
     await t.pumpWidget(wrap(const JarsPage(), width: 320, textScale: 1.6));
     await t.pump(const Duration(milliseconds: 300));
@@ -76,10 +83,10 @@ void main() {
     expect(find.textContaining('Còn thiếu 2.000.000'), findsOneWidget);
 
     await t.tap(find.byKey(const ValueKey('jars-filter-btn')));
-    await t.pumpAndSettle();
+    await settle(t);
     expect(find.text('Bộ lọc hũ'), findsOneWidget);
     await t.tap(find.text('Áp dụng'));
-    await t.pumpAndSettle();
+    await settle(t);
   });
 
   testWidgets('H2: Form tạo hũ có ô mục tiêu toàn chiều ngang và xem trước đủ số dài', (t) async {
@@ -87,7 +94,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
 
     await t.tap(find.byTooltip('Tạo hũ'));
-    await t.pumpAndSettle();
+    await settle(t);
 
     expect(find.text('Mục tiêu (tuỳ chọn)'), findsOneWidget);
     expect(find.text('Tiền tệ'), findsOneWidget);
@@ -97,7 +104,8 @@ void main() {
     await t.pump();
 
     expect(find.textContaining('123.456.789.012'), findsWidgets);
-    expect(find.textContaining('…'), findsNothing);
+    // Chỉ xét trong form: ô "Tìm hũ…" của màn phía sau không liên quan
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.textContaining('…')), findsNothing);
   });
 
   testWidgets('H3: JarDetailPage hiện đầy đủ tên, Rút/Nạp và ẩn tiền', (t) async {
@@ -124,6 +132,8 @@ void main() {
   testWidgets('C1: KeyboardDismissShell ẩn thanh Xong và +44 chỉ khi focus ô soạn chat', (t) async {
     final chatFocus = FocusNode();
     final otherFocus = FocusNode();
+    // Như phòng chat (_syncKeyboardBar): vào ô soạn thì gắn, rời ô thì gỡ
+    chatFocus.addListener(() => keyboardSuppressDoneForFocus.value = chatFocus.hasFocus ? chatFocus : null);
     addTearDown(() {
       chatFocus.dispose();
       otherFocus.dispose();
@@ -136,9 +146,10 @@ void main() {
           home: MediaQuery(
             data: const MediaQueryData(viewInsets: EdgeInsets.only(bottom: 300)),
             child: KeyboardDismissShell(
-              child: Scaffold(
-                body: Builder(
-                  builder: (ctx) => Column(
+              // Đo ngoài Scaffold: Scaffold tự trừ phần bàn phím nên bên trong body luôn là 0
+              child: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Column(
                     children: [
                       Text('inset:${MediaQuery.viewInsetsOf(ctx).bottom.toInt()}'),
                       TextField(focusNode: chatFocus),
@@ -157,15 +168,16 @@ void main() {
     expect(find.text('Xong'), findsOneWidget);
     expect(find.text('inset:344'), findsOneWidget);
 
-    // Focus ô chat + gắn suppressor: ẩn Xong và giữ inset thật 300
+    // Focus ô chat: ẩn Xong và giữ inset thật 300
     chatFocus.requestFocus();
-    keyboardSuppressDoneForFocus.value = chatFocus;
     await t.pump();
+    await t.pump(); // khung sau khi cờ đổi
     expect(find.text('Xong'), findsNothing);
     expect(find.text('inset:300'), findsOneWidget);
 
     // Chuyển focus sang ô khác: hiện lại Xong và +44
     otherFocus.requestFocus();
+    await t.pump();
     await t.pump();
     expect(find.text('Xong'), findsOneWidget);
     expect(find.text('inset:344'), findsOneWidget);
