@@ -589,6 +589,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
         await SafeRemoveFromConversationAsync([targetUserId], conversationId, ct);
         await SafeRealtimeAsync([targetUserId], "ConversationRemoved", new { conversationId }, ct);
         await SafeRealtimeAsync(remaining, "ConversationMembersChanged", dto, ct);
+        await LiveShareService.OnLeftConversationAsync(db, lookup, realtime, targetUserId, conversationId, ct); // Map V6: dừng / cắt vị trí trực tiếp
         return dto;
     }
 
@@ -609,6 +610,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
 
         await SafeRemoveFromConversationAsync([me], conversationId, ct);
         await SafeRealtimeAsync([me], "ConversationRemoved", new { conversationId }, ct);
+        await LiveShareService.OnLeftConversationAsync(db, lookup, realtime, me, conversationId, ct); // Map V6: dừng / cắt vị trí trực tiếp
         if (others.Count > 0)
         {
             var firstOther = others[0];
@@ -691,6 +693,7 @@ public class ChatService(IAppDbContext db, SocialLookup lookup, IRealtimeNotifie
 
         await SafeRemoveFromConversationAsync(ids, conversationId, ct);
         await SafeRealtimeAsync(ids, "ConversationRemoved", new { conversationId }, ct);
+        await LiveShareService.OnConversationClosedAsync(db, lookup, realtime, conversationId, ids, ct); // Map V6
     }
 
     private async Task<(Conversation Conv, ConversationMember Mine)> RequireGroupMemberAsync(

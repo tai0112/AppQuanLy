@@ -59,4 +59,8 @@ public static class ErrorCodes
     public const string DependencyUnavailable = "DEPENDENCY_UNAVAILABLE";
     /// <summary>422 — ngưỡng quản trị ngoài biên cho phép / khoá không được phép sửa.</summary>
     public const string SettingInvalid = "SETTING_INVALID";
+    /// <summary>410 — phiên chia sẻ vị trí đã dừng / hết hạn / mất quyền gửi: app dừng lấy vị trí ngay, không gửi lại.</summary>
+    public const string LiveShareEnded = "LIVE_SHARE_ENDED";
+    /// <summary>403 — máy chủ đang tắt chia sẻ vị trí trực tiếp (LiveShare:Enabled = false).</summary>
+    public const string LiveShareDisabled = "LIVE_SHARE_DISABLED";
 }

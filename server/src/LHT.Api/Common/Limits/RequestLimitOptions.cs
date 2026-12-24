@@ -48,6 +48,9 @@ public sealed class RequestLimitOptions
         [RequestPolicies.ReportsRead] = new() { PermitLimit = 120, WindowSeconds = 60, ConcurrencyLimit = 4, MaxBodyBytes = 4 * 1024 },
         // ── P1: ghi tài chính từ web (giao dịch / hũ / ngân sách)
         [RequestPolicies.FinanceWrite] = new() { PermitLimit = 60, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 64 * 1024 },
+        // ── Map V6: chia sẻ vị trí trực tiếp. Bắt đầu 10 / phút; điểm + tạm dừng 30 / phút và 3 / giây (app gửi ≥ 15 giây / lần), body ≤ 4 KiB.
+        [RequestPolicies.LiveWrite] = new() { PermitLimit = 10, WindowSeconds = 60, ConcurrencyLimit = 2, MaxBodyBytes = 16 * 1024 },
+        [RequestPolicies.LivePoint] = new() { PermitLimit = 30, WindowSeconds = 60, BurstLimit = 3, BurstWindowSeconds = 1, ConcurrencyLimit = 2, MaxBodyBytes = 4 * 1024 },
     };
 }
 
@@ -88,6 +91,8 @@ public static class RequestPolicies
     public const string SyncPull = "sync.pull";
     public const string ReportsRead = "reports.read";
     public const string FinanceWrite = "finance.write";
+    public const string LiveWrite = "live.write";
+    public const string LivePoint = "live.point";
 }
 
 /// <summary>Bổ sung chính sách mặc định còn thiếu sau khi bind cấu hình.</summary>

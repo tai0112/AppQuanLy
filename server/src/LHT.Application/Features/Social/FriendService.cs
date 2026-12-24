@@ -201,7 +201,11 @@ public class FriendService(IAppDbContext db, SocialLookup lookup, NotificationSe
             await db.SaveChangesAsync(ct);
             return true;
         }, ct);
-        if (removed) await ChangedAsync(me, other, ct);
+        if (removed)
+        {
+            await ChangedAsync(me, other, ct);
+            await LiveShareService.OnRelationshipLostAsync(db, realtime, me, other, blocked: false, ct); // Map V6: hết là bạn → mất phiên "bạn bè chọn riêng"
+        }
     }
 
     /// <summary>Báo cả hai phía tải lại quan hệ (chỉ mang mã người kia, không mang trạng thái).</summary>

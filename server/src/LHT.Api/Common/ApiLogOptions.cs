@@ -46,6 +46,8 @@ public sealed class ApiLogOptions
         "/api/v1/weather", "/api/v1/admin/data", "/api/v1/posts", "/api/v1/conversations",
         "/api/v1/auth", "/api/v1/me", "/api/v1/sync", "/api/v1/devices", "/api/v1/files", "/api/v1/events", "/api/v1/reminders",
         "/api/v1/friends", "/api/v1/notifications",
+        // Map V5 / V6: toạ độ người dùng chủ động chia sẻ (ghim, điểm hẹn, vị trí trực tiếp) — không bao giờ vào nhật ký
+        "/api/v1/shared-places", "/api/v1/live-shares",
     ];
 
     /// <summary>Tham số query chứa nội dung người dùng gõ (từ khoá tìm kiếm) — giá trị được thay bằng "***" ở đường dẫn không lưu body.</summary>

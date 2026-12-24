@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddScoped<LHT.Application.Features.AccountDeletion.AccountService>();
         services.AddScoped<ChatService>();
         services.AddScoped<SharedPlaceService>();
+        services.AddScoped<LiveShareService>();
         services.AddScoped<ChatPushDispatcher>();
         services.AddScoped<PostService>();
         services.AddScoped<PostStreakService>();

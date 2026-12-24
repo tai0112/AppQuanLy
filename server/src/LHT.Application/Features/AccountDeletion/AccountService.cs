@@ -17,7 +17,7 @@ namespace LHT.Application.Features.AccountDeletion;
 /// không đăng nhập / làm mới phiên / gọi API được nữa; toàn bộ dữ liệu giữ nguyên.
 /// <see cref="PurgeAsync"/> (xoá vĩnh viễn + ẩn danh hoá) vẫn giữ lại để dùng khi cần xoá hẳn theo yêu cầu.
 /// </summary>
-public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider clock, ILogger<AccountService> log)
+public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider clock, ILogger<AccountService> log, IRealtimeNotifier? realtime = null)
 {
     private static readonly PasswordHasher<User> Hasher = new();
 
@@ -45,6 +45,8 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
         await db.Set<Device>().Where(d => d.UserId == me && d.FcmToken != null)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.FcmToken, (string?)null), ct);
         DeletedUsers.Add(me);
+        // Map V6: dừng mọi phiên chia sẻ vị trí trực tiếp (xoá điểm mới nhất, báo người nhận).
+        await Social.LiveShareService.StopAllForUserAsync(db, realtime, me, LiveShareStopReason.AccountDeleted, ct);
         log.LogInformation("Đã xoá mềm tài khoản {User}", me);
     }
 
@@ -109,6 +111,10 @@ public class AccountService(IAppDbContext db, IFileStorage storage, TimeProvider
             await db.Set<SharedPlaceRsvp>().IgnoreQueryFilters().Where(r => r.ResponderUserId == me || myShares.Contains(r.SharedPlaceId)).ExecuteDeleteAsync(ct);
             await db.Set<SharedPlaceOption>().IgnoreQueryFilters().Where(o => o.ProposedByUserId == me || myShares.Contains(o.SharedPlaceId)).ExecuteDeleteAsync(ct);
             await db.Set<SharedPlace>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
+            // Map V6: phiên chia sẻ vị trí trực tiếp của mình + mình là người nhận ở phiên người khác
+            var myLive = db.Set<LiveShare>().IgnoreQueryFilters().Where(x => x.UserId == me).Select(x => x.Id);
+            await db.Set<LiveShareRecipient>().IgnoreQueryFilters().Where(r => r.RecipientUserId == me || myLive.Contains(r.LiveShareId)).ExecuteDeleteAsync(ct);
+            await db.Set<LiveShare>().IgnoreQueryFilters().Where(x => x.UserId == me).ExecuteDeleteAsync(ct);
             await db.Set<Conversation>().IgnoreQueryFilters().Where(c => c.AvatarFileId != null && fileIds.Contains(c.AvatarFileId.Value))
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.AvatarFileId, (Guid?)null), ct);
 

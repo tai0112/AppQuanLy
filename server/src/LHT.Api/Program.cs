@@ -42,6 +42,8 @@ builder.Services.AddSingleton<IApiLogQueue>(sp => sp.GetRequiredService<ApiLogQu
 builder.Services.AddHostedService<ApiLogProcessor>();
 builder.Services.AddHostedService<ApiLogRetentionWorker>();
 builder.Services.AddHostedService<RecurringRuleWorker>();
+builder.Services.Configure<LHT.Application.Features.LiveShareOptions>(config.GetSection(LHT.Application.Features.LiveShareOptions.Section));
+builder.Services.AddHostedService<LiveShareWorker>(); // Map V6: hết hạn / tắt chia sẻ vị trí trực tiếp
 // Thông báo đẩy tin nhắn qua hàng đợi SQL (ghi cùng giao dịch với tin) — xem ChatPushDispatcher
 builder.Services.AddSingleton<PushOutboxSignal>();
 builder.Services.AddSingleton<IPushOutboxSignal>(sp => sp.GetRequiredService<PushOutboxSignal>());

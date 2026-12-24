@@ -125,7 +125,11 @@ public class ModerationService(IAppDbContext db, SocialLookup lookup, TimeProvid
             return true;
         }, ct);
         // Chỉ các máy của chính mình cập nhật ngay; phía bị chặn không nhận sự kiện nào (không tiết lộ).
-        if (changed) await realtime.ToUsersAsync([me], "RelationshipChanged", new { userId = other }, ct);
+        if (changed)
+        {
+            await realtime.ToUsersAsync([me], "RelationshipChanged", new { userId = other }, ct);
+            await LiveShareService.OnRelationshipLostAsync(db, realtime, me, other, blocked: true, ct); // Map V6: cắt vị trí trực tiếp hai chiều
+        }
     }
 
     /// <summary>Bỏ chặn: chỉ xoá bản ghi chặn của mình. Không tự kết bạn lại, không khôi phục lời mời cũ. Idempotent.</summary>

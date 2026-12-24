@@ -91,6 +91,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<SharedPlaceOption> SharedPlaceOptions => Set<SharedPlaceOption>();
     public DbSet<SharedPlaceVote> SharedPlaceVotes => Set<SharedPlaceVote>();
     public DbSet<SharedPlaceRsvp> SharedPlaceRsvps => Set<SharedPlaceRsvp>();
+    // Chia sẻ vị trí trực tiếp (Map V6) — chỉ điểm mới nhất, không lưu đường đi
+    public DbSet<LiveShare> LiveShares => Set<LiveShare>();
+    public DbSet<LiveShareRecipient> LiveShareRecipients => Set<LiveShareRecipient>();
 
     // Phân quyền động
     public DbSet<LHT.Domain.Entities.Module> Modules => Set<LHT.Domain.Entities.Module>();

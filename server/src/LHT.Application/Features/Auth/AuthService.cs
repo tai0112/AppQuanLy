@@ -157,6 +157,8 @@ public partial class AuthService(IAppDbContext db, ITokenService tokens, TimePro
         if (stored is null) return;
         stored.RevokedAt = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
+        // Map V6: đăng xuất → dừng ngay mọi phiên chia sẻ vị trí trực tiếp của tài khoản (người nhận nhận LiveShareEnded).
+        await Social.LiveShareService.StopAllForUserAsync(db, realtime, stored.UserId, LiveShareStopReason.Logout, ct);
     }
 
     public async Task<UserProfile> GetProfileAsync(Guid userId, CancellationToken ct)
