@@ -57,6 +57,8 @@ class DraftLine {
     this.status = DraftStatus.draft,
     this.linkedId,
     this.duplicateOk = false,
+    this.segment = '',
+    this.repeatOk = false,
   }) : amountChoices = amountChoices ?? [],
        accountChoices = accountChoices ?? [],
        toAccountChoices = toAccountChoices ?? [],
@@ -98,6 +100,12 @@ class DraftLine {
   /// Người dùng đã xem cảnh báo nghi trùng và chọn "Vẫn lưu".
   bool duplicateOk;
 
+  /// Lượt nói sinh ra dòng này (chỉ dòng nguồn giọng nói). Dùng để so trùng giữa các lượt và bỏ lại cả lượt vừa nói.
+  String segment;
+
+  /// Người dùng đã xem cảnh báo giống một dòng khác trong nháp và chọn giữ cả hai. Tách khỏi [duplicateOk] (trùng với sổ).
+  bool repeatOk;
+
   /// Người dùng đặt [f] → gỡ yêu cầu xác nhận tương ứng.
   void markEdited(DraftField f) {
     edited.add(f);
@@ -136,6 +144,8 @@ class DraftLine {
     'status': status.name,
     'linkedId': linkedId,
     'duplicateOk': duplicateOk,
+    if (segment.isNotEmpty) 'segment': segment,
+    if (repeatOk) 'repeatOk': true,
   };
 
   static DraftLine fromJson(Map<String, dynamic> m) => DraftLine(
@@ -161,6 +171,8 @@ class DraftLine {
     status: DraftStatus.values.asNameMap()[m['status']] ?? DraftStatus.draft,
     linkedId: m['linkedId'] as String?,
     duplicateOk: m['duplicateOk'] == true,
+    segment: m['segment'] as String? ?? '',
+    repeatOk: m['repeatOk'] == true,
   );
 }
 
@@ -248,8 +260,9 @@ class EntryDraft {
 
 /// Ghép kết quả phân tích lại [parsed] vào các dòng đang có [old]: giữ ID, giữ mọi trường người dùng đã sửa, không đụng dòng đã ghi.
 /// Dòng cũ không còn trong câu: đã ghi / đã sửa tay / tự thêm → giữ; chưa đụng tới → bỏ.
+/// Dòng không sinh ra từ câu gõ (giọng nói, tự thêm) không bao giờ bị khớp, thay hay bỏ ở đây.
 List<DraftLine> mergeParsed(List<DraftLine> old, List<DraftLine> parsed) {
-  final fromText = old.where((l) => l.source != EntrySource.manual).toList();
+  final fromText = old.where((l) => l.source == EntrySource.text).toList();
   final match = <DraftLine, DraftLine>{}; // mới → cũ
   final used = <DraftLine>{};
   void pair(bool Function(DraftLine n, DraftLine o) same) {
@@ -316,6 +329,6 @@ List<DraftLine> mergeParsed(List<DraftLine> old, List<DraftLine> parsed) {
     if (o.edited.contains(DraftField.type) && !o.edited.contains(DraftField.category)) n.categoryId = o.categoryId;
     out.add(n);
   }
-  out.addAll(old.where((o) => !used.contains(o) && (o.status.locked || o.edited.isNotEmpty || o.source == EntrySource.manual)));
+  out.addAll(old.where((o) => !used.contains(o) && (o.status.locked || o.edited.isNotEmpty || o.source != EntrySource.text)));
   return out;
 }

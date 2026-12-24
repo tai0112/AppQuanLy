@@ -33,6 +33,17 @@ class QuickSaveResult {
   bool get wrote => saved.isNotEmpty || waiting > 0;
 }
 
+/// Kết quả nối một đoạn giọng nói vào nháp.
+class VoiceAddResult {
+  const VoiceAddResult.added(this.count, this.segment) : error = null;
+  const VoiceAddResult.refused(String this.error) : count = 0, segment = '';
+  final int count;
+  final String segment;
+
+  /// Không thêm gì; lý do để hiện cho người dùng.
+  final String? error;
+}
+
 /// Trạng thái đối soát của một khoản đã ghi.
 enum TxnSyncState {
   deleted('Đã xóa'),
@@ -78,7 +89,7 @@ QuickContext quickContextOf(Finance f, QuickEntryRepo repo, DateTime now) => Qui
   partMinutes: repo.partMinutes(),
 );
 
-/// Bản nháp đang duyệt: phân tích, sửa, lưu. Dùng chung cho mọi nguồn nhập (văn bản, sau này giọng nói / ảnh).
+/// Bản nháp đang duyệt: phân tích, sửa, lưu. Dùng chung cho mọi nguồn nhập (văn bản, giọng nói, sau này ảnh).
 ///
 /// Chống ghi trùng: id dòng = id giao dịch và bản nháp phải nằm trên đĩa TRƯỚC khi ghi; dòng đã có trong kho thì chỉ đánh dấu xong.
 /// Kho không ghi nguyên tử cả lô → lưu tiến độ sau từng dòng. Mỗi dòng có ba kết quả: đã lưu (đã xác nhận ghi đĩa), đang xác nhận
@@ -107,6 +118,10 @@ class QuickEntryController extends ChangeNotifier {
   bool _saving = false, _disposed = false;
   bool get saving => _saving;
 
+  /// Tăng mỗi khi nội dung nháp đổi. Lượt nói ghi lại số này lúc bắt đầu: khác đi khi có kết quả → hỏi trước khi nối.
+  int get revision => _revision;
+  int _revision = 0;
+
   /// Thời hạn chờ đĩa cho một lần ghi trước khi báo "Đang xác nhận lưu".
   static const confirmWithin = Duration(seconds: 2);
 
@@ -125,6 +140,7 @@ class QuickEntryController extends ChangeNotifier {
   }
 
   void _changed({bool persist = true}) {
+    _revision++;
     if (persist && sessionValid) repo.saveDraft(draft);
     if (!_disposed) notifyListeners();
   }
@@ -185,6 +201,7 @@ class QuickEntryController extends ChangeNotifier {
       draft
         ..lines = merged
         ..hints = [
+          ...draft.hints.where(_spokenHint),
           for (final h in r.hints)
             BatchHint.fromJson({
               ...h.toJson(),
@@ -192,6 +209,38 @@ class QuickEntryController extends ChangeNotifier {
             }),
         ];
     }
+    _changed();
+  }
+
+  /// Câu hỏi phạm vi của một lượt nói: sửa câu gõ không được làm mất.
+  bool _spokenHint(BatchHint h) => h.lineIds.every((id) => lines.any((l) => l.id == id && l.source == EntrySource.voice));
+
+  /// Nối một đoạn giọng nói ĐÃ được chấp nhận vào nháp thành các dòng mới (nguồn [EntrySource.voice]). Chỉ vào nháp, không ghi sổ.
+  /// Dòng đang có, kể cả dòng đã sửa, giữ nguyên ID, nguồn và nội dung: câu cũ không được phân tích lại.
+  VoiceAddResult addSpoken(String transcript) {
+    if (_saving) return const VoiceAddResult.refused('Đang lưu — thử lại sau khi lưu xong');
+    if (!sessionValid) return const VoiceAddResult.refused('Tài khoản đã đổi');
+    final r = parseSpokenEntry(transcript, quickContextOf(finance, repo, _now()), newId: newId);
+    if (r.error != null) return VoiceAddResult.refused(r.error!);
+    if (r.lines.isEmpty) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc gõ');
+    if (lines.length + r.lines.length > quickMaxLines) {
+      return const VoiceAddResult.refused('Nháp tối đa $quickMaxLines khoản — lưu bớt rồi nói tiếp');
+    }
+    final segment = newId();
+    for (final l in r.lines) {
+      l.segment = segment;
+    }
+    draft
+      ..lines = [...lines, ...r.lines]
+      ..hints = [...draft.hints, ...r.hints];
+    _changed();
+    return VoiceAddResult.added(r.lines.length, segment);
+  }
+
+  /// Bỏ các dòng của lượt nói [segment] còn chưa ghi (nút "Bỏ đoạn vừa nói"). Dòng đã sửa tay hoặc đã ghi thì giữ.
+  void removeSpoken(String segment) {
+    if (_saving || segment.isEmpty) return;
+    lines.removeWhere((l) => l.segment == segment && !l.status.locked && l.edited.isEmpty);
     _changed();
   }
 
@@ -456,6 +505,22 @@ class QuickEntryController extends ChangeNotifier {
     }
     return null;
   }
+
+  /// Dòng khác trong nháp giống dòng giọng nói này: cùng loại, số tiền, ví, ngày và nội dung, từ câu gõ hoặc lượt nói KHÁC.
+  /// Hai khoản giống nhau trong cùng một câu nói là chủ ý. Chỉ cảnh báo.
+  DraftLine? repeatOf(DraftLine l) {
+    if (l.source != EntrySource.voice || l.status.locked || l.repeatOk || l.amount == null) return null;
+    final key = ruleKey(l.note);
+    for (final x in lines) {
+      if (identical(x, l)) break; // chỉ dòng đứng trước: không cảnh báo cả hai phía
+      if (x.segment == l.segment || x.type != l.type || x.amount != l.amount || x.currency != l.currency) continue;
+      if (x.accountId != l.accountId || dateOnly(x.at) != dateOnly(l.at) || ruleKey(x.note) != key) continue;
+      return x;
+    }
+    return null;
+  }
+
+  void keepRepeat(DraftLine l) => _edit(l, () => l.repeatOk = true);
 
   /// Dòng đang chọn còn phải ghi (không tính dòng đã xong hay đang chờ xác nhận — không ghi chồng).
   Iterable<DraftLine> get selected => lines.where((l) => l.selected && !l.status.locked);

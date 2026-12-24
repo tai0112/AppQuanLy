@@ -17,6 +17,27 @@ class QuickEntryRepo {
   static bool enabled(LocalStore s) => s.meta('quickEntry') != 'off';
   static void setEnabled(LocalStore s, bool v) => s.setMeta('quickEntry', v ? null : 'off');
 
+  // Giọng nói (1B): theo tài khoản, khách tách riêng. Mặc định: bật, có nút trong màn Nhập nhanh, KHÔNG có lối tắt ở Tổng quan.
+  String get _voiceKey => 'quickEntry.voice.$owner';
+  String get _voiceButtonKey => 'quickEntry.voiceButton.$owner';
+  String get _voiceHomeKey => 'quickEntry.voiceHome.$owner';
+  String get _voiceIntroKey => 'quickEntry.voiceIntro.$owner';
+
+  bool get voice => store.meta(_voiceKey) != 'off';
+  set voice(bool v) => store.setMeta(_voiceKey, v ? null : 'off');
+
+  /// Nút micro trong màn Nhập nhanh.
+  bool get voiceButton => store.meta(_voiceButtonKey) != 'off';
+  set voiceButton(bool v) => store.setMeta(_voiceButtonKey, v ? null : 'off');
+
+  /// Nút micro trên thẻ Nhập nhanh ở Tổng quan.
+  bool get voiceHome => store.meta(_voiceHomeKey) == 'on';
+  set voiceHome(bool v) => store.setMeta(_voiceHomeKey, v ? 'on' : null);
+
+  /// Đã xem giải thích về micro và dịch vụ nhận diện của hệ điều hành.
+  bool get voiceIntroSeen => store.meta(_voiceIntroKey) == 'seen';
+  void markVoiceIntroSeen() => store.setMeta(_voiceIntroKey, 'seen');
+
   String get _draftKey => 'quickEntry.draft.$owner';
   String get _lastKey => 'quickEntry.last.$owner';
   String get _rulesKey => 'quickEntry.rules.$owner';

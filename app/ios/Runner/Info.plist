@@ -50,7 +50,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>LinTin chỉ mở máy ảnh khi bạn bấm "Chụp ảnh", để chụp hoá đơn đính kèm vào giao dịch, ảnh kỷ niệm cho lịch trình, hoặc ảnh cho bài viết và tin nhắn. Ảnh chỉ được lưu khi bạn xác nhận.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>LinTin không ghi âm. Máy ảnh trong ứng dụng chỉ chụp ảnh tĩnh (hoá đơn, ảnh kỷ niệm) và không bao giờ bật micro.</string>
+	<string>LinTin dùng micro khi bạn bấm nút nói để nhập khoản thu chi. Máy ảnh trong ứng dụng chỉ chụp ảnh tĩnh, không dùng micro.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>LinTin chuyển lời nói thành văn bản để bạn kiểm tra giao dịch trước khi lưu. Âm thanh có thể được gửi tới Apple để nhận diện.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>LinTin dùng ảnh bạn chọn để đính kèm vào giao dịch, lịch trình, bài viết hoặc tin nhắn. Nếu bạn bật "Gợi ý ảnh gần nhất", LinTin xem vài ảnh mới nhất (trong số ảnh bạn cho phép) để gợi ý ảnh chụp màn hình chuyển khoản khi thêm giao dịch; ảnh chỉ được đọc số tiền khi bạn bấm "Dùng ảnh này" và không được tải lên nếu bạn không lưu giao dịch.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>

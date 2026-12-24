@@ -14,6 +14,9 @@
     <!-- Cài Đặt → Cập nhật ứng dụng: bản APK phân phối trực tiếp tự tải bản mới rồi mở trình cài của Android (người dùng xác nhận).
          Nếu sau này phát qua Google Play: bỏ quyền này cho bản Play (tools:node="remove" trong manifest của flavor). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Nhập nhanh bằng giọng nói (speech_to_text): chỉ xin khi người dùng bấm nút micro lần đầu. Không xin quyền Bluetooth
+         (plugin chạy với androidNoBluetooth). Máy ảnh trong app luôn chụp ảnh tĩnh, không ghi âm. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Lưu ảnh chat/bài viết vào thư viện (gal): Android 10+ ghi qua MediaStore, không cần quyền.
          Android 9 trở xuống cần WRITE_EXTERNAL_STORAGE (maxSdkVersion 28) — plugin camera đã khai báo sẵn, không thêm lại.
          Không xin quyền đọc / toàn bộ bộ nhớ. -->
@@ -106,6 +109,10 @@
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="http"/>
+        </intent>
+        <!-- Nhập nhanh bằng giọng nói: Android 11+ phải khai báo mới thấy dịch vụ nhận diện của hệ điều hành -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>

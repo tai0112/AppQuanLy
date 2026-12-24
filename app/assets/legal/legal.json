@@ -8,15 +8,15 @@
     "sections": [
       {
         "title": "1. Dùng không cần tài khoản",
-        "body": "Bạn có thể dùng các tính năng tài chính, lịch trình, tiền điện, ngày yêu, chu kỳ mà không cần đăng ký. Khi đó mọi dữ liệu chỉ lưu trên thiết bị của bạn và không được gửi đi đâu."
+        "body": "Bạn có thể dùng các tính năng tài chính, lịch trình, tiền điện, ngày yêu, chu kỳ mà không cần đăng ký. Khi đó mọi dữ liệu chỉ lưu trên thiết bị của bạn và không được gửi đi đâu. Riêng khi bạn chủ động nói để nhập giao dịch, âm thanh do dịch vụ nhận diện của hệ điều hành xử lý (xem mục 3)."
       },
       {
         "title": "2. Dữ liệu thu thập khi có tài khoản",
         "body": "• Thông tin tài khoản: email, tên đăng nhập, tên hiển thị, ảnh đại diện (nếu có), mật khẩu (chỉ lưu dạng băm, không ai đọc được).\n• Dữ liệu bạn tự nhập để đồng bộ giữa các thiết bị: giao dịch, tài khoản tiền, danh mục, định mức, hũ tiết kiệm, lịch trình, hoạt động, chỉ số điện, ngày yêu.\n• Ảnh bạn chủ động chọn hoặc chụp để đính kèm giao dịch, lịch trình, bài viết, tin nhắn.\n• Nội dung mạng xã hội: bài viết, bình luận, cảm xúc, tin nhắn, danh sách bạn bè.\n• Dữ liệu chu kỳ kinh nguyệt: mặc định CHỈ lưu trên thiết bị; chỉ được đồng bộ lên máy chủ khi bạn tự bật \"Đồng bộ dữ liệu chu kỳ\".\n• Mã thiết bị để gửi thông báo (nếu bạn cho phép thông báo)."
       },
       {
-        "title": "3. Máy ảnh và thư viện ảnh",
-        "body": "Ứng dụng chỉ truy cập máy ảnh khi bạn bấm \"Chụp ảnh\" và chỉ đọc những ảnh bạn tự chọn trong thư viện, nhằm đính kèm hoá đơn / ảnh vào giao dịch, ảnh kỷ niệm vào lịch trình, ảnh vào bài viết hoặc tin nhắn. Ảnh chụp bằng máy ảnh trong ứng dụng chỉ được lưu khi bạn bấm \"Dùng ảnh\"; bấm \"Chụp lại\" hoặc đóng thì ảnh bị xoá ngay. Máy ảnh không bao giờ bật micro hay ghi âm. Ứng dụng không tự chụp, không quét thư viện, không nhận diện khuôn mặt và không dùng ảnh cho mục đích nào khác."
+        "title": "3. Máy ảnh, thư viện ảnh và micro",
+        "body": "Ứng dụng chỉ truy cập máy ảnh khi bạn bấm \"Chụp ảnh\" và chỉ đọc những ảnh bạn tự chọn trong thư viện, nhằm đính kèm hoá đơn / ảnh vào giao dịch, ảnh kỷ niệm vào lịch trình, ảnh vào bài viết hoặc tin nhắn. Ảnh chụp bằng máy ảnh trong ứng dụng chỉ được lưu khi bạn bấm \"Dùng ảnh\"; bấm \"Chụp lại\" hoặc đóng thì ảnh bị xoá ngay. Máy ảnh trong ứng dụng chỉ chụp ảnh tĩnh, không dùng micro. Ứng dụng không tự chụp, không quét thư viện, không nhận diện khuôn mặt và không dùng ảnh cho mục đích nào khác.\n• Micro (nhập giao dịch bằng giọng nói): ứng dụng chỉ mở micro khi bạn bấm nút nói, dừng khi bạn bấm Dừng, Hủy, rời màn hình hoặc chuyển ứng dụng xuống nền. Lời nói được chuyển thành chữ bằng dịch vụ nhận diện giọng nói của hệ điều hành (Apple trên iPhone; dịch vụ do Android hoặc nhà sản xuất cài sẵn, thường là Google, trên Android). Tùy thiết bị và ngôn ngữ, dịch vụ này có thể gửi âm thanh qua mạng và xử lý theo chính sách của họ. LinTin không lưu tệp âm thanh, không gửi âm thanh hay câu nói gốc về máy chủ LinTin. Việc tách câu thành khoản thu chi chạy trên thiết bị; chỉ giao dịch bạn bấm Lưu mới được ghi sổ và đồng bộ như giao dịch nhập tay. Bạn có thể tắt nhập bằng giọng nói trong Cài đặt → Giao dịch, hoặc thu hồi quyền micro trong Cài đặt của thiết bị."
       },
       {
         "title": "4. Vị trí",
@@ -24,7 +24,7 @@
       },
       {
         "title": "5. Mục đích sử dụng",
-        "body": "Dữ liệu chỉ dùng để cung cấp tính năng cho chính bạn: lưu trữ, đồng bộ giữa các thiết bị, thống kê, nhắc nhở, và chia sẻ với những người bạn chủ động chọn (bạn bè, người tham gia lịch trình, người nhận tin nhắn). Chúng tôi không bán dữ liệu, không dùng cho quảng cáo và không theo dõi bạn trên ứng dụng / trang web khác. Dữ liệu tài chính và giao dịch chỉ đồng bộ với máy chủ của LinTin. Một số dịch vụ kỹ thuật bên ngoài chỉ nhận phần dữ liệu tối thiểu để chạy tính năng bạn dùng: nhà cung cấp dự báo thời tiết (toạ độ đã làm tròn, khi bạn bật thời tiết theo vị trí), máy chủ ảnh nền bản đồ OpenStreetMap (IP, định danh ứng dụng và ô bản đồ đang xem, khi bạn mở bản đồ), dịch vụ tra địa chỉ của hệ điều hành (toạ độ, khi gắn vị trí cho giao dịch) và dịch vụ thông báo đẩy (mục 6). Xem chi tiết ở mục 4."
+        "body": "Dữ liệu chỉ dùng để cung cấp tính năng cho chính bạn: lưu trữ, đồng bộ giữa các thiết bị, thống kê, nhắc nhở, và chia sẻ với những người bạn chủ động chọn (bạn bè, người tham gia lịch trình, người nhận tin nhắn). Chúng tôi không bán dữ liệu, không dùng cho quảng cáo và không theo dõi bạn trên ứng dụng / trang web khác. Dữ liệu tài chính và giao dịch chỉ đồng bộ với máy chủ của LinTin. Một số dịch vụ kỹ thuật bên ngoài chỉ nhận phần dữ liệu tối thiểu để chạy tính năng bạn dùng: nhà cung cấp dự báo thời tiết (toạ độ đã làm tròn, khi bạn bật thời tiết theo vị trí), máy chủ ảnh nền bản đồ OpenStreetMap (IP, định danh ứng dụng và ô bản đồ đang xem, khi bạn mở bản đồ), dịch vụ tra địa chỉ của hệ điều hành (toạ độ, khi gắn vị trí cho giao dịch), dịch vụ nhận diện giọng nói của hệ điều hành (âm thanh, chỉ khi bạn bấm nút nói) và dịch vụ thông báo đẩy (mục 6). Xem chi tiết ở mục 3 và 4."
       },
       {
         "title": "6. Lưu trữ và bảo mật",

@@ -69,6 +69,7 @@ dependencies:
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
   http: ^1.6.0
+  speech_to_text: ^7.5.0
 
 dev_dependencies:
   flutter_test:
@@ -81,6 +82,7 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   image_picker_platform_interface: ^2.11.2 # giả lập thư viện ảnh trong test
+  speech_to_text_platform_interface: ^2.5.0 # giả lập nhận diện giọng nói trong test
   flutter_launcher_icons: ^0.14.3
 
 flutter_launcher_icons:
