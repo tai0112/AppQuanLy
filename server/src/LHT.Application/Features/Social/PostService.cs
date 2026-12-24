@@ -138,6 +138,7 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
 
         var blocked = await lookup.BlockedIdsAsync(me, ct);
         var friends = (await lookup.FriendIdsAsync(me, ct)).Except(blocked).ToList();
+        var oldVisibility = post.Visibility;
         post.Content = input.Content;
         post.Visibility = req.Visibility;
         post.Location = input.Location;
@@ -188,6 +189,9 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
         };
         // Người đang xem bài cập nhật ngay; bản gửi cho người khác không kèm danh sách người xem.
         await realtime.ToUsersAsync(viewers, "PostUpdated", dto with { AudienceIds = null }, ct);
+        // Map V5: người vừa mất quyền xem bài → check-in biến mất ngay ở màn đang mở (quyền có thể được mở lại nên không phải thu hồi hẳn)
+        if (dto.CheckIn is { } checkIn)
+            await CheckInHiddenAsync(Viewers(oldVisibility, friends, oldAudience).Except(viewers).ToList(), checkIn.Id, postId, accessLost: true, ct);
         foreach (var t in newTags)
             await notifications.NotifyAsync(t, NotificationType.Tagged, me, "Bạn được gắn thẻ",
                 $"{dto.Author.DisplayName} đã gắn thẻ bạn trong một bài viết", new { postId = post.Id }, ct);
@@ -198,12 +202,37 @@ public class PostService(IAppDbContext db, SocialLookup lookup, NotificationServ
     {
         var post = await db.Set<Post>().FirstOrDefaultAsync(p => p.Id == postId, ct) ?? throw AppException.NotFound();
         if (post.AuthorId != me) throw AppException.Forbidden();
+        var friends = (await lookup.FriendIdsAsync(me, ct)).Except(await lookup.BlockedIdsAsync(me, ct)).ToList();
+        var viewers = Viewers(post.Visibility, friends, await db.Set<PostAudience>().AsNoTracking().Where(a => a.PostId == postId).ToListAsync(ct));
         db.Set<Post>().Remove(post);
         // Map V5: check-in gắn bài bị gỡ cùng bài (người xem mất ngay, kể cả khi tải lại / kết nối lại)
         var checkIns = await db.Set<SharedPlace>().Where(x => x.PostId == postId).ToListAsync(ct);
         db.Set<SharedPlace>().RemoveRange(checkIns);
         await db.SaveChangesAsync(ct);
         await streaks.RefreshAfterPostChangeAsync(me, ct);
+        foreach (var c in checkIns) await CheckInHiddenAsync(viewers, c.Id, postId, accessLost: false, ct);
+    }
+
+    private static List<Guid> Viewers(PostVisibility visibility, List<Guid> friends, List<PostAudience> audience) => visibility switch
+    {
+        PostVisibility.Friends => friends,
+        PostVisibility.Custom => audience.Select(a => a.ViewerUserId).Where(friends.Contains).ToList(),
+        _ => [],
+    };
+
+    /// <summary>Báo check-in không còn xem được: chỉ mã, không tên / toạ độ. Lỗi SignalR không làm hỏng thao tác đã ghi.</summary>
+    private async Task CheckInHiddenAsync(List<Guid> users, Guid id, Guid postId, bool accessLost, CancellationToken ct)
+    {
+        if (users.Count == 0) return;
+        try
+        {
+            await realtime.ToUsersChatAsync(users, "SharedPlaceRemoved",
+                new { id, kind = SharedPlaceKind.CheckIn, conversationId = (Guid?)null, postId, messageId = (Guid?)null, accessLost }, ct);
+        }
+        catch
+        {
+            // Client tải lại qua API (kiểm quyền) khi kết nối lại.
+        }
     }
 
     /// <summary>

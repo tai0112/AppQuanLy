@@ -426,7 +426,28 @@ Theo "Triển khai V5" của prompt và plan §6. Nhánh `feature/map-v5` (từ 
 - **App:** revert các commit Flutter của `feature/map-v5`, build lại. App cũ hiện tin loại 4 bằng câu dự phòng; kho V5 chỉ trong RAM nên không có gì cần dọn trên máy. (Lưu ý: revert cũng bỏ việc đăng ký `ConversationUpdated / MembersChanged / Removed`.)
 - **API / CSDL:** có thể để nguyên 4 bảng. Nếu buộc gỡ: deploy API bản trước (tin loại 4 còn lại hiện câu dự phòng) rồi `dotnet ef database update ChuyenDi` chỉ khi chắc không cần dữ liệu chia sẻ (Down xoá 4 bảng). Không revert API khi app mới còn đang dùng (nút chia sẻ sẽ báo lỗi, không mất dữ liệu).
 
-### 13.8. Lệnh tiếp tục
+### 13.8. Kiểm tra và sửa V5 (M5-01…M5-05, 24/12/2026, trên nền `6c30456`)
+
+| Mã | Lỗi đã tái hiện | Cách sửa |
+|---|---|---|
+| M5-01 | App tạo Id mới ở mỗi lần bấm gửi → mất phản hồi rồi gửi lại sinh bản thứ hai; chạm đúp gửi hai yêu cầu; dòng lỗi nằm cuối màn soạn nên không thấy | Một Id cho mỗi ý định gửi (`SharePlaceComposePage._sendId`), giữ qua các lần thử lại; khoá gửi khi đang chờ; đã sửa nội dung mà máy chủ trả bản cũ → hỏi "Giữ bản đã gửi" / "Gửi thêm bản mới" (Id mới); lỗi hiện ngay trên nút |
+| M5-02 | Phản hồi cũ ghi đè bản mới, xoá dấu thu hồi, lọt sang phiên tài khoản khác; `_inFlight` cũ dọn lượt mới; lượt đầu lỗi thì kết nối lại không tự tải; thẻ chat quay mãi hoặc dùng ảnh chụp cũ | `SharedPlacesStore` đánh số thứ tự yêu cầu / thay đổi; `LivePlaces` chỉ nhận lượt tải mới nhất; thẻ chat có "Thử lại" |
+| M5-03 | Bản đồ bạn bè đang mở không nhận ghim, điểm hẹn, check-in mới; thu hẹp người xem / xoá bài có check-in không báo người vừa mất quyền | `FriendMapPlaces`: gom sự kiện 350 ms, tối đa một lượt kế tiếp, thu hồi ẩn ngay, giữ bộ lọc + khung nhìn. API phát `SharedPlaceRemoved` cho đúng người mất quyền (`accessLost: true` khi quyền có thể mở lại) |
+| M5-04 | Địa điểm chung đang mở không hiện nơi người khác thêm; chi tiết đang mở không đổi khi bị gỡ | `RoomPlaces` đọc thẳng từ kho theo phòng (một nguồn); `PlaceMapPage` sống theo Id |
+| M5-05 | Trần 500 không có khoá phụ → cùng thời điểm thì chỗ cắt không ổn định; không có nhãn | Thêm khoá phụ Id ở cả ba bước sắp xếp; nhãn "Hiển thị tối đa 500 địa điểm gần nhất" |
+
+**Test hồi quy:** `app/test/map_v5_sync_test.dart` (36 ca; bản 35 ca chạy trên mã cũ hỏng 28), `MapV5SharedPlacesTests` S01–S05. Kết quả chạy đầy đủ: máy chủ 543/543 (gộp nhiều lượt trên cùng một bản build, vì phiên chạy bị ngắt); Flutter 1803 đạt, 6 bỏ qua, 12 hỏng: 10 ca hỏng y hệt trên `6c30456` (`lunar_prefs_reactive` ×2, `ui_4_screens` ×3, `savings_goals_ui`, `notify_navigation`, `weather` WW06, `midnight_route_audit` MR00, `v5_chat_messages` M01), 2 ca hỏng khi máy tải nặng nhưng chạy riêng đạt 3/3 (`tx_edit`, `debt_photos`). `flutter analyze`: 83 cảnh báo / gợi ý, không dòng nào ở tệp vừa sửa. iOS chưa build được ở máy này
+
+**Giới hạn còn lại:**
+
+1. Chống gửi trùng chỉ có hiệu lực khi màn soạn còn mở: đóng màn / tắt app là mất Id, mở lại soạn mới = gửi mới (không ghi toạ độ xuống máy).
+2. `POST …/options` (thêm lựa chọn bình chọn) chưa có Id phía app → mất phản hồi rồi bấm lại có thể sinh lựa chọn trùng. Muốn sửa phải đổi API.
+3. Check-in là PUT theo bài: gửi lại cập nhật bản hiện có. CSDL không có chỉ mục duy nhất theo bài, nên hai yêu cầu ĐẦU TIÊN chạy song song vẫn có thể tạo hai bản (chỉ nhìn qua mã, chưa tái hiện; sửa cần migration mới).
+4. Quá 500 điểm: chỉ thấy phần gần nhất. Phân trang / tải theo khung nhìn là đề xuất riêng.
+
+**Deploy:** không có migration mới. (1) build và deploy API; (2) phát hành app. App mới chạy được với API cũ, chỉ thiếu thứ tự ổn định ở trần 500 và việc ẩn ngay check-in khi thu hẹp người xem / xoá bài. App cũ bỏ qua trường `accessLost`. **Quay lui:** deploy lại API bản trước hoặc phát hành lại app bản trước, độc lập với nhau, không đụng CSDL.
+
+### 13.9. Lệnh tiếp tục
 
 Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c như mục 10.9):
 

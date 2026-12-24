@@ -20,7 +20,7 @@ import '../core/limit_counter.dart';
 import '../data/limits.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
-import '../data/map/shared_places.dart' show SharedKind;
+import '../data/map/shared_places.dart' show SharedKind, SharedPlace;
 import '../data/realtime.dart';
 import '../providers.dart';
 import 'chat_actions.dart';
@@ -261,6 +261,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   Future<void> _load({bool more = false}) async {
     if (more && (_loadingMore || cursor == null)) return;
     _loadingMore = more;
+    final places = ref.read(sharedPlacesProvider);
+    final start = places.begin();
     try {
       final r = await ref
           .read(apiProvider)
@@ -270,6 +272,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           );
       final items = (r['items'] as List).cast<Map<String, dynamic>>();
       if (!mounted) return;
+      places.adopt([for (final m in items) ?SharedPlace.tryParse(m['sharedPlace'])], start);
       setState(() {
         if (more) {
           final known = {for (final m in messages) m['id']};
