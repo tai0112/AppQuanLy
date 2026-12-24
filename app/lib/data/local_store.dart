@@ -176,9 +176,9 @@ class LocalStore extends ChangeNotifier {
   /// (người dùng sửa tiếp trong lúc request đang bay) → KHÔNG bỏ cờ chờ đồng bộ, lần sau đẩy bản mới.
   final Map<String, int> _editSeq = {};
 
-  void _markDirty(String key, {bool keepTries = false}) {
+  Future<void> _markDirty(String key, {bool keepTries = false}) {
     _editSeq[key] = (_editSeq[key] ?? 0) + 1;
-    _dirty.put(key, keepTries ? (_dirty.get(key) ?? 0) : 0);
+    return boxPut(_dirty, key, keepTries ? (_dirty.get(key) ?? 0) : 0);
   }
 
   /// Phiên bản sửa hiện tại của bản ghi (để so khi nhận phản hồi đồng bộ).
@@ -197,6 +197,50 @@ class LocalStore extends ChangeNotifier {
   late Box<String> _outbox;
 
   final Map<String, Map<String, Map<String, dynamic>>> _cache = {};
+
+  /// Lần ghi đĩa còn dở của [put] / [restoreLocal] theo "bảng|id" (bản ghi + cờ chờ đồng bộ), và các khoá có lần ghi gần nhất bị lỗi.
+  /// Hive đổi bộ nhớ của box ngay rồi mới ghi tệp: lỗi ghi CHỈ hiện ở Future của put (box tự quay về giá trị cũ, [_cache] thì không),
+  /// còn flush vẫn thành công. Vì vậy [exists] / [getAny] / [persistRecords] không chứng minh được đã ghi — dùng [written].
+  final Map<String, Future<void>> _diskWrites = {};
+  final Set<String> _diskFailed = {};
+
+  void _track(String key, Future<void> write) {
+    _diskFailed.remove(key);
+    late final Future<void> t;
+    t = write
+        .then<void>(
+          (_) {},
+          onError: (Object e) {
+            debugPrint('Kho: ghi đĩa lỗi ${e.runtimeType}'); // không ghi nội dung
+            if (identical(_diskWrites[key], t)) _diskFailed.add(key);
+          },
+        )
+        .whenComplete(() {
+          if (identical(_diskWrites[key], t)) _diskWrites.remove(key);
+        });
+    _diskWrites[key] = t;
+  }
+
+  /// Bản ghi còn lần ghi đĩa đang dở trong phiên chạy này.
+  bool writePending(String entity, String id) => _diskWrites.containsKey('$entity|$id');
+
+  /// Lần ghi gần nhất trong phiên chạy này của bản ghi bị lỗi (bộ nhớ còn, tệp không có).
+  bool writeFailed(String entity, String id) => _diskFailed.contains('$entity|$id');
+
+  /// Chờ các lần ghi đĩa đang dở của bản ghi rồi trả kết quả THẬT: true = bản ghi (và cờ chờ đồng bộ) đã được Hive ghi vào tệp
+  /// không lỗi, hoặc bản ghi đọc từ đĩa lúc mở kho mà phiên này chưa ghi lại; false = lỗi ghi hoặc không còn bản ghi.
+  Future<bool> written(String entity, String id) async {
+    final key = '$entity|$id';
+    for (var w = _diskWrites[key]; w != null; w = _diskWrites[key]) {
+      await w;
+    }
+    return !_diskFailed.contains(key) && exists(entity, id);
+  }
+
+  /// Chỗ ghi một khoá xuống box Hive cho bản ghi, cờ chờ đồng bộ và [setMetaDurable] (null = xoá). Test thay để mô phỏng đĩa
+  /// chậm / lỗi bất đồng bộ.
+  @protected
+  Future<void> boxPut<T>(Box<T> box, String key, T? value) => value == null ? box.delete(key) : box.put(key, value);
 
   /// Gọi khi có thay đổi local cần đồng bộ (SyncEngine đăng ký).
   VoidCallback? onLocalChange;
@@ -270,12 +314,13 @@ class LocalStore extends ChangeNotifier {
     rec.remove('_syncError');
     rec['createdAt'] ??= now;
     if (localOnly) rec[kLocalOnly] = true;
-    _write(entity, rec);
+    final disk = _write(entity, rec);
     if (rec[kLocalOnly] == true) {
+      _track('$entity|$id', disk);
       if (notify) notifyListeners();
       return rec;
     }
-    _markDirty('$entity|$id');
+    _track('$entity|$id', Future.wait([disk, _markDirty('$entity|$id')]));
     _unmarkSeed('$entity|$id');
     if (notify) _changed();
     return rec;
@@ -329,10 +374,18 @@ class LocalStore extends ChangeNotifier {
     }
   }
 
-  void _write(String entity, Map<String, dynamic> rec) {
+  Future<void> _write(String entity, Map<String, dynamic> rec) {
     _bump(entity);
     _cache.putIfAbsent(entity, () => {})[rec['id'] as String] = rec;
-    _records.put('$entity|${rec['id']}', jsonEncode(rec));
+    return boxPut(_records, '$entity|${rec['id']}', jsonEncode(rec));
+  }
+
+  /// Gọi khi bản ghi đang mang dấu xoá mềm bị bỏ hẳn khỏi máy (máy chủ từ chối, dọn bản ghi…), TRƯỚC khi bỏ: nơi cần nhớ
+  /// "người dùng đã xoá" (biên nhận Nhập nhanh) ghi lại theo ID, để khoản đã xoá không bị coi là "không còn trong sổ".
+  void Function(String entity, String id)? onDeletedDropped;
+
+  void _dropping(String entity, String id) {
+    if (_cache[entity]?[id]?['deletedAt'] != null) onDeletedDropped?.call(entity, id);
   }
 
   void _changed() {
@@ -435,6 +488,9 @@ class LocalStore extends ChangeNotifier {
   /// Xoá hẳn bản ghi cục bộ (chỉ dùng để dọn bản ghi bị server từ chối chưa bao giờ lên server).
   void discardLocal(String entity, String id) {
     final key = '$entity|$id';
+    _dropping(entity, id);
+    _diskWrites.remove(key);
+    _diskFailed.remove(key);
     _dirty.delete(key);
     _cache[entity]?.remove(id);
     _bump(entity);
@@ -466,12 +522,8 @@ class LocalStore extends ChangeNotifier {
       discardLocal(entity, id);
       return;
     }
-    _write(entity, old);
-    if (dirty) {
-      _markDirty('$entity|$id', keepTries: true);
-    } else {
-      _dirty.delete('$entity|$id');
-    }
+    final key = '$entity|$id';
+    _track(key, Future.wait([_write(entity, old), dirty ? _markDirty(key, keepTries: true) : _dirty.delete(key)]));
   }
 
   /// Bản ghi bị server từ chối: với lỗi nghiệp vụ công nợ thì gắn cờ `_syncError` để UI hiển thị & loại khỏi số dư;
@@ -616,6 +668,7 @@ class LocalStore extends ChangeNotifier {
       // bỏ bản local, ghi lỗi để màn hũ báo người dùng, và kéo lại toàn bộ để số dư khớp server (không giữ số dư sai).
       final rec = _cache[entity]?[id];
       final jarId = entity == E.savingsJars ? id : rec?['jarId'] as String?;
+      _dropping(entity, id);
       _dirty.delete(key);
       _cache[entity]?.remove(id);
       _bump(entity);
@@ -657,6 +710,7 @@ class LocalStore extends ChangeNotifier {
     if (propertyDeleteRejected) setMeta('needFullPull', '1');
     if (reason == 'conflict' || reason == 'forbidden' || propertyDeleteRejected) {
       // Server đã có bản khác → bỏ bản local, lần pull tới sẽ lấy bản server.
+      _dropping(entity, id);
       _dirty.delete(key);
       _cache[entity]?.remove(id);
       _bump(entity);
@@ -786,6 +840,8 @@ class LocalStore extends ChangeNotifier {
   /// Xoá toàn bộ dữ liệu người dùng trên máy (đăng xuất).
   Future<void> wipe() async {
     _cache.clear();
+    _diskWrites.clear();
+    _diskFailed.clear();
     _epoch++;
     await _records.clear();
     await _dirty.clear();
@@ -805,6 +861,19 @@ class LocalStore extends ChangeNotifier {
 
   String? meta(String key) => _meta.get(key);
   void setMeta(String key, String? value) => value == null ? _meta.delete(key) : _meta.put(key, value);
+
+  /// Như [setMeta] nhưng chờ ghi đĩa thật (put / delete của Hive rồi flush). false = chưa ghi được (lỗi đĩa, kho đã đóng) —
+  /// Hive tự trả box về giá trị cũ. Không ghi nhật ký nội dung.
+  Future<bool> setMetaDurable(String key, String? value) async {
+    try {
+      await boxPut(_meta, key, value);
+      await persistMeta();
+      return true;
+    } catch (e) {
+      debugPrint('Kho: ghi meta lỗi ${e.runtimeType}');
+      return false;
+    }
+  }
 
   // ------------------------------------------------------------------ File ảnh
 
@@ -1110,8 +1179,9 @@ class LocalStore extends ChangeNotifier {
     return raw == null ? null : (jsonDecode(raw) as Map<String, dynamic>)['owner'] as String?;
   }
 
-  /// Đợi mọi bản ghi đã ghi (applyRemote / put) nằm hẳn trên đĩa — gọi trước khi tiến cursor đồng bộ.
-  Future<void> persistRecords() => _records.flush();
+  /// Đợi mọi bản ghi đã ghi (applyRemote / put) và cờ chờ đồng bộ nằm hẳn trên đĩa — gọi trước khi tiến cursor đồng bộ.
+  /// Chỉ là flush: lỗi của một lần put trước đó KHÔNG làm flush lỗi (xem [written]).
+  Future<void> persistRecords() => Future.wait([_records.flush(), _dirty.flush()]);
 
   /// Đợi meta (cursor đồng bộ…) nằm hẳn trên đĩa.
   Future<void> persistMeta() => _meta.flush();

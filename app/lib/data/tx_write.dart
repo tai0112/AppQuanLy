@@ -87,3 +87,18 @@ Map<String, dynamic> writeTxn(LocalStore store, String id, Map<String, dynamic> 
     rethrow;
   }
 }
+
+/// Như [writeTxn] nhưng trả kèm kết quả ghi đĩa THẬT ([LocalStore.written]: Future của put bản ghi và cờ chờ đồng bộ), không suy ra
+/// từ bộ nhớ đệm hay flush. Ghi đĩa lỗi → trả bản ghi trong bộ nhớ về như trước (nếu chưa ai sửa tiếp, cùng phiên dữ liệu) để số dư
+/// không tính khoản chưa lưu được; thử lại cùng [id] chỉ ghi đúng bản ghi đó.
+({Map<String, dynamic> rec, Future<bool> written}) writeTxnTracked(LocalStore store, String id, Map<String, dynamic> data) {
+  final before = store.getAny(E.transactions, id);
+  final dirty = store.isDirty(E.transactions, id);
+  final rec = writeTxn(store, id, data);
+  final seq = store.editSeq(E.transactions, id), epoch = store.epoch;
+  final written = store.written(E.transactions, id).then((ok) {
+    if (!ok && store.epoch == epoch && store.editSeq(E.transactions, id) == seq) store.restoreLocal(E.transactions, id, before, dirty: dirty);
+    return ok;
+  });
+  return (rec: rec, written: written);
+}

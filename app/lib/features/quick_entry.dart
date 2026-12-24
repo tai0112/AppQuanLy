@@ -152,7 +152,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     _flush();
     final f = ref.read(financeProvider);
     final firstBad = c.selected.where((l) => c.problems(l, f: f).isNotEmpty).firstOrNull;
-    if (c.selected.every((l) => c.problems(l, f: f).isNotEmpty)) {
+    final allDone = c.lines.isNotEmpty && c.draft.pending.isEmpty;
+    if (!allDone && c.selected.every((l) => c.problems(l, f: f).isNotEmpty)) {
       showToast(context, c.error ?? (firstBad == null ? 'Chưa chọn khoản nào' : 'Cần xem lại các khoản được đánh dấu'), error: true);
       if (firstBad != null) unawaited(revealField(_keyOf(firstBad)));
       return;
@@ -161,26 +162,32 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     final r = await c.save();
     if (r.busy) return;
     if (!mounted) {
-      if (r.saved.isNotEmpty) _store.commit(); // đã rời màn: vẫn phải báo danh sách, số dư, hũ, widget
+      if (r.wrote) _store.commit(); // đã rời màn: vẫn phải báo danh sách, số dư, hũ, widget
       return;
     }
     if (r.sessionChanged) {
-      if (r.saved.isNotEmpty) _store.commit();
+      if (r.wrote) _store.commit();
+      return;
+    }
+    if (r.draftFailed) {
+      showToast(context, 'Chưa lưu được, thử lại', error: true);
       return;
     }
     final notes = _budgetNotes(r.saved);
     if (r.saved.isNotEmpty) unawaited(Haptic.lightImpact());
+    final done = c.lines.where((l) => l.status == DraftStatus.saved).length;
     if (c.draft.pending.isEmpty) {
-      showToast(context, ['Đã lưu ${r.saved.length} khoản trên máy', ...notes].join('\n'), error: notes.any((n) => n.startsWith('Đã vượt')));
+      showToast(context, ['Đã lưu $done khoản trên máy', ...notes].join('\n'), error: notes.any((n) => n.startsWith('Đã vượt')));
       _close();
       return;
     }
-    if (r.saved.isNotEmpty) _store.commit();
-    final done = c.lines.where((l) => l.status.done).length;
+    if (r.wrote) _store.commit();
     showToast(
       context,
       [
-        if (r.failed > 0) 'Đã lưu $done/$total, ${r.failed} khoản lỗi — bấm Lưu để thử lại' else 'Đã lưu $done/$total khoản, phần còn lại vẫn giữ ở đây',
+        'Đã lưu $done/$total khoản',
+        if (r.waiting > 0) '${r.waiting} khoản đang xác nhận lưu',
+        if (r.failed > 0) '${r.failed} khoản chưa lưu được, thử lại' else if (r.waiting == 0) 'Phần còn lại vẫn giữ ở đây',
         ...notes,
       ].join('\n'),
       error: r.failed > 0,
@@ -248,6 +255,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   }
 
   Future<void> _editLine(DraftLine l) async {
+    if (l.status == DraftStatus.pending) return; // đang xác nhận lưu: không sửa, không ghi chồng
     if (l.status.done) {
       final id = l.linkedId ?? l.id;
       if (_store.get(E.transactions, id) == null) return;
@@ -328,8 +336,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
       ),
     );
     if (!mounted) return;
-    c.refreshFromStore(l);
-    if (l.status.done && c.draft.pending.isEmpty) _close();
+    await c.refreshFromStore(l);
+    if (mounted && l.status.done && c.draft.pending.isEmpty) _close();
   }
 
   Future<void> _discard() async {
@@ -369,8 +377,9 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     }
     final issues = {
       for (final l in c.lines)
-        if (!l.status.done) l.id: c.problems(l, f: f),
+        if (!l.status.locked) l.id: c.problems(l, f: f),
     };
+    final gone = c.lines.any((l) => l.status == DraftStatus.saved) ? (c.repo.last()?.deletedIds ?? const <String>{}) : const <String>{};
     final hasLines = c.lines.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
@@ -465,7 +474,9 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                       f: f,
                       problems: issues[l.id] ?? const {},
                       duplicate: c.duplicateOf(l, f: f),
-                      syncLabel: l.status == DraftStatus.saved ? txnSyncState(_store, l.id, loggedIn: ref.read(sessionProvider).isLoggedIn).label : null,
+                      syncState: l.status == DraftStatus.saved
+                          ? txnSyncState(_store, l.id, loggedIn: ref.read(sessionProvider).isLoggedIn, deleted: gone)
+                          : null,
                       c: c,
                       onOpen: () => _editLine(l),
                       onAccount: () => _pickAccountFor(l),
@@ -697,7 +708,7 @@ class _LineCard extends StatelessWidget {
     required this.f,
     required this.problems,
     required this.duplicate,
-    required this.syncLabel,
+    required this.syncState,
     required this.c,
     required this.onOpen,
     required this.onAccount,
@@ -710,7 +721,7 @@ class _LineCard extends StatelessWidget {
   final Finance f;
   final Map<DraftNeed, String> problems;
   final Txn? duplicate;
-  final String? syncLabel;
+  final TxnSyncState? syncState;
   final QuickEntryController c;
   final VoidCallback onOpen, onAccount, onToAccount, onCategory, onDate;
   final ValueChanged<Txn> onViewDuplicate;
@@ -719,15 +730,15 @@ class _LineCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final l = line;
-    final done = l.status.done;
+    final done = l.status.done, waiting = l.status == DraftStatus.pending, locked = done || waiting;
     final acc = f.account(l.accountId), to = f.account(l.toAccountId), cat = f.category(l.categoryId);
     final title = l.note.isNotEmpty ? l.note : (cat?.name ?? const {1: 'Khoản chi', 2: 'Khoản thu', 3: 'Chuyển giữa hai ví'}[l.type]!);
     final amount = l.amount == null ? 'Chưa có số tiền' : f.money(l.amount!, l.currency);
     Widget chip(DraftNeed need, IconData icon, String text, VoidCallback onTap) =>
-        _Chip(icon: icon, text: text, warn: problems.containsKey(need), onTap: done ? null : onTap);
+        _Chip(icon: icon, text: text, warn: problems.containsKey(need), onTap: locked ? null : onTap);
     return AnimatedOpacity(
       duration: Motion.d(context, const Duration(milliseconds: 240)),
-      opacity: done ? 0.72 : (l.selected ? 1 : 0.55),
+      opacity: locked ? 0.72 : (l.selected ? 1 : 0.55),
       child: AppCard(
         padding: const EdgeInsets.fromLTRB(4, 6, 14, 12),
         child: Row(
@@ -738,6 +749,10 @@ class _LineCard extends StatelessWidget {
               height: 44,
               child: done
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary, semanticLabel: 'Đã lưu')
+                  : waiting
+                  ? Center(
+                      child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.4, semanticsLabel: 'Đang xác nhận lưu')),
+                    )
                   : Checkbox(
                       key: ValueKey('pick-${l.id}'),
                       value: l.selected,
@@ -751,7 +766,7 @@ class _LineCard extends StatelessWidget {
                 children: [
                   InkWell(
                     key: ValueKey('line-${l.id}'),
-                    onTap: c.saving ? null : onOpen,
+                    onTap: c.saving || waiting ? null : onOpen,
                     borderRadius: BorderRadius.circular(10),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 44),
@@ -796,11 +811,20 @@ class _LineCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        l.status == DraftStatus.linked ? 'Dùng khoản đã có trong sổ' : 'Đã lưu trên máy · ${syncLabel ?? ''}',
+                        l.status == DraftStatus.linked
+                            ? 'Dùng khoản đã có trong sổ'
+                            : syncState == TxnSyncState.deleted
+                            ? TxnSyncState.deleted.label
+                            : 'Đã lưu trên máy · ${syncState?.label ?? ''}',
                         style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                       ),
                     ),
-                  if (l.status == DraftStatus.failed) _reason(context, 'Lần trước chưa lưu được — bấm Lưu để thử lại'),
+                  if (waiting)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('Đang xác nhận lưu', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ),
+                  if (l.status == DraftStatus.failed) _reason(context, 'Chưa lưu được, thử lại'),
                   for (final p in problems.entries) _problem(context, p.key, p.value),
                   if (duplicate case final d?) _duplicate(context, d),
                 ],
@@ -1126,7 +1150,7 @@ class _LastBatchCard extends ConsumerWidget {
     final loggedIn = ref.watch(sessionProvider).isLoggedIn;
     final count = <TxnSyncState, int>{};
     for (final l in last.lines) {
-      final s = txnSyncState(store, l.id, loggedIn: loggedIn);
+      final s = txnSyncState(store, l.id, loggedIn: loggedIn, deleted: last.deletedIds);
       count[s] = (count[s] ?? 0) + 1;
     }
     final scheme = Theme.of(context).colorScheme;
@@ -1158,7 +1182,8 @@ class _RecoverButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(storeProvider);
-    final gone = c.repo.last()?.lines.where((l) => txnSyncState(store, l.id, loggedIn: true) == TxnSyncState.missing).length ?? 0;
+    final last = c.repo.last();
+    final gone = last?.lines.where((l) => txnSyncState(store, l.id, loggedIn: true, deleted: last.deletedIds) == TxnSyncState.missing).length ?? 0;
     if (gone == 0) return const SizedBox.shrink();
     return Align(
       alignment: Alignment.centerLeft,

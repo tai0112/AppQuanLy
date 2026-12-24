@@ -34,6 +34,9 @@ class QuickEntryRepo {
 
   EntryDraft? draft() => _read(_draftKey);
   void saveDraft(EntryDraft d) => store.setMeta(_draftKey, d.isEmpty ? null : jsonEncode(d.toJson()));
+
+  /// Như [saveDraft] nhưng chờ ghi đĩa thật — gọi trước khi ghi khoản đầu tiên. false = chưa lưu được nháp.
+  Future<bool> saveDraftDurable(EntryDraft d) => store.setMetaDurable(_draftKey, d.isEmpty ? null : jsonEncode(d.toJson()));
   void clearDraft() => store.setMeta(_draftKey, null);
 
   /// Số khoản còn dở của bản nháp (để nhắc ở Tổng quan).
@@ -42,6 +45,28 @@ class QuickEntryRepo {
   /// Các dòng đã ghi của lượt gần nhất — để đối soát sau đồng bộ (và đưa lại vào nháp khoản bị máy chủ từ chối).
   EntryDraft? last() => _read(_lastKey);
   void saveLast(EntryDraft? d) => store.setMeta(_lastKey, d == null || d.lines.isEmpty ? null : jsonEncode(d.toJson()));
+
+  /// Như [saveLast] nhưng chờ ghi đĩa thật — chỉ dọn nháp sau khi biên nhận đã nằm trên đĩa.
+  Future<bool> saveLastDurable(EntryDraft d) => store.setMetaDurable(_lastKey, d.lines.isEmpty ? null : jsonEncode(d.toJson()));
+
+  /// Ghi dấu xoá tối thiểu (chỉ ID) cho các khoản của lượt gần nhất mà người dùng đã xoá: kho có bỏ bản ghi xoá mềm (máy chủ
+  /// từ chối, dọn dữ liệu) thì vẫn không đề nghị tạo lại khoản đó.
+  void markDeleted(Iterable<String> ids) {
+    final last = this.last();
+    if (last == null) return;
+    final add = {
+      for (final id in ids)
+        if (!last.deletedIds.contains(id) && last.lines.any((l) => l.id == id)) id,
+    };
+    if (add.isEmpty) return;
+    last.deletedIds.addAll(add);
+    saveLast(last);
+  }
+
+  /// Nối vào [LocalStore.onDeletedDropped]: giao dịch đã xoá sắp bị bỏ khỏi máy → dấu xoá vào biên nhận của tài khoản đang dùng.
+  static void Function(String entity, String id) deletionHook(LocalStore s, String? Function() userId) => (entity, id) {
+    if (entity == E.transactions) QuickEntryRepo(s, ownerOf(userId())).markDeleted([id]);
+  };
 
   Map<String, String> rules() {
     try {
