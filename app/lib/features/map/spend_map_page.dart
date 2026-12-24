@@ -22,6 +22,7 @@ import '../../core/ui.dart';
 import '../../data/local_store.dart' show E;
 import '../../data/map/map_tiles.dart';
 import '../../data/logic.dart';
+import '../../data/map/extra_layers.dart';
 import '../../data/map/favorite_places.dart';
 import '../../data/map/place_suggest.dart';
 import '../../data/map/region_budget.dart';
@@ -30,6 +31,7 @@ import '../../data/map/replay.dart';
 import '../../data/map/spend_change.dart';
 import '../../data/map/spend_map.dart';
 import '../../data/models.dart';
+import '../../data/weather.dart' show WeatherPrefs;
 import '../../data/report/report_engine.dart';
 import '../../providers.dart';
 import '../common.dart' show StoredImage;
@@ -94,6 +96,10 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
   MapSheetLevel level = MapSheetLevel.summary;
   PinLayer layer = PinLayer.money;
   bool showPlaces = true;
+
+  /// Lớp tuỳ chọn V6 (cá nhân, tắt mặc định): lịch có toạ độ sắp tới, điểm thời tiết đã chọn.
+  bool showEvents = false;
+  bool showWeather = false;
   late List<FavoritePlace> places = placesRepoOf(ref).all();
 
   /// Phiên bản bảng nơi quen lúc đọc — đổi (kéo đồng bộ từ máy khác) thì đọc lại danh bạ, không đọc lại mỗi khung hình.
@@ -334,6 +340,10 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
             onSelected: (v) => setState(() {
               if (v == 'places') {
                 showPlaces = !showPlaces;
+              } else if (v == 'events') {
+                showEvents = !showEvents;
+              } else if (v == 'weather') {
+                showWeather = !showWeather;
               } else {
                 layer = PinLayer.values.byName(v);
               }
@@ -349,6 +359,13 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
               ),
               const PopupMenuDivider(),
               CheckedPopupMenuItem(value: 'places', checked: showPlaces, child: const Text('Nơi quen')),
+              CheckedPopupMenuItem(
+                key: const ValueKey('layer-events'),
+                value: 'events',
+                checked: showEvents,
+                child: const Text('Lịch trình sắp tới (có địa điểm)'),
+              ),
+              CheckedPopupMenuItem(key: const ValueKey('layer-weather'), value: 'weather', checked: showWeather, child: const Text('Điểm thời tiết đã chọn')),
             ],
           ),
           PopupMenuButton<String>(
@@ -847,6 +864,7 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
               ..._replayLayers(replay, scheme)
             else ...[
               if (mode == SpendMapMode.heat) HeatLayer(points: heatPoints(m.pins), color: AppColors.expense),
+              if (mode == SpendMapMode.pins && (showEvents || showWeather)) _extraLayer(),
               if (mode == SpendMapMode.pins && showPlaces)
                 MarkerLayer(
                   markers: [
@@ -895,6 +913,65 @@ class _SpendMapPageState extends ConsumerState<SpendMapPage> {
     PinLayer.icon => const Size(40, 46),
     PinLayer.photo => const Size(50, 56),
   };
+
+  /// Lớp cá nhân V6: chỉ đọc dữ liệu trên máy (không gọi mạng, không định vị). Không có số tiền → không cần ẩn khi ẩn số tiền.
+  Widget _extraLayer() {
+    final store = ref.read(storeProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final events = showEvents ? upcomingEventPointsOf(store, owner, DateTime.now()) : const <MapEventPoint>[];
+    final spot = showWeather ? weatherSpotOf(WeatherPrefs.load(store, owner.isEmpty ? null : owner)) : null;
+    Widget dot(IconData icon, Color color, String label, VoidCallback onTap) => Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: IgnorePointer(
+        ignoring: drawing != null,
+        child: Pressable(
+          onTap: onTap,
+          child: Container(
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+              boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 4, offset: Offset(0, 1))],
+            ),
+            child: Icon(icon, color: Colors.white, size: 18),
+          ),
+        ),
+      ),
+    );
+    return MarkerLayer(
+      markers: [
+        for (final e in events)
+          if (e.lat.abs() <= mercatorMaxLat)
+            Marker(
+              key: ValueKey('evt:${e.id}'),
+              point: LatLng(e.lat, e.lng),
+              width: 34,
+              height: 34,
+              child: dot(
+                Icons.event_rounded,
+                scheme.tertiary,
+                'Lịch trình: ${e.title}, ${Fmt.dateTime(e.startAt)}',
+                () => showToast(context, '${e.title} · ${Fmt.dateTime(e.startAt)}${e.location == null ? '' : ' · ${e.location}'}'),
+              ),
+            ),
+        if (spot != null)
+          Marker(
+            key: const ValueKey('weather-spot'),
+            point: LatLng(spot.lat, spot.lng),
+            width: 34,
+            height: 34,
+            child: dot(
+              Icons.wb_cloudy_rounded,
+              scheme.secondary,
+              'Điểm thời tiết: ${spot.name}',
+              () => showToast(context, 'Điểm thời tiết đã chọn: ${spot.name} (trung tâm hành chính)'),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _placePin(FavoritePlace p) {
     final scheme = Theme.of(context).colorScheme;

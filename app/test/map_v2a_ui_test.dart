@@ -318,6 +318,36 @@ void main() {
     expect(gpsCalls, isEmpty, reason: 'không xin GPS');
   });
 
+  testWidgets('V6 lớp tuỳ chọn "Lịch trình sắp tới": tắt mặc định, bật mới vẽ lịch có toạ độ; không trộn lớp bạn bè', (t) async {
+    setSize(t);
+    tx(25000, lat: shopA.lat, lng: shopA.lng, name: 'Quán A');
+    final ev =
+        store.put(E.events, {
+              'title': 'Hẹn cà phê',
+              'startAt': day.add(const Duration(days: 1)).toIso8601String(),
+              'isAllDay': false,
+              'latitude': shopB.lat,
+              'longitude': shopB.lng,
+            })['id']
+            as String;
+    store.commit();
+    await t.pumpWidget(app(page()));
+    await frames(t, 60);
+    expect(find.byKey(ValueKey('evt:$ev')), findsNothing, reason: 'lớp tuỳ chọn tắt mặc định');
+    await t.tap(find.byKey(const ValueKey('map-layers')));
+    await frames(t, 20);
+    expect(find.text('Điểm thời tiết đã chọn'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('layer-events')));
+    await frames(t, 30);
+    expect(find.byKey(ValueKey('evt:$ev')), findsOneWidget);
+    expect(find.byKey(const ValueKey('weather-spot')), findsNothing, reason: 'chưa chọn tỉnh / thành thủ công');
+    expect(find.byIcon(Icons.share_location_rounded), findsNothing, reason: 'vị trí trực tiếp của bạn bè không vào bản đồ chi tiêu');
+    expect(t.takeException(), isNull);
+    store.remove(E.events, ev, notify: false);
+    store.commit();
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('lớp icon / ảnh, chế độ riêng tư (tên nhạy cảm, ảnh → icon), bảng ba mức', (t) async {
     setSize(t);
     for (var i = 0; i < 5; i++) {
