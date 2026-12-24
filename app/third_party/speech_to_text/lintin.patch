@@ -1,25 +1,1707 @@
-diff -ru a/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt b/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt
---- a/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt	2026-12-24 19:54:03.181909250 +0700
-+++ b/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt	2026-12-24 19:54:03.234045665 +0700
-@@ -734,6 +734,8 @@
+diff -ruN --suppress-blank-empty a/android/build.gradle b/android/build.gradle
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -28,6 +28,7 @@
+
+     sourceSets {
+         main.java.srcDirs += 'src/main/kotlin'
++        test.java.srcDirs += 'src/test/kotlin'
      }
- 
-     override fun onEndOfSpeech() {
-+        // LinTin: đã dừng rồi thì không hẹn giờ báo dừng nữa, nếu không hẹn giờ của lượt cũ tắt nhầm lượt mới mở trong lúc chờ.
-+        if (isNotListening()) return
-         (previousPauseFor ?: 1000).also {
-             timerTask = object : TimerTask() {
-                 override fun run() {
-diff -ru a/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift b/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift
---- a/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift	2026-12-24 19:54:03.179011930 +0700
-+++ b/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift	2026-12-24 19:54:03.234585360 +0700
-@@ -696,7 +696,8 @@
+
+     defaultConfig {
+@@ -39,3 +40,9 @@
+     }
+ }
+
++// LinTin: chỉ cho test JVM của plugin (src/test), không vào bản dựng của app.
++dependencies {
++    testImplementation 'junit:junit:4.13.2'
++    testImplementation 'org.robolectric:robolectric:4.18.1'
++}
++
+diff -ruN --suppress-blank-empty a/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt b/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt
+--- a/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt
++++ b/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt
+@@ -92,7 +92,7 @@
+ @TargetApi(8)
+ /** SpeechToTextPlugin */
+ public class SpeechToTextPlugin :
+-        MethodCallHandler, RecognitionListener,
++        MethodCallHandler,
+         PluginRegistry.RequestPermissionsResultListener, FlutterPlugin,
+         ActivityAware {
+     private var pluginContext: Context? = null
+@@ -109,15 +109,13 @@
+     private var activeResult: Result? = null
+     private var initializedSuccessfully: Boolean = false
+     private var permissionToRecordAudio: Boolean = false
+-    private var listening = false
+     private var debugLogging: Boolean = false
+     private var alwaysUseStop: Boolean = false
+     private var intentLookup: Boolean = false
+     private var noBluetoothOpt: Boolean = false // user-defined option
+     private var bluetoothDisabled = true // final bluetooth state (combines user-defined option and permissions)
+-    private var resultSent: Boolean = false
+-    private var lastOnDevice: Boolean = false
+-    private var speechRecognizer: SpeechRecognizer? = null
++    // LinTin: lượt nghe mới nhất. Mọi thứ của một lượt nằm trong ListenSession, không dùng chung giữa các lượt.
++    private var session: ListenSession? = null
+     private var recognizerIntent: Intent? = null
+     private var bluetoothAdapter: android.bluetooth.BluetoothAdapter? = null
+     private var pairedDevices: Set<android.bluetooth.BluetoothDevice>? = null
+@@ -127,14 +125,8 @@
+     private var previousPartialResults: Boolean = true
+     private var previousListenMode: ListenMode = ListenMode.deviceDefault
+     private var previousPauseFor: Int? = null
+-    private var lastFinalTime: Long = 0
+-    private var speechStartTime: Long = 0
+-    private var minRms: Float = 1000.0F
+-    private var maxRms: Float = -100.0F
+     private val handler: Handler = Handler(Looper.getMainLooper())
+     private val defaultLanguageTag: String = Locale.getDefault().toLanguageTag()
+-    private var timer: Timer? = null
+-    private lateinit var timerTask: TimerTask
+
+     override fun onAttachedToEngine(@NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
+
+@@ -148,6 +140,8 @@
+     }
+
+     override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
++        session?.close()
++        session = null
+         this.pluginContext = null;
+         channel?.setMethodCallHandler(null)
+         channel = null
+@@ -217,10 +211,11 @@
+                     }
+                     val pauseFor =
+                         call.argument<Int?>("pauseFor")
+-                    startListening(result, localeId, partialResults, listenModeIndex, onDevice, pauseFor )
++                    startListening(result, localeId, partialResults, listenModeIndex, onDevice, pauseFor,
++                        call.argument<String>("session"))
+                 }
+-                "stop" -> stopListening(result)
+-                "cancel" -> cancelListening(result)
++                "stop" -> stopListening(result, call.argument<String>("session"))
++                "cancel" -> cancelListening(result, call.argument<String>("session"))
+                 "locales" -> locales(result)
+                 else -> result.notImplemented()
+             }
+@@ -273,36 +268,32 @@
+     }
+
+     private fun isListening(): Boolean {
+-        return listening
+-    }
+-
+-    private fun isNotListening(): Boolean {
+-        return !listening
++        return session?.listening == true
+     }
+
+     private fun startListening(result: Result, languageTag: String, partialResults: Boolean,
+-                               listenModeIndex: Int, onDevice: Boolean, pauseFor: Int?) {
++                               listenModeIndex: Int, onDevice: Boolean, pauseFor: Int?, token: String?) {
+         if (sdkVersionTooLow() || isNotInitialized() || isListening()) {
+             result.success(false)
+             return
+         }
+         var listenMode = enumValues<ListenMode>()[listenModeIndex]
+
+-        resultSent = false
+-        createRecognizer(onDevice, listenMode, pauseFor)
+-        minRms = 1000.0F
+-        maxRms = -100.0F
++        // LinTin: lượt trước đã dừng thu nhưng còn nợ kết quả cuối thì bỏ hẳn, rồi mở lượt mới với bộ nhận diện riêng.
++        session?.close()
++        val current = ListenSession(token, pauseFor)
++        session = current
++        createRecognizer(current, onDevice)
+         debugLog("Start listening")
+
+         optionallyStartBluetooth()
+         setupRecognizerIntent(languageTag, partialResults, listenMode, onDevice, pauseFor )
+         handler.post {
+             run {
+-                speechRecognizer?.startListening(recognizerIntent)
++                if (!current.closed) current.recognizer?.startListening(recognizerIntent)
+             }
+         }
+-        speechStartTime = System.currentTimeMillis()
+-        notifyListening(isRecording = true)
++        current.notifyListening(isRecording = true)
+         result.success(true)
+         debugLog("Start listening done")
+     }
+@@ -325,40 +316,41 @@
+         }
+     }
+
+-    private fun stopListening(result: Result) {
+-        if (sdkVersionTooLow() || isNotInitialized() || isNotListening()) {
++    /** LinTin: lệnh có mã phiên chỉ tác động lên đúng lượt đó, tới muộn thì không đụng lượt sau. */
++    private fun sessionFor(token: String?): ListenSession? =
++        session?.takeIf { !it.closed && (token == null || token == it.token) }
++
++    private fun stopListening(result: Result, token: String?) {
++        val current = sessionFor(token)
++        if (sdkVersionTooLow() || isNotInitialized() || current == null || !current.listening) {
+             result.success(false)
+             return
+         }
+         debugLog("Stop listening")
+         handler.post {
+             run {
+-                speechRecognizer?.stopListening()
++                current.recognizer?.stopListening()
+             }
+         }
+         if ( !recognizerStops ) {
+-            destroyRecognizer()
++            handler.postDelayed({ current.destroyRecognizer() }, 50)
+         }
+-        notifyListening(isRecording = false)
++        current.notifyListening(isRecording = false)
+         result.success(true)
+         debugLog("Stop listening done")
+     }
+
+-    private fun cancelListening(result: Result) {
+-        if (sdkVersionTooLow() || isNotInitialized() || isNotListening()) {
++    private fun cancelListening(result: Result, token: String?) {
++        val current = sessionFor(token)
++        if (sdkVersionTooLow() || isNotInitialized() || current == null) {
+             result.success(false)
+             return
+         }
+         debugLog("Cancel listening")
+-        handler.post {
+-            run {
+-                speechRecognizer?.cancel()
+-            }
+-        }
+-        if ( !recognizerStops ) {
+-            destroyRecognizer()
+-        }
+-        notifyListening(isRecording = false)
++        // LinTin: hủy được cả lượt đã dừng thu mà còn chờ kết quả. Lượt có mã phiên bị vô hiệu trước khi gọi tới bộ nhận diện;
++        // lượt không có mã (bên gọi cũ) vẫn được báo trạng thái như bản gốc.
++        if (current.token == null) current.notifyListening(isRecording = false)
++        current.close()
+         result.success(true)
+         debugLog("Cancel listening done")
+     }
+@@ -403,31 +395,6 @@
+         }
+     }
+
+-    private fun notifyListening(isRecording: Boolean ) {
+-        if ( listening == isRecording ) return;
+-        listening = isRecording
+-        val status = when (isRecording) {
+-            true -> SpeechToTextStatus.listening.name
+-            false -> SpeechToTextStatus.notListening.name
+-        }
+-        debugLog("Notify status:" + status)
+-        channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name, status)
+-        if ( !isRecording ) {
+-            if (timer != null) {
+-                timer?.cancel()
+-                timer = null
+-            }
+-            val doneStatus = when( resultSent) {
+-                false -> SpeechToTextStatus.doneNoResult.name
+-                else -> SpeechToTextStatus.done.name
+-            }
+-            debugLog("Notify status:" + doneStatus )
+-            optionallyStopBluetooth();
+-            channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name,
+-                doneStatus )
+-        }
+-    }
+-
+     private fun optionallyStopBluetooth() {
+         if ( bluetoothDisabled ) return
+         val lactive = activeBluetooth
+@@ -438,55 +405,6 @@
+             activeBluetooth = null
+         }
+     }
+-    
+-    private fun updateResults(speechBundle: Bundle?, isFinal: Boolean) {
+-        if (isDuplicateFinal( isFinal )) {
+-            debugLog("Discarding duplicate final")
+-            return
+-        }
+-        val userSaid = speechBundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+-        if (null != userSaid && userSaid.isNotEmpty()) {
+-            val speechResult = JSONObject()
+-            val finalResult = speechBundle.getBoolean("final_result", false)
+-            val resultType = if (isFinal) {
+-                ResultType.finalResult
+-            } else if (finalResult) {
+-                ResultType.intermediate
+-            } else {
+-                ResultType.partial
+-            }
+-            speechResult.put("resultType", resultType.intValue())
+-            val confidence = speechBundle.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+-            val alternates = JSONArray()
+-            for (resultIndex in 0..userSaid.size - 1) {
+-                val speechWords = JSONObject()
+-                speechWords.put("recognizedWords", userSaid[resultIndex])
+-                if (null != confidence && confidence.size >= userSaid.size) {
+-                    speechWords.put("confidence", confidence[resultIndex])
+-                } else {
+-                    speechWords.put("confidence", missingConfidence)
+-                }
+-                alternates.put(speechWords)
+-            }
+-            speechResult.put("alternates", alternates)
+-            val jsonResult = speechResult.toString()
+-            debugLog("Calling results callback")
+-            resultSent = true
+-            channel?.invokeMethod(SpeechToTextCallbackMethods.textRecognition.name,
+-                    jsonResult)
+-        } else {
+-            debugLog("Results null or empty")
+-        }
+-    }
+-
+-    private fun isDuplicateFinal( isFinal: Boolean ) : Boolean {
+-        if ( !isFinal ) {
+-            return false
+-        }
+-        val delta = System.currentTimeMillis() - lastFinalTime
+-        lastFinalTime = System.currentTimeMillis()
+-        return delta >= 0 && delta < 100
+-    }
+
+     private fun initializeIfPermitted(context: Context?) {
+         val localContext = context
+@@ -600,55 +518,28 @@
+         return list.firstOrNull()?.serviceInfo?.let { ComponentName(it.packageName, it.name) }
+     }
+
+-    private fun createRecognizer(onDevice: Boolean, listenMode: ListenMode, pauseFor: Int?) {
+-        if ( null != speechRecognizer && onDevice == lastOnDevice ) {
+-            return
+-        }
+-        lastOnDevice = onDevice
+-        speechRecognizer?.destroy()
+-        speechRecognizer = null
++    private fun createRecognizer(current: ListenSession, onDevice: Boolean) {
+         handler.post {
+             run {
++                if (current.closed) return@post
+                 debugLog("Creating recognizer")
+                 if (intentLookup) {
+-                    speechRecognizer = createSpeechRecognizer(
++                    current.recognizer = createSpeechRecognizer(
+                         pluginContext,
+                         pluginContext?.findComponentName()
+-                    ).apply {
+-                        debugLog("Setting listener after intent lookup")
+-                        setRecognitionListener(this@SpeechToTextPlugin)
+-                    }
++                    )
+                 } else {
+-                        var supportsLocal = false
+-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && onDevice) {
+-                        supportsLocal = SpeechRecognizer.isOnDeviceRecognitionAvailable(pluginContext!!)
+-                        if (supportsLocal ) {
+-                            speechRecognizer = createOnDeviceSpeechRecognizer(pluginContext!!).apply {
+-                                debugLog("Setting on device listener")
+-                                setRecognitionListener(this@SpeechToTextPlugin)
+-                            }
+-                        }
++                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && onDevice
++                            && SpeechRecognizer.isOnDeviceRecognitionAvailable(pluginContext!!)) {
++                        current.recognizer = createOnDeviceSpeechRecognizer(pluginContext!!)
+                     }
+-                    if ( null == speechRecognizer) {
+-                            speechRecognizer = createSpeechRecognizer(pluginContext).apply {
+-                                debugLog("Setting default listener")
+-                                setRecognitionListener(this@SpeechToTextPlugin)
+-                        }
++                    if ( null == current.recognizer) {
++                        current.recognizer = createSpeechRecognizer(pluginContext)
+                     }
+                 }
+-                if (null == speechRecognizer) {
+-                    Log.e(logTag, "Speech recognizer null")
+-                    activeResult?.error(
+-                        SpeechToTextErrors.recognizerNotAvailable.name,
+-                        "Speech recognizer null", ""
+-                    )
+-                    activeResult = null
+-                }
++                current.recognizer?.setRecognitionListener(current)
+             }
+         }
+-        debugLog("before setup intent")
+-        setupRecognizerIntent(defaultLanguageTag, true, listenMode, false, pauseFor )
+-        debugLog("after setup intent")
+     }
+
+     private fun setupRecognizerIntent(languageTag: String, partialResults: Boolean, listenMode: ListenMode, onDevice: Boolean, pauseFor: Int? ) {
+@@ -698,16 +589,6 @@
+         }
+     }
+
+-    private fun destroyRecognizer() {
+-
+-        handler.postDelayed( {
+-                run {
+-                    debugLog("Recognizer destroy")
+-                    speechRecognizer?.destroy();
+-                    speechRecognizer = null;
+-                }
+-        }, 50 )
+-    }
+     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean {
+         when (requestCode) {
+             speechToTextPermissionCode -> {
+@@ -723,100 +604,196 @@
+         return false
+     }
+
+-
+-    override fun onPartialResults(results: Bundle?) = updateResults(results, false)
+-    override fun onResults(results: Bundle?) = updateResults(results, true)
+-    override fun onBeginningOfSpeech() {
+-        if (timer != null) {
+-            timer?.cancel()
+-            timer = null
++    private fun debugLog( msg: String ) {
++        if ( debugLogging ) {
++            Log.d( logTag, msg )
+         }
+     }
+
+-    override fun onEndOfSpeech() {
+-        (previousPauseFor ?: 1000).also {
+-            timerTask = object : TimerTask() {
+-                override fun run() {
+-                    timer = null
+-                    handler.post {
+-                        run {
+-                            notifyListening(isRecording = false)
+-                        }
+-                    }
+-                }
+-            }
+-            timer = Timer().apply {
+-                schedule(timerTask, it.toLong())
+-            }
++    /**
++     * LinTin: một lượt nghe. Bản gốc dùng một bộ nhận diện, một listener (chính plugin) và một bộ trạng thái cho mọi lượt, nên kết quả,
++     * lỗi, hẹn giờ và lệnh hủy trễ của lượt trước rơi vào lượt sau. Ở đây mỗi lượt có bộ nhận diện, listener, hẹn giờ và mã phiên riêng:
++     * sự kiện mang mã của chính lượt đã tạo ra listener, không đọc biến "lượt hiện hành".
++     * Chỉ chạy trên luồng chính (SpeechRecognizer gọi listener ở đó).
++     */
++    private inner class ListenSession(val token: String?, private val pauseFor: Int?) : RecognitionListener {
++        var recognizer: SpeechRecognizer? = null
++        var listening = false
++            private set
++        /** Đã hủy hoặc bị lượt khác thay: không gửi gì nữa, không mở micro nữa. */
++        var closed = false
++            private set
++        private var resultSent = false
++        private var finalSent = false
++        private var minRms: Float = 1000.0F
++        private var maxRms: Float = -100.0F
++        private var endTimer: Runnable? = null
++        private val startTime = System.currentTimeMillis()
++
++        /** Vô hiệu lượt này TRƯỚC, rồi mới hủy và nhả bộ nhận diện của chính nó. */
++        fun close() {
++            if (closed) return
++            closed = true
++            listening = false
++            cancelEndTimer()
++            recognizer?.cancel()
++            destroyRecognizer()
++            optionallyStopBluetooth()
+         }
+-    }
+
+-    override fun onError(errorCode: Int) {
+-        val delta = System.currentTimeMillis() - speechStartTime
+-        var errorReturn = errorCode
+-        if ( SpeechRecognizer.ERROR_NO_MATCH == errorCode && maxRms < speechThresholdRms ) {
+-            errorReturn = SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+-        }
+-        debugLog( "Error $errorCode after start at $delta $minRms / $maxRms")
+-        val errorMsg = when (errorReturn) {
+-            SpeechRecognizer.ERROR_AUDIO -> "error_audio_error"
+-            SpeechRecognizer.ERROR_CLIENT -> "error_client"
+-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "error_permission"
+-            SpeechRecognizer.ERROR_NETWORK -> "error_network"
+-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "error_network_timeout"
+-            SpeechRecognizer.ERROR_NO_MATCH -> "error_no_match"
+-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "error_busy"
+-            SpeechRecognizer.ERROR_SERVER -> "error_server"
+-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "error_speech_timeout"
+-            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "error_language_not_supported"
+-            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "error_language_unavailable"
+-            SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "error_server_disconnected"
+-            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "error_too_many_requests"
+-            else -> "error_unknown ($errorCode)"
++        fun destroyRecognizer() {
++            debugLog("Recognizer destroy")
++            recognizer?.destroy()
++            recognizer = null
+         }
+
+-        sendError(errorMsg)
+-        if ( isListening()) {
+-            notifyListening(false)
++        private fun send(method: SpeechToTextCallbackMethods, data: Any) {
++            if (closed) return
++            channel?.invokeMethod(method.name, if (token == null) data else mapOf("session" to token, "data" to data))
+         }
+-    }
+
+-    private fun debugLog( msg: String ) {
+-        if ( debugLogging ) {
+-            Log.d( logTag, msg )
++        private fun cancelEndTimer() {
++            endTimer?.let { handler.removeCallbacks(it) }
++            endTimer = null
+         }
+-    }
+
+-    private fun sendError(errorMsg: String) {
+-        val speechError = JSONObject()
+-        speechError.put("errorMsg", errorMsg)
+-        speechError.put("permanent", true)
+-        handler.post {
+-            run {
+-                channel?.invokeMethod(SpeechToTextCallbackMethods.notifyError.name, speechError.toString())
++        fun notifyListening(isRecording: Boolean) {
++            if ( closed || listening == isRecording ) return
++            listening = isRecording
++            val status = when (isRecording) {
++                true -> SpeechToTextStatus.listening.name
++                false -> SpeechToTextStatus.notListening.name
++            }
++            debugLog("Notify status:" + status)
++            send(SpeechToTextCallbackMethods.notifyStatus, status)
++            if ( !isRecording ) {
++                cancelEndTimer()
++                val doneStatus = when( resultSent) {
++                    false -> SpeechToTextStatus.doneNoResult.name
++                    else -> SpeechToTextStatus.done.name
++                }
++                debugLog("Notify status:" + doneStatus )
++                optionallyStopBluetooth();
++                send(SpeechToTextCallbackMethods.notifyStatus, doneStatus)
+             }
+         }
+-    }
+
+-    override fun onRmsChanged(rmsdB: Float) {
+-        if ( rmsdB < minRms ) {
+-            minRms = rmsdB
++        private fun updateResults(speechBundle: Bundle?, isFinal: Boolean) {
++            if (closed) return
++            if (finalSent) {
++                debugLog("Discarding result after final")
++                return
++            }
++            val userSaid = speechBundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
++            if (null != userSaid && userSaid.isNotEmpty()) {
++                val speechResult = JSONObject()
++                val finalResult = speechBundle.getBoolean("final_result", false)
++                val resultType = if (isFinal) {
++                    ResultType.finalResult
++                } else if (finalResult) {
++                    ResultType.intermediate
++                } else {
++                    ResultType.partial
++                }
++                speechResult.put("resultType", resultType.intValue())
++                val confidence = speechBundle.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
++                val alternates = JSONArray()
++                for (resultIndex in 0..userSaid.size - 1) {
++                    val speechWords = JSONObject()
++                    speechWords.put("recognizedWords", userSaid[resultIndex])
++                    if (null != confidence && confidence.size >= userSaid.size) {
++                        speechWords.put("confidence", confidence[resultIndex])
++                    } else {
++                        speechWords.put("confidence", missingConfidence)
++                    }
++                    alternates.put(speechWords)
++                }
++                speechResult.put("alternates", alternates)
++                val jsonResult = speechResult.toString()
++                debugLog("Calling results callback")
++                resultSent = true
++                finalSent = isFinal
++                send(SpeechToTextCallbackMethods.textRecognition, jsonResult)
++            } else {
++                debugLog("Results null or empty")
++            }
+         }
+-        if ( rmsdB > maxRms ) {
+-            maxRms = rmsdB
++
++        override fun onPartialResults(results: Bundle?) = updateResults(results, false)
++        override fun onResults(results: Bundle?) = updateResults(results, true)
++        override fun onBeginningOfSpeech() = cancelEndTimer()
++
++        override fun onEndOfSpeech() {
++            // LinTin: đã dừng rồi thì không hẹn giờ báo dừng nữa.
++            if (closed || !listening) return
++            cancelEndTimer()
++            val end = Runnable {
++                endTimer = null
++                notifyListening(isRecording = false)
++            }
++            endTimer = end
++            handler.postDelayed(end, (pauseFor ?: 1000).toLong())
++        }
++
++        override fun onError(errorCode: Int) {
++            if (closed) return
++            val delta = System.currentTimeMillis() - startTime
++            var errorReturn = errorCode
++            if ( SpeechRecognizer.ERROR_NO_MATCH == errorCode && maxRms < speechThresholdRms ) {
++                errorReturn = SpeechRecognizer.ERROR_SPEECH_TIMEOUT
++            }
++            debugLog( "Error $errorCode after start at $delta $minRms / $maxRms")
++            val errorMsg = when (errorReturn) {
++                SpeechRecognizer.ERROR_AUDIO -> "error_audio_error"
++                SpeechRecognizer.ERROR_CLIENT -> "error_client"
++                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "error_permission"
++                SpeechRecognizer.ERROR_NETWORK -> "error_network"
++                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "error_network_timeout"
++                SpeechRecognizer.ERROR_NO_MATCH -> "error_no_match"
++                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "error_busy"
++                SpeechRecognizer.ERROR_SERVER -> "error_server"
++                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "error_speech_timeout"
++                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "error_language_not_supported"
++                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "error_language_unavailable"
++                SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "error_server_disconnected"
++                SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "error_too_many_requests"
++                else -> "error_unknown ($errorCode)"
++            }
++
++            sendError(errorMsg)
++            notifyListening(false)
+         }
+-        debugLog("rmsDB $minRms / $maxRms")
+-        handler.post {
+-            run {
+-                channel?.invokeMethod(SpeechToTextCallbackMethods.soundLevelChange.name, rmsdB)
++
++        private fun sendError(errorMsg: String) {
++            val speechError = JSONObject()
++            speechError.put("errorMsg", errorMsg)
++            speechError.put("permanent", true)
++            handler.post {
++                run {
++                    send(SpeechToTextCallbackMethods.notifyError, speechError.toString())
++                }
+             }
+         }
+-    }
+
+-    override fun onReadyForSpeech(p0: Bundle?) {}
+-    override fun onBufferReceived(p0: ByteArray?) {}
+-    override fun onEvent(p0: Int, p1: Bundle?) {}
++        override fun onRmsChanged(rmsdB: Float) {
++            if ( rmsdB < minRms ) {
++                minRms = rmsdB
++            }
++            if ( rmsdB > maxRms ) {
++                maxRms = rmsdB
++            }
++            debugLog("rmsDB $minRms / $maxRms")
++            handler.post {
++                run {
++                    send(SpeechToTextCallbackMethods.soundLevelChange, rmsdB)
++                }
++            }
++        }
+
++        override fun onReadyForSpeech(p0: Bundle?) {}
++        override fun onBufferReceived(p0: ByteArray?) {}
++        override fun onEvent(p0: Int, p1: Bundle?) {}
++    }
+ }
+
+ // See https://stackoverflow.com/questions/10538791/how-to-set-the-language-in-speech-recognition-on-android/10548680#10548680
+diff -ruN --suppress-blank-empty a/android/src/test/kotlin/com/csdcorp/speech_to_text/ListenSessionTest.kt b/android/src/test/kotlin/com/csdcorp/speech_to_text/ListenSessionTest.kt
+--- a/android/src/test/kotlin/com/csdcorp/speech_to_text/ListenSessionTest.kt
++++ b/android/src/test/kotlin/com/csdcorp/speech_to_text/ListenSessionTest.kt
+@@ -0,0 +1,172 @@
++// LinTin: chạy mã Kotlin THẬT của plugin trên JVM (Robolectric): sự kiện trễ của lượt A không đụng tới lượt B (VO-03, VO-05).
++// Dùng: ./gradlew :speech_to_text:testDebugUnitTest (trong app/android). Không thay được phép thử trên Galaxy A11.
++package com.csdcorp.speech_to_text
++
++import android.Manifest
++import android.app.Application
++import android.os.Bundle
++import android.os.Looper
++import android.speech.RecognitionListener
++import android.speech.RecognitionService
++import android.speech.SpeechRecognizer
++import android.content.ComponentName
++import android.content.Intent
++import android.content.IntentFilter
++import android.util.Log
++import io.flutter.embedding.engine.plugins.FlutterPlugin
++import io.flutter.plugin.common.BinaryMessenger
++import io.flutter.plugin.common.MethodCall
++import io.flutter.plugin.common.MethodChannel
++import io.flutter.plugin.common.StandardMethodCodec
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Before
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.Shadows.shadowOf
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.Implementation
++import org.robolectric.annotation.Implements
++import org.robolectric.annotation.RealObject
++import org.robolectric.shadows.ShadowLog
++import java.nio.ByteBuffer
++import java.util.concurrent.TimeUnit
++
++/** Bộ nhận diện giả: nhớ listener đã gắn và lệnh đã nhận; đã hủy rồi vẫn phát được sự kiện trễ. */
++@Implements(SpeechRecognizer::class)
++class FakeRecognizer {
++    @RealObject lateinit var real: SpeechRecognizer
++    var listener: RecognitionListener? = null
++    val log = mutableListOf<String>()
++
++    @Implementation fun setRecognitionListener(l: RecognitionListener?) { listener = l; all.add(this) }
++    @Implementation fun startListening(i: Intent?) { log.add("start") }
++    @Implementation fun stopListening() { log.add("stop") }
++    @Implementation fun cancel() { log.add("cancel") }
++    @Implementation fun destroy() { log.add("destroy") }
++
++    companion object {
++        val all = mutableListOf<FakeRecognizer>()
++        @JvmStatic @Implementation fun isRecognitionAvailable(c: android.content.Context) = true
++        @JvmStatic @Implementation fun isOnDeviceRecognitionAvailable(c: android.content.Context) = false
++    }
++}
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [29, 34], shadows = [FakeRecognizer::class])
++class ListenSessionTest {
++    private val sent = mutableListOf<Pair<String?, String>>() // mã phiên, "loại nội dung"
++    private lateinit var plugin: SpeechToTextPlugin
++
++    private val messenger = object : BinaryMessenger {
++        override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
++        override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
++            message!!.rewind()
++            val c = StandardMethodCodec.INSTANCE.decodeMethodCall(message)
++            if (c.method == "soundLevelChange") return
++            val a = c.arguments
++            if (a is Map<*, *>) sent.add(a["session"] as String to "${c.method} ${a["data"]}") else sent.add(null to "${c.method} $a")
++        }
++        override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) {}
++    }
++
++    private fun idle(ms: Long = 0) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
++
++    private fun call(method: String, vararg args: Pair<String, Any?>): () -> Any? {
++        var got: Any? = null
++        plugin.onMethodCall(MethodCall(method, mapOf(*args)), object : MethodChannel.Result {
++            override fun success(r: Any?) { got = r }
++            override fun error(code: String, m: String?, d: Any?) { got = "error $code" }
++            override fun notImplemented() { got = "notImplemented" }
++        })
++        return { got }
++    }
++
++    private fun listen(token: String?) = call("listen", "localeId" to "vi_VN", "partialResults" to true, "onDevice" to false,
++        "listenMode" to 1, "pauseFor" to 5000, *(if (token == null) arrayOf() else arrayOf("session" to token)))
++
++    private fun words(s: String) = Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(s)) }
++    private fun of(token: String?) = sent.filter { it.first == token }.map { it.second }
++    private fun r(i: Int) = FakeRecognizer.all[i]
++
++    @Before fun setUp() {
++        FakeRecognizer.all.clear()
++        ShadowLog.clear()
++        val app = RuntimeEnvironment.getApplication() as Application
++        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
++        plugin = SpeechToTextPlugin()
++        val attach = SpeechToTextPlugin::class.java.getDeclaredMethod("onAttachedToEngine", android.content.Context::class.java, BinaryMessenger::class.java)
++        attach.isAccessible = true
++        attach.invoke(plugin, app, messenger)
++        val ok = call("initialize", "noBluetooth" to true)
++        idle()
++        assertEquals(true, ok())
++    }
++
++    @Test fun `A dung khong tra ban cuoi, B chi tra ban cuoi`() {
++        listen("A"); idle(); call("stop", "session" to "A"); idle(10)
++        val b = listen("B"); idle(100)
++        assertEquals(true, b())
++        assertEquals(2, FakeRecognizer.all.size)
++        assertFalse("hẹn giờ hủy của A không được hủy bộ nhận diện của B", r(1).log.contains("destroy"))
++        r(1).listener!!.onResults(words("ăn sáng 35 nghìn")); idle()
++        assertEquals(1, of("B").count { it.contains("ăn sáng 35 nghìn") && it.contains("\"resultType\":2") })
++    }
++
++    @Test fun `moi su kien tre cua A khi B dang nghe deu bi bo`() {
++        listen("A"); idle(); r(0).listener!!.onEndOfSpeech(); call("cancel", "session" to "A"); idle()
++        listen("B"); idle()
++        val n = sent.size
++        val a = r(0).listener!!
++        a.onPartialResults(words("câu của A")); a.onResults(words("câu của A")); a.onError(SpeechRecognizer.ERROR_NETWORK); a.onEndOfSpeech(); a.onRmsChanged(5f)
++        idle(10_000)
++        assertEquals(n, sent.size)
++        assertEquals(listOf("start"), r(1).log)
++        r(1).listener!!.onError(SpeechRecognizer.ERROR_NETWORK); idle()
++        assertTrue(of("B").any { it.contains("error_network") })
++    }
++
++    @Test fun `huy A khi dang mo roi mo B ngay, lenh tre cua A khong dung B`() {
++        val a = listen("A"); val x = call("cancel", "session" to "A"); val b = listen("B"); idle(100)
++        assertEquals(listOf(true, true, true), listOf(a(), x(), b()))
++        assertEquals("A chưa từng chạm micro", 1, FakeRecognizer.all.size)
++        val late = call("cancel", "session" to "A"); val stop = call("stop", "session" to "A"); idle(100)
++        assertEquals(listOf<Any?>(false, false), listOf(late(), stop()))
++        assertEquals(listOf("start"), r(0).log)
++    }
++
++    @Test fun `dung A van nhan ban cuoi cua A, chi mot lan`() {
++        listen("A"); idle(); call("stop", "session" to "A"); val again = call("stop", "session" to "A"); idle()
++        r(0).listener!!.onResults(words("cà phê")); r(0).listener!!.onResults(words("cà phê")); idle()
++        assertEquals(1, of("A").count { it.startsWith("textRecognition") })
++        assertEquals(false, again())
++        assertEquals(1, r(0).log.count { it == "stop" })
++    }
++
++    @Test fun `huy sau khi da dung thi nha bo nhan dien va bo ket qua`() {
++        listen("A"); idle(); call("stop", "session" to "A"); idle(); call("cancel", "session" to "A"); idle()
++        assertTrue(r(0).log.containsAll(listOf("cancel", "destroy")) || r(0).log.contains("destroy"))
++        r(0).listener!!.onResults(words("cà phê")); idle()
++        assertEquals(0, of("A").count { it.startsWith("textRecognition") })
++    }
++
++    @Test fun `may tu ngung thu thi bao dung mot lan sau khoang lang`() {
++        listen("A"); idle(); r(0).listener!!.onEndOfSpeech(); idle(4_900)
++        assertFalse(of("A").contains("notifyStatus notListening"))
++        idle(200)
++        assertEquals(listOf("notifyStatus listening", "notifyStatus notListening", "notifyStatus doneNoResult"), of("A"))
++    }
++
++    @Test fun `ben goi cu khong dua ma phien thi nhan chuoi nhu ban goc`() {
++        listen(null); idle(); r(0).listener!!.onPartialResults(words("xin chào")); call("cancel"); idle()
++        assertTrue(of(null).first() == "notifyStatus listening" && of(null).last() == "notifyStatus done")
++    }
++
++    @Test fun `log khong co loi noi`() {
++        listen("A"); idle(); r(0).listener!!.onPartialResults(words("DAUHIEU")); r(0).listener!!.onResults(words("DAUHIEU")); idle()
++        assertFalse(ShadowLog.getLogs().any { "${it.msg} ${it.throwable}".contains("DAUHIEU") })
++    }
++}
+diff -ruN --suppress-blank-empty a/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift b/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift
+--- a/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift
++++ b/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift
+@@ -81,28 +81,22 @@
+   private var channel: FlutterMethodChannel
+   private var registrar: FlutterPluginRegistrar
+   private var recognizer: SFSpeechRecognizer?
+-  private var currentRequest: SFSpeechAudioBufferRecognitionRequest?
+-  private var currentTask: SFSpeechRecognitionTask?
++  // LinTin: lượt nghe mới nhất. Mọi thứ của một lượt nằm trong ListenSession, không dùng chung giữa các lượt.
++  private var current: ListenSession?
++  // LinTin: mọi lệnh mở, dừng, hủy và mọi báo cáo của tác vụ chạy lần lượt trên một hàng đợi. Bản gốc mở mỗi lệnh trong một Task riêng,
++  // nên lệnh hủy có thể chạy trước lệnh mở và micro mở ra không ai đóng.
++  fileprivate let work = DispatchQueue(label: "com.csdcorp.speechToText.sessions")
+   private var listeningSound: AVAudioPlayer?
+   private var successSound: AVAudioPlayer?
+   private var cancelSound: AVAudioPlayer?
+
+   #if os(iOS)
+-    private var rememberedAudioCategory: AVAudioSession.Category?
+-    private var rememberedAudioCategoryOptions: AVAudioSession.CategoryOptions?
+     private let audioSession = AVAudioSession.sharedInstance()
+   #endif
+
+   private var previousLocale: Locale?
+   private var onPlayEnd: (() -> Void)?
+-  private var returnPartialResults: Bool = true
+-  private var failedListen: Bool = false
+   private var onDeviceStatus: Bool = false
+-  private var listening = false
+-  private var stopping = false
+-  private var audioEngine: AVAudioEngine?
+-  private var inputNode: AVAudioInputNode?
+-  private var aggregateResults: SpeechResultAggregator = SpeechResultAggregator()
+   private let jsonEncoder = JSONEncoder()
+   private let busForNodeTap = 0
+   private let speechBufferSize: AVAudioFrameCount = 1024
+@@ -135,12 +129,8 @@
+     case SwiftSpeechToTextMethods.has_permission.rawValue:
+       hasPermission(result)
+     case SwiftSpeechToTextMethods.initialize.rawValue:
+-        if #available(iOS 13.0, *) {
+-            Task {
+-                initialize(result)
+-            }
+-        } else {
+-            initialize(result)
++        work.async {
++            self.initialize(result)
+         }
+     case SwiftSpeechToTextMethods.listen.rawValue:
+       guard let argsArr = call.arguments as? [String: AnyObject],
+@@ -175,41 +165,23 @@
+         }
+         return
+       }
+-        if #available(iOS 13.0, *) {
+-            let capturedLocaleStr = localeStr
+-            let capturedPartialResults = partialResults
+-            let capturedOnDevice = onDevice
+-            let capturedListenMode = listenMode
+-            let capturedSampleRate = sampleRate
+-            let capturedAutoPunctuation = autoPunctuation
+-            let capturedEnableHaptics = enableHaptics
+-            Task {
+-                listenForSpeech(
+-                    result, localeStr: capturedLocaleStr, partialResults: capturedPartialResults, onDevice: capturedOnDevice,
+-                    listenMode: capturedListenMode, sampleRate: capturedSampleRate, autoPunctuation: capturedAutoPunctuation,
+-                    enableHaptics: capturedEnableHaptics)
+-            }
+-        } else {
+-            listenForSpeech(
+-                result, localeStr: localeStr, partialResults: partialResults, onDevice: onDevice,
++        let localeId = localeStr
++        let session = ListenSession(plugin: self, token: argsArr["session"] as? String, partialResults: partialResults)
++        work.async {
++            self.listenForSpeech(
++                result, session: session, localeStr: localeId, onDevice: onDevice,
+                 listenMode: listenMode, sampleRate: sampleRate, autoPunctuation: autoPunctuation,
+                 enableHaptics: enableHaptics)
+         }
+     case SwiftSpeechToTextMethods.stop.rawValue:
+-        if #available(iOS 13.0, *) {
+-            Task {
+-                stopSpeech(result)
+-            }
+-        } else {
+-            stopSpeech(result)
++        let token = sessionToken(call)
++        work.async {
++            self.stopSpeech(result, token: token)
+         }
+     case SwiftSpeechToTextMethods.cancel.rawValue:
+-        if #available(iOS 13.0, *) {
+-            Task {
+-                cancelSpeech(result)
+-            }
+-        } else {
+-            cancelSpeech(result)
++        let token = sessionToken(call)
++        work.async {
++            self.cancelSpeech(result, token: token)
+         }
+     case SwiftSpeechToTextMethods.locales.rawValue:
+         if #available(iOS 13.0, *) {
+@@ -227,6 +199,10 @@
+     }
+   }
+
++  private func sessionToken(_ call: FlutterMethodCall) -> String? {
++    return (call.arguments as? [String: AnyObject])?["session"] as? String
++  }
++
+   private func hasPermission(_ result: @escaping FlutterResult) {
+     var has =
+       SFSpeechRecognizer.authorizationStatus() == SFSpeechRecognizerAuthorizationStatus.authorized
+@@ -254,7 +230,7 @@
+
+             self.audioSession.requestRecordPermission({ (granted: Bool) -> Void in
+               if granted {
+-                self.setupSpeechRecognition(result)
++                self.work.async { self.setupSpeechRecognition(result) }
+               } else {
+                 self.sendBoolResult(false, result)
+                 os_log("User denied permission", log: self.pluginLog, type: .info)
+@@ -264,7 +240,7 @@
+           #else
+             self.requestMacOSMicrophonePermission { success in
+               if success {
+-                self.setupSpeechRecognition(result)
++                self.work.async { self.setupSpeechRecognition(result) }
+               } else {
+                 self.sendBoolResult(false, result)
+                 os_log("User denied permission", log: self.pluginLog, type: .info)
+@@ -355,14 +331,15 @@
+     sendBoolResult(true, result)
+   }
+
+-  private func initAudioEngine(_ result: @escaping FlutterResult) -> Bool {
+-    audioEngine = AVAudioEngine()
+-    inputNode = audioEngine?.inputNode
+-    if inputNode == nil {
++  private func initAudioEngine(_ session: ListenSession, _ result: @escaping FlutterResult) -> Bool {
++    let engine = AVAudioEngine()
++    session.audioEngine = engine
++    session.inputNode = engine.inputNode
++    if session.inputNode == nil {
+       os_log("Error no input node", log: pluginLog, type: .error)
+       sendBoolResult(false, result)
+     }
+-    return inputNode != nil
++    return session.inputNode != nil
+   }
+
+   private func setupRecognizerForLocale(locale: Locale) {
+@@ -381,46 +358,58 @@
+     return locale
+   }
+
+-  private func stopSpeech(_ result: @escaping FlutterResult) {
+-    if !listening {
++  /// LinTin: lệnh có mã phiên chỉ tác động lên đúng lượt đó, tới muộn thì không đụng lượt sau.
++  private func sessionFor(_ token: String?) -> ListenSession? {
++    guard let session = current, !session.closed else { return nil }
++    if let token = token, token != session.token { return nil }
++    return session
++  }
++
++  private func stopSpeech(_ result: @escaping FlutterResult, token: String?) {
++    guard let session = sessionFor(token), session.listening else {
+       sendBoolResult(false, result)
+       return
+     }
+-    stopping = true
++    session.stopping = true
+     stopAllPlayers()
+-    self.currentTask?.finish()
+-    if let sound = successSound {
+-      onPlayEnd = { () -> Void in
+-        self.stopCurrentListen()
+-        self.sendBoolResult(true, result)
+-        return
+-      }
+-      sound.play()
+-    } else {
+-      stopCurrentListen()
+-      sendBoolResult(true, result)
++    session.task?.finish()
++    afterSound(successSound) {
++      self.stopCurrentListen(session)
++      self.sendBoolResult(true, result)
+     }
+   }
+
+-  private func cancelSpeech(_ result: @escaping FlutterResult) {
+-    if !listening {
++  private func cancelSpeech(_ result: @escaping FlutterResult, token: String?) {
++    guard let session = sessionFor(token) else {
+       sendBoolResult(false, result)
+       return
+     }
+-    stopping = true
++    // LinTin: vô hiệu lượt này TRƯỚC khi hủy tác vụ, kể cả lượt đã dừng thu mà còn chờ kết quả cuối.
++    session.closed = true
++    session.stopping = true
+     stopAllPlayers()
+-    self.currentTask?.cancel()
+-    if let sound = cancelSound {
+-      onPlayEnd = { () -> Void in
+-        self.stopCurrentListen()
+-        self.sendBoolResult(true, result)
+-        return
+-      }
+-      sound.play()
+-    } else {
+-      stopCurrentListen()
+-      sendBoolResult(true, result)
++    session.task?.cancel()
++    afterSound(cancelSound) {
++      self.stopCurrentListen(session)
++      self.sendBoolResult(true, result)
++    }
++  }
++
++  /// Phát [sound] rồi chạy [end]; không có âm thanh thì chạy ngay. Việc còn chờ của âm thanh trước được làm trước, không bị thay mất.
++  private func afterSound(_ sound: AVAudioPlayer?, _ end: @escaping () -> Void) {
++    flushPlayEnd()
++    guard let sound = sound else {
++      end()
++      return
+     }
++    onPlayEnd = end
++    sound.play()
++  }
++
++  private func flushPlayEnd() {
++    let end = onPlayEnd
++    onPlayEnd = nil
++    end?()
+   }
+
+   private func stopAllPlayers() {
+@@ -429,12 +418,17 @@
+     listeningSound?.stop()
+   }
+
+-  private func stopCurrentListen() {
+-    self.currentRequest?.endAudio()
++  /// Trả micro và phiên âm thanh của [session]. Chỉ làm một lần cho mỗi lượt, nên lượt cũ kết thúc muộn không tắt micro của lượt sau.
++  private func stopCurrentListen(_ session: ListenSession) {
++    if !session.holdsAudio {
++      return
++    }
++    session.holdsAudio = false
++    session.request?.endAudio()
+     stopAllPlayers()
+     do {
+       try catchExceptionAsError {
+-        self.audioEngine?.stop()
++        session.audioEngine?.stop()
+       }
+     } catch {
+       os_log(
+@@ -443,7 +437,7 @@
+     }
+     do {
+       try catchExceptionAsError {
+-        self.inputNode?.removeTap(onBus: self.busForNodeTap)
++        session.inputNode?.removeTap(onBus: self.busForNodeTap)
+       }
+     } catch {
+       os_log(
+@@ -451,8 +445,8 @@
+     }
+     #if os(iOS)
+       do {
+-        if let rememberedAudioCategory = rememberedAudioCategory,
+-          let rememberedAudioCategoryOptions = rememberedAudioCategoryOptions
++        if let rememberedAudioCategory = session.rememberedAudioCategory,
++          let rememberedAudioCategoryOptions = session.rememberedAudioCategoryOptions
+         {
+           try self.audioSession.setCategory(
+             rememberedAudioCategory, options: rememberedAudioCategoryOptions)
+@@ -470,31 +464,37 @@
+       }
+
+     #endif
+-    self.invokeFlutter(
+-      SwiftSpeechToTextCallbackMethods.notifyStatus, arguments: SpeechToTextStatus.done.rawValue)
+-
+-    currentRequest = nil
+-    currentTask = nil
+-    onPlayEnd = nil
+-    listening = false
+-    stopping = false
++    send(
++      session, SwiftSpeechToTextCallbackMethods.notifyStatus,
++      arguments: SpeechToTextStatus.done.rawValue)
++
++    session.audioEngine = nil
++    session.inputNode = nil
++    session.listening = false
++    session.stopping = false
+   }
+
+   private func listenForSpeech(
+-    _ result: @escaping FlutterResult, localeStr: String?, partialResults: Bool,
++    _ result: @escaping FlutterResult, session: ListenSession, localeStr: String?,
+     onDevice: Bool, listenMode: ListenMode, sampleRate: Int, autoPunctuation: Bool,
+     enableHaptics: Bool
+   ) {
+-    if nil != currentTask || listening {
+-      sendBoolResult(false, result)
+-      return
++    if let previous = current {
++      if previous.holdsAudio && !previous.stopping {
++        sendBoolResult(false, result)
++        return
++      }
++      // LinTin: lượt trước đã dừng thu nhưng còn nợ kết quả cuối, hoặc đang phát âm báo dừng → bỏ hẳn rồi mới mở lượt mới.
++      flushPlayEnd()
++      if !previous.closed {
++        previous.closed = true
++        previous.task?.cancel()
++      }
++      stopCurrentListen(previous)
+     }
++    current = session
+     do {
+       //    let inErrorTest = true
+-      failedListen = false
+-      stopping = false
+-      returnPartialResults = partialResults
+-      aggregateResults = SpeechResultAggregator()
+       setupRecognizerForLocale(locale: getLocale(localeStr))
+       guard let localRecognizer = recognizer else {
+         result(
+@@ -515,8 +515,9 @@
+       }
+
+       #if os(iOS)
+-        rememberedAudioCategory = self.audioSession.category
+-        rememberedAudioCategoryOptions = self.audioSession.categoryOptions
++        session.rememberedAudioCategory = self.audioSession.category
++        session.rememberedAudioCategoryOptions = self.audioSession.categoryOptions
++        session.holdsAudio = true
+         try self.audioSession.setCategory(
+           AVAudioSession.Category.playAndRecord,
+           options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP, .mixWithOthers])
+@@ -530,29 +531,28 @@
+           try self.audioSession.setAllowHapticsAndSystemSoundsDuringRecording(enableHaptics)
+         }
+       #endif
++      session.holdsAudio = true
+       if let sound = listeningSound {
+         self.onPlayEnd = { () -> Void in
+-          if !self.failedListen {
+-            self.listening = true
+-            self.invokeFlutter(
+-              SwiftSpeechToTextCallbackMethods.notifyStatus,
++          if session.holdsAudio && !session.closed {
++            session.listening = true
++            self.send(
++              session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+               arguments: SpeechToTextStatus.listening.rawValue)
+
+           }
+         }
+         sound.play()
+       }
+-      if !initAudioEngine(result) {
++      if !initAudioEngine(session, result) {
++        stopCurrentListen(session)
+         return
+       }
+-      if inputNode?.inputFormat(forBus: 0).channelCount == 0 {
++      if session.inputNode?.inputFormat(forBus: 0).channelCount == 0 {
+         throw SpeechToTextError.runtimeError("Not enough available inputs.")
+       }
+-      self.currentRequest = SFSpeechAudioBufferRecognitionRequest()
+-      guard let currentRequest = self.currentRequest else {
+-        sendBoolResult(false, result)
+-        return
+-      }
++      let currentRequest = SFSpeechAudioBufferRecognitionRequest()
++      session.request = currentRequest
+       currentRequest.shouldReportPartialResults = true
+       if #available(iOS 13.0, *), onDevice {
+         currentRequest.requiresOnDeviceRecognition = true
+@@ -573,8 +573,9 @@
+       if #available(iOS 16.0, macOS 13, *) {
+         currentRequest.addsPunctuation = autoPunctuation
+       }
+-      self.currentTask = self.recognizer?.recognitionTask(with: currentRequest, delegate: self)
+-      let recordingFormat = inputNode?.outputFormat(forBus: self.busForNodeTap)
++      // LinTin: mỗi tác vụ báo về đúng đối tượng của lượt đã tạo ra nó.
++      session.task = localRecognizer.recognitionTask(with: currentRequest, delegate: session)
++      let recordingFormat = session.inputNode?.outputFormat(forBus: self.busForNodeTap)
+       var fmt: AVAudioFormat!
+       #if os(iOS)
+
+@@ -586,48 +587,51 @@
+
+       #else
+         let bus = 0
+-        fmt = self.inputNode?.inputFormat(forBus: bus)
++        fmt = session.inputNode?.inputFormat(forBus: bus)
+
+       #endif
+       try catchExceptionAsError {
+-        self.inputNode?.installTap(
++        session.inputNode?.installTap(
+           onBus: self.busForNodeTap, bufferSize: self.speechBufferSize, format: fmt
+-        ) { (buffer: AVAudioPCMBuffer, when: AVAudioTime) in
++        ) { [weak session] (buffer: AVAudioPCMBuffer, when: AVAudioTime) in
+           currentRequest.append(buffer)
+-          self.updateSoundLevel(buffer: buffer)
++          if let session = session {
++            self.updateSoundLevel(session, buffer: buffer)
++          }
+         }
+       }
+       //    if ( inErrorTest ){
+       //        throw SpeechToTextError.runtimeError("for testing only")
+       //    }
+-      self.audioEngine?.prepare()
+-      try self.audioEngine?.start()
++      session.audioEngine?.prepare()
++      try session.audioEngine?.start()
+       if nil == listeningSound {
+-        listening = true
+-        self.invokeFlutter(
+-          SwiftSpeechToTextCallbackMethods.notifyStatus,
++        session.listening = true
++        send(
++          session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+           arguments: SpeechToTextStatus.listening.rawValue)
+       }
+       sendBoolResult(true, result)
+     } catch {
+-      failedListen = true
++      onPlayEnd = nil
+       os_log(
+         "Error starting listen: %{PUBLIC}@", log: pluginLog, type: .error,
+         error.localizedDescription)
+-      self.invokeFlutter(
+-        SwiftSpeechToTextCallbackMethods.notifyStatus,
++      send(
++        session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+         arguments: SpeechToTextStatus.notListening.rawValue)
+-      stopCurrentListen()
++      session.task?.cancel()
++      stopCurrentListen(session)
+       sendBoolResult(false, result)
+       // ensure the not listening signal is sent in the error case
+       let speechError = SpeechRecognitionError(errorMsg: "error_listen_failed", permanent: true)
+       do {
+         let errorResult = try jsonEncoder.encode(speechError)
+-        invokeFlutter(
+-          SwiftSpeechToTextCallbackMethods.notifyError,
++        send(
++          session, SwiftSpeechToTextCallbackMethods.notifyError,
+           arguments: String(data: errorResult, encoding: .utf8))
+-        invokeFlutter(
+-          SwiftSpeechToTextCallbackMethods.notifyStatus,
++        send(
++          session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+           arguments: SpeechToTextStatus.doneNoResult.rawValue)
+       } catch {
+         os_log("Could not encode JSON", log: pluginLog, type: .error)
+@@ -635,7 +639,7 @@
+     }
+   }
+
+-  private func updateSoundLevel(buffer: AVAudioPCMBuffer) {
++  private func updateSoundLevel(_ session: ListenSession, buffer: AVAudioPCMBuffer) {
+     guard
+       let channelData = buffer.floatChannelData
+     else {
+@@ -651,7 +655,7 @@
+     let frameLength = Float(buffer.frameLength)
+     let rms = sqrt(channelDataValueArray.map { $0 * $0 }.reduce(0, +) / frameLength)
+     let avgPower = 20 * log10(rms)
+-    self.invokeFlutter(SwiftSpeechToTextCallbackMethods.soundLevelChange, arguments: avgPower)
++    send(session, SwiftSpeechToTextCallbackMethods.soundLevelChange, arguments: avgPower)
+   }
+
+   /// Build a list of localId:name with the current locale first
+@@ -687,17 +691,25 @@
+     return idName
+   }
+
+-    private func handleResult(_ transcriptions: [SFTranscription], isFinal: Bool, maybeFinal: Bool) {
+-    if !isFinal && !returnPartialResults {
++  private func handleResult(
++    _ session: ListenSession, _ transcriptions: [SFTranscription], isFinal: Bool, maybeFinal: Bool
++  ) {
++    if session.closed || session.finalSent {
++      return
++    }
++    if !isFinal && !session.partialResults {
+       return
+     }
+-    aggregateResults = aggregateResults.addResult(transcriptions, isFinal: isFinal, maybeFinal: maybeFinal)
+-    let speechInfo = aggregateResults.results
++    session.finalSent = isFinal
++    session.aggregateResults = session.aggregateResults.addResult(
++      transcriptions, isFinal: isFinal, maybeFinal: maybeFinal)
++    let speechInfo = session.aggregateResults.results
      do {
        let speechMsg = try jsonEncoder.encode(speechInfo)
        if let speechStr = String(data: speechMsg, encoding: .utf8) {
 -        os_log("Encoded JSON result: %{PUBLIC}@", log: pluginLog, type: .debug, speechStr)
+-        invokeFlutter(SwiftSpeechToTextCallbackMethods.textRecognition, arguments: speechStr)
 +        // LinTin: không ghi nội dung nhận diện vào log hệ thống (bản gốc ghi speechStr ở dạng công khai).
 +        os_log("Encoded JSON result", log: pluginLog, type: .debug)
-         invokeFlutter(SwiftSpeechToTextCallbackMethods.textRecognition, arguments: speechStr)
++        send(session, SwiftSpeechToTextCallbackMethods.textRecognition, arguments: speechStr)
        }
      } catch {
+       os_log("Could not encode JSON", log: pluginLog, type: .error)
+@@ -717,6 +729,22 @@
+     return Decimal(string: String(describing: confidence))!
+   }
+
++  /// LinTin: gửi sự kiện của đúng lượt [session], kèm mã phiên mà bên gọi đã đưa lúc mở. Lượt đã hủy thì không gửi gì nữa.
++  /// Bên gọi cũ không đưa mã phiên thì nhận y như bản gốc.
++  private func send(
++    _ session: ListenSession, _ method: SwiftSpeechToTextCallbackMethods, arguments: Any?
++  ) {
++    guard let token = session.token else {
++      invokeFlutter(method, arguments: arguments)
++      return
++    }
++    if session.closed {
++      return
++    }
++    let tagged: [String: Any] = ["session": token, "data": arguments ?? NSNull()]
++    invokeFlutter(method, arguments: tagged)
++  }
++
+   private func invokeFlutter(_ method: SwiftSpeechToTextCallbackMethods, arguments: Any?) {
+     if method != SwiftSpeechToTextCallbackMethods.soundLevelChange {
+       os_log("invokeFlutter %{PUBLIC}@", log: pluginLog, type: .debug, method.rawValue)
+@@ -740,38 +768,24 @@
+   }
+ }
+
++// LinTin: báo cáo của tác vụ nhận diện, luôn kèm lượt đã tạo ra tác vụ đó. Chạy trên hàng đợi work.
+ @available(iOS 10.0, macOS 10.15, *)
+-extension SpeechToTextPlugin: SFSpeechRecognitionTaskDelegate {
+-  public func speechRecognitionDidDetectSpeech(_ task: SFSpeechRecognitionTask) {
+-    // Do nothing for now
+-  }
+-
+-  public func speechRecognitionTaskFinishedReadingAudio(_ task: SFSpeechRecognitionTask) {
+-    reportError(source: "FinishedReadingAudio", error: task.error)
+-    os_log("Finished reading audio", log: pluginLog, type: .debug)
+-    invokeFlutter(
+-      SwiftSpeechToTextCallbackMethods.notifyStatus,
+-      arguments: SpeechToTextStatus.notListening.rawValue)
+-  }
+-
+-  public func speechRecognitionTaskWasCancelled(_ task: SFSpeechRecognitionTask) {
+-    reportError(source: "TaskWasCancelled", error: task.error)
+-    os_log("Canceled reading audio", log: pluginLog, type: .debug)
+-    invokeFlutter(
+-      SwiftSpeechToTextCallbackMethods.notifyStatus,
++extension SpeechToTextPlugin {
++  fileprivate func taskNotListening(_ session: ListenSession, source: String, error: Error?) {
++    reportError(source: source, error: error)
++    send(
++      session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+       arguments: SpeechToTextStatus.notListening.rawValue)
+   }
+
+-  public func speechRecognitionTask(
+-    _ task: SFSpeechRecognitionTask, didFinishSuccessfully successfully: Bool
+-  ) {
+-    reportError(source: "FinishSuccessfully", error: task.error)
++  fileprivate func taskDidFinish(_ session: ListenSession, successfully: Bool, error: Error?) {
++    reportError(source: "FinishSuccessfully", error: error)
+     os_log("FinishSuccessfully", log: pluginLog, type: .debug)
+     if !successfully {
+-      invokeFlutter(
+-        SwiftSpeechToTextCallbackMethods.notifyStatus,
++      send(
++        session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+         arguments: SpeechToTextStatus.doneNoResult.rawValue)
+-      if let err = task.error as NSError? {
++      if let err = error as NSError? {
+         var errorMsg: String
+         switch err.code {
+         case 102:
+@@ -798,48 +812,44 @@
+         let speechError = SpeechRecognitionError(errorMsg: errorMsg, permanent: true)
+         do {
+           let errorResult = try jsonEncoder.encode(speechError)
+-          invokeFlutter(
+-            SwiftSpeechToTextCallbackMethods.notifyError,
++          send(
++            session, SwiftSpeechToTextCallbackMethods.notifyError,
+             arguments: String(data: errorResult, encoding: .utf8))
+         } catch {
+           os_log("Could not encode JSON", log: pluginLog, type: .error)
+         }
+       }
+     }
+-    if !stopping {
+-      if let sound = successfully ? successSound : cancelSound {
+-        onPlayEnd = { () -> Void in
+-          self.stopCurrentListen()
+-        }
+-        sound.play()
+-      } else {
+-        stopCurrentListen()
++    if session.holdsAudio && !session.stopping {
++      session.stopping = true
++      afterSound(successfully ? successSound : cancelSound) {
++        self.stopCurrentListen(session)
+       }
+     }
+   }
+
+-  public func speechRecognitionTask(
+-    _ task: SFSpeechRecognitionTask, didHypothesizeTranscription transcription: SFTranscription
++  fileprivate func taskDidHypothesize(
++    _ session: ListenSession, _ transcription: SFTranscription, error: Error?
+   ) {
+     os_log("HypothesizeTranscription", log: pluginLog, type: .debug)
+-    reportError(source: "HypothesizeTranscription", error: task.error)
+-      handleResult([transcription], isFinal: false, maybeFinal: false)
++    reportError(source: "HypothesizeTranscription", error: error)
++    handleResult(session, [transcription], isFinal: false, maybeFinal: false)
+   }
+
+-  public func speechRecognitionTask(
+-    _ task: SFSpeechRecognitionTask,
+-    didFinishRecognition recognitionResult: SFSpeechRecognitionResult
++  fileprivate func taskDidRecognize(
++    _ session: ListenSession, _ recognitionResult: SFSpeechRecognitionResult, error: Error?
+   ) {
+-    reportError(source: "FinishRecognition", error: task.error)
++    reportError(source: "FinishRecognition", error: error)
+     os_log(
+       "FinishRecognition %{PUBLIC}@", log: pluginLog, type: .debug,
+       recognitionResult.isFinal.description)
+     var pseudoFinal = false
+-      if #available(iOS 14.0, macOS 13.0, *) {
+-          pseudoFinal = recognitionResult.speechRecognitionMetadata != nil
+-      }
+-    let isFinal = recognitionResult.isFinal
+-      handleResult(recognitionResult.transcriptions, isFinal: isFinal, maybeFinal: pseudoFinal )
++    if #available(iOS 14.0, macOS 13.0, *) {
++      pseudoFinal = recognitionResult.speechRecognitionMetadata != nil
++    }
++    handleResult(
++      session, recognitionResult.transcriptions, isFinal: recognitionResult.isFinal,
++      maybeFinal: pseudoFinal)
+   }
+
+   private func reportError(source: String, error: Error?) {
+@@ -858,12 +868,86 @@
+     _ player: AVAudioPlayer,
+     successfully flag: Bool
+   ) {
+-    if let playEnd = self.onPlayEnd {
+-      playEnd()
++    work.async {
++      self.flushPlayEnd()
+     }
+   }
+ }
+
++/// LinTin: một lượt nghe. Bản gốc dùng plugin làm delegate của mọi tác vụ và một bộ trạng thái chung, nên bản cuối, lỗi hoặc báo xong trễ
++/// của lượt trước rơi vào lượt sau và còn tắt micro của lượt sau. Ở đây mỗi lượt là delegate của chính tác vụ của nó, giữ mã phiên,
++/// micro và phần chữ riêng. Trừ các hàm delegate, chỉ đọc và sửa trên hàng đợi work của plugin.
++@available(iOS 10.0, macOS 10.15, *)
++private final class ListenSession: NSObject, SFSpeechRecognitionTaskDelegate {
++  let token: String?
++  let partialResults: Bool
++  private weak var plugin: SpeechToTextPlugin?
++  var request: SFSpeechAudioBufferRecognitionRequest?
++  var task: SFSpeechRecognitionTask?
++  var audioEngine: AVAudioEngine?
++  var inputNode: AVAudioInputNode?
++  var aggregateResults: SpeechResultAggregator = SpeechResultAggregator()
++  /// Đang giữ micro và phiên âm thanh, chưa trả.
++  var holdsAudio = false
++  /// Đã báo "listening" và chưa ngừng thu.
++  var listening = false
++  /// Đang chờ âm báo dừng / hủy phát xong để trả micro.
++  var stopping = false
++  /// Đã hủy hoặc bị lượt khác thay: không còn quyền gửi kết quả.
++  var closed = false
++  var finalSent = false
++  #if os(iOS)
++    var rememberedAudioCategory: AVAudioSession.Category?
++    var rememberedAudioCategoryOptions: AVAudioSession.CategoryOptions?
++  #endif
++
++  init(plugin: SpeechToTextPlugin, token: String?, partialResults: Bool) {
++    self.plugin = plugin
++    self.token = token
++    self.partialResults = partialResults
++    super.init()
++  }
++
++  private func report(_ run: @escaping (SpeechToTextPlugin) -> Void) {
++    guard let plugin = plugin else { return }
++    plugin.work.async {
++      run(plugin)
++    }
++  }
++
++  func speechRecognitionTaskFinishedReadingAudio(_ task: SFSpeechRecognitionTask) {
++    let error = task.error
++    report { $0.taskNotListening(self, source: "FinishedReadingAudio", error: error) }
++  }
++
++  func speechRecognitionTaskWasCancelled(_ task: SFSpeechRecognitionTask) {
++    let error = task.error
++    report { $0.taskNotListening(self, source: "TaskWasCancelled", error: error) }
++  }
++
++  func speechRecognitionTask(
++    _ task: SFSpeechRecognitionTask, didFinishSuccessfully successfully: Bool
++  ) {
++    let error = task.error
++    report { $0.taskDidFinish(self, successfully: successfully, error: error) }
++  }
++
++  func speechRecognitionTask(
++    _ task: SFSpeechRecognitionTask, didHypothesizeTranscription transcription: SFTranscription
++  ) {
++    let error = task.error
++    report { $0.taskDidHypothesize(self, transcription, error: error) }
++  }
++
++  func speechRecognitionTask(
++    _ task: SFSpeechRecognitionTask,
++    didFinishRecognition recognitionResult: SFSpeechRecognitionResult
++  ) {
++    let error = task.error
++    report { $0.taskDidRecognize(self, recognitionResult, error: error) }
++  }
++}
++
+ @available(iOS 10.0, macOS 10.15, *)
+ private class SpeechResultAggregator {
+     private var speechTranscriptions: [SFTranscription]
+diff -ruN --suppress-blank-empty a/lib/session_method_channel.dart b/lib/session_method_channel.dart
+--- a/lib/session_method_channel.dart
++++ b/lib/session_method_channel.dart
+@@ -0,0 +1,93 @@
++// LinTin: không có trong bản gốc, xem LINTIN_PATCH.txt.
++import 'package:flutter/services.dart';
++import 'package:speech_to_text_platform_interface/method_channel_speech_to_text.dart';
++import 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart';
++
++/// Kênh Android / iOS có mã phiên. Mỗi lần [listen] sinh một mã, gửi xuống phần máy; phần máy gắn mã đó vào listener (Android) hoặc delegate
++/// (iOS) của riêng lượt ấy và gửi kèm mọi sự kiện dưới dạng `{session, data}`.
++///
++/// Sự kiện mang mã khác mã đang hiệu lực, hoặc không mang mã, bị bỏ ở đây, trước khi chạm tới trạng thái chung của [SpeechToText].
++/// [cancel] vô hiệu mã trước khi gọi phần máy; [stop] giữ mã để còn nhận kết quả cuối của chính lượt đó.
++class SessionMethodChannel extends MethodChannelSpeechToText {
++  /// Dùng kênh này thay kênh mặc định. Nền tảng có phần cài đặt riêng (web, Windows) hoặc bản giả trong test thì giữ nguyên.
++  static void install() {
++    final now = SpeechToTextPlatform.instance;
++    if (now is MethodChannelSpeechToText && now is! SessionMethodChannel) {
++      SpeechToTextPlatform.instance = SessionMethodChannel();
++    }
++  }
++
++  static const _channel = MethodChannel('plugin.csdcorp.com/speech_to_text');
++
++  /// Khởi động lại phần Dart (hot restart) thì phần máy còn lượt cũ: thêm mốc giờ để mã không trùng.
++  final String _origin = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
++  int _count = 0;
++  String? _session;
++
++  @override
++  Future<bool> initialize({debugLogging = false, List<SpeechConfigOption>? options}) {
++    final ready = super.initialize(debugLogging: debugLogging, options: options);
++    _channel.setMethodCallHandler(_onCall); // bản cha vừa gắn hàm nhận không biết mã phiên
++    return ready;
++  }
++
++  @override
++  Future<bool> listen({
++    String? localeId,
++    @deprecated partialResults = true,
++    @deprecated onDevice = false,
++    @deprecated int listenMode = 0,
++    @deprecated sampleRate = 0,
++    SpeechListenOptions? options,
++  }) async {
++    final session = _session = '$_origin-${++_count}';
++    return await _channel.invokeMethod<bool>('listen', <String, dynamic>{
++          'session': session,
++          'partialResults': options?.partialResults ?? partialResults,
++          'onDevice': options?.onDevice ?? onDevice,
++          'listenMode': options?.listenMode.index ?? listenMode,
++          'sampleRate': options?.sampleRate ?? sampleRate,
++          'enableHaptics': options?.enableHapticFeedback ?? false,
++          'autoPunctuation': options?.autoPunctuation ?? false,
++          'pauseFor': options?.pauseFor?.inMilliseconds,
++          'listenFor': options?.listenFor?.inMilliseconds,
++          'localeId': ?(localeId ?? options?.localeId),
++          if (options?.contextualPhrases case final phrases? when phrases.isNotEmpty) 'contextualPhrases': phrases,
++        }) ??
++        false;
++  }
++
++  @override
++  Future<void> stop() async {
++    if (_session case final s?) await _channel.invokeMethod('stop', {'session': s});
++  }
++
++  @override
++  Future<void> cancel() async {
++    final s = _session;
++    _session = null;
++    if (s != null) await _channel.invokeMethod('cancel', {'session': s});
++  }
++
++  Future<void> _onCall(MethodCall call) async {
++    final a = call.arguments;
++    if (a is Map) {
++      if (_session != null && a['session'] == _session) _deliver(call.method, a['data']);
++    } else if (call.method == MethodChannelSpeechToText.notifyStatusMethod && (a == 'available' || a == 'unavailable')) {
++      _deliver(call.method, a); // dịch vụ có hay mất, không thuộc lượt nào
++    }
++  }
++
++  void _deliver(String method, Object? data) {
++    switch (method) {
++      case MethodChannelSpeechToText.textRecognitionMethod:
++        if (data is String) onTextRecognition?.call(data);
++      case MethodChannelSpeechToText.notifyErrorMethod:
++        if (data is String) onError?.call(data);
++      case MethodChannelSpeechToText.notifyStatusMethod:
++        if (data is String) onStatus?.call(data);
++      case MethodChannelSpeechToText.soundLevelChangeMethod:
++        if (data is double) onSoundLevel?.call(data);
++    }
++  }
++}
+diff -ruN --suppress-blank-empty a/lib/speech_to_text.dart b/lib/speech_to_text.dart
+--- a/lib/speech_to_text.dart
++++ b/lib/speech_to_text.dart
+@@ -7,6 +7,7 @@
+ import 'package:flutter/services.dart';
+ import 'package:speech_to_text/speech_recognition_error.dart';
+ import 'package:speech_to_text/speech_recognition_result.dart';
++import 'package:speech_to_text/session_method_channel.dart';
+ import 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart';
+ export 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart'
+     show ListenMode, SpeechConfigOption, SpeechListenOptions;
+@@ -195,6 +196,7 @@
+   String _lastStatus = '';
+   double _lastSoundLevel = 0;
+   Timer? _listenTimer;
++  int _listenId = 0;
+   Timer? _notifyFinalTimer;
+   LocaleName? _systemLocale;
+   SpeechRecognitionError? _lastError;
+@@ -317,6 +319,7 @@
+     if (finalTimeout <= _minFinalTimeout) {}
+     errorListener = onError;
+     statusListener = onStatus;
++    SessionMethodChannel.install(); // LinTin: sự kiện mang mã phiên
+     SpeechToTextPlatform.instance.onTextRecognition = _onTextRecognition;
+     SpeechToTextPlatform.instance.onError = _onNotifyError;
+     SpeechToTextPlatform.instance.onStatus = _onNotifyStatus;
+@@ -474,6 +477,10 @@
+     _partialResults = partialResults;
+     _notifyFinalTimer?.cancel();
+     _notifyFinalTimer = null;
++    // LinTin: hẹn giờ của lượt trước không được dừng lượt này.
++    _listenTimer?.cancel();
++    _listenTimer = null;
++    final id = ++_listenId;
+     var usedOptions = listenOptions ??
+         SpeechListenOptions(
+           partialResults: partialResults || null != pauseFor,
+@@ -497,7 +504,8 @@
+     try {
+       var started = await SpeechToTextPlatform.instance
+           .listen(localeId: usedOptions.localeId, options: usedOptions);
+-      if (started) {
++      // LinTin: đã bị hủy hoặc có lượt khác trong lúc mở thì không đặt hẹn giờ nữa.
++      if (started && id == _listenId && !_userEnded) {
+         _listenStartedAt = clock.now().millisecondsSinceEpoch;
+         _lastSpeechEventAt = _listenStartedAt;
+         _setupListenAndPause(usedOptions.pauseFor, usedOptions.listenFor);

@@ -64,9 +64,26 @@ void main() {
     expect(File('lib/data/quick_entry/speech_engine_device.dart').readAsStringSync(), isNot(contains('debugLogging')));
   });
 
-  test('Android: hẹn giờ báo ngừng nghe không chạy khi lượt đã dừng', () {
-    final src = read(kotlin), at = src.indexOf('override fun onEndOfSpeech()');
-    final guard = src.indexOf('if (isNotListening()) return', at), timer = src.indexOf('schedule(timerTask', at);
-    expect(at > 0 && guard > at && guard < timer, isTrue);
+  test('Dart: lớp bọc, kênh có mã phiên và lượt nói không ghi log gì', () {
+    final mine = [
+      read('lib/session_method_channel.dart'),
+      for (final f in ['speech_engine_device', 'voice_input']) File('lib/data/quick_entry/$f.dart').readAsStringSync(),
+    ];
+    for (final src in [...mine, read('lib/speech_to_text.dart')]) {
+      final code = src.replaceAll(RegExp(r'^\s*//.*$', multiLine: true), '');
+      expect(code, isNot(contains(RegExp(r'\b(print|debugPrint|log)\('))));
+    }
+  });
+
+  // Hành vi được chạy thật ở ListenSessionTest.kt (Android), tool/speech_native_check (iOS) và speech_engine_sessions_test.dart;
+  // ở đây chỉ chặn việc chép đè bản gốc lên bản vá.
+  test('mỗi lượt nghe có listener / delegate riêng mang mã phiên, không dùng chung plugin', () {
+    final kt = read(kotlin), sw = read(swift);
+    expect(kt, contains('inner class ListenSession(val token: String?'));
+    expect(kt, isNot(contains('setRecognitionListener(this')));
+    expect(kt, contains('mapOf("session" to token, "data" to data)'));
+    expect(sw, contains('class ListenSession: NSObject, SFSpeechRecognitionTaskDelegate'));
+    expect(sw, contains('recognitionTask(with: currentRequest, delegate: session)'));
+    expect(read('lib/speech_to_text.dart'), contains('SessionMethodChannel.install()'));
   });
 }

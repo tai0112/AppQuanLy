@@ -45,5 +45,6 @@ Future<void> main() async {
     services.notifier.launchPayload().then((p) {
       if (p != null) openNotificationPayload(p);
     });
-  }, (error, stack) => debugPrint('Lỗi không xử lý: $error'));
+    // Bản phát hành chỉ ghi loại lỗi: nội dung lỗi có thể kèm dữ liệu đang xử lý (câu nói, câu gõ) và log máy thì app khác cũng đọc được.
+  }, (error, stack) => debugPrint('Lỗi không xử lý: ${kReleaseMode ? error.runtimeType : error}'));
 }

@@ -1,23 +1,19 @@
 // Dịch vụ nhận diện của điện thoại qua plugin speech_to_text (Android SpeechRecognizer, iOS SFSpeechRecognizer).
 //
-// Những chỗ plugin 7.5.0 dễ gây lỗi, xử lý ở đây:
-//  - Sự kiện không kèm mã phiên: của lượt cũ có thể rơi vào lượt mới. Đóng / mở micro lần lượt: lượt mới chỉ mở khi lượt cũ đã có TÍN HIỆU
-//    kết thúc ([_Run.gone]), và mọi thứ tới trước khi máy báo "listening" của lượt mới là của lượt cũ → chặn ngay dưới plugin ([_hook]),
-//    vì plugin giữ trạng thái chung (nhận bản cuối trễ rồi thì bỏ hết kết quả của lượt mới).
-//    Không bảo đảm được: lượt cũ im quá [_closeWithin] rồi mới gửi "ngừng nghe" hoặc lỗi khi lượt mới đang nghe.
-//  - cancelOnError của plugin huỷ lượt đang nghe với cả lỗi của lượt cũ → tắt; [VoiceInput] tự huỷ khi lỗi là của mình.
-//  - finalTimeout của plugin tự biến bản tạm thành bản cuối → tắt; [VoiceInput] tự chờ và để người dùng quyết định.
+// Tách lượt cũ với lượt mới: bản plugin trong third_party gắn mã phiên ngay ở phần máy, và bỏ sự kiện của lượt khác trước khi chúng chạm tới
+// plugin (session_method_channel.dart). Vì vậy mọi sự kiện tới được đây là của lượt vừa mở gần nhất; ở đây không đoán theo thời gian hay nội dung.
+//
+// Những chỗ khác của plugin 7.5.0 dễ gây lỗi, xử lý ở đây:
+//  - cancelOnError và finalTimeout của plugin tự hủy, tự biến bản tạm thành bản cuối → tắt; [VoiceInput] tự quyết định.
 //  - listen() không báo khi máy từ chối mở micro → tự kiểm tra trạng thái "listening".
 //  - locales() trên Android 13+ có thể không bao giờ trả lời, và chỉ liệt kê tiếng nhận diện trên máy → có thời hạn, không coi là danh sách đủ.
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart';
 
 import 'voice_input.dart';
 
@@ -28,29 +24,9 @@ class _Run {
   /// Đã gọi listen của plugin.
   bool opened = false;
 
-  /// Lệnh mở micro đã chạy xong (kể cả lần đóng lại nếu bị huỷ giữa chừng).
-  final opening = Completer<void>();
-
-  /// Máy đã báo "listening": từ đây sự kiện mới được tính cho lượt này.
-  final listening = Completer<void>();
-
-  /// Đã ngừng thu (bấm Dừng hoặc máy tự ngừng): máy không huỷ được nữa, còn nợ kết quả cuối hoặc lỗi.
-  bool stopped = false;
-
-  /// Tín hiệu kết thúc của máy: kết quả cuối, lỗi, hoặc (iOS) doneNoResult. Sau đó máy không còn gì để gửi cho lượt này.
-  final gone = Completer<void>();
-
-  /// Đã nghe được chữ nào của lượt này.
-  bool heard = false;
-
-  /// Lỗi tới trước khi micro mở: lý do nếu cuối cùng micro không mở được.
-  VoiceIssue? early;
-}
-
-extension on Completer<void> {
-  void done() {
-    if (!isCompleted) complete();
-  }
+  /// Xong khi máy báo "listening" (null) hoặc báo lỗi trước đó (lý do không mở được micro).
+  final ready = Completer<VoiceIssue?>();
+  bool listening = false;
 }
 
 class DeviceSpeechEngine implements SpeechEngine {
@@ -59,18 +35,15 @@ class DeviceSpeechEngine implements SpeechEngine {
 
   _Run? _run;
 
-  /// Lượt vừa bỏ, còn có thể gửi sự kiện trễ. Lượt mới chờ [_drained] rồi mới mở micro.
-  _Run? _old;
-  Future<void>? _drained;
+  /// Lượt trước đang nhả micro. Chỉ để máy kịp giải phóng tài nguyên, không dùng để phân biệt sự kiện.
+  Future<void>? _releasing;
 
   /// Im lặng bao lâu thì máy tự dừng thu; một lượt nói tối đa. Hệ điều hành có thể dừng sớm hơn.
   static const pause = Duration(seconds: 5), longest = Duration(seconds: 60);
   static const _localesWithin = Duration(seconds: 2), _openWithin = Duration(seconds: 2);
 
-  /// Nghỉ tối thiểu giữa hai lượt, và hạn chờ tín hiệu kết thúc của lượt cũ (máy im luôn thì không bắt người dùng chờ mãi).
+  /// Nghỉ tối thiểu giữa hai lượt, và hạn chờ lệnh hủy trả lời (máy im thì không bắt người dùng chờ mãi).
   static const _rest = Duration(milliseconds: 300), _closeWithin = Duration(seconds: 2);
-
-  static bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
 
   @override
   bool get supported => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
@@ -85,7 +58,7 @@ class DeviceSpeechEngine implements SpeechEngine {
     if (!live()) return;
     final locale = await _vietnamese();
     if (!live()) return;
-    if (_drained case final d?) await d;
+    if (_releasing case final r?) await r;
     if (!live()) return;
 
     run.opened = true;
@@ -101,15 +74,14 @@ class DeviceSpeechEngine implements SpeechEngine {
           listenFor: longest,
         ),
       );
-      // Bị huỷ đúng lúc micro đang mở: đóng lại ngay. Lượt mới còn chờ [_Run.opening] nên chưa giữ micro.
-      if (!live()) return await _plugin.cancel();
     } on ListenFailedException catch (e) {
       throw VoiceFailure((e.message ?? '').contains('recognizer') ? VoiceIssue.noVietnamese : VoiceIssue.failed);
-    } finally {
-      run.opening.done();
     }
-    // Máy từ chối (lượt trước chưa nhả micro, app khác đang dùng) mà không báo lỗi.
-    await run.listening.future.timeout(_openWithin, onTimeout: () => live() && !run.gone.isCompleted ? throw VoiceFailure(run.early ?? VoiceIssue.busy) : null);
+    // Bị huỷ đúng lúc micro đang mở: lệnh hủy mang mã của lượt này đã xếp sau lệnh mở, phần máy tự đóng. Không hủy lần nữa ở đây.
+    if (!live()) return;
+    // Máy từ chối (app khác đang dùng micro) mà không báo gì → bận.
+    final issue = await run.ready.future.timeout(_openWithin, onTimeout: () => VoiceIssue.busy);
+    if (live() && issue != null) throw VoiceFailure(issue);
   }
 
   Future<void> _permission() async {
@@ -120,7 +92,6 @@ class DeviceSpeechEngine implements SpeechEngine {
         finalTimeout: Duration.zero,
         options: [SpeechToText.androidNoBluetooth], // không xin quyền Bluetooth
       );
-      _hook();
       // iOS: initialize có thể thành công khi micro bị từ chối; hoặc thất bại dù đã đủ quyền (máy không nhận diện được).
       final granted = await _plugin.hasPermission;
       if (!granted) throw const VoiceFailure(VoiceIssue.permission);
@@ -156,10 +127,7 @@ class DeviceSpeechEngine implements SpeechEngine {
 
   @override
   Future<void> stop() async {
-    final run = _run;
-    if (run == null) return;
-    run.stopped = true;
-    await _plugin.stop();
+    if (_run?.opened ?? false) await _plugin.stop();
   }
 
   @override
@@ -167,80 +135,14 @@ class DeviceSpeechEngine implements SpeechEngine {
     final run = _run;
     _run = null; // trước khi gọi plugin: mọi sự kiện tới sau đều bị bỏ
     if (run == null || !run.opened) return;
-    _old = run;
-    _drained = _drain(run);
-    await _plugin.cancel();
-  }
-
-  /// Xong khi [run] đã đóng hẳn. Android huỷ lượt đang thu thì không gửi gì nữa; iOS báo xong sau khi huỷ; đã ngừng thu thì cả hai còn nợ
-  /// kết quả cuối hoặc lỗi. Quá hạn mà máy vẫn im: giữ [_old] để nhận ra bản cuối trễ.
-  Future<void> _drain(_Run run) async {
-    final rest = Future<void>.delayed(_rest);
-    await run.opening.future.timeout(_closeWithin, onTimeout: () {});
-    if (run.stopped || _ios) await run.gone.future.timeout(_closeWithin, onTimeout: () {});
-    if ((run.gone.isCompleted || !run.stopped) && identical(_old, run)) _old = null;
-    await rest;
-  }
-
-  // ------------------------------------------------------------------ Cổng dưới plugin: tách sự kiện của lượt cũ
-
-  void Function(String)? _toStatus, _toError, _toResult;
-
-  /// Đứng giữa phần máy và plugin. initialize gắn lại hàm nhận của plugin mỗi khi lần trước chưa thành công → gắn lại theo.
-  void _hook() {
-    final p = SpeechToTextPlatform.instance;
-    if (p.onStatus == _rawStatus) return;
-    _toStatus = p.onStatus;
-    _toError = p.onError;
-    _toResult = p.onTextRecognition;
-    p
-      ..onStatus = _rawStatus
-      ..onError = _rawError
-      ..onTextRecognition = _rawResult;
-  }
-
-  /// Lượt đang nhận sự kiện: micro đã báo mở.
-  _Run? get _hearing => _run != null && _run!.listening.isCompleted ? _run : null;
-
-  void _rawStatus(String s) {
-    if (s == SpeechToText.listeningStatus) return _toStatus?.call(s);
-    // iOS chỉ gửi doneNoResult khi tác vụ kết thúc không thành công hoặc không mở được micro. Android gửi ngay khi ngừng thu, chưa phải kết thúc.
-    if (_ios && s == 'doneNoResult') (_hearing ?? _old)?.gone.done();
-    if (_hearing != null) _toStatus?.call(s);
-  }
-
-  void _rawError(String json) {
-    final code = '${(jsonDecode(json) as Map)['errorMsg']}';
-    // Chính app huỷ: chỉ lượt đã bỏ mới bị huỷ, không bao giờ là lượt đang nghe.
-    if (issueOf(code) == null) return _old?.gone.done();
-    final run = _run;
-    // error_listen_failed: chính lệnh mở vừa gọi thất bại, nên là của lượt đang mở.
-    if (_hearing != null || (run != null && run.opened && code == 'error_listen_failed')) return _toError?.call(json);
-    if (_old case final o?) return o.gone.done();
-    if (run != null && run.opened) run.early = issueOf(code);
-  }
-
-  void _rawResult(String json) {
-    final last = (jsonDecode(json) as Map)['resultType'] == ResultType.finalResult.value;
-    final run = _hearing;
-    if (run == null) {
-      if (last) _old?.gone.done();
-      return;
-    }
-    if (last && !run.heard && _old != null) {
-      // Lượt cũ còn nợ bản cuối, lượt này chưa nghe được chữ nào: là câu của lượt cũ.
-      _old!.gone.done();
-      _old = null;
-      return;
-    }
-    run.heard = true;
-    _toResult?.call(json);
+    final closed = _plugin.cancel();
+    _releasing = Future.wait<void>([Future<void>.delayed(_rest), closed.catchError((Object _) {}).timeout(_closeWithin, onTimeout: () {})]);
+    await closed;
   }
 
   // ------------------------------------------------------------------ Sự kiện của plugin
 
   void _onResult(_Run run, SpeechRecognitionResult r) {
-    if (r.finalResult) run.gone.done();
     if (!identical(_run, run)) return;
     if (!r.finalResult) return run.events.onPartial(r.recognizedWords);
     run.events.onFinal(r.recognizedWords);
@@ -252,23 +154,23 @@ class DeviceSpeechEngine implements SpeechEngine {
     final run = _run;
     if (run == null || !run.opened) return;
     if (status == SpeechToText.listeningStatus) {
-      run.listening.done();
+      run.listening = true;
+      if (!run.ready.isCompleted) run.ready.complete();
       run.events.onListening();
-    } else if (status == SpeechToText.notListeningStatus || status == SpeechToText.doneStatus) {
-      run
-        ..stopped = true
-        ..events.onEnded();
+    } else if (run.listening && (status == SpeechToText.notListeningStatus || status == SpeechToText.doneStatus)) {
+      run.events.onEnded();
     }
   }
 
   void _onError(SpeechRecognitionError e) {
     final run = _run;
     if (run == null || !run.opened) return;
-    run.gone.done();
-    run.events.onError(issueOf(e.errorMsg) ?? VoiceIssue.failed);
+    final issue = issueOf(e.errorMsg) ?? VoiceIssue.failed; // app không hủy mà máy tự hủy lượt này: vẫn phải báo
+    if (run.listening) return run.events.onError(issue);
+    if (!run.ready.isCompleted) run.ready.complete(issue); // chưa mở được micro: [start] báo lý do
   }
 
-  /// Mã lỗi của plugin (Android và iOS) → lý do hiện cho người dùng. null = không phải lỗi (chính app huỷ).
+  /// Mã lỗi của plugin (Android và iOS) → lý do hiện cho người dùng. null = lượt bị hủy, không có lý do riêng.
   @visibleForTesting
   static VoiceIssue? issueOf(String code) => switch (code) {
     'error_request_cancelled' => null,

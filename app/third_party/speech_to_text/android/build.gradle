@@ -28,6 +28,7 @@ android {
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
+        test.java.srcDirs += 'src/test/kotlin'
     }
 
     defaultConfig {
@@ -37,5 +38,11 @@ android {
     lintOptions {
         disable 'InvalidPackage'
     }
+}
+
+// LinTin: chỉ cho test JVM của plugin (src/test), không vào bản dựng của app.
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
 }
 

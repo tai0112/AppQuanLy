@@ -3,17 +3,33 @@ Bản sao có vá của gói speech_to_text dùng cho LinTin
 Nguồn      : https://pub.dev/packages/speech_to_text  (https://github.com/csdcorp/speech_to_text), giấy phép BSD-3-Clause, xem LICENSE
 Phiên bản  : 7.5.0, sha256 gói trên pub.dev f2fabd017b5cb07f4e06d496b2d4b957e39534bc848f92b1e6acac80a10f4967
 Lấy những gì: lib, android, darwin, pubspec.yaml, LICENSE (bỏ example, test, scripts, tài liệu)
-Khác bản gốc: đúng hai chỗ trong lintin.patch
+Khác bản gốc: đúng những gì trong lintin.patch, gồm hai việc
 
-1. iOS, SpeechToTextPlugin.swift, handleResult: bản gốc gọi os_log("Encoded JSON result: %{PUBLIC}@", type: .debug, speechStr) cho mọi bản
-   tạm và bản cuối, không có tùy chọn tắt. Bản vá bỏ phần nội dung, giữ dòng mốc.
-   Bản 7.6.0-beta.4 và nhánh main của tác giả (đọc ngày 24/12/2026) vẫn còn dòng này nên nâng phiên bản không giải quyết được.
-2. Android, SpeechToTextPlugin.kt, onEndOfSpeech: đã dừng nghe thì không hẹn giờ báo "ngừng nghe" nữa. Bản gốc vẫn hẹn, và nếu một lượt
-   mới mở trong lúc chờ thì hẹn giờ của lượt cũ đánh dấu lượt mới là đã dừng, khiến lệnh hủy sau đó không tới được dịch vụ nhận diện.
+1. Không ghi lời nói vào log hệ thống (iOS, SpeechToTextPlugin.swift, handleResult)
+   Bản gốc gọi os_log("Encoded JSON result: %{PUBLIC}@", type: .debug, speechStr) cho mọi bản tạm và bản cuối, không có tùy chọn tắt.
+   Bản vá bỏ phần nội dung, giữ dòng mốc. Bản 7.6.0-beta.4 và nhánh main của tác giả (đọc ngày 24/12/2026) vẫn còn dòng này.
+
+2. Mỗi lượt nghe là một phiên riêng, từ phần máy lên tới Dart
+   Bản gốc dùng chung một listener / delegate và một bộ trạng thái cho mọi lượt, sự kiện gửi lên không cho biết thuộc lượt nào. Vì vậy bản
+   cuối, lỗi, "báo xong" hoặc hẹn giờ trễ của lượt trước rơi vào lượt sau; trên iOS còn tắt luôn micro của lượt sau.
+   - lib/session_method_channel.dart (tệp mới): mỗi lần nghe sinh một mã, gửi kèm listen / stop / cancel, bỏ mọi sự kiện không mang đúng mã
+     đang hiệu lực. lib/speech_to_text.dart: cài kênh này khi initialize; hẹn giờ và lời gọi lại của lượt cũ không đụng lượt mới.
+   - Android, SpeechToTextPlugin.kt: lớp ListenSession giữ mã, RecognitionListener, SpeechRecognizer và hẹn giờ riêng; stop / cancel chỉ tác
+     động đúng phiên. Thay cho bản vá onEndOfSpeech trước đây.
+   - iOS, SpeechToTextPlugin.swift: lớp ListenSession là delegate riêng của từng tác vụ, giữ mã, micro và phần chữ riêng; mọi thao tác chạy
+     lần lượt trên một hàng đợi thay cho các Task {} chạy chen nhau.
+   Gọi listen không kèm mã thì sự kiện vẫn là chuỗi trơn như bản gốc.
+   - android/build.gradle, android/src/test: test JVM của phần Kotlin (JUnit 4.13.2, Robolectric 4.18.1). Chỉ dùng khi chạy test, không vào APK.
 
 App dùng bản sao này qua dependency_overrides trong app/pubspec.yaml, nên máy dựng nào chạy "flutter pub get" cũng ra cùng mã.
-test/speech_plugin_patch_test.dart kiểm tra app đang trỏ vào đây và không có dòng log nào mang nội dung nhận diện.
 
-Kiểm tra lại với bản gốc: chép gói 7.5.0 từ pub.dev, chạy "patch -p1 < lintin.patch", so với thư mục này.
-Nâng phiên bản: chép bản mới, vá lại nếu vẫn cần, cập nhật tệp này, chạy lại các test giọng nói và thử trên máy thật.
-Bỏ bản vá: xóa dependency_overrides trong pubspec.yaml, xóa thư mục này và test trên, chạy "flutter pub get".
+Kiểm tra (không thay được việc thử trên điện thoại):
+- Dart    : flutter test test/speech_plugin_patch_test.dart test/speech_engine_sessions_test.dart test/quick_entry_voice_stack_test.dart
+- Android : cd app/android && ./gradlew :speech_to_text:testDebugUnitTest
+- iOS     : cd app/tool/speech_native_check/ios && sh run.sh   (biên dịch tệp Swift thật với bản giả của Speech / AVFoundation; cần swiftc)
+- Bản vá  : chép gói 7.5.0 từ pub.dev, bỏ các phần không lấy ở trên, chạy "patch -p1 < lintin.patch", so với thư mục này
+            (trừ lintin.patch và tệp này).
+
+Nâng phiên bản: chép bản mới, vá lại nếu vẫn cần, cập nhật tệp này, chạy lại các kiểm tra trên và thử trên máy thật.
+Bỏ bản vá: xóa dependency_overrides trong pubspec.yaml, xóa thư mục này và các test trên, chạy "flutter pub get". Khi đó phải tắt giọng nói:
+bản gốc ghi lời nói vào log và lẫn lượt nghe.

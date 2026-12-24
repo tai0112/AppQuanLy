@@ -81,28 +81,22 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
   private var channel: FlutterMethodChannel
   private var registrar: FlutterPluginRegistrar
   private var recognizer: SFSpeechRecognizer?
-  private var currentRequest: SFSpeechAudioBufferRecognitionRequest?
-  private var currentTask: SFSpeechRecognitionTask?
+  // LinTin: lượt nghe mới nhất. Mọi thứ của một lượt nằm trong ListenSession, không dùng chung giữa các lượt.
+  private var current: ListenSession?
+  // LinTin: mọi lệnh mở, dừng, hủy và mọi báo cáo của tác vụ chạy lần lượt trên một hàng đợi. Bản gốc mở mỗi lệnh trong một Task riêng,
+  // nên lệnh hủy có thể chạy trước lệnh mở và micro mở ra không ai đóng.
+  fileprivate let work = DispatchQueue(label: "com.csdcorp.speechToText.sessions")
   private var listeningSound: AVAudioPlayer?
   private var successSound: AVAudioPlayer?
   private var cancelSound: AVAudioPlayer?
 
   #if os(iOS)
-    private var rememberedAudioCategory: AVAudioSession.Category?
-    private var rememberedAudioCategoryOptions: AVAudioSession.CategoryOptions?
     private let audioSession = AVAudioSession.sharedInstance()
   #endif
 
   private var previousLocale: Locale?
   private var onPlayEnd: (() -> Void)?
-  private var returnPartialResults: Bool = true
-  private var failedListen: Bool = false
   private var onDeviceStatus: Bool = false
-  private var listening = false
-  private var stopping = false
-  private var audioEngine: AVAudioEngine?
-  private var inputNode: AVAudioInputNode?
-  private var aggregateResults: SpeechResultAggregator = SpeechResultAggregator()
   private let jsonEncoder = JSONEncoder()
   private let busForNodeTap = 0
   private let speechBufferSize: AVAudioFrameCount = 1024
@@ -135,12 +129,8 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     case SwiftSpeechToTextMethods.has_permission.rawValue:
       hasPermission(result)
     case SwiftSpeechToTextMethods.initialize.rawValue:
-        if #available(iOS 13.0, *) {
-            Task {
-                initialize(result)
-            }
-        } else {
-            initialize(result)
+        work.async {
+            self.initialize(result)
         }
     case SwiftSpeechToTextMethods.listen.rawValue:
       guard let argsArr = call.arguments as? [String: AnyObject],
@@ -175,41 +165,23 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
         }
         return
       }
-        if #available(iOS 13.0, *) {
-            let capturedLocaleStr = localeStr
-            let capturedPartialResults = partialResults
-            let capturedOnDevice = onDevice
-            let capturedListenMode = listenMode
-            let capturedSampleRate = sampleRate
-            let capturedAutoPunctuation = autoPunctuation
-            let capturedEnableHaptics = enableHaptics
-            Task {
-                listenForSpeech(
-                    result, localeStr: capturedLocaleStr, partialResults: capturedPartialResults, onDevice: capturedOnDevice,
-                    listenMode: capturedListenMode, sampleRate: capturedSampleRate, autoPunctuation: capturedAutoPunctuation,
-                    enableHaptics: capturedEnableHaptics)
-            }
-        } else {
-            listenForSpeech(
-                result, localeStr: localeStr, partialResults: partialResults, onDevice: onDevice,
+        let localeId = localeStr
+        let session = ListenSession(plugin: self, token: argsArr["session"] as? String, partialResults: partialResults)
+        work.async {
+            self.listenForSpeech(
+                result, session: session, localeStr: localeId, onDevice: onDevice,
                 listenMode: listenMode, sampleRate: sampleRate, autoPunctuation: autoPunctuation,
                 enableHaptics: enableHaptics)
         }
     case SwiftSpeechToTextMethods.stop.rawValue:
-        if #available(iOS 13.0, *) {
-            Task {
-                stopSpeech(result)
-            }
-        } else {
-            stopSpeech(result)
+        let token = sessionToken(call)
+        work.async {
+            self.stopSpeech(result, token: token)
         }
     case SwiftSpeechToTextMethods.cancel.rawValue:
-        if #available(iOS 13.0, *) {
-            Task {
-                cancelSpeech(result)
-            }
-        } else {
-            cancelSpeech(result)
+        let token = sessionToken(call)
+        work.async {
+            self.cancelSpeech(result, token: token)
         }
     case SwiftSpeechToTextMethods.locales.rawValue:
         if #available(iOS 13.0, *) {
@@ -225,6 +197,10 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  private func sessionToken(_ call: FlutterMethodCall) -> String? {
+    return (call.arguments as? [String: AnyObject])?["session"] as? String
   }
 
   private func hasPermission(_ result: @escaping FlutterResult) {
@@ -254,7 +230,7 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
 
             self.audioSession.requestRecordPermission({ (granted: Bool) -> Void in
               if granted {
-                self.setupSpeechRecognition(result)
+                self.work.async { self.setupSpeechRecognition(result) }
               } else {
                 self.sendBoolResult(false, result)
                 os_log("User denied permission", log: self.pluginLog, type: .info)
@@ -264,7 +240,7 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
           #else
             self.requestMacOSMicrophonePermission { success in
               if success {
-                self.setupSpeechRecognition(result)
+                self.work.async { self.setupSpeechRecognition(result) }
               } else {
                 self.sendBoolResult(false, result)
                 os_log("User denied permission", log: self.pluginLog, type: .info)
@@ -355,14 +331,15 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     sendBoolResult(true, result)
   }
 
-  private func initAudioEngine(_ result: @escaping FlutterResult) -> Bool {
-    audioEngine = AVAudioEngine()
-    inputNode = audioEngine?.inputNode
-    if inputNode == nil {
+  private func initAudioEngine(_ session: ListenSession, _ result: @escaping FlutterResult) -> Bool {
+    let engine = AVAudioEngine()
+    session.audioEngine = engine
+    session.inputNode = engine.inputNode
+    if session.inputNode == nil {
       os_log("Error no input node", log: pluginLog, type: .error)
       sendBoolResult(false, result)
     }
-    return inputNode != nil
+    return session.inputNode != nil
   }
 
   private func setupRecognizerForLocale(locale: Locale) {
@@ -381,46 +358,58 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     return locale
   }
 
-  private func stopSpeech(_ result: @escaping FlutterResult) {
-    if !listening {
+  /// LinTin: lệnh có mã phiên chỉ tác động lên đúng lượt đó, tới muộn thì không đụng lượt sau.
+  private func sessionFor(_ token: String?) -> ListenSession? {
+    guard let session = current, !session.closed else { return nil }
+    if let token = token, token != session.token { return nil }
+    return session
+  }
+
+  private func stopSpeech(_ result: @escaping FlutterResult, token: String?) {
+    guard let session = sessionFor(token), session.listening else {
       sendBoolResult(false, result)
       return
     }
-    stopping = true
+    session.stopping = true
     stopAllPlayers()
-    self.currentTask?.finish()
-    if let sound = successSound {
-      onPlayEnd = { () -> Void in
-        self.stopCurrentListen()
-        self.sendBoolResult(true, result)
-        return
-      }
-      sound.play()
-    } else {
-      stopCurrentListen()
-      sendBoolResult(true, result)
+    session.task?.finish()
+    afterSound(successSound) {
+      self.stopCurrentListen(session)
+      self.sendBoolResult(true, result)
     }
   }
 
-  private func cancelSpeech(_ result: @escaping FlutterResult) {
-    if !listening {
+  private func cancelSpeech(_ result: @escaping FlutterResult, token: String?) {
+    guard let session = sessionFor(token) else {
       sendBoolResult(false, result)
       return
     }
-    stopping = true
+    // LinTin: vô hiệu lượt này TRƯỚC khi hủy tác vụ, kể cả lượt đã dừng thu mà còn chờ kết quả cuối.
+    session.closed = true
+    session.stopping = true
     stopAllPlayers()
-    self.currentTask?.cancel()
-    if let sound = cancelSound {
-      onPlayEnd = { () -> Void in
-        self.stopCurrentListen()
-        self.sendBoolResult(true, result)
-        return
-      }
-      sound.play()
-    } else {
-      stopCurrentListen()
-      sendBoolResult(true, result)
+    session.task?.cancel()
+    afterSound(cancelSound) {
+      self.stopCurrentListen(session)
+      self.sendBoolResult(true, result)
     }
+  }
+
+  /// Phát [sound] rồi chạy [end]; không có âm thanh thì chạy ngay. Việc còn chờ của âm thanh trước được làm trước, không bị thay mất.
+  private func afterSound(_ sound: AVAudioPlayer?, _ end: @escaping () -> Void) {
+    flushPlayEnd()
+    guard let sound = sound else {
+      end()
+      return
+    }
+    onPlayEnd = end
+    sound.play()
+  }
+
+  private func flushPlayEnd() {
+    let end = onPlayEnd
+    onPlayEnd = nil
+    end?()
   }
 
   private func stopAllPlayers() {
@@ -429,12 +418,17 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     listeningSound?.stop()
   }
 
-  private func stopCurrentListen() {
-    self.currentRequest?.endAudio()
+  /// Trả micro và phiên âm thanh của [session]. Chỉ làm một lần cho mỗi lượt, nên lượt cũ kết thúc muộn không tắt micro của lượt sau.
+  private func stopCurrentListen(_ session: ListenSession) {
+    if !session.holdsAudio {
+      return
+    }
+    session.holdsAudio = false
+    session.request?.endAudio()
     stopAllPlayers()
     do {
       try catchExceptionAsError {
-        self.audioEngine?.stop()
+        session.audioEngine?.stop()
       }
     } catch {
       os_log(
@@ -443,7 +437,7 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     }
     do {
       try catchExceptionAsError {
-        self.inputNode?.removeTap(onBus: self.busForNodeTap)
+        session.inputNode?.removeTap(onBus: self.busForNodeTap)
       }
     } catch {
       os_log(
@@ -451,8 +445,8 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     }
     #if os(iOS)
       do {
-        if let rememberedAudioCategory = rememberedAudioCategory,
-          let rememberedAudioCategoryOptions = rememberedAudioCategoryOptions
+        if let rememberedAudioCategory = session.rememberedAudioCategory,
+          let rememberedAudioCategoryOptions = session.rememberedAudioCategoryOptions
         {
           try self.audioSession.setCategory(
             rememberedAudioCategory, options: rememberedAudioCategoryOptions)
@@ -470,31 +464,37 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
       }
 
     #endif
-    self.invokeFlutter(
-      SwiftSpeechToTextCallbackMethods.notifyStatus, arguments: SpeechToTextStatus.done.rawValue)
+    send(
+      session, SwiftSpeechToTextCallbackMethods.notifyStatus,
+      arguments: SpeechToTextStatus.done.rawValue)
 
-    currentRequest = nil
-    currentTask = nil
-    onPlayEnd = nil
-    listening = false
-    stopping = false
+    session.audioEngine = nil
+    session.inputNode = nil
+    session.listening = false
+    session.stopping = false
   }
 
   private func listenForSpeech(
-    _ result: @escaping FlutterResult, localeStr: String?, partialResults: Bool,
+    _ result: @escaping FlutterResult, session: ListenSession, localeStr: String?,
     onDevice: Bool, listenMode: ListenMode, sampleRate: Int, autoPunctuation: Bool,
     enableHaptics: Bool
   ) {
-    if nil != currentTask || listening {
-      sendBoolResult(false, result)
-      return
+    if let previous = current {
+      if previous.holdsAudio && !previous.stopping {
+        sendBoolResult(false, result)
+        return
+      }
+      // LinTin: lượt trước đã dừng thu nhưng còn nợ kết quả cuối, hoặc đang phát âm báo dừng → bỏ hẳn rồi mới mở lượt mới.
+      flushPlayEnd()
+      if !previous.closed {
+        previous.closed = true
+        previous.task?.cancel()
+      }
+      stopCurrentListen(previous)
     }
+    current = session
     do {
       //    let inErrorTest = true
-      failedListen = false
-      stopping = false
-      returnPartialResults = partialResults
-      aggregateResults = SpeechResultAggregator()
       setupRecognizerForLocale(locale: getLocale(localeStr))
       guard let localRecognizer = recognizer else {
         result(
@@ -515,8 +515,9 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
       }
 
       #if os(iOS)
-        rememberedAudioCategory = self.audioSession.category
-        rememberedAudioCategoryOptions = self.audioSession.categoryOptions
+        session.rememberedAudioCategory = self.audioSession.category
+        session.rememberedAudioCategoryOptions = self.audioSession.categoryOptions
+        session.holdsAudio = true
         try self.audioSession.setCategory(
           AVAudioSession.Category.playAndRecord,
           options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP, .mixWithOthers])
@@ -530,29 +531,28 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
           try self.audioSession.setAllowHapticsAndSystemSoundsDuringRecording(enableHaptics)
         }
       #endif
+      session.holdsAudio = true
       if let sound = listeningSound {
         self.onPlayEnd = { () -> Void in
-          if !self.failedListen {
-            self.listening = true
-            self.invokeFlutter(
-              SwiftSpeechToTextCallbackMethods.notifyStatus,
+          if session.holdsAudio && !session.closed {
+            session.listening = true
+            self.send(
+              session, SwiftSpeechToTextCallbackMethods.notifyStatus,
               arguments: SpeechToTextStatus.listening.rawValue)
 
           }
         }
         sound.play()
       }
-      if !initAudioEngine(result) {
+      if !initAudioEngine(session, result) {
+        stopCurrentListen(session)
         return
       }
-      if inputNode?.inputFormat(forBus: 0).channelCount == 0 {
+      if session.inputNode?.inputFormat(forBus: 0).channelCount == 0 {
         throw SpeechToTextError.runtimeError("Not enough available inputs.")
       }
-      self.currentRequest = SFSpeechAudioBufferRecognitionRequest()
-      guard let currentRequest = self.currentRequest else {
-        sendBoolResult(false, result)
-        return
-      }
+      let currentRequest = SFSpeechAudioBufferRecognitionRequest()
+      session.request = currentRequest
       currentRequest.shouldReportPartialResults = true
       if #available(iOS 13.0, *), onDevice {
         currentRequest.requiresOnDeviceRecognition = true
@@ -573,8 +573,9 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
       if #available(iOS 16.0, macOS 13, *) {
         currentRequest.addsPunctuation = autoPunctuation
       }
-      self.currentTask = self.recognizer?.recognitionTask(with: currentRequest, delegate: self)
-      let recordingFormat = inputNode?.outputFormat(forBus: self.busForNodeTap)
+      // LinTin: mỗi tác vụ báo về đúng đối tượng của lượt đã tạo ra nó.
+      session.task = localRecognizer.recognitionTask(with: currentRequest, delegate: session)
+      let recordingFormat = session.inputNode?.outputFormat(forBus: self.busForNodeTap)
       var fmt: AVAudioFormat!
       #if os(iOS)
 
@@ -586,48 +587,51 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
 
       #else
         let bus = 0
-        fmt = self.inputNode?.inputFormat(forBus: bus)
+        fmt = session.inputNode?.inputFormat(forBus: bus)
 
       #endif
       try catchExceptionAsError {
-        self.inputNode?.installTap(
+        session.inputNode?.installTap(
           onBus: self.busForNodeTap, bufferSize: self.speechBufferSize, format: fmt
-        ) { (buffer: AVAudioPCMBuffer, when: AVAudioTime) in
+        ) { [weak session] (buffer: AVAudioPCMBuffer, when: AVAudioTime) in
           currentRequest.append(buffer)
-          self.updateSoundLevel(buffer: buffer)
+          if let session = session {
+            self.updateSoundLevel(session, buffer: buffer)
+          }
         }
       }
       //    if ( inErrorTest ){
       //        throw SpeechToTextError.runtimeError("for testing only")
       //    }
-      self.audioEngine?.prepare()
-      try self.audioEngine?.start()
+      session.audioEngine?.prepare()
+      try session.audioEngine?.start()
       if nil == listeningSound {
-        listening = true
-        self.invokeFlutter(
-          SwiftSpeechToTextCallbackMethods.notifyStatus,
+        session.listening = true
+        send(
+          session, SwiftSpeechToTextCallbackMethods.notifyStatus,
           arguments: SpeechToTextStatus.listening.rawValue)
       }
       sendBoolResult(true, result)
     } catch {
-      failedListen = true
+      onPlayEnd = nil
       os_log(
         "Error starting listen: %{PUBLIC}@", log: pluginLog, type: .error,
         error.localizedDescription)
-      self.invokeFlutter(
-        SwiftSpeechToTextCallbackMethods.notifyStatus,
+      send(
+        session, SwiftSpeechToTextCallbackMethods.notifyStatus,
         arguments: SpeechToTextStatus.notListening.rawValue)
-      stopCurrentListen()
+      session.task?.cancel()
+      stopCurrentListen(session)
       sendBoolResult(false, result)
       // ensure the not listening signal is sent in the error case
       let speechError = SpeechRecognitionError(errorMsg: "error_listen_failed", permanent: true)
       do {
         let errorResult = try jsonEncoder.encode(speechError)
-        invokeFlutter(
-          SwiftSpeechToTextCallbackMethods.notifyError,
+        send(
+          session, SwiftSpeechToTextCallbackMethods.notifyError,
           arguments: String(data: errorResult, encoding: .utf8))
-        invokeFlutter(
-          SwiftSpeechToTextCallbackMethods.notifyStatus,
+        send(
+          session, SwiftSpeechToTextCallbackMethods.notifyStatus,
           arguments: SpeechToTextStatus.doneNoResult.rawValue)
       } catch {
         os_log("Could not encode JSON", log: pluginLog, type: .error)
@@ -635,7 +639,7 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func updateSoundLevel(buffer: AVAudioPCMBuffer) {
+  private func updateSoundLevel(_ session: ListenSession, buffer: AVAudioPCMBuffer) {
     guard
       let channelData = buffer.floatChannelData
     else {
@@ -651,7 +655,7 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     let frameLength = Float(buffer.frameLength)
     let rms = sqrt(channelDataValueArray.map { $0 * $0 }.reduce(0, +) / frameLength)
     let avgPower = 20 * log10(rms)
-    self.invokeFlutter(SwiftSpeechToTextCallbackMethods.soundLevelChange, arguments: avgPower)
+    send(session, SwiftSpeechToTextCallbackMethods.soundLevelChange, arguments: avgPower)
   }
 
   /// Build a list of localId:name with the current locale first
@@ -687,18 +691,25 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     return idName
   }
 
-    private func handleResult(_ transcriptions: [SFTranscription], isFinal: Bool, maybeFinal: Bool) {
-    if !isFinal && !returnPartialResults {
+  private func handleResult(
+    _ session: ListenSession, _ transcriptions: [SFTranscription], isFinal: Bool, maybeFinal: Bool
+  ) {
+    if session.closed || session.finalSent {
       return
     }
-    aggregateResults = aggregateResults.addResult(transcriptions, isFinal: isFinal, maybeFinal: maybeFinal)
-    let speechInfo = aggregateResults.results
+    if !isFinal && !session.partialResults {
+      return
+    }
+    session.finalSent = isFinal
+    session.aggregateResults = session.aggregateResults.addResult(
+      transcriptions, isFinal: isFinal, maybeFinal: maybeFinal)
+    let speechInfo = session.aggregateResults.results
     do {
       let speechMsg = try jsonEncoder.encode(speechInfo)
       if let speechStr = String(data: speechMsg, encoding: .utf8) {
         // LinTin: không ghi nội dung nhận diện vào log hệ thống (bản gốc ghi speechStr ở dạng công khai).
         os_log("Encoded JSON result", log: pluginLog, type: .debug)
-        invokeFlutter(SwiftSpeechToTextCallbackMethods.textRecognition, arguments: speechStr)
+        send(session, SwiftSpeechToTextCallbackMethods.textRecognition, arguments: speechStr)
       }
     } catch {
       os_log("Could not encode JSON", log: pluginLog, type: .error)
@@ -716,6 +727,22 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
     let avgConfidence: Float = totalConfidence / Float(transcription.segments.count)
     let confidence: Float = (avgConfidence * 1000).rounded() / 1000
     return Decimal(string: String(describing: confidence))!
+  }
+
+  /// LinTin: gửi sự kiện của đúng lượt [session], kèm mã phiên mà bên gọi đã đưa lúc mở. Lượt đã hủy thì không gửi gì nữa.
+  /// Bên gọi cũ không đưa mã phiên thì nhận y như bản gốc.
+  private func send(
+    _ session: ListenSession, _ method: SwiftSpeechToTextCallbackMethods, arguments: Any?
+  ) {
+    guard let token = session.token else {
+      invokeFlutter(method, arguments: arguments)
+      return
+    }
+    if session.closed {
+      return
+    }
+    let tagged: [String: Any] = ["session": token, "data": arguments ?? NSNull()]
+    invokeFlutter(method, arguments: tagged)
   }
 
   private func invokeFlutter(_ method: SwiftSpeechToTextCallbackMethods, arguments: Any?) {
@@ -741,38 +768,24 @@ extension SpeechToTextPlugin: SFSpeechRecognizerDelegate {
   }
 }
 
+// LinTin: báo cáo của tác vụ nhận diện, luôn kèm lượt đã tạo ra tác vụ đó. Chạy trên hàng đợi work.
 @available(iOS 10.0, macOS 10.15, *)
-extension SpeechToTextPlugin: SFSpeechRecognitionTaskDelegate {
-  public func speechRecognitionDidDetectSpeech(_ task: SFSpeechRecognitionTask) {
-    // Do nothing for now
-  }
-
-  public func speechRecognitionTaskFinishedReadingAudio(_ task: SFSpeechRecognitionTask) {
-    reportError(source: "FinishedReadingAudio", error: task.error)
-    os_log("Finished reading audio", log: pluginLog, type: .debug)
-    invokeFlutter(
-      SwiftSpeechToTextCallbackMethods.notifyStatus,
+extension SpeechToTextPlugin {
+  fileprivate func taskNotListening(_ session: ListenSession, source: String, error: Error?) {
+    reportError(source: source, error: error)
+    send(
+      session, SwiftSpeechToTextCallbackMethods.notifyStatus,
       arguments: SpeechToTextStatus.notListening.rawValue)
   }
 
-  public func speechRecognitionTaskWasCancelled(_ task: SFSpeechRecognitionTask) {
-    reportError(source: "TaskWasCancelled", error: task.error)
-    os_log("Canceled reading audio", log: pluginLog, type: .debug)
-    invokeFlutter(
-      SwiftSpeechToTextCallbackMethods.notifyStatus,
-      arguments: SpeechToTextStatus.notListening.rawValue)
-  }
-
-  public func speechRecognitionTask(
-    _ task: SFSpeechRecognitionTask, didFinishSuccessfully successfully: Bool
-  ) {
-    reportError(source: "FinishSuccessfully", error: task.error)
+  fileprivate func taskDidFinish(_ session: ListenSession, successfully: Bool, error: Error?) {
+    reportError(source: "FinishSuccessfully", error: error)
     os_log("FinishSuccessfully", log: pluginLog, type: .debug)
     if !successfully {
-      invokeFlutter(
-        SwiftSpeechToTextCallbackMethods.notifyStatus,
+      send(
+        session, SwiftSpeechToTextCallbackMethods.notifyStatus,
         arguments: SpeechToTextStatus.doneNoResult.rawValue)
-      if let err = task.error as NSError? {
+      if let err = error as NSError? {
         var errorMsg: String
         switch err.code {
         case 102:
@@ -799,48 +812,44 @@ extension SpeechToTextPlugin: SFSpeechRecognitionTaskDelegate {
         let speechError = SpeechRecognitionError(errorMsg: errorMsg, permanent: true)
         do {
           let errorResult = try jsonEncoder.encode(speechError)
-          invokeFlutter(
-            SwiftSpeechToTextCallbackMethods.notifyError,
+          send(
+            session, SwiftSpeechToTextCallbackMethods.notifyError,
             arguments: String(data: errorResult, encoding: .utf8))
         } catch {
           os_log("Could not encode JSON", log: pluginLog, type: .error)
         }
       }
     }
-    if !stopping {
-      if let sound = successfully ? successSound : cancelSound {
-        onPlayEnd = { () -> Void in
-          self.stopCurrentListen()
-        }
-        sound.play()
-      } else {
-        stopCurrentListen()
+    if session.holdsAudio && !session.stopping {
+      session.stopping = true
+      afterSound(successfully ? successSound : cancelSound) {
+        self.stopCurrentListen(session)
       }
     }
   }
 
-  public func speechRecognitionTask(
-    _ task: SFSpeechRecognitionTask, didHypothesizeTranscription transcription: SFTranscription
+  fileprivate func taskDidHypothesize(
+    _ session: ListenSession, _ transcription: SFTranscription, error: Error?
   ) {
     os_log("HypothesizeTranscription", log: pluginLog, type: .debug)
-    reportError(source: "HypothesizeTranscription", error: task.error)
-      handleResult([transcription], isFinal: false, maybeFinal: false)
+    reportError(source: "HypothesizeTranscription", error: error)
+    handleResult(session, [transcription], isFinal: false, maybeFinal: false)
   }
 
-  public func speechRecognitionTask(
-    _ task: SFSpeechRecognitionTask,
-    didFinishRecognition recognitionResult: SFSpeechRecognitionResult
+  fileprivate func taskDidRecognize(
+    _ session: ListenSession, _ recognitionResult: SFSpeechRecognitionResult, error: Error?
   ) {
-    reportError(source: "FinishRecognition", error: task.error)
+    reportError(source: "FinishRecognition", error: error)
     os_log(
       "FinishRecognition %{PUBLIC}@", log: pluginLog, type: .debug,
       recognitionResult.isFinal.description)
     var pseudoFinal = false
-      if #available(iOS 14.0, macOS 13.0, *) {
-          pseudoFinal = recognitionResult.speechRecognitionMetadata != nil
-      }
-    let isFinal = recognitionResult.isFinal
-      handleResult(recognitionResult.transcriptions, isFinal: isFinal, maybeFinal: pseudoFinal )
+    if #available(iOS 14.0, macOS 13.0, *) {
+      pseudoFinal = recognitionResult.speechRecognitionMetadata != nil
+    }
+    handleResult(
+      session, recognitionResult.transcriptions, isFinal: recognitionResult.isFinal,
+      maybeFinal: pseudoFinal)
   }
 
   private func reportError(source: String, error: Error?) {
@@ -859,9 +868,83 @@ extension SpeechToTextPlugin: AVAudioPlayerDelegate {
     _ player: AVAudioPlayer,
     successfully flag: Bool
   ) {
-    if let playEnd = self.onPlayEnd {
-      playEnd()
+    work.async {
+      self.flushPlayEnd()
     }
+  }
+}
+
+/// LinTin: một lượt nghe. Bản gốc dùng plugin làm delegate của mọi tác vụ và một bộ trạng thái chung, nên bản cuối, lỗi hoặc báo xong trễ
+/// của lượt trước rơi vào lượt sau và còn tắt micro của lượt sau. Ở đây mỗi lượt là delegate của chính tác vụ của nó, giữ mã phiên,
+/// micro và phần chữ riêng. Trừ các hàm delegate, chỉ đọc và sửa trên hàng đợi work của plugin.
+@available(iOS 10.0, macOS 10.15, *)
+private final class ListenSession: NSObject, SFSpeechRecognitionTaskDelegate {
+  let token: String?
+  let partialResults: Bool
+  private weak var plugin: SpeechToTextPlugin?
+  var request: SFSpeechAudioBufferRecognitionRequest?
+  var task: SFSpeechRecognitionTask?
+  var audioEngine: AVAudioEngine?
+  var inputNode: AVAudioInputNode?
+  var aggregateResults: SpeechResultAggregator = SpeechResultAggregator()
+  /// Đang giữ micro và phiên âm thanh, chưa trả.
+  var holdsAudio = false
+  /// Đã báo "listening" và chưa ngừng thu.
+  var listening = false
+  /// Đang chờ âm báo dừng / hủy phát xong để trả micro.
+  var stopping = false
+  /// Đã hủy hoặc bị lượt khác thay: không còn quyền gửi kết quả.
+  var closed = false
+  var finalSent = false
+  #if os(iOS)
+    var rememberedAudioCategory: AVAudioSession.Category?
+    var rememberedAudioCategoryOptions: AVAudioSession.CategoryOptions?
+  #endif
+
+  init(plugin: SpeechToTextPlugin, token: String?, partialResults: Bool) {
+    self.plugin = plugin
+    self.token = token
+    self.partialResults = partialResults
+    super.init()
+  }
+
+  private func report(_ run: @escaping (SpeechToTextPlugin) -> Void) {
+    guard let plugin = plugin else { return }
+    plugin.work.async {
+      run(plugin)
+    }
+  }
+
+  func speechRecognitionTaskFinishedReadingAudio(_ task: SFSpeechRecognitionTask) {
+    let error = task.error
+    report { $0.taskNotListening(self, source: "FinishedReadingAudio", error: error) }
+  }
+
+  func speechRecognitionTaskWasCancelled(_ task: SFSpeechRecognitionTask) {
+    let error = task.error
+    report { $0.taskNotListening(self, source: "TaskWasCancelled", error: error) }
+  }
+
+  func speechRecognitionTask(
+    _ task: SFSpeechRecognitionTask, didFinishSuccessfully successfully: Bool
+  ) {
+    let error = task.error
+    report { $0.taskDidFinish(self, successfully: successfully, error: error) }
+  }
+
+  func speechRecognitionTask(
+    _ task: SFSpeechRecognitionTask, didHypothesizeTranscription transcription: SFTranscription
+  ) {
+    let error = task.error
+    report { $0.taskDidHypothesize(self, transcription, error: error) }
+  }
+
+  func speechRecognitionTask(
+    _ task: SFSpeechRecognitionTask,
+    didFinishRecognition recognitionResult: SFSpeechRecognitionResult
+  ) {
+    let error = task.error
+    report { $0.taskDidRecognize(self, recognitionResult, error: error) }
   }
 }
 

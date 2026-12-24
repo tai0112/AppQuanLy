@@ -22,6 +22,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart';
 
 import 'support/fake_speech.dart';
+import 'support/fake_speech_native.dart';
 
 const demo = 'Sáng ăn phở ba mươi lăm nghìn, trưa ăn cơm năm mươi nghìn, chiều đổ xăng một trăm nghìn';
 
@@ -813,16 +814,19 @@ void main() {
     });
 
     testWidgets('hủy đúng lúc micro đang mở: đóng lại ngay', (t) async {
-      p.listenGate = Completer<void>();
+      final n = FakeSpeechNative()..gate = Completer<void>();
+      addTearDown(n.dispose);
       engine.start(ev);
       await t.pump(const Duration(seconds: 1));
-      expect(p.listens, 1);
+      expect(n.listens, 1);
       engine.cancel();
       await t.pump();
-      p.listenGate!.complete();
+      n.gate!.complete();
       await t.pump(const Duration(seconds: 1));
-      expect(p.cancels, greaterThanOrEqualTo(2));
+      expect(n.calls, ['listen 0', 'cancel 0'], reason: 'lệnh hủy tới sau lệnh mở và đúng lượt đó');
+      expect(n.open, isNull);
       expect(ev.log, isEmpty);
+      await close(t);
     });
 
     testWidgets('Dừng: không tự biến bản tạm thành bản cuối; bản cuối của máy tới một lần', (t) async {
@@ -840,19 +844,26 @@ void main() {
       await close(t);
     });
 
-    testWidgets('bản cuối tới trễ sau khi dừng không rơi vào lượt sau: lượt sau chờ máy lắng', (t) async {
+    // Trước đây lượt sau phải chờ máy lắng; nay sự kiện mang mã phiên nên mở được ngay mà câu cũ vẫn không lọt vào.
+    testWidgets('bản cuối tới trễ sau khi dừng không rơi vào lượt sau, dù lượt sau chưa mở hay đang nghe', (t) async {
+      final n = FakeSpeechNative();
+      addTearDown(n.dispose);
       await started(t, ev);
       engine.stop();
       await t.pump(const Duration(milliseconds: 100));
       engine.cancel();
       final next = RecordingEvents();
       engine.start(next);
+      await t.pump(const Duration(milliseconds: 100));
+      n.runs[0].words('lượt cũ', last: true);
+      expect(next.log, isEmpty);
       await t.pump(const Duration(seconds: 1));
-      expect(p.listens, 1, reason: 'chưa mở lại khi lượt cũ còn có thể gửi kết quả');
-      p.words('lượt cũ', last: true);
-      await t.pump(const Duration(seconds: 3));
-      expect(p.listens, 2);
+      await t.pump();
+      expect(n.listens, 2);
+      n.runs[0].words('lượt cũ', last: true);
       expect(next.log, ['listening']);
+      n.runs[1].words('lượt mới', last: true);
+      expect(next.log, ['listening', 'final lượt mới']);
       await close(t);
     });
 

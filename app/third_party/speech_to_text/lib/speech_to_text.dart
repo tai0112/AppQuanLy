@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/session_method_channel.dart';
 import 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart';
 export 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart'
     show ListenMode, SpeechConfigOption, SpeechListenOptions;
@@ -195,6 +196,7 @@ class SpeechToText {
   String _lastStatus = '';
   double _lastSoundLevel = 0;
   Timer? _listenTimer;
+  int _listenId = 0;
   Timer? _notifyFinalTimer;
   LocaleName? _systemLocale;
   SpeechRecognitionError? _lastError;
@@ -317,6 +319,7 @@ class SpeechToText {
     if (finalTimeout <= _minFinalTimeout) {}
     errorListener = onError;
     statusListener = onStatus;
+    SessionMethodChannel.install(); // LinTin: sự kiện mang mã phiên
     SpeechToTextPlatform.instance.onTextRecognition = _onTextRecognition;
     SpeechToTextPlatform.instance.onError = _onNotifyError;
     SpeechToTextPlatform.instance.onStatus = _onNotifyStatus;
@@ -474,6 +477,10 @@ class SpeechToText {
     _partialResults = partialResults;
     _notifyFinalTimer?.cancel();
     _notifyFinalTimer = null;
+    // LinTin: hẹn giờ của lượt trước không được dừng lượt này.
+    _listenTimer?.cancel();
+    _listenTimer = null;
+    final id = ++_listenId;
     var usedOptions = listenOptions ??
         SpeechListenOptions(
           partialResults: partialResults || null != pauseFor,
@@ -497,7 +504,8 @@ class SpeechToText {
     try {
       var started = await SpeechToTextPlatform.instance
           .listen(localeId: usedOptions.localeId, options: usedOptions);
-      if (started) {
+      // LinTin: đã bị hủy hoặc có lượt khác trong lúc mở thì không đặt hẹn giờ nữa.
+      if (started && id == _listenId && !_userEnded) {
         _listenStartedAt = clock.now().millisecondsSinceEpoch;
         _lastSpeechEventAt = _listenStartedAt;
         _setupListenAndPause(usedOptions.pauseFor, usedOptions.listenFor);

@@ -37,7 +37,7 @@ Toàn bộ ví dụ của kế hoạch nằm trong `app/test/quick_entry_parser_
 
 ## 4. Giới hạn
 
-- Tối đa 1.000 ký tự và 20 khoản mỗi lượt. Vượt thì báo và khoá nút Lưu, không cắt bớt.
+- Tối đa 1.000 ký tự và 20 khoản mỗi nháp, tính cho mọi cách thêm dòng (mục 10). Vượt thì báo và khoá nút Lưu, không cắt bớt.
 - Câu gõ chưa hiểu số viết bằng chữ ("năm mươi nghìn"). Chỉ đoạn nói (1B, mục 8) hiểu cách đọc số.
 - Vay, trả, cho mượn không tự ghi vào Công nợ: dòng đó yêu cầu xác nhận loại và có nút mở Công nợ.
 - Mỗi tài khoản một bản nháp, không đồng bộ giữa các máy. Nháp của khách không chuyển sang tài khoản sau khi đăng nhập.
@@ -292,6 +292,8 @@ Bốn lỗi của phần giọng nói đã sửa trong app. **Chưa thử trên 
 
 ### 9.2 VO-03: phần đã bảo đảm và phần chưa
 
+> **Đã thay bằng mục 10.** Phần "chưa bảo đảm được" bên dưới là tình trạng của `cce86a8`, giữ lại để đối chiếu.
+
 Test chạy plugin thật trên một phần máy giả, phát sự kiện theo thứ tự đọc được trong mã Swift và Kotlin 7.5.0.
 
 - **Đã bảo đảm trong test:** sự kiện trễ của lượt A tới trước khi micro của B mở thì B không nhận. Báo "đã hủy" trễ của A không tắt micro của B. Bản cuối trễ của A không vào B nếu B chưa nghe được chữ nào. Lỗi thật của B vẫn hiện đúng lý do.
@@ -300,6 +302,8 @@ Test chạy plugin thật trên một phần máy giả, phát sự kiện theo 
 - Muốn bảo đảm hoàn toàn thì phải so tác vụ nhận diện ngay trong mã Swift và Kotlin của plugin, và cần máy Mac để dựng và thử.
 
 ### 9.3 Bản sao plugin
+
+> Bản vá nay rộng hơn hai chỗ dưới đây, xem mục 10.2. Bản vá Android ở điểm 2 đã được thay.
 
 `app/third_party/speech_to_text` là bản 7.5.0 trên pub.dev cộng hai chỗ vá; nguồn, mã sha256, bản vá và cách bỏ nằm trong `LINTIN_PATCH.txt`. App trỏ tới bản sao qua `dependency_overrides` nên CI dựng ra cùng mã, không phụ thuộc bộ nhớ đệm của máy.
 
@@ -354,3 +358,97 @@ VO-04 mới kiểm trên mã nguồn. Chưa xem được log của bản Debug h
 - **Quay lại cả đợt:** revert thay đổi này. Bản cũ vẫn đọc được nháp mới.
 
 **Tệp sửa:** `voice_input`, `speech_engine_device`, `quick_entry_controller`, `entry_draft` trong `app/lib/data/quick_entry/`; `features/quick_entry.dart`, `features/quick_entry_voice.dart`; `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`. **Tệp mới:** `app/third_party/speech_to_text/`, `test/speech_engine_sessions_test.dart`, `test/speech_plugin_patch_test.dart`.
+
+## 10. Sửa trước TestFlight: QE-03, VO-03, VO-04, VO-05, 24/12/2026
+
+Làm trên nền `cce86a8`. **Chưa thử trên điện thoại, chưa dựng bằng Xcode.** Không đổi máy chủ, số phiên bản, quyền hay cấu hình cửa hàng. Phần Tổng quan (TQ-03 đến TQ-06) nằm ở `docs/home-plan/HANDOVER.md` mục 10.
+
+| Mã | Nguyên nhân | Cách sửa |
+|---|---|---|
+| QE-03 | Chỉ câu gõ và câu nói kiểm tra giới hạn 20 dòng; thêm tay, tách, hoàn tác, khôi phục thì không | Một hàm kiểm tra dùng chung, chạy trước khi sửa bất cứ gì |
+| VO-03 | Sự kiện của plugin không cho biết thuộc lượt nói nào; app đoán theo thời gian | Mỗi lượt có mã phiên gắn ngay ở phần Kotlin và Swift. Sự kiện khác mã bị bỏ trước khi tới app |
+| VO-05 | App bỏ bản cuối đầu tiên của lượt mới nếu lượt trước còn nợ kết quả | Bỏ hẳn cách đoán này, vì đã biết sự kiện thuộc lượt nào |
+| VO-04 | Đã vá ở mục 9 | Giữ bản vá, rà lại log của Dart, Kotlin, Swift và chỗ bắt lỗi chung |
+
+### 10.1 QE-03: người dùng thấy gì khác
+
+- Nháp đủ 20 dòng thì thêm, tách, hoàn tác đều báo hết chỗ và không đổi số tiền nào. Nút "Hoàn tác" vẫn còn, bỏ bớt một dòng rồi bấm lại được.
+- Câu gõ làm nháp quá 20 dòng: câu được giữ, app báo còn bao nhiêu chỗ và chưa cho lưu. Rút ngắn câu hoặc bỏ bớt dòng là câu tự vào nháp.
+- "Đưa khoản đó lại vào nháp" chỉ đưa số khoản vừa chỗ. Phần còn lại vẫn được giữ, kể cả khi máy ghi đĩa lỗi hoặc đã lưu một lượt khác.
+- Nháp cũ có hơn 20 dòng vẫn mở, sửa, bớt và lưu được.
+
+### 10.2 Giọng nói: cách tách lượt
+
+1. Mỗi lần nghe, Dart sinh một mã và gửi kèm lệnh mở, dừng, hủy.
+2. **Android:** mỗi lượt có listener, bộ nhận diện và hẹn giờ riêng. **iOS:** mỗi lượt có delegate, micro và phần chữ riêng; các lệnh chạy lần lượt trên một hàng đợi.
+3. Mọi sự kiện gửi lên kèm mã của lượt đã sinh ra nó. `session_method_channel.dart` bỏ sự kiện không đúng mã trước khi nó chạm vào trạng thái của plugin.
+4. **Hủy** vô hiệu mã ngay. **Dừng** giữ mã để còn nhận bản cuối của chính lượt đó.
+
+Khoảng nghỉ 300 ms giữa hai lượt, và tối đa 2 giây chờ lệnh hủy trả lời, chỉ để máy nhả micro.
+
+Bản vá, nguồn gốc và cách kiểm tra nằm trong `app/third_party/speech_to_text/LINTIN_PATCH.txt`. Áp `lintin.patch` lên gói 7.5.0 gốc cho ra đúng thư mục này.
+
+### 10.3 Log
+
+- Không dòng log nào trong Dart, Kotlin, Swift của phần giọng nói mang chữ nhận diện được. App không dùng dịch vụ báo cáo sự cố.
+- Chỗ bắt lỗi chung ở `main.dart` trước đây ghi nguyên nội dung lỗi, có thể kèm dữ liệu đang xử lý. Bản phát hành nay chỉ ghi loại lỗi.
+- Đây là kết quả đọc mã và chạy test. Log thật của bản Debug và Release trên iPhone: **chờ xác minh**.
+
+### 10.4 Kết quả kiểm tra (Flutter 3.50.1, Linux)
+
+"Mã cũ" là `cce86a8` chạy cùng ngày trên bản sao riêng.
+
+| Kiểm tra | Mã cũ | Sau khi sửa |
+|---|---|---|
+| `flutter analyze` | 83 mục, 0 lỗi | 82 mục, 0 lỗi |
+| `quick_entry_limit_test` (mới, QE-03) | 10 trên 12 ca hỏng | 12 đạt |
+| Ca giao diện QE-03 trong `quick_entry_ui_test` | Hỏng | Đạt |
+| `speech_engine_sessions_test` (viết lại, 30 ca) | 20 hỏng | 30 đạt |
+| `quick_entry_voice_stack_test` (mới: từ kênh native tới nháp, 12 ca) | 4 hỏng | 12 đạt |
+| Kotlin thật trên JVM, Android 29 và 34 (`ListenSessionTest`, 16 ca) | 12 hỏng | 16 đạt |
+| Swift thật với bản giả của Speech / AVFoundation (33 phép kiểm) | 13 hỏng | 33 đạt |
+| `quick_entry_voice_test`, `voice_ui`, `save` | Không chạy riêng | 148 đạt |
+| `speech_plugin_patch_test` | Không chạy riêng | 5 đạt |
+| `flutter test` cả bộ, chia ba phần | 2.308 đạt, 6 bỏ qua, 0 hỏng | 2.372 đạt, 6 bỏ qua, 0 hỏng |
+| `flutter build apk --debug` | Không chạy | Đạt, đã xoá APK. Thư viện test không lọt vào APK |
+
+- `pubspec.yaml` và `pubspec.lock` không đổi.
+- `git diff --check` báo một dòng: `lintin.patch` dòng 231. Đó là khoảng trắng của mã gốc nằm trong phần bị xoá, không sửa được nếu bản vá phải khớp bản gốc.
+- Ca ghi "GIỚI HẠN" trước đây vẫn giữ kịch bản, nay kỳ vọng lượt mới nghe tiếp bình thường.
+- Hai ca của lớp bọc trong `quick_entry_voice_test` đổi kỳ vọng. Một ca từng đòi hủy hai lần, nay một lần đúng lượt là đủ. Ca kia từng đòi lượt sau phải chờ, nay phát câu cũ cả trước và trong lúc lượt sau nghe.
+
+**Sáu ca bắt buộc của kế hoạch** đều đạt trong test: A không có bản cuối và B chỉ có bản cuối; bản cuối của A tới muộn; lỗi của A sau 300 ms, 2 giây, 5 giây; hủy A lúc đang mở micro; bản cuối tới hai lần hoặc bấm Dừng liên tiếp; đổi tài khoản, khóa máy, chuyển nền.
+
+### 10.5 Chưa kiểm chứng
+
+- **Swift chưa qua Xcode.** Tệp thật đã biên dịch và chạy trên Linux với bản giả của thư viện Apple; kiểu dữ liệu của SDK thật có thể khác. `ios-validate` là lần dựng thật đầu tiên.
+- **Chưa có micro thật nào.** Bản giả không cho biết Google hay Apple thực sự gửi sự kiện theo thứ tự nào.
+- **Android 10 trở xuống:** bấm Dừng vẫn đóng bộ nhận diện sau 50 ms như bản gốc, nên có thể chỉ còn chữ tạm và phải bấm "Dùng đoạn này".
+
+### 10.6 Trên Codemagic (chủ dự án thực hiện)
+
+1. Commit và push, rồi chạy **ios-validate** đúng SHA đó. Workflow này tạo IPA, không tải lên.
+2. Trong log, kiểm tra `speech_to_text` lấy từ `third_party`, bước ký và bước kiểm tra widget đều qua.
+3. Trước **ios-release**, kiểm tra `IOS_BUILD_NUMBER`. Không đặt thì workflow lấy số sau dấu + trong `pubspec.yaml`, hiện là 28. Số này phải cao hơn số đã tải lên App Store Connect. Workflow này **gửi thẳng lên TestFlight**.
+
+### 10.7 Thử trên máy thật
+
+| Ca thử | Galaxy A11 | iPhone |
+|---|---|---|
+| Cấp quyền, từ chối, thu hồi rồi cấp lại | Chưa chạy | Chưa chạy |
+| Câu mẫu ra ba dòng, tổng 185.000 ₫; chưa bấm Lưu thì số dư không đổi | Chưa chạy | Chưa chạy |
+| Hủy rồi nói lại ngay, 10 lần: không lẫn câu, micro tắt khi hủy | Chưa chạy | Chưa chạy |
+| Dừng rồi "Nói thêm", 10 lần | Chưa chạy | Chưa chạy |
+| Câu rất ngắn "ăn sáng 35 nghìn" ngay sau một lượt im lặng: đúng một dòng | Chưa chạy | Chưa chạy |
+| Mất mạng, cuộc gọi đến, khóa máy, đổi tài khoản lúc đang nghe | Chưa chạy | Chưa chạy |
+| Nháp đủ 20 dòng: thêm, tách, hoàn tác, nói thêm | Chưa chạy | Chưa chạy |
+| Log bản Debug và Release: nói câu giả "thử LINTIN bảy bảy". Dòng "Encoded JSON result" có, câu đó không có (Release có thể không hiện dòng mốc vì là mức debug) | Chưa chạy | Chưa chạy |
+
+### 10.8 Tắt hoặc quay lại
+
+- **Tắt nhanh trên từng máy:** Cài đặt → Giao dịch → tắt "Nhập bằng giọng nói". Gõ chữ và nháp không bị ảnh hưởng.
+- **Bản thử không có micro:** nếu lẫn câu hoặc micro không tắt trên máy thật, đừng mở giọng nói cho nhóm thử rộng. Đổi mặc định của công tắc trên sang tắt trong `quick_entry_repo.dart` rồi dựng lại.
+- **Revert từng phần:** QE-03 và giọng nói nằm ở các tệp khác nhau. Khi revert phần giọng nói phải trả cả `third_party/speech_to_text`, `speech_engine_device.dart` và các test đi kèm. Bản `cce86a8` vẫn có bản vá log.
+- Bản cũ đọc được nháp mới, bỏ qua trường `textWaiting`.
+
+**Tệp sửa:** `app/lib/data/quick_entry/{quick_entry_controller,entry_draft,speech_engine_device}.dart`, `app/lib/features/quick_entry.dart`, `app/lib/main.dart`, `app/third_party/speech_to_text/` (Kotlin, Swift, `speech_to_text.dart`, `build.gradle`, bản vá). **Tệp mới:** `third_party/speech_to_text/lib/session_method_channel.dart`, `ListenSessionTest.kt`, `app/tool/speech_native_check/`, `app/test/quick_entry_limit_test.dart`, `quick_entry_voice_stack_test.dart`, `support/fake_speech_native.dart`.
