@@ -11,6 +11,7 @@ import '../data/api.dart';
 import '../data/image_prep.dart';
 import '../providers.dart';
 import 'common.dart';
+import 'map/social_places_ui.dart' show GroupPlacesPage;
 import 'moderation.dart';
 import 'relationship_action.dart';
 import 'social.dart';
@@ -419,6 +420,11 @@ class _GroupInfoPageState extends ConsumerState<GroupInfoPage> {
                     icon: Icons.photo_library_rounded,
                     label: 'Kho ảnh',
                     onTap: _openMedia,
+                  ),
+                  _ShortcutBtn(
+                    icon: Icons.bookmarks_rounded,
+                    label: 'Địa điểm',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GroupPlacesPage(conversation: _conv))),
                   ),
                 ],
               ),

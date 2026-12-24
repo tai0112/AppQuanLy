@@ -20,11 +20,13 @@ import '../core/limit_counter.dart';
 import '../data/limits.dart';
 import '../data/api.dart';
 import '../data/local_store.dart';
+import '../data/map/shared_places.dart' show SharedKind;
 import '../data/realtime.dart';
 import '../providers.dart';
 import 'chat_actions.dart';
 import 'chat_gestures.dart';
 import 'common.dart';
+import 'map/social_places_ui.dart';
 import 'group_info.dart';
 import 'media_viewer.dart';
 import 'moderation.dart';
@@ -49,6 +51,10 @@ String messagePreview(Map<String, dynamic>? m) {
   if (m == null) return '';
   if (m['isRecalled'] == true) return 'Tin nhắn đã được thu hồi';
   if (m['type'] == 2) return '📷 Hình ảnh';
+  if (m['type'] == 4) {
+    final sp = m['sharedPlace'];
+    return sp is Map ? '📍 ${SharedKind.label((sp['kind'] as num?)?.toInt() ?? SharedKind.pin)}: ${sp['name'] ?? ''}' : '📍 Địa điểm';
+  }
   return (m['content'] as String? ?? '').replaceAll('\n', ' ');
 }
 
@@ -557,6 +563,12 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     );
   }
 
+  /// Map V5: chia sẻ địa điểm tĩnh (ghim / điểm hẹn / bình chọn) — gửi trực tuyến qua API riêng, không qua hàng đợi ngoại tuyến.
+  Future<void> _shareLocation() async {
+    final msg = await showShareLocationMenu(context, ref, _conv);
+    if (msg != null && mounted) _apply(msg, follow: true);
+  }
+
   Future<void> _sendPhoto() async {
     final ids = await pickPhotos(context, ref, multiple: true);
     if (ids.isEmpty || !mounted) return;
@@ -633,14 +645,15 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final mid = m['id'] as String;
     final state = msgStateOf(m);
     final isImage = m['type'] == 2 && state != MsgState.recalled;
+    final isPlace = m['type'] == 4;
     final content = m['content'] as String? ?? '';
-    final links = state == MsgState.sent && !isImage ? extractLinks(content) : const <String>[];
+    final links = state == MsgState.sent && !isImage && !isPlace ? extractLinks(content) : const <String>[];
     final mine = m['senderId'] == me;
     Haptic.mediumImpact();
     final r = await showMessageActions(
       context,
       actions: [
-        for (final a in messageActionsFor(mine: mine, isImage: isImage, state: state, hasLinks: links.isNotEmpty))
+        for (final a in messageActionsFor(mine: mine, isImage: isImage, state: state, hasLinks: links.isNotEmpty, isPlace: isPlace))
           if (!more || a != MsgAction.reply) a,
       ],
       reactions: !more && canReact(state),
@@ -659,6 +672,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
             isImage: cur['type'] == 2 && nowState != MsgState.recalled,
             state: nowState,
             hasLinks: links.isNotEmpty,
+            isPlace: isPlace,
           ).contains(r.action);
     if (!stillValid) {
       showToast(context, 'Tin nhắn vừa thay đổi · thao tác không còn áp dụng');
@@ -1373,6 +1387,14 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                           onPressed: _sendPhoto,
                           icon: Icon(Icons.add_photo_alternate_rounded, color: scheme.primary),
                         ),
+                        if (!widget.offline)
+                          IconButton(
+                            key: const ValueKey('chat-share-place'),
+                            tooltip: 'Chia sẻ địa điểm',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _shareLocation,
+                            icon: Icon(Icons.add_location_alt_rounded, color: scheme.primary),
+                          ),
                         Expanded(
                           child: Focus(
                             onKeyEvent: (_, e) {
@@ -1483,6 +1505,8 @@ class _Bubble extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final recalled = state == MsgState.recalled;
     final isImage = m['type'] == 2 && !recalled;
+    // Map V5: tin địa điểm (loại 4) vẽ thẻ riêng; bản app cũ không biết loại này sẽ hiện câu dự phòng trong content.
+    final isPlace = m['type'] == 4 && !recalled;
     const r = Radius.circular(20), rs = Radius.circular(6);
     final radius = BorderRadius.only(
       topLeft: !mine && !first ? rs : r,
@@ -1520,6 +1544,8 @@ class _Bubble extends StatelessWidget {
           ),
         ),
       );
+    } else if (isPlace) {
+      content = SharedPlaceBubble(key: ValueKey('place-bubble:${m['id']}'), message: m);
     } else {
       content = LinkifiedText(
         m['content'] as String? ?? '',
@@ -1533,7 +1559,7 @@ class _Bubble extends StatelessWidget {
         : GestureDetector(
             onTap: () => onTapQuote(reply['id'] as String),
             child: Container(
-              margin: EdgeInsets.fromLTRB(isImage ? 6 : 0, isImage ? 6 : 0, isImage ? 6 : 0, 6),
+              margin: EdgeInsets.fromLTRB(isImage || isPlace ? 6 : 0, isImage || isPlace ? 6 : 0, isImage || isPlace ? 6 : 0, 6),
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
               decoration: BoxDecoration(
                 color: (mine ? scheme.onPrimary : scheme.primary).withValues(alpha: 0.12),
@@ -1564,7 +1590,7 @@ class _Bubble extends StatelessWidget {
 
     final box = Container(
       constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.72),
-      padding: isImage ? const EdgeInsets.all(3) : const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      padding: isImage || isPlace ? const EdgeInsets.all(3) : const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
         gradient: mine && !recalled
             ? LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [scheme.primary, accentOf(scheme.primary)])
@@ -1580,7 +1606,7 @@ class _Bubble extends StatelessWidget {
         children: [
           if (m['isForwarded'] == true && !recalled)
             Padding(
-              padding: EdgeInsets.fromLTRB(isImage ? 8 : 0, isImage ? 4 : 0, 0, 4),
+              padding: EdgeInsets.fromLTRB(isImage || isPlace ? 8 : 0, isImage || isPlace ? 4 : 0, 0, 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

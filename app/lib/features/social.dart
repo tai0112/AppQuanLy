@@ -22,6 +22,7 @@ import '../providers.dart';
 import 'common.dart';
 import 'avatar_editor.dart';
 import 'media_viewer.dart' show openMediaViewer;
+import 'map/social_places_ui.dart' show CheckInChip, editPostCheckIn;
 import 'moderation.dart';
 import 'post_photo_layout.dart';
 import 'post_streak_badge.dart';
@@ -1095,6 +1096,7 @@ class PostCard extends ConsumerWidget {
                 // Chạm phần chữ → mở bài; "Xem thêm" / "Thu gọn" là nút riêng nên luôn được ưu tiên
                 child: ExpandableText(post['content'] as String, style: const TextStyle(fontSize: 15), onTap: detail ? null : () => openPost(context, post)),
               ),
+            if (post['checkIn'] is Map) CheckInChip(key: ValueKey('checkInChip:${post['id']}'), checkIn: (post['checkIn'] as Map).cast<String, dynamic>()),
             if (photos.isNotEmpty) ...[
               const SizedBox(height: 10),
               PostPhotoGallery(key: ValueKey('gallery:${post['id']}'), ids: photos, heroScope: post['id'] as String? ?? 'feed'),
@@ -1242,6 +1244,8 @@ class _PostMenu extends ConsumerWidget {
       itemBuilder: (_) => isMe
           ? [
               _item('edit', Icons.edit_rounded, 'Sửa bài'),
+              _item('checkIn', Icons.where_to_vote_rounded, post['checkIn'] is Map ? 'Đổi check-in' : 'Gắn check-in'),
+              if (post['checkIn'] is Map) _item('unCheckIn', Icons.location_off_rounded, 'Gỡ check-in'),
               _item('del', Icons.delete_outline_rounded, 'Xoá bài', color: AppColors.expense),
             ]
           : [
@@ -1258,6 +1262,17 @@ class _PostMenu extends ConsumerWidget {
             if (updated != null) {
               ref.read(reactionStoreProvider).seedAll([updated]);
               onChanged(updated);
+            }
+          case 'checkIn':
+            final c = await editPostCheckIn(context, post['id'] as String, (post['checkIn'] as Map?)?.cast<String, dynamic>());
+            if (c != null) onChanged({...post, 'checkIn': c});
+          case 'unCheckIn':
+            if (!await confirm(context, 'Gỡ check-in khỏi bài?', message: 'Người xem bài sẽ không còn thấy địa điểm này.', ok: 'Gỡ', danger: true)) return;
+            try {
+              await ref.read(sharedPlacesProvider).removeCheckIn(post['id'] as String);
+              onChanged({...post, 'checkIn': null});
+            } catch (e) {
+              if (context.mounted) showToast(context, e is ApiException ? e.message : 'Chưa gỡ được check-in', error: true);
             }
           case 'del':
             if (await confirm(context, 'Xoá bài viết?', danger: true, ok: 'Xoá')) {

@@ -25,7 +25,8 @@ MsgState msgStateOf(Map<String, dynamic> m) {
 enum MsgAction { copy, selectText, openLink, copyLink, reply, forward, react, saveImage, retry, cancelSend, hideForMe, recall, report }
 
 /// Thao tác hợp lệ theo loại tin, tác giả và trạng thái — không hiện thao tác không thực hiện được.
-List<MsgAction> messageActionsFor({required bool mine, required bool isImage, required MsgState state, bool hasLinks = false}) {
+/// [isPlace] = tin địa điểm (Map V5): không sao chép / chọn văn bản / chuyển tiếp (máy chủ cũng từ chối chuyển tiếp).
+List<MsgAction> messageActionsFor({required bool mine, required bool isImage, required MsgState state, bool hasLinks = false, bool isPlace = false}) {
   switch (state) {
     case MsgState.recalled:
       return const [MsgAction.hideForMe]; // không còn nội dung để sao chép / trả lời / chuyển tiếp
@@ -35,11 +36,11 @@ List<MsgAction> messageActionsFor({required bool mine, required bool isImage, re
       return [MsgAction.retry, if (!isImage) MsgAction.copy, MsgAction.cancelSend];
     case MsgState.sent:
       return [
-        if (!isImage) ...[MsgAction.copy, MsgAction.selectText],
-        if (!isImage && hasLinks) ...[MsgAction.openLink, MsgAction.copyLink],
+        if (!isImage && !isPlace) ...[MsgAction.copy, MsgAction.selectText],
+        if (!isImage && !isPlace && hasLinks) ...[MsgAction.openLink, MsgAction.copyLink],
         if (isImage) MsgAction.saveImage,
         MsgAction.reply,
-        MsgAction.forward,
+        if (!isPlace) MsgAction.forward,
         MsgAction.hideForMe,
         if (mine) MsgAction.recall,
         if (!mine) MsgAction.report,
