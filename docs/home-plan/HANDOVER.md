@@ -88,3 +88,35 @@ Hai màn này dùng chung `ForecastEngine` nên số có thể khác bản trư�
 Hai tệp test ảnh lúc đó chờ cố định 50–200 ms nên hỏng khi ổ đĩa bận; sau đó đã sửa để chờ ảnh ghi xong thật.
 
 **Chưa chạy:** Android và iPhone thật, VoiceOver, TalkBack, chế độ máy bay và thời gian mở trang trên máy thật. Test máy chủ không chạy vì không đổi máy chủ.
+
+## 9. Sửa sau rà soát 986fdde: TQ-01 và TQ-02, 24/12/2026
+
+Chưa thử trên điện thoại. Các lỗi giọng nói cùng đợt nằm ở `docs/quick-entry/HANDOVER.md` mục 9.
+
+| Mã | Nguyên nhân | Cách sửa |
+|---|---|---|
+| TQ-01 · P1 | Cảnh báo ví ghép **ngày thiếu đầu tiên** với **mức thiếu lớn nhất** của cả kỳ | Lưu riêng hai cặp ngày và số tiền: lần đầu và lần thiếu nhiều nhất. Mỗi nơi hiển thị lấy trọn một cặp |
+| TQ-02 · P2 | Danh sách "Sắp tới" theo số ngày đã chọn, còn cảnh báo thiếu tỷ giá luôn quét 31 ngày | Cả hai lấy từ một lần tính, cùng khung ngày, cùng ví |
+
+**Người dùng thấy gì khác**
+
+- Thẻ cảnh báo: "Ngày 25/12, BIDV có thể thiếu 100.000 ₫". Bỏ đoạn đuôi "để trả khoản đã gắn" cho gọn.
+- Màn Mức chi, phần Theo từng ví: thêm dòng "Thiếu nhiều nhất 800.000 ₫ ngày 28/12" khi về sau còn thiếu nhiều hơn.
+- Nhiều ví cùng thiếu: khối Sắp tới nhắc ví thiếu sớm nhất, giống thẻ cảnh báo. Trước đây lấy ví đứng đầu danh sách.
+- Có khoản bị bỏ ra vì thiếu tỷ giá thì không còn ghi "Không có khoản nào", mà ghi "Khoản dùng USD trong 14 ngày tới chưa hiện vì thiếu tỷ giá." Khối Sắp tới ở Tổng quan trước đây không báo điều này.
+
+Khung N ngày tính từ hôm nay tới trước đầu ngày thứ N. Ngày 24/12, khung 7 ngày là 24–30/12. Khoản quá hạn vẫn tính vào hôm nay. Thứ tự ưu tiên cảnh báo, công tắc từng khối và chế độ ẩn tiền giữ nguyên.
+
+**Kết quả kiểm tra (Flutter 3.50.1, Linux).** "Trước" là mã 986fdde chạy cùng ngày trên bản sao riêng.
+
+| Lệnh | Trước | Sau |
+|---|---|---|
+| `home_plan_test` | 42 đạt | 50 đạt |
+| `home_plan_ui_test` | 18 đạt | 21 đạt |
+| `flutter test` cả bộ, chia ba phần | 2.242 đạt, 6 bỏ qua, 0 hỏng | 2.308 đạt, 6 bỏ qua, 0 hỏng |
+
+Trên mã cũ, dữ liệu BIDV của kế hoạch cho ra 800.000 ₫ ngày 25/12 thay vì 100.000 ₫, và khung "Hôm nay" vẫn báo thiếu tỷ giá USD của khoản ngày 31/12.
+
+**Thử trên điện thoại:** tạo dữ liệu BIDV như trên và so ba nơi: thẻ cảnh báo, Sắp tới, Mức chi. Đổi Hôm nay / 7 / 14 / 30 ngày với một khoản USD chưa có tỷ giá, rồi thêm tỷ giá. Làm lại khi bật ẩn tiền. **Chưa chạy trên Galaxy A11 hay iPhone.**
+
+**Tắt hoặc quay lại:** tắt "Cảnh báo thiếu tiền" hoặc "Khoản sắp tới" trong cấu hình trang chủ; hoặc revert thay đổi này. Dữ liệu lưu không đổi. **Tệp sửa:** `app/lib/data/home_plan.dart`, `app/lib/features/home_plan.dart` và hai tệp test cùng tên.

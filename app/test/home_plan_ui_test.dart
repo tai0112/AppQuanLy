@@ -275,6 +275,130 @@ void main() {
     expect(find.byType(PlanAlertCard), findsNothing);
   });
 
+  /// BIDV thiếu 100.000 ngày 25/12, sâu nhất 800.000 ngày 28/12, có lại tiền ngày 30/12; tổng các ví không âm.
+  void bidv({double? reserve, double first = 1100000, double second = 700000}) {
+    base();
+    String acc(String n, double v) =>
+        store.put(E.accounts, {'name': n, 'type': 2, 'currencyCode': 'VND', 'openingBalance': v, 'includeInTotal': true})['id'] as String;
+    final a = acc('BIDV', 1000000);
+    acc('Dự trữ', 3000000);
+    for (final (n, type, v, day) in [
+      ('Tiền nhà', TxType.expense, first, 25),
+      ('Học phí', TxType.expense, second, 28),
+      ('Hoàn tiền', TxType.income, 1000000, 30),
+    ]) {
+      store.put(E.recurringRules, {
+        'name': n,
+        'rRule': 'FREQ=MONTHLY',
+        'nextRunAt': DateTime(2026, 12, day, 9).toIso8601String(),
+        'isActive': true,
+        'templateJson': jsonEncode({'type': type, 'amount': v, 'currencyCode': 'VND', 'accountId': a}),
+      });
+    }
+    PlanConfig(reserve: reserve, reserveCurrency: reserve == null ? null : 'VND').save(store);
+  }
+
+  List<String> texts() => [for (final e in find.byType(RichText).evaluate()) (e.widget as RichText).text.toPlainText().replaceAll('\u00a0', ' ')];
+
+  testWidgets('Ví thiếu (TQ-01): thẻ cảnh báo, Sắp tới và chi tiết ví đều gắn đúng số tiền với ngày', (t) async {
+    bidv();
+    layout({'alert', 'spendtoday', 'upcoming'});
+    await show(t, app(const HomePage()));
+    expect(texts(), contains('Ngày 25/12, BIDV có thể thiếu 100.000 ₫'));
+    expect(texts().join('\n'), isNot(contains('800.000')));
+    await shot(t, 'vi-thieu');
+
+    // Dưới mức giữ lại đứng trước cảnh báo ví; ví thiếu nhắc ở Sắp tới
+    const PlanConfig(reserve: 3500000, reserveCurrency: 'VND').save(store);
+    await settle(t);
+    expect(texts().join('\n'), contains('thấp hơn mức muốn giữ'));
+    expect(texts(), contains('BIDV có thể thiếu 100.000 ₫ ngày 25/12'));
+
+    layout({'spendtoday', 'upcoming'});
+    await settle(t);
+    expect(texts().join('\n'), isNot(contains('có thể thiếu')), reason: 'tắt cảnh báo thì không khối nào nhắc');
+
+    await t.pumpWidget(const SizedBox());
+    await show(t, app(const PlanSpendPage()));
+    expect(texts().join('\n'), contains('Có thể thiếu 100.000 ₫ ngày 25/12'));
+    expect(texts().join('\n'), contains('Thiếu nhiều nhất 800.000 ₫ ngày 28/12'));
+    await shot(t, 'vi-thieu-chi-tiet');
+
+    layout({'spendtoday', 'upcoming'}, hideMoney: true);
+    await settle(t);
+    expect(texts().join('\n'), contains('Thiếu nhiều nhất •••••• ngày 28/12'));
+    expect(texts().join('\n'), isNot(contains('800.000')));
+  });
+
+  testWidgets('Ví thiếu một ngày duy nhất: chi tiết chỉ một dòng', (t) async {
+    bidv(second: 0);
+    await show(t, app(const PlanSpendPage()));
+    expect(texts().join('\n'), contains('Có thể thiếu 100.000 ₫ ngày 25/12'));
+    expect(texts().join('\n'), isNot(contains('Thiếu nhiều nhất')));
+  });
+
+  testWidgets('Sắp tới (TQ-02): thiếu tỷ giá báo đúng khung ngày đang chọn, không nói chắc là không có khoản', (t) async {
+    base();
+    store.put(E.currencies, {'code': 'USD', 'name': 'USD', 'symbol': r'$', 'decimals': 2});
+    final vnd = store.put(E.accounts, {'name': 'Ví', 'type': 2, 'currencyCode': 'VND', 'openingBalance': 9000000, 'includeInTotal': true})['id'] as String;
+    String usdRule(DateTime at) =>
+        store.put(E.recurringRules, {
+              'name': 'Máy chủ',
+              'rRule': 'FREQ=YEARLY',
+              'nextRunAt': at.toIso8601String(),
+              'isActive': true,
+              'templateJson': jsonEncode({'type': TxType.expense, 'amount': 10, 'currencyCode': 'USD', 'accountId': vnd}),
+            })['id']
+            as String;
+    var id = usdRule(DateTime(2026, 12, 31, 9));
+    void pick(int days) => PlanConfig.of(store).copyWith(upcomingDays: days).save(store);
+    layout({'upcoming'});
+
+    Future<void> both(void Function() check) async {
+      await settle(t); // vẽ xong thay đổi vừa ghi rồi mới gỡ khung: gỡ giữa chừng thì các lần báo sau không tới được widget
+      for (final page in <Widget>[const HomePage(), const PlanUpcomingPage()]) {
+        await t.pumpWidget(const SizedBox());
+        await show(t, app(page));
+        check();
+      }
+    }
+
+    void clear() {
+      expect(texts().join('\n'), isNot(contains('USD')));
+      expect(texts().join('\n').toLowerCase(), contains('không có khoản nào'));
+    }
+
+    void warned() {
+      expect(texts().join('\n'), contains('USD'));
+      expect(texts().join('\n'), contains('thiếu tỷ giá'));
+      expect(texts().join('\n').toLowerCase(), isNot(contains('không có khoản nào')));
+    }
+
+    for (final (days, ok) in [(1, true), (7, true), (14, false), (30, false)]) {
+      pick(days);
+      await both(ok ? clear : warned);
+    }
+    await shot(t, 'sap-toi-thieu-ty-gia');
+
+    // Khung 30 ngày = 24/12 … 22/1: ngày 22/1 có, ngày 23/1 (ngày thứ 31 của khoảng cũ) không
+    for (final (at, ok) in [
+      (DateTime(2027, 1, 22, 23, 59), false),
+      (DateTime(2027, 1, 23), true),
+      (DateTime(2027, 1, 23, 12), true),
+      (DateTime(2026, 12, 20, 9), false), // quá hạn vẫn tính vào hôm nay
+    ]) {
+      store.remove(E.recurringRules, id);
+      id = usdRule(at);
+      await both(ok ? clear : warned);
+    }
+
+    // Có tỷ giá → hiện ngay, hết nhắc
+    store.put(E.exchangeRates, {'fromCode': 'USD', 'toCode': 'VND', 'rate': 25000, 'effectiveDate': '2026-11-01'});
+    await settle(t);
+    expect(texts().join('\n'), contains('Máy chủ'));
+    expect(texts().join('\n'), isNot(contains('thiếu tỷ giá')));
+  });
+
   testWidgets('Tắt tất cả rồi mở lại từ Cài đặt', (t) async {
     seed();
     layout({});

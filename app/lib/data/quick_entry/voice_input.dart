@@ -148,9 +148,19 @@ class VoiceInput extends ChangeNotifier {
 
   bool isFor(VoiceTarget target) => identical(_user, target) && visible;
 
-  /// Bắt đầu một lượt nói cho [target]. false = đang có lượt khác hoặc không được phép.
+  /// Còn đoạn nói chờ người dùng quyết định, và nơi nhận nó vẫn còn: chưa dùng hoặc bỏ thì không mở lượt mới ở bất kỳ màn nào.
+  /// Đổi chủ, bỏ nháp, đóng màn → đoạn không còn chỗ thuộc về, không chặn ai.
+  bool get undecided {
+    final t = _user;
+    return offer != null && t != null && _fits(t);
+  }
+
+  bool _fits(VoiceTarget t) => t.alive && t.owner == _offerOwner && t.draftId == _offerDraft;
+
+  /// Bắt đầu một lượt nói cho [target]. false = đang có lượt khác, còn đoạn chờ quyết định, hoặc không được phép.
+  /// Bị từ chối thì không đổi trạng thái nào.
   Future<bool> start(VoiceTarget target) async {
-    if (busy || !engine.supported || !target.alive) return false;
+    if (busy || undecided || !engine.supported || !target.alive) return false;
     final t = _Ticket(++_seq, target, target.owner, target.draftId, target.revision);
     _ticket = t;
     _clearNotes();
@@ -213,11 +223,11 @@ class VoiceInput extends ChangeNotifier {
     }
   }
 
-  /// Người dùng chọn dùng đoạn đang chờ.
+  /// Người dùng chọn dùng đoạn đang chờ. Không nối được thì đoạn vẫn chờ, kèm lý do.
   void useOffer() {
     final o = offer, target = _user;
     if (o == null || target == null) return;
-    final ok = target.alive && target.owner == _offerOwner && target.draftId == _offerDraft;
+    final ok = _fits(target);
     offer = null;
     if (ok) _add(target, o.text);
     _notify();

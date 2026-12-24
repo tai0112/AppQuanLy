@@ -58,12 +58,13 @@ class DraftLine {
     this.linkedId,
     this.duplicateOk = false,
     this.segment = '',
-    this.repeatOk = false,
+    Map<String, String>? keptWith,
   }) : amountChoices = amountChoices ?? [],
        accountChoices = accountChoices ?? [],
        toAccountChoices = toAccountChoices ?? [],
        needs = needs ?? {},
-       edited = edited ?? {};
+       edited = edited ?? {},
+       keptWith = keptWith ?? {};
 
   String id;
   final EntrySource source;
@@ -103,8 +104,10 @@ class DraftLine {
   /// Lượt nói sinh ra dòng này (chỉ dòng nguồn giọng nói). Dùng để so trùng giữa các lượt và bỏ lại cả lượt vừa nói.
   String segment;
 
-  /// Người dùng đã xem cảnh báo giống một dòng khác trong nháp và chọn giữ cả hai. Tách khỏi [duplicateOk] (trùng với sổ).
-  bool repeatOk;
+  /// Các dòng khác trong nháp mà người dùng đã xem cảnh báo giống và chọn giữ cả hai: ID dòng kia → dữ liệu dùng để so lúc xác nhận.
+  /// Dữ liệu một trong hai dòng đổi thì xác nhận không còn hiệu lực. Tách khỏi [duplicateOk] (trùng với sổ).
+  /// Nháp cũ chỉ có cờ "repeatOk", không biết đã giữ cặp nào → không đọc, dòng còn giống thì hỏi lại.
+  final Map<String, String> keptWith;
 
   /// Người dùng đặt [f] → gỡ yêu cầu xác nhận tương ứng.
   void markEdited(DraftField f) {
@@ -145,7 +148,7 @@ class DraftLine {
     'linkedId': linkedId,
     'duplicateOk': duplicateOk,
     if (segment.isNotEmpty) 'segment': segment,
-    if (repeatOk) 'repeatOk': true,
+    if (keptWith.isNotEmpty) 'keptWith': keptWith,
   };
 
   static DraftLine fromJson(Map<String, dynamic> m) => DraftLine(
@@ -172,7 +175,11 @@ class DraftLine {
     linkedId: m['linkedId'] as String?,
     duplicateOk: m['duplicateOk'] == true,
     segment: m['segment'] as String? ?? '',
-    repeatOk: m['repeatOk'] == true,
+    keptWith: {
+      if (m['keptWith'] case final Map k)
+        for (final e in k.entries)
+          if (e.value case final String v) '${e.key}': v,
+    },
   );
 }
 

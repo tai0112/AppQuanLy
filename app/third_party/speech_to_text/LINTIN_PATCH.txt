@@ -1,0 +1,19 @@
+Bản sao có vá của gói speech_to_text dùng cho LinTin
+====================================================
+Nguồn      : https://pub.dev/packages/speech_to_text  (https://github.com/csdcorp/speech_to_text), giấy phép BSD-3-Clause, xem LICENSE
+Phiên bản  : 7.5.0, sha256 gói trên pub.dev f2fabd017b5cb07f4e06d496b2d4b957e39534bc848f92b1e6acac80a10f4967
+Lấy những gì: lib, android, darwin, pubspec.yaml, LICENSE (bỏ example, test, scripts, tài liệu)
+Khác bản gốc: đúng hai chỗ trong lintin.patch
+
+1. iOS, SpeechToTextPlugin.swift, handleResult: bản gốc gọi os_log("Encoded JSON result: %{PUBLIC}@", type: .debug, speechStr) cho mọi bản
+   tạm và bản cuối, không có tùy chọn tắt. Bản vá bỏ phần nội dung, giữ dòng mốc.
+   Bản 7.6.0-beta.4 và nhánh main của tác giả (đọc ngày 24/12/2026) vẫn còn dòng này nên nâng phiên bản không giải quyết được.
+2. Android, SpeechToTextPlugin.kt, onEndOfSpeech: đã dừng nghe thì không hẹn giờ báo "ngừng nghe" nữa. Bản gốc vẫn hẹn, và nếu một lượt
+   mới mở trong lúc chờ thì hẹn giờ của lượt cũ đánh dấu lượt mới là đã dừng, khiến lệnh hủy sau đó không tới được dịch vụ nhận diện.
+
+App dùng bản sao này qua dependency_overrides trong app/pubspec.yaml, nên máy dựng nào chạy "flutter pub get" cũng ra cùng mã.
+test/speech_plugin_patch_test.dart kiểm tra app đang trỏ vào đây và không có dòng log nào mang nội dung nhận diện.
+
+Kiểm tra lại với bản gốc: chép gói 7.5.0 từ pub.dev, chạy "patch -p1 < lintin.patch", so với thư mục này.
+Nâng phiên bản: chép bản mới, vá lại nếu vẫn cần, cập nhật tệp này, chạy lại các test giọng nói và thử trên máy thật.
+Bỏ bản vá: xóa dependency_overrides trong pubspec.yaml, xóa thư mục này và test trên, chạy "flutter pub get".

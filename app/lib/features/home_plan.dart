@@ -41,7 +41,7 @@ String planAlertText(HomePlan p, PlanAlert a, {required bool hide}) {
   return switch (a.kind) {
     PlanAlertKind.negative => '$day có thể thiếu $amount$before',
     PlanAlertKind.belowReserve => '$day có thể thấp hơn mức muốn giữ $amount$before',
-    _ => '$day, ${a.wallet} có thể thiếu $amount để trả khoản đã gắn',
+    _ => '$day, ${a.wallet} có thể thiếu $amount',
   };
 }
 
@@ -316,6 +316,13 @@ class SpendTodayCard extends StatelessWidget {
   }
 }
 
+/// "100.000 ₫ ngày 25/12": số tiền luôn đi với ngày của chính nó.
+String _shortText(HomePlan p, WalletShort s, bool hide) => '${_m(p, s.amount, hide)} ngày ${Fmt.dateShort(s.date)}';
+
+/// Có khoản trong khung [days] ngày bị bỏ ra vì thiếu tỷ giá: không được nói chắc là không có khoản nào.
+String _missingRate(Set<String> missing, int days) =>
+    'Khoản dùng ${missing.join(', ')} ${days == 1 ? 'hôm nay' : 'trong $days ngày tới'} chưa hiện vì thiếu tỷ giá.';
+
 class UpcomingCard extends StatelessWidget {
   const UpcomingCard({super.key, required this.plan, required this.hide, required this.interactive, required this.max, required this.walletWarning});
   final HomePlan plan;
@@ -325,11 +332,11 @@ class UpcomingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final items = plan.upcoming();
+    final (:items, :missing) = plan.dueWithin();
     final days = plan.config.upcomingDays;
     final small = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
     // Ví thiếu là cảnh báo: chỉ nhắc khi khối cảnh báo đang bật và đang nói chuyện khác (âm tổng thì đã bao gồm)
-    final short = walletWarning && plan.alert?.kind == PlanAlertKind.belowReserve ? plan.wallets.where((w) => w.short).firstOrNull : null;
+    final short = walletWarning && plan.alert?.kind == PlanAlertKind.belowReserve ? plan.firstShort : null;
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -338,7 +345,12 @@ class UpcomingCard extends StatelessWidget {
           if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Text(days == 1 ? 'Hôm nay không có khoản nào đến hạn' : 'Không có khoản nào trong $days ngày tới', style: small),
+              child: Text(
+                missing.isNotEmpty
+                    ? _missingRate(missing, days)
+                    : (days == 1 ? 'Hôm nay không có khoản nào đến hạn' : 'Không có khoản nào trong $days ngày tới'),
+                style: small,
+              ),
             ),
           for (final i in items.take(max))
             PlanItemTile(plan: plan, item: i, hide: hide, onTap: interactive ? () => openPlanItem(context, i, plan.perms) : null),
@@ -353,11 +365,16 @@ class UpcomingCard extends StatelessWidget {
                 ),
               ),
             ),
+          if (items.isNotEmpty && missing.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Text(_missingRate(missing, days), style: small),
+            ),
           if (short != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
               child: Text(
-                '${short.account.name} có thể thiếu ${_m(plan, short.shortfall, hide)} ngày ${Fmt.dateShort(short.date!)}',
+                '${short.account.name} có thể thiếu ${_shortText(plan, short.first!, hide)}',
                 style: const TextStyle(fontSize: 12.5, color: AppColors.warning, fontWeight: FontWeight.w600),
               ),
             ),
@@ -780,7 +797,7 @@ class PlanSpendPage extends StatelessWidget {
                   w.account.name,
                   w.balance == null ? 'Thiếu tỷ giá' : _m(p, w.balance!, hide),
                   note: w.short
-                      ? 'Có thể thiếu ${_m(p, w.shortfall, hide)} ngày ${Fmt.dateShort(w.date!)}'
+                      ? ['Có thể thiếu ${_shortText(p, w.first!, hide)}', if (w.deepens) 'Thiếu nhiều nhất ${_shortText(p, w.worst!, hide)}'].join('\n')
                       : (w.outflow > 0
                             ? 'Đã gắn ${_m(p, w.outflow, hide)} phải trả đến ${Fmt.dateShort(p.horizon.until)}'
                             : 'Không có khoản phải trả nào gắn với ví này'),
@@ -849,7 +866,7 @@ class PlanUpcomingPage extends StatelessWidget {
   Widget build(BuildContext context) => _PlanScaffold(
     title: 'Khoản sắp tới',
     builder: (context, p, hide) {
-      final items = p.upcoming();
+      final (:items, :missing) = p.dueWithin();
       final late = items.where((i) => i.overdue).toList();
       final byDay = <DateTime, List<ForecastItem>>{};
       for (final i in items.where((i) => !i.overdue)) {
@@ -861,7 +878,6 @@ class PlanUpcomingPage extends StatelessWidget {
           children: [for (final i in list) PlanItemTile(plan: p, item: i, hide: hide, onTap: () => openPlanItem(context, i, p.perms))],
         ),
       );
-      final missing = p.engine.scheduled(p.accounts, p.today.add(const Duration(days: 31)), assume: p.assume).missing;
       return [
         Wrap(
           spacing: 8,
@@ -875,18 +891,20 @@ class PlanUpcomingPage extends StatelessWidget {
           ],
         ),
         if (items.isEmpty)
-          const EmptyState(
-            icon: Icons.event_available_rounded,
-            title: 'Không có khoản nào',
-            subtitle: 'Khoản định kỳ, công nợ đến hạn và góp hũ sẽ hiện ở đây.',
-          ),
+          missing.isEmpty
+              ? const EmptyState(
+                  icon: Icons.event_available_rounded,
+                  title: 'Không có khoản nào',
+                  subtitle: 'Khoản định kỳ, công nợ đến hạn và góp hũ sẽ hiện ở đây.',
+                )
+              : EmptyState(icon: Icons.currency_exchange_rounded, title: 'Chưa đủ dữ liệu', subtitle: _missingRate(missing, p.config.upcomingDays)),
         if (late.isNotEmpty) ...[const SectionTitle('Quá hạn'), group(late)],
         for (final e in byDay.entries) ...[SectionTitle(e.key == p.today ? 'Hôm nay' : Fmt.dayHeader(e.key)), group(e.value)],
         const SizedBox(height: 12),
         Text(
           [
             'Chạm vào khoản để mở màn gốc và xác nhận thanh toán ở đó.',
-            if (missing.isNotEmpty) 'Khoản dùng ${missing.join(', ')} chưa hiện vì thiếu tỷ giá.',
+            if (items.isNotEmpty && missing.isNotEmpty) _missingRate(missing, p.config.upcomingDays),
           ].join(' '),
           style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),

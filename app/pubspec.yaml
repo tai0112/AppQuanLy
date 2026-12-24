@@ -70,6 +70,7 @@ dependencies:
   latlong2: ^0.10.1
   http: ^1.6.0
   speech_to_text: ^7.5.0
+  speech_to_text_platform_interface: ^2.5.0 # tách sự kiện của lượt nghe cũ ngay dưới plugin
 
 dev_dependencies:
   flutter_test:
@@ -82,7 +83,6 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   image_picker_platform_interface: ^2.11.2 # giả lập thư viện ảnh trong test
-  speech_to_text_platform_interface: ^2.5.0 # giả lập nhận diện giọng nói trong test
   flutter_launcher_icons: ^0.14.3
 
 flutter_launcher_icons:
@@ -153,3 +153,6 @@ flutter:
 # Ghim bản ngay trước lỗi; bỏ dòng này khi bản mới có bản sửa (PR flutter/packages#13858).
 dependency_overrides:
   camera_avfoundation: 0.11.0+1
+  # Bản sao 7.5.0 có vá: không ghi nội dung nhận diện vào log iOS. Nguồn, bản vá, cách bỏ: third_party/speech_to_text/LINTIN_PATCH.txt
+  speech_to_text:
+    path: third_party/speech_to_text

@@ -15,6 +15,7 @@ import 'package:lht_money/data/models.dart';
 import 'package:lht_money/data/quick_entry/entry_draft.dart';
 import 'package:lht_money/data/quick_entry/quick_entry_controller.dart';
 import 'package:lht_money/data/quick_entry/quick_entry_repo.dart';
+import 'package:lht_money/data/quick_entry/quick_parser.dart' show quickMaxLines;
 import 'package:lht_money/data/quick_entry/speech_engine_device.dart';
 import 'package:lht_money/data/quick_entry/voice_input.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -213,6 +214,130 @@ void main() {
     }
   });
 
+  group('Đoạn chờ quyết định không bị lượt mới xóa (VO-01)', () {
+    const pho = 'ăn phở ba mươi nghìn';
+
+    /// Nháp đủ 20 khoản: mọi đoạn nói thêm đều bị từ chối.
+    void fill() => c.setText([for (var i = 1; i <= quickMaxLines; i++) 'món$i ${i}0k'].join(', '));
+
+    final cases = <String, (VoiceOfferWhy, Future<void> Function())>{
+      'chỉ có bản tạm': (
+        VoiceOfferWhy.partialOnly,
+        () async {
+          await listen();
+          mic.last.onPartial(pho);
+          await voice.stop();
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        },
+      ),
+      'lỗi mạng kèm bản tạm': (
+        VoiceOfferWhy.partialOnly,
+        () async {
+          await listen();
+          mic.last
+            ..onPartial(pho)
+            ..onError(VoiceIssue.network);
+        },
+      ),
+      'nháp đổi trong lúc nghe': (
+        VoiceOfferWhy.draftChanged,
+        () async {
+          c.setText('cà phê 20k');
+          await listen();
+          c.setAmount(c.lines.single, 25000);
+          mic.last.onFinal(pho);
+        },
+      ),
+      'không nối được': (
+        VoiceOfferWhy.refused,
+        () async {
+          fill();
+          await say(pho);
+        },
+      ),
+    };
+    for (final MapEntry(key: name, value: (why, make)) in cases.entries) {
+      test('$name: bấm micro liên tục không mở lượt hai, đoạn và bản nháp còn nguyên', () async {
+        await make();
+        final held = voice.offer, issue = voice.issue, draft = jsonEncode(c.draft.toJson());
+        expect((held?.text, held?.why), (pho, why));
+        for (var i = 0; i < 3; i++) {
+          expect(await voice.start(target), isFalse);
+        }
+        expect(await Future.wait([voice.start(target), voice.start(target)]), [false, false]);
+        expect((mic.starts, voice.phase, voice.issue), (1, VoicePhase.idle, issue));
+        expect(voice.offer, same(held));
+        expect(jsonEncode(c.draft.toJson()), draft);
+        expect(txns(), isEmpty);
+      });
+
+      test('$name: "Bỏ qua" không đổi nháp cũ, rồi nói tiếp được', () async {
+        await make();
+        final draft = jsonEncode(c.draft.toJson());
+        voice.dismiss();
+        expect(voice.visible, isFalse);
+        expect(jsonEncode(c.draft.toJson()), draft);
+        await listen();
+        expect(mic.starts, 2);
+      });
+
+      if (why != VoiceOfferWhy.refused) {
+        test('$name: dùng hai lần chỉ thêm một nhóm dòng, chưa ghi sổ; đã nối rồi thì nói tiếp được', () async {
+          await make();
+          final n = c.lines.length;
+          voice
+            ..useOffer()
+            ..useOffer();
+          expect((c.lines.length, c.lines.last.amount), (n + 1, 30000));
+          expect((voice.added?.count, voice.offer), (1, null));
+          expect(txns(), isEmpty);
+          await listen();
+          expect(mic.starts, 2);
+        });
+      }
+    }
+
+    test('nối thất bại: đoạn vẫn chờ; sửa nháp rồi nối lại thì vào đúng một lần', () async {
+      fill();
+      await say(pho);
+      voice.useOffer();
+      expect((voice.offer?.text, voice.offer?.why, c.lines.length), (pho, VoiceOfferWhy.refused, quickMaxLines));
+      c.removeLine(c.lines.last);
+      voice
+        ..useOffer()
+        ..useOffer();
+      expect((voice.offer, c.lines.length, c.lines.last.amount), (null, quickMaxLines, 30000));
+      expect(txns(), isEmpty);
+    });
+
+    test('đổi chủ: đoạn của A không chặn B, không hiện và không vào nháp của B', () async {
+      await listen();
+      mic.last.onPartial(pho);
+      mic.last.onError(VoiceIssue.network);
+      user = 'u2';
+      final cb = QuickEntryController(store: store, userId: () => user, now: () => now);
+      final b = DraftVoiceTarget(cb, allowed: () => true);
+      expect(voice.isFor(b), isFalse);
+      expect(await voice.start(b), isTrue);
+      expect(voice.offer, isNull);
+      voice.useOffer();
+      expect(cb.lines, isEmpty);
+      await voice.reset();
+      cb.dispose();
+    });
+
+    test('màn khác cùng chủ: không giật mất đoạn đang chờ; màn cũ đóng thì mở được', () async {
+      await listen();
+      mic.last.onPartial(pho);
+      mic.last.onError(VoiceIssue.network);
+      final other = DraftVoiceTarget(c, allowed: () => true);
+      expect(await voice.start(other), isFalse);
+      expect((voice.offer?.text, voice.isFor(target)), (pho, true));
+      await voice.release(target);
+      expect(await voice.start(other), isTrue);
+    });
+  });
+
   group('Chủ, quyền, vòng đời app', () {
     test('đổi tài khoản A → B giữa lượt nói: bỏ kết quả, không lẫn nháp', () async {
       await listen();
@@ -329,6 +454,177 @@ void main() {
       expect(c.lines, hasLength(3), reason: 'chỉ cảnh báo, không tự bỏ');
     });
 
+    group('"Giữ cả hai" chỉ cho đúng cặp và đúng dữ liệu (VO-02)', () {
+      const cf30 = 'cà phê ba mươi nghìn', cf50 = 'cà phê năm mươi nghìn';
+      DraftLine at(int i) => c.lines[i];
+      String? hit(int i) => c.repeatOf(at(i))?.id;
+
+      /// Mở lại nháp từ kho.
+      void reopen() {
+        store.setMeta('_', '');
+        c.dispose();
+        c = QuickEntryController(store: store, userId: () => user, now: () => now);
+        target = DraftVoiceTarget(c, allowed: () => allowed);
+      }
+
+      /// [first], [second], rồi 30 nghìn; dòng cuối giống dòng đầu và đã được giữ.
+      Future<void> kept(String second) async {
+        await say(cf30);
+        await say(second);
+        await say(cf30);
+        expect(hit(2), at(0).id);
+        c.keepRepeat(at(2));
+        expect(hit(2), isNull);
+      }
+
+      test('A 30, C 50, B 30: giữ A và B, sửa B thành 50 → báo B trùng C; mở lại nháp vẫn báo', () async {
+        await kept(cf50);
+        c.setAmount(at(2), 50000);
+        expect(hit(2), at(1).id);
+        reopen();
+        expect(hit(2), at(1).id);
+        expect(c.lines, hasLength(3), reason: 'chỉ cảnh báo, không tự bỏ');
+      });
+
+      test('A 30, B 30, C 50: giữ A và B, sửa B thành 50 → báo C trùng B', () async {
+        await say(cf30);
+        await say(cf30);
+        await say(cf50);
+        c.keepRepeat(at(1));
+        expect([for (var i = 0; i < 3; i++) hit(i)], [null, null, null]);
+        c.setAmount(at(1), 50000);
+        expect((hit(1), hit(2)), (null, at(1).id));
+      });
+
+      test('cặp đã giữ và chưa đổi: không nhắc lại, kể cả sau khi mở lại nháp và sửa thứ không dùng để so', () async {
+        await kept(cf50);
+        c.setCategory(at(2), 'an');
+        c.setSelected(at(2), false);
+        c.setText('phở 45k');
+        expect(c.repeatOf(c.lines.last), isNull);
+        reopen();
+        expect(c.lines.map(c.repeatOf), everyElement(isNull));
+      });
+
+      test('sửa phía còn lại (dòng gõ) rồi trùng lại với dữ liệu mới → nhắc lại', () async {
+        c.setText('cà phê 30k');
+        await say(cf30);
+        c.keepRepeat(c.lines.last);
+        c.setText('cà phê 50k');
+        expect(c.repeatOf(c.lines.last), isNull);
+        c.setAmount(c.lines.last, 50000);
+        expect(c.repeatOf(c.lines.last)?.id, c.lines.first.id);
+      });
+
+      test('ba dòng giống nhau: cảnh báo nêu cả hai dòng trước, giữ một lần là đủ; dòng thứ tư là cặp mới', () async {
+        await say(cf30);
+        await say(cf30);
+        await say(cf30);
+        expect(c.repeatsOf(at(2)).map((l) => l.id), [at(0).id, at(1).id]);
+        c.keepRepeat(at(2));
+        expect((hit(1), hit(2)), (at(0).id, null), reason: 'cặp thứ nhất và thứ hai chưa được xác nhận');
+        await say(cf30);
+        expect(c.repeatsOf(at(3)), hasLength(3));
+      });
+
+      test('đổi ví hàng loạt', () async {
+        await say(cf30);
+        await say('$cf30 bằng ví BIDV');
+        await say(cf30);
+        expect(at(1).accountId, 'bidv');
+        c.keepRepeat(at(2));
+        c.setSelected(at(0), false);
+        c.applyAccount('bidv');
+        expect((at(0).accountId, at(2).accountId), ('cash', 'bidv'));
+        expect(hit(2), at(1).id);
+      });
+
+      test('trả lời câu hỏi phạm vi làm đổi ngày', () async {
+        await say(cf30);
+        await say(cf30);
+        await say(cf30);
+        c.setAt(at(1), DateTime(2026, 12, 23, 9));
+        expect(hit(2), at(0).id);
+        c.keepRepeat(at(2));
+        at(2).needs[DraftNeed.date] = 'Ngày nào?';
+        c.answerHint(BatchHint.date(DateTime(2026, 12, 23), [at(2).id]));
+        expect(hit(2), at(1).id);
+      });
+
+      test('tách dòng: phần mới không thừa hưởng xác nhận, phần còn lại được so lại', () async {
+        await say(cf50);
+        await say(cf30);
+        await say(cf50);
+        c.keepRepeat(at(2));
+        final part = c.splitLine(at(2), 20000)!;
+        expect(at(2).amount, 30000);
+        expect(hit(2), at(1).id);
+        c.setAmount(part, 50000);
+        await say(cf50);
+        expect(c.repeatOf(c.lines.last), isNotNull);
+      });
+
+      test('xóa dòng đã giữ rồi có dòng mới giống hệt → cặp mới, nhắc lại; hoàn tác thì cặp cũ còn giữ', () async {
+        await kept(cf50);
+        final a = at(0);
+        c.removeLine(a);
+        expect(c.repeatOf(c.lines.last), isNull);
+        c.restoreLine(a, 0);
+        expect(hit(2), isNull);
+        c.removeLine(a);
+        c.setText('cà phê 30k');
+        expect(c.repeatOf(c.lines.last)?.source, EntrySource.text);
+      });
+
+      test('nháp cũ chỉ có cờ repeatOk: đọc được, dòng còn nguyên, nhắc lại vì không biết đã giữ cặp nào', () async {
+        await say(cf30);
+        await say(cf30);
+        final old = c.draft.toJson();
+        for (final l in old['lines'] as List) {
+          (l as Map)['repeatOk'] = true;
+        }
+        final d = EntryDraft.fromJson(jsonDecode(jsonEncode(old)) as Map<String, dynamic>);
+        c.repo.saveDraft(d);
+        reopen();
+        expect(c.lines.map((l) => l.amount), [30000, 30000]);
+        expect(hit(1), at(0).id);
+      });
+
+      test('chuyển khoản tới hai ví khác nhau không phải trùng; cùng ví nhận thì báo', () async {
+        store.put(E.accounts, {'id': 'tk', 'name': 'Tiết kiệm', 'type': 2, 'currencyCode': 'VND', 'openingBalance': 0, 'sortOrder': 3});
+        for (final to in ['bidv', 'tk', 'bidv']) {
+          await say(cf30);
+          final l = c.lines.last;
+          c
+            ..setType(l, TxType.transfer)
+            ..setAccount(l, 'cash')
+            ..setToAccount(l, to);
+        }
+        expect((hit(1), hit(2)), (null, at(0).id));
+        c.keepRepeat(at(2));
+        c.setToAccount(at(2), 'tk');
+        expect(hit(2), at(1).id);
+      });
+
+      test('xác nhận trong nháp và xác nhận trùng với sổ không dùng chung', () async {
+        store.put(E.transactions, {
+          'id': 'x',
+          'type': 1,
+          'amount': 30000,
+          'currencyCode': 'VND',
+          'accountId': 'cash',
+          'categoryId': 'cf',
+          'occurredAt': now.toIso8601String(),
+        });
+        await say(cf30);
+        await say(cf30);
+        c.keepDuplicate(at(1));
+        expect((c.duplicateOf(at(1)), hit(1)), (null, at(0).id));
+        c.keepRepeat(at(1));
+        expect((c.duplicateOf(at(0))?.id, hit(1)), ('x', null));
+      });
+    });
+
     test('trùng với sổ vẫn được kiểm tra như dòng gõ', () async {
       store.put(E.transactions, {
         'id': 'x',
@@ -359,6 +655,7 @@ void main() {
       await say('ăn phở ba mươi nghìn, cà phê hai mươi nghìn');
       expect((c.lines.length, voice.offer?.why), (19, VoiceOfferWhy.refused));
       expect(voice.offer?.message, contains('20'));
+      voice.dismiss(); // đoạn chờ phải được quyết định rồi mới nói tiếp (VO-01)
       await say('a ' * 600);
       expect(voice.offer?.message, contains('1.000'));
     });

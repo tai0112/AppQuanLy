@@ -121,16 +121,25 @@ class VoicePanel extends StatelessWidget {
             Wrap(
               spacing: 4,
               children: [
-                if (offer != null && offer.why != VoiceOfferWhy.refused)
+                if (offer != null)
                   FilledButton(
                     key: const ValueKey('voice-use'),
                     style: FilledButton.styleFrom(minimumSize: _small),
-                    onPressed: v.useOffer,
-                    child: Text(offer.why == VoiceOfferWhy.draftChanged ? 'Nối thêm' : 'Dùng đoạn này'),
+                    onPressed: () {
+                      v.useOffer();
+                      // Vẫn không nối được: khung không đổi nên phải báo, nếu không nút trông như hỏng.
+                      if (v.offer?.message case final why? when offer.why == VoiceOfferWhy.refused) showToast(context, why, error: true);
+                    },
+                    child: Text(switch (offer.why) {
+                      VoiceOfferWhy.partialOnly => 'Dùng đoạn này',
+                      VoiceOfferWhy.draftChanged => 'Nối thêm',
+                      VoiceOfferWhy.refused => 'Thử nối lại',
+                    }),
                   ),
                 if (issue == VoiceIssue.permission) const TextButton(onPressed: Geolocator.openAppSettings, child: Text('Mở Cài đặt')),
-                if (issue != null) TextButton(key: const ValueKey('voice-retry'), onPressed: onRetry, child: const Text('Thử lại')),
-                if (added != null) TextButton(key: const ValueKey('voice-more'), onPressed: onRetry, child: const Text('Nói thêm')),
+                // Còn đoạn chờ quyết định: nói lại sẽ làm mất đoạn đó → chỉ có dùng hoặc bỏ
+                if (issue != null && offer == null) TextButton(key: const ValueKey('voice-retry'), onPressed: onRetry, child: const Text('Thử lại')),
+                if (added != null && offer == null) TextButton(key: const ValueKey('voice-more'), onPressed: onRetry, child: const Text('Nói thêm')),
                 if (added != null)
                   TextButton(
                     key: const ValueKey('voice-undo'),

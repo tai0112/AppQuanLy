@@ -348,6 +348,106 @@ void main() {
       expect(plan().wallets.firstWhere((w) => w.account.id == neg).short, isFalse);
     });
 
+    test('Sắp tới: danh sách và mã thiếu tỷ giá cùng một khung ngày, cùng ví (TQ-02)', () {
+      final a = account('Ví', 9000000), b = account('Ví khác', 1000000);
+      rule('Máy chủ', TxType.expense, 10, a, DateTime(2026, 12, 31), cur: 'USD', freq: 'FREQ=YEARLY');
+      rule('Sát biên trong', TxType.expense, 1000, a, DateTime(2026, 12, 30, 23, 59), freq: 'FREQ=YEARLY');
+      for (final (days, usd, n) in [(1, false, 0), (7, false, 1), (8, true, 1), (14, true, 1), (30, true, 1)]) {
+        final due = plan().dueWithin(days);
+        expect((due.missing.contains('USD'), due.items.length), (usd, n), reason: '$days ngày');
+        expect(plan().upcoming(days).map((i) => i.id), due.items.map((i) => i.id));
+      }
+      // Đổi tập ví: khoản của ví ngoài phạm vi không còn, cả trong danh sách lẫn cảnh báo
+      config(PlanConfig(accountIds: {b}));
+      expect(plan().dueWithin(30).items, isEmpty);
+      expect(plan().dueWithin(30).missing, isEmpty);
+      config(const PlanConfig());
+      // Quá hạn: vẫn tính vào hôm nay ở mọi khung
+      rule('Quá hạn', TxType.expense, 5, a, DateTime(2026, 12, 20), cur: 'USD', freq: 'FREQ=YEARLY');
+      expect(plan().dueWithin(1).missing, {'USD'});
+      store.put(E.exchangeRates, {'fromCode': 'USD', 'toCode': 'VND', 'rate': 25000, 'effectiveDate': '2026-11-01'});
+      expect(plan().dueWithin(1).missing, isEmpty);
+      expect(plan().dueWithin(1).items.single.overdue, isTrue);
+    });
+
+    group('Mỗi số tiền đi với đúng ngày của nó (TQ-01)', () {
+      late String bidv;
+      WalletCheck check([String? id]) => plan().wallets.firstWhere((w) => w.account.id == (id ?? bidv));
+      void fixture() {
+        bidv = account('BIDV', 1000000);
+        account('Dự trữ', 3000000);
+        rule('Tiền nhà', TxType.expense, 1100000, bidv, DateTime(2026, 12, 25, 9));
+        rule('Học phí', TxType.expense, 700000, bidv, DateTime(2026, 12, 28, 9));
+        rule('Lương', TxType.income, 1000000, bidv, DateTime(2026, 12, 30, 9));
+      }
+
+      test('BIDV: báo 100.000 ngày 25/12, không ghép với 800.000 của ngày 28/12', () {
+        fixture();
+        final p = plan();
+        expect(p.forecast.firstNegative, isNull, reason: 'tổng các ví không âm');
+        expect((p.alert!.kind, p.alert!.wallet, p.alert!.date, p.alert!.amount), (PlanAlertKind.wallet, 'BIDV', DateTime(2026, 12, 25), 100000.0));
+      });
+
+      test('lần đầu và lần thiếu nhiều nhất giữ riêng ngày của mình', () {
+        fixture();
+        expect(check().first, (date: DateTime(2026, 12, 25), amount: 100000.0));
+        expect(check().worst, (date: DateTime(2026, 12, 28), amount: 800000.0));
+        expect(check().deepens, isTrue);
+      });
+
+      test('chỉ thiếu một lần, hoặc các ngày sau thiếu bằng: một cặp, ngày sớm nhất', () {
+        bidv = account('BIDV', 1000000);
+        account('Dự trữ', 3000000);
+        rule('Tiền nhà', TxType.expense, 1100000, bidv, DateTime(2026, 12, 25, 9));
+        expect((check().first, check().deepens), ((date: DateTime(2026, 12, 25), amount: 100000.0), false));
+        rule('Thu', TxType.income, 50000, bidv, DateTime(2026, 12, 27, 9));
+        rule('Chi', TxType.expense, 50000, bidv, DateTime(2026, 12, 29, 9));
+        expect((check().worst, check().deepens), ((date: DateTime(2026, 12, 25), amount: 100000.0), false));
+      });
+
+      test('hết âm rồi âm lại sâu hơn; thu và chi cùng ngày bù nhau', () {
+        bidv = account('BIDV', 1000000);
+        account('Dự trữ', 9000000);
+        rule('A', TxType.expense, 1100000, bidv, DateTime(2026, 12, 25, 9)); // −100.000
+        rule('B', TxType.income, 500000, bidv, DateTime(2026, 12, 26, 9)); // 400.000
+        rule('C', TxType.expense, 2000000, bidv, DateTime(2026, 12, 27, 9)); // cùng ngày với D: không thiếu
+        rule('D', TxType.income, 2000000, bidv, DateTime(2026, 12, 27, 18));
+        rule('E', TxType.expense, 700000, bidv, DateTime(2026, 12, 29, 9)); // −300.000
+        expect(check().first, (date: DateTime(2026, 12, 25), amount: 100000.0));
+        expect(check().worst, (date: DateTime(2026, 12, 29), amount: 300000.0));
+      });
+
+      test('nhiều ví: báo ví thiếu sớm nhất; ví đủ và ví âm sẵn không có cặp nào', () {
+        final late = account('Vietcombank', 100000);
+        fixture();
+        final neg = account('Thẻ', -500000);
+        rule('Điện', TxType.expense, 900000, late, DateTime(2026, 12, 26, 9));
+        rule('Phí', TxType.expense, 10000, neg, DateTime(2026, 12, 24, 20));
+        final p = plan();
+        expect((p.alert!.kind, p.alert!.wallet, p.alert!.amount), (PlanAlertKind.wallet, 'BIDV', 100000.0));
+        expect(p.firstShort!.account.id, bidv);
+        for (final w in p.wallets.where((w) => w.account.name == 'Dự trữ' || w.account.id == neg)) {
+          expect((w.short, w.first, w.worst), (false, null, null));
+        }
+      });
+
+      test('ngày trong tương lai không theo thứ tự nhập', () {
+        bidv = account('BIDV', 1000000);
+        account('Dự trữ', 3000000);
+        rule('Sau', TxType.expense, 700000, bidv, DateTime(2026, 12, 28, 9));
+        rule('Trước', TxType.expense, 1100000, bidv, DateTime(2026, 12, 25, 9));
+        expect((check().first!.date.day, check().worst!.date.day), (25, 28));
+      });
+
+      test('âm tổng và dưới mức giữ lại vẫn đứng trước ví thiếu', () {
+        fixture();
+        config(const PlanConfig(reserve: 3500000, reserveCurrency: 'VND'));
+        expect(plan().alert!.kind, PlanAlertKind.belowReserve);
+        rule('Lớn', TxType.expense, 9000000, bidv, DateTime(2026, 12, 29, 9));
+        expect(plan().alert!.kind, PlanAlertKind.negative);
+      });
+    });
+
     test('Tài khoản âm: thiếu ngay hôm nay; mức chi là 0 và nêu số thiếu', () {
       account('Ví', -200000);
       final p = plan();

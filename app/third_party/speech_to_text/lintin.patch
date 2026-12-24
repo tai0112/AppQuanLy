@@ -1,0 +1,25 @@
+diff -ru a/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt b/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt
+--- a/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt	2026-12-24 19:54:03.181909250 +0700
++++ b/android/src/main/kotlin/com/csdcorp/speech_to_text/SpeechToTextPlugin.kt	2026-12-24 19:54:03.234045665 +0700
+@@ -734,6 +734,8 @@
+     }
+ 
+     override fun onEndOfSpeech() {
++        // LinTin: đã dừng rồi thì không hẹn giờ báo dừng nữa, nếu không hẹn giờ của lượt cũ tắt nhầm lượt mới mở trong lúc chờ.
++        if (isNotListening()) return
+         (previousPauseFor ?: 1000).also {
+             timerTask = object : TimerTask() {
+                 override fun run() {
+diff -ru a/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift b/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift
+--- a/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift	2026-12-24 19:54:03.179011930 +0700
++++ b/darwin/speech_to_text/Sources/speech_to_text/SpeechToTextPlugin.swift	2026-12-24 19:54:03.234585360 +0700
+@@ -696,7 +696,8 @@
+     do {
+       let speechMsg = try jsonEncoder.encode(speechInfo)
+       if let speechStr = String(data: speechMsg, encoding: .utf8) {
+-        os_log("Encoded JSON result: %{PUBLIC}@", log: pluginLog, type: .debug, speechStr)
++        // LinTin: không ghi nội dung nhận diện vào log hệ thống (bản gốc ghi speechStr ở dạng công khai).
++        os_log("Encoded JSON result", log: pluginLog, type: .debug)
+         invokeFlutter(SwiftSpeechToTextCallbackMethods.textRecognition, arguments: speechStr)
+       }
+     } catch {

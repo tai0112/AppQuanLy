@@ -203,11 +203,11 @@ Ba mục này không hiện khi Nhập nhanh đang tắt, tài khoản không c�
 
 - LinTin không tạo tệp âm thanh và không gửi âm thanh hay chữ tới máy chủ LinTin. Chữ được phân tích trên máy.
 - Việc chuyển lời thành chữ do dịch vụ của hệ điều hành làm (Google hoặc hãng máy trên Android, Apple trên iOS) và **có thể qua mạng**. App không hứa dùng được khi mất mạng.
-- LinTin không ghi log hay báo lỗi có nội dung nói. **Ngoại lệ do plugin trên iOS:** speech_to_text ghi JSON kết quả bằng `os_log` mức debug, dạng công khai. Mức này mặc định không lưu lại, chỉ thấy khi nối máy Mac và bật xem log debug. Muốn bỏ hẳn phải giữ một bản plugin đã sửa; chủ dự án quyết định.
+- LinTin không ghi log hay báo lỗi có nội dung nói. Bản gốc của plugin trên iOS ghi kết quả nhận diện vào log hệ thống; app dùng bản sao đã bỏ nội dung đó (VO-04, mục 9).
 
 ### 8.4 Plugin và quyền
 
-- `speech_to_text` **7.5.0**. Kéo theo `speech_to_text_platform_interface` 2.5.0 (cũng dùng trong test) và `speech_to_text_windows` 1.0.1.
+- `speech_to_text` **7.5.0**, từ bản sao có vá ở `app/third_party/speech_to_text` (mục 9). Kéo theo `speech_to_text_platform_interface` 2.5.0 (cũng dùng trong test) và `speech_to_text_windows` 1.0.1.
 - **Android:** `RECORD_AUDIO` (trước đây đã có trong manifest gộp do thư viện máy ảnh, nay khai báo rõ) và truy vấn `android.speech.RecognitionService`. Không có quyền Bluetooth.
 - **iOS:** viết lại `NSMicrophoneUsageDescription`, thêm `NSSpeechRecognitionUsageDescription`.
 - `legal.json` mục 1, 3, 5 đã nói về micro và dịch vụ nhận diện. Trang `privacy.html` dùng chung tệp này.
@@ -229,7 +229,7 @@ Ba mục này không hiện khi Nhập nhanh đang tắt, tài khoản không c�
 ### 8.7 Quay lại
 
 - **Về gõ chữ:** tắt "Nhập bằng giọng nói". Ô gõ hoạt động như 1A.
-- **Rollback:** revert các commit của nhánh. Giao dịch đã lưu không bị ảnh hưởng; bản cũ đọc được nháp mới và bỏ qua các trường thêm (`segment`, `repeatOk`).
+- **Rollback:** revert các commit của nhánh. Giao dịch đã lưu không bị ảnh hưởng; bản cũ đọc được nháp mới và bỏ qua các trường thêm (`segment`, `keptWith`).
 
 ### 8.8 Kết quả kiểm tra (Flutter 3.50.1, Linux)
 
@@ -253,7 +253,7 @@ Giao diện giọng nói đã thử bằng test ở 320 dp, chữ ×2, sáng và
 - [ ] **Google Play, Data safety:** xem lại mục âm thanh và lý do dùng `RECORD_AUDIO`.
 - [ ] **Chính sách quyền riêng tư:** đọc lại nội dung mới trong `legal.json`, đổi ngày `updated`, rồi đưa trang web lên cùng lúc với app.
 - [ ] Ghi chú cho người duyệt: micro chỉ bật khi bấm nút nói trong Nhập nhanh.
-- [ ] Quyết định về log debug của plugin trên iOS (8.3).
+- [ ] Xem log bản Debug và Release trên iPhone thật để xác nhận không còn lời nói (mục 9.4).
 
 ### 8.10 Thử trên máy thật
 
@@ -271,3 +271,86 @@ Giao diện giọng nói đã thử bằng test ở 320 dp, chữ ×2, sáng và
 | Khoá màn hình lúc đang nghe | Chưa chạy | Chưa chạy |
 | Giọng nói Google đặt sang tiếng khác tiếng Việt | Chưa chạy | Không áp dụng |
 | Bấm Dừng ngay sau khi nói: có bản cuối hay chỉ "Dùng đoạn này" | Chưa chạy | Chưa chạy |
+
+## 9. Sửa sau rà soát 986fdde: VO-01 đến VO-04, 24/12/2026
+
+Bốn lỗi của phần giọng nói đã sửa trong app. **Chưa thử trên điện thoại nào.** Hai lỗi của Tổng quan (TQ-01, TQ-02) nằm ở `docs/home-plan/HANDOVER.md` mục 9. Không đổi máy chủ, số phiên bản hay cấu hình cửa hàng.
+
+| Mã | Nguyên nhân | Cách sửa |
+|---|---|---|
+| VO-01 · P1 | Mở lượt nói mới xóa luôn đoạn đang chờ quyết định | Còn đoạn chờ thì không mở lượt mới, từ bất kỳ nút hay màn nào. Nút micro khóa, "Thử lại" ẩn |
+| VO-02 · P2 | "Giữ cả hai" là một cờ trên dòng, còn hiệu lực cả khi dòng đã sửa | Xác nhận gắn với đúng cặp dòng và đúng dữ liệu lúc bấm |
+| VO-03 · P2 | Sự kiện của plugin không kèm mã phiên; lượt mới chỉ chờ theo thời gian cố định | Lượt mới chờ tín hiệu kết thúc của lượt cũ; sự kiện tới trước khi lượt mới mở micro bị chặn |
+| VO-04 · P2 | Plugin trên iOS ghi kết quả nhận diện vào log hệ thống, dạng công khai | Dùng bản sao plugin đã bỏ nội dung khỏi dòng log |
+
+### 9.1 Thay đổi người dùng thấy
+
+- Còn đoạn chờ thì phải chọn "Dùng đoạn này" / "Nối thêm" hoặc "Bỏ qua" rồi mới nói tiếp. Không nối được thì app nêu lý do và có thêm nút **Thử nối lại**, ví dụ sau khi bỏ bớt dòng ở nháp đã đủ 20 khoản.
+- Ba khoản giống nhau trở lên: cảnh báo nêu số khoản, nút đổi thành **Giữ tất cả**.
+- Hai chuyển khoản tới hai ví khác nhau không còn bị báo giống nhau.
+- Nháp lưu từ bản cũ không ghi đã giữ cặp nào, nên khoản còn giống nhau sẽ được hỏi lại một lần.
+
+### 9.2 VO-03: phần đã bảo đảm và phần chưa
+
+Test chạy plugin thật trên một phần máy giả, phát sự kiện theo thứ tự đọc được trong mã Swift và Kotlin 7.5.0.
+
+- **Đã bảo đảm trong test:** sự kiện trễ của lượt A tới trước khi micro của B mở thì B không nhận. Báo "đã hủy" trễ của A không tắt micro của B. Bản cuối trễ của A không vào B nếu B chưa nghe được chữ nào. Lỗi thật của B vẫn hiện đúng lý do.
+- **Chưa bảo đảm được:** A im quá 2 giây rồi mới gửi "ngừng nghe" hoặc lỗi trong lúc B đang nghe. Plugin không cho biết sự kiện thuộc lượt nào, nên B có thể kết thúc sớm hoặc hiện lỗi của A. Tương tự, nếu B đã nghe được vài chữ thì bản cuối trễ của A vẫn có thể vào nháp của B. Không có gì được ghi sổ khi chưa bấm Lưu.
+- Trên iOS, bấm nói lại ngay sau khi hủy có thể chờ tới khoảng 2 giây nếu máy không báo đã đóng lượt cũ.
+- Muốn bảo đảm hoàn toàn thì phải so tác vụ nhận diện ngay trong mã Swift và Kotlin của plugin, và cần máy Mac để dựng và thử.
+
+### 9.3 Bản sao plugin
+
+`app/third_party/speech_to_text` là bản 7.5.0 trên pub.dev cộng hai chỗ vá; nguồn, mã sha256, bản vá và cách bỏ nằm trong `LINTIN_PATCH.txt`. App trỏ tới bản sao qua `dependency_overrides` nên CI dựng ra cùng mã, không phụ thuộc bộ nhớ đệm của máy.
+
+1. **iOS:** dòng log kết quả không còn mang nội dung. Bản 7.6.0-beta.4 và nhánh chính của tác giả vẫn ghi nội dung, nên nâng phiên bản chưa giải quyết được.
+2. **Android:** đã dừng nghe thì không hẹn giờ báo "ngừng nghe" nữa. Ở bản gốc, hẹn giờ của lượt cũ có thể đánh dấu lượt mới là đã dừng trong khi máy vẫn nghe.
+
+Phần Kotlin đã biên dịch được (`:speech_to_text:compileReleaseKotlin`). **Phần Swift chưa biên dịch**, vì máy làm việc không có macOS.
+
+### 9.4 Kết quả kiểm tra (Flutter 3.50.1, Linux)
+
+"Trước" là mã 986fdde chạy cùng ngày trên bản sao riêng.
+
+| Lệnh | Trước | Sau |
+|---|---|---|
+| `flutter analyze` | 83 mục, 0 lỗi | 83 mục, 0 lỗi |
+| `quick_entry_voice_test` | 56 đạt | 82 đạt |
+| `quick_entry_voice_ui_test` | 17 đạt | 21 đạt |
+| `quick_entry_save_test` | 45 đạt | 45 đạt |
+| `flutter build web --release` | Không chạy | Đạt |
+| `flutter test` cả bộ, chia ba phần | 2.242 đạt, 6 bỏ qua, 0 hỏng | 2.308 đạt, 6 bỏ qua, 0 hỏng |
+
+Các ca mới chạy trên mã cũ:
+
+| Mã | Mã cũ | Sau khi sửa |
+|---|---|---|
+| VO-01 | 5 ca trạng thái và 4 ca giao diện hỏng | 14 ca trạng thái, 4 ca giao diện đạt |
+| VO-02 | 8 trên 11 ca hỏng | 12 ca đạt |
+| VO-03 (`speech_engine_sessions_test`) | 14 trên 21 ca hỏng | 21 ca đạt |
+| VO-04 (`speech_plugin_patch_test`) | 3 trên 4 ca hỏng với plugin gốc | 4 ca đạt |
+
+Một ca cũ phải sửa: "quá 20 khoản hoặc quá dài" từng mở lượt nói thứ hai khi còn đoạn chờ, nay phải bỏ đoạn đó trước, đúng theo VO-01.
+
+VO-04 mới kiểm trên mã nguồn. Chưa xem được log của bản Debug hay Release nào.
+
+### 9.5 Thử trên máy thật
+
+| Ca thử | Galaxy A11 | iPhone |
+|---|---|---|
+| Nói dở rồi mất mạng, bấm micro nhiều lần: đoạn cũ còn, micro không mở lại | Chưa chạy | Chưa chạy |
+| Hủy rồi nói lại ngay, 10 lần: lượt sau không nhận chữ hay lỗi của lượt trước | Chưa chạy | Chưa chạy |
+| Dừng rồi "Nói thêm" ngay, im khoảng 5 giây rồi mới nói: vẫn đang nghe | Chưa chạy | Chưa chạy |
+| Hủy lúc đang nghe: dấu hiệu micro của hệ điều hành tắt | Chưa chạy | Chưa chạy |
+| Khóa màn hình, cuộc gọi đến lúc đang nghe | Chưa chạy | Chưa chạy |
+| Nói ở tài khoản A, đăng xuất ngay, vào B và nói: B không thấy câu của A | Chưa chạy | Chưa chạy |
+| Dựng được bản iOS với plugin đã vá | Không áp dụng | Chưa chạy |
+| Console trên Mac, bật Include Debug Messages, lọc `com.csdcorp.speechToText`: nói "thử LINTIN bảy bảy" với bản Debug và Release, không thấy câu đó | Không áp dụng | Chưa chạy |
+
+### 9.6 Tắt hoặc quay lại
+
+- **Tắt nhanh:** Cài đặt → Giao dịch → tắt "Nhập bằng giọng nói". Gõ chữ và nháp không bị ảnh hưởng.
+- **Bỏ riêng bản vá plugin:** làm theo cuối tệp `LINTIN_PATCH.txt`. Khi đó log iOS lại có lời nói.
+- **Quay lại cả đợt:** revert thay đổi này. Bản cũ vẫn đọc được nháp mới.
+
+**Tệp sửa:** `voice_input`, `speech_engine_device`, `quick_entry_controller`, `entry_draft` trong `app/lib/data/quick_entry/`; `features/quick_entry.dart`, `features/quick_entry_voice.dart`; `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`. **Tệp mới:** `app/third_party/speech_to_text/`, `test/speech_engine_sessions_test.dart`, `test/speech_plugin_patch_test.dart`.

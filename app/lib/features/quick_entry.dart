@@ -191,6 +191,16 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   /// Bắt đầu một lượt nói. Lần đầu giải thích trước khi hệ điều hành xin quyền.
   Future<void> _speak() async {
     if (_voice.busy || c.saving || _closing || !_voiceOn || !c.sessionValid) return;
+    if (_voice.undecided) {
+      showToast(
+        context,
+        _voice.isFor(_voiceTarget)
+            ? 'Chọn dùng hoặc bỏ đoạn vừa nói trước khi nói tiếp'
+            : 'Màn Nhập nhanh trước còn đoạn nói chưa quyết định — quay lại chọn dùng hoặc bỏ',
+        error: true,
+      );
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     if (!c.repo.voiceIntroSeen) {
       if (!await showVoiceIntro(context) || !mounted) return;
@@ -515,7 +525,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                         IconButton.filledTonal(
                           key: const ValueKey('quick-mic'),
                           tooltip: hasLines ? 'Nói thêm' : 'Nói để nhập',
-                          onPressed: c.saving || _closing ? null : _speak,
+                          onPressed: c.saving || _closing || (_voicePending && _voice.undecided) ? null : _speak,
                           icon: const Icon(Icons.mic_rounded),
                         ),
                     ],
@@ -567,7 +577,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                       f: f,
                       problems: issues[l.id] ?? const {},
                       duplicate: c.duplicateOf(l, f: f),
-                      repeat: c.repeatOf(l),
+                      repeats: c.repeatsOf(l),
                       syncState: l.status == DraftStatus.saved
                           ? txnSyncState(_store, l.id, loggedIn: ref.read(sessionProvider).isLoggedIn, deleted: gone)
                           : null,
@@ -802,7 +812,7 @@ class _LineCard extends StatelessWidget {
     required this.f,
     required this.problems,
     required this.duplicate,
-    required this.repeat,
+    required this.repeats,
     required this.syncState,
     required this.c,
     required this.onOpen,
@@ -818,7 +828,7 @@ class _LineCard extends StatelessWidget {
   final Txn? duplicate;
 
   /// Dòng khác trong nháp giống dòng này (nói lặp lại).
-  final DraftLine? repeat;
+  final List<DraftLine> repeats;
   final TxnSyncState? syncState;
   final QuickEntryController c;
   final VoidCallback onOpen, onAccount, onToAccount, onCategory, onDate;
@@ -925,7 +935,7 @@ class _LineCard extends StatelessWidget {
                   if (l.status == DraftStatus.failed) _reason(context, 'Chưa lưu được, thử lại'),
                   for (final p in problems.entries) _problem(context, p.key, p.value),
                   if (duplicate case final d?) _duplicate(context, d),
-                  if (repeat case final r?) _repeated(context, r),
+                  if (repeats.isNotEmpty) _repeated(context),
                 ],
               ),
             ),
@@ -1008,11 +1018,18 @@ class _LineCard extends StatelessWidget {
     ],
   );
 
-  Widget _repeated(BuildContext context, DraftLine r) =>
-      _warning(context, 'repeat-${line.id}', 'Giống “${r.note.isEmpty ? 'một khoản' : r.note}” đã có trong bản nháp này, cùng số tiền, ví và ngày.', [
+  Widget _repeated(BuildContext context) {
+    final note = repeats.first.note, more = repeats.length - 1;
+    return _warning(
+      context,
+      'repeat-${line.id}',
+      'Giống “${note.isEmpty ? 'một khoản' : note}”${more > 0 ? ' và $more khoản khác' : ''} đã có trong bản nháp này, cùng số tiền, ví và ngày.',
+      [
         TextButton(onPressed: () => c.removeLine(line), child: const Text('Bỏ dòng này')),
-        TextButton(onPressed: () => c.keepRepeat(line), child: const Text('Giữ cả hai')),
-      ]);
+        TextButton(onPressed: () => c.keepRepeat(line), child: Text(more > 0 ? 'Giữ tất cả' : 'Giữ cả hai')),
+      ],
+    );
+  }
 
   Widget _warning(BuildContext context, String key, String text, List<Widget> actions) {
     final scheme = Theme.of(context).colorScheme;

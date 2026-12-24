@@ -423,7 +423,7 @@ class QuickEntryController extends ChangeNotifier {
     final cut = roundTo(part, dec);
     final rest = roundTo(total - cut, dec);
     if (cut <= 0 || rest <= 0) return null;
-    final n = DraftLine.fromJson({...l.toJson(), 'id': newId(), 'source': EntrySource.manual.name, 'sourceKey': ''})..amount = cut;
+    final n = DraftLine.fromJson({...l.toJson(), 'id': newId(), 'source': EntrySource.manual.name, 'sourceKey': '', 'keptWith': null})..amount = cut;
     n.edited.add(DraftField.amount);
     l
       ..amount = rest
@@ -506,21 +506,40 @@ class QuickEntryController extends ChangeNotifier {
     return null;
   }
 
-  /// Dòng khác trong nháp giống dòng giọng nói này: cùng loại, số tiền, ví, ngày và nội dung, từ câu gõ hoặc lượt nói KHÁC.
-  /// Hai khoản giống nhau trong cùng một câu nói là chủ ý. Chỉ cảnh báo.
-  DraftLine? repeatOf(DraftLine l) {
-    if (l.source != EntrySource.voice || l.status.locked || l.repeatOk || l.amount == null) return null;
-    final key = ruleKey(l.note);
-    for (final x in lines) {
-      if (identical(x, l)) break; // chỉ dòng đứng trước: không cảnh báo cả hai phía
-      if (x.segment == l.segment || x.type != l.type || x.amount != l.amount || x.currency != l.currency) continue;
-      if (x.accountId != l.accountId || dateOnly(x.at) != dateOnly(l.at) || ruleKey(x.note) != key) continue;
-      return x;
-    }
-    return null;
+  /// Dữ liệu dùng để so hai dòng trong nháp: loại, số tiền, ví (chuyển khoản: cả ví nhận), ngày và nội dung.
+  static String _look(DraftLine l) {
+    final d = l.at;
+    return [
+      l.type,
+      l.amount,
+      l.currency,
+      l.accountId,
+      if (l.type == TxType.transfer) l.toAccountId,
+      '${d.year}-${d.month}-${d.day}',
+      ruleKey(l.note),
+    ].join('|');
   }
 
-  void keepRepeat(DraftLine l) => _edit(l, () => l.repeatOk = true);
+  /// Các dòng khác trong nháp giống dòng giọng nói này, từ câu gõ hoặc lượt nói KHÁC, trừ cặp đã chọn giữ mà dữ liệu chưa đổi.
+  /// Hai khoản giống nhau trong cùng một câu nói là chủ ý. Chỉ cảnh báo.
+  List<DraftLine> repeatsOf(DraftLine l) {
+    if (l.source != EntrySource.voice || l.status.locked || l.amount == null) return const [];
+    final look = _look(l);
+    return [
+      for (final x in lines.takeWhile((x) => !identical(x, l))) // chỉ dòng đứng trước: không cảnh báo cả hai phía
+        if (x.segment != l.segment && _look(x) == look && l.keptWith[x.id] != look && x.keptWith[l.id] != look) x,
+    ];
+  }
+
+  DraftLine? repeatOf(DraftLine l) => repeatsOf(l).firstOrNull;
+
+  /// Giữ [l] cùng mọi dòng đang được cảnh báo là giống nó.
+  void keepRepeat(DraftLine l) => _edit(l, () {
+    final look = _look(l);
+    for (final x in repeatsOf(l)) {
+      l.keptWith[x.id] = look;
+    }
+  });
 
   /// Dòng đang chọn còn phải ghi (không tính dòng đã xong hay đang chờ xác nhận — không ghi chồng).
   Iterable<DraftLine> get selected => lines.where((l) => l.selected && !l.status.locked);

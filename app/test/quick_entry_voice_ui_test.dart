@@ -323,6 +323,86 @@ void main() {
     await settle(t, 80);
   });
 
+  testWidgets('còn đoạn chờ (lỗi mạng kèm bản tạm): nút micro khóa, không có "Thử lại"; dùng một lần rồi nói tiếp', (t) async {
+    await open(t, size: const Size(360, 900));
+    await tap(t, micBtn);
+    mic.last
+      ..onPartial('ăn phở ba mươi nghìn')
+      ..onError(VoiceIssue.network);
+    await settle(t);
+    expect(find.text(VoiceIssue.network.title), findsOneWidget);
+    expect(k('voice-retry'), findsNothing);
+    expect(find.text('Dùng đoạn này'), findsOneWidget);
+    expect(find.text('Bỏ qua'), findsOneWidget);
+    for (var i = 0; i < 4; i++) {
+      await t.tap(micBtn, warnIfMissed: false);
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await settle(t);
+    expect(mic.starts, 1);
+    expect(find.textContaining('ăn phở ba mươi nghìn'), findsOneWidget);
+    await tap(t, k('voice-use'));
+    expect(draft().lines.map((l) => l.amount), [30000]);
+    expect(txns(), isEmpty);
+    await tap(t, micBtn);
+    expect(mic.starts, 2);
+    await tap(t, k('voice-cancel'));
+  });
+
+  testWidgets('sửa nháp trong lúc nói: "Nối thêm" hoặc "Bỏ qua"; bỏ qua giữ nguyên nháp và mở lại micro', (t) async {
+    await open(t, size: const Size(360, 900));
+    await type(t, 'cà phê 20k');
+    await tap(t, micBtn);
+    await type(t, 'cà phê 25k');
+    mic.last.onFinal('ăn phở ba mươi nghìn');
+    await settle(t);
+    expect(find.text('Nối thêm'), findsOneWidget);
+    await t.tap(micBtn, warnIfMissed: false);
+    await settle(t);
+    expect((mic.starts, voice().offer?.text), (1, 'ăn phở ba mươi nghìn'));
+    await tap(t, find.text('Bỏ qua'));
+    expect(draft().lines.map((l) => l.amount), [25000]);
+    await tap(t, micBtn);
+    expect(mic.starts, 2);
+    await tap(t, k('voice-cancel'));
+  });
+
+  testWidgets('không nối được: nêu lý do, bỏ bớt dòng rồi "Thử nối lại" thì vào nháp', (t) async {
+    await open(t, size: const Size(360, 900));
+    await type(t, [for (var i = 1; i <= 20; i++) 'món$i ${i}0k'].join(', '));
+    await tap(t, micBtn);
+    mic.last.onFinal('ăn phở ba mươi nghìn');
+    await settle(t);
+    expect(find.textContaining('tối đa 20 khoản'), findsOneWidget);
+    expect(find.text('Bỏ qua'), findsOneWidget);
+    await tap(t, find.text('Thử nối lại'));
+    expect((voice().offer?.text, draft().lines.length), ('ăn phở ba mươi nghìn', 20));
+    final page = t.state(find.byType(QuickEntryPage)) as dynamic;
+    page.c.removeLine(page.c.lines.last);
+    await settle(t);
+    await tap(t, find.text('Thử nối lại'));
+    expect((voice().offer, draft().lines.last.amount), (null, 30000));
+    expect((mic.starts, txns().length), (1, 0));
+    await settle(t, 80);
+  });
+
+  testWidgets('lối tắt micro mở thêm một màn khi màn dưới còn đoạn chờ: không nghe, đoạn cũ còn khi quay lại', (t) async {
+    final r = await open(t, size: const Size(360, 900));
+    await tap(t, micBtn);
+    mic.last
+      ..onPartial('ăn phở ba mươi nghìn')
+      ..onError(VoiceIssue.network);
+    await settle(t);
+    unawaited(r.push('/tx/quick', extra: {'voice': true}));
+    await settle(t);
+    expect(mic.starts, 1);
+    expect(find.textContaining('chưa quyết định'), findsOneWidget);
+    r.pop();
+    await settle(t, 80);
+    expect(k('voice-use'), findsOneWidget);
+    expect(voice().offer?.text, 'ăn phở ba mươi nghìn');
+  });
+
   testWidgets('đang nghe mà rời màn: hủy, quay lại không tự nghe', (t) async {
     final r = await open(t);
     await tap(t, micBtn);

@@ -324,19 +324,25 @@ class DailySpend {
   }
 }
 
+/// Mức thiếu [amount] vào cuối ngày [date].
+typedef WalletShort = ({DateTime date, double amount});
+
 /// Kiểm tra một ví có đủ tiền cho các khoản đã gắn với chính ví đó (không tính chi linh hoạt, không tự chuyển tiền).
 class WalletCheck {
-  const WalletCheck({required this.account, required this.balance, required this.outflow, this.date, this.shortfall = 0});
+  const WalletCheck({required this.account, required this.balance, required this.outflow, this.first, this.worst});
   final Account account;
 
   /// Số dư (tiền chính); null = thiếu tỷ giá.
   final double? balance;
   final double outflow;
 
-  /// Ngày đầu tiên ví thiếu tiền trả khoản đã gắn.
-  final DateTime? date;
-  final double shortfall;
-  bool get short => shortfall > 0;
+  /// Lần đầu ví thiếu tiền trả khoản đã gắn, và lần thiếu nhiều nhất (cùng mức thì ngày sớm nhất). Số dư cuối ngày; null = không thiếu.
+  /// Luôn hiện ngày và số tiền của CÙNG một cặp.
+  final WalletShort? first, worst;
+  bool get short => first != null;
+
+  /// Sau lần đầu còn thiếu nhiều hơn → đáng nêu thêm [worst].
+  bool get deepens => first != worst;
 }
 
 enum PlanAlertKind { incomplete, negative, belowReserve, wallet }
@@ -451,15 +457,19 @@ class HomePlan {
     );
   }
 
-  /// Khoản trong [days] ngày tới (1 = hôm nay), khoản quá hạn đứng trước.
-  List<ForecastItem> upcoming([int? days]) {
-    final list = engine.scheduled(accounts, _add(today, days ?? config.upcomingDays), assume: assume).items;
-    return list..sort((a, b) {
+  /// Khoản trong [days] ngày tới (1 = hôm nay; tới trước đầu ngày thứ [days] tính từ hôm nay), khoản quá hạn đứng trước.
+  /// `missing` = mã tiền của các khoản trong CÙNG khung đó bị bỏ ra vì thiếu tỷ giá → danh sách chưa đầy đủ.
+  ({List<ForecastItem> items, Set<String> missing}) dueWithin([int? days]) {
+    final due = engine.scheduled(accounts, _add(today, days ?? config.upcomingDays), assume: assume);
+    due.items.sort((a, b) {
       if (a.overdue != b.overdue) return a.overdue ? -1 : 1;
       final c = (a.dueDate ?? a.date).compareTo(b.dueDate ?? b.date);
       return c != 0 ? c : a.amount.compareTo(b.amount);
     });
+    return due;
   }
+
+  List<ForecastItem> upcoming([int? days]) => dueWithin(days).items;
 
   /// Khoản trong kỳ chưa biết ví trả.
   List<ForecastItem> get unlinked => [
@@ -481,18 +491,30 @@ class HomePlan {
     final out = items.where((i) => i.amount < 0).fold(0.0, (s, i) => s - i.amount);
     // Ví đang âm sẵn (thẻ tín dụng…) không phải "thiếu tiền trả" do lịch → không cảnh báo
     if (bal == null || bal < 0 || out == 0) return WalletCheck(account: a, balance: bal, outflow: out);
-    final byDay = <DateTime, double>{};
+    // Đã sắp theo ngày; thu và chi cùng ngày bù nhau vì chưa biết thứ tự trong ngày
+    final byDay = <DateTime, int>{};
     for (final i in items) {
-      byDay[i.date] = (byDay[i.date] ?? 0) + i.amount;
+      byDay[i.date] = (byDay[i.date] ?? 0) + _units(i.amount);
     }
-    var run = bal, min = 0.0;
-    DateTime? date;
+    var run = _units(bal), min = 0;
+    WalletShort? first, worst;
     for (final e in byDay.entries) {
       run += e.value;
-      if (_units(run) < 0) date ??= e.key;
-      min = math.min(min, run);
+      if (run >= min) continue;
+      min = run;
+      worst = (date: e.key, amount: _money(-run));
+      first ??= worst;
     }
-    return WalletCheck(account: a, balance: bal, outflow: out, date: date, shortfall: date == null ? 0 : -min);
+    return WalletCheck(account: a, balance: bal, outflow: out, first: first, worst: worst);
+  }
+
+  /// Ví thiếu tiền sớm nhất (cùng ngày: theo thứ tự ví).
+  WalletCheck? get firstShort {
+    WalletCheck? m;
+    for (final w in wallets) {
+      if (w.short && (m == null || w.first!.date.isBefore(m.first!.date))) m = w;
+    }
+    return m;
   }
 
   /// Cảnh báo quan trọng nhất: thiếu dữ liệu → âm tiền → dưới mức giữ lại → ví trả tiền thiếu. null = không có gì cần báo.
@@ -527,8 +549,8 @@ class HomePlan {
       final low = forecast.points.where((p) => _units(p.base) < _units(r)).firstOrNull;
       if (low != null) return from(PlanAlertKind.belowReserve, low, r);
     }
-    final w = (wallets.where((w) => w.short).toList()..sort((a, b) => a.date!.compareTo(b.date!))).firstOrNull;
-    return w == null ? null : PlanAlert(PlanAlertKind.wallet, date: w.date, amount: w.shortfall, wallet: w.account.name);
+    final w = firstShort;
+    return w == null ? null : PlanAlert(PlanAlertKind.wallet, date: w.first!.date, amount: w.first!.amount, wallet: w.account.name);
   }
 
   /// Số dư cuối ngày THỰC TẾ của tối đa [days] ngày trước hôm nay, suy ngược từ bút toán đã ghi. Chỉ bắt đầu từ ngày có
