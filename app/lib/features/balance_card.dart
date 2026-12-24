@@ -9,11 +9,13 @@ import '../core/ui.dart';
 import '../data/balance_overview.dart';
 import '../data/banner_style.dart';
 import '../data/gold_holdings.dart';
+import '../data/home_plan.dart';
 import '../data/logic.dart';
 import '../data/net_worth.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import 'banner_settings.dart';
+import 'home_plan.dart';
 import 'net_worth_gold.dart';
 import 'registry.dart';
 
@@ -47,6 +49,7 @@ class BalanceOverviewCard extends StatefulWidget {
     this.compact = true,
     this.interactive = true,
     this.onCustomize,
+    this.plan,
   });
 
   final Finance f;
@@ -59,6 +62,9 @@ class BalanceOverviewCard extends StatefulWidget {
   /// false = xem trước: không điều hướng (vẫn mở / thu được từng dòng để xem thử).
   final bool interactive;
   final VoidCallback? onCustomize;
+
+  /// Dự báo dùng chung của Tổng quan; null = không có quyền / không dòng dự báo nào bật.
+  final HomePlan? plan;
 
   @override
   State<BalanceOverviewCard> createState() => _BalanceOverviewCardState();
@@ -440,7 +446,7 @@ class _BalanceOverviewCardState extends State<BalanceOverviewCard> {
                       Expanded(
                         child: Text(heroIsNet ? 'Số dư tài khoản' : 'Tài sản ròng', style: TextStyle(color: fg, fontSize: 13.5)),
                       ),
-                      Flexible(
+                      Expanded(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerRight,
@@ -455,6 +461,8 @@ class _BalanceOverviewCardState extends State<BalanceOverviewCard> {
                 ),
               ),
             ),
+          if (o.anyForecast && p.cash && p.monthly && widget.plan != null)
+            BalanceForecastRows(plan: widget.plan!, options: o, hide: widget.hide, banner: b, interactive: widget.interactive, compact: widget.compact),
           if (anyLine) Divider(color: muted.withValues(alpha: 0.35), height: 18),
           if (showLend)
             line(
@@ -691,6 +699,7 @@ class _BalanceCardSettingsState extends ConsumerState<_BalanceCardSettings> {
     final perms = BalanceCardPerms.of(session);
     final banner = bannerTokensOf(ref, context);
     final scheme = Theme.of(context).colorScheme;
+    final planOk = perms.cash && perms.monthly;
     final hasGold = !BalanceOverview.of(f).gold.isEmpty;
 
     Widget sw(String title, bool value, ValueChanged<bool> onChanged, {String? subtitle, bool enabled = true}) => SwitchListTile(
@@ -725,7 +734,15 @@ class _BalanceCardSettingsState extends ConsumerState<_BalanceCardSettings> {
         const SizedBox(height: 8),
         Text('Xem trước', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5)),
         const SizedBox(height: 6),
-        BalanceOverviewCard(f: f, options: _o, hide: _hide, banner: banner, perms: perms, interactive: false),
+        BalanceOverviewCard(
+          f: f,
+          options: _o,
+          hide: _hide,
+          banner: banner,
+          perms: perms,
+          interactive: false,
+          plan: _o.anyForecast ? ref.watch(homePlanProvider) : null,
+        ),
         const SizedBox(height: 16),
         Text('Số tiền hiển thị lớn', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5)),
         const SizedBox(height: 6),
@@ -751,6 +768,28 @@ class _BalanceCardSettingsState extends ConsumerState<_BalanceCardSettings> {
         ),
         sw('Lãi/lỗ ước tính dưới dòng vàng', _o.goldPnl, (v) => _o = _o.copyWith(goldPnl: v), enabled: perms.gold && _o.gold),
         sw('Thu và chi tháng này', _o.monthly, (v) => _o = _o.copyWith(monthly: v), enabled: perms.monthly),
+        Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 2),
+          child: Text('Dự báo số dư tài khoản', style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5)),
+        ),
+        sw(
+          'Số dư dự kiến',
+          _o.forecast,
+          (v) => _o = _o.copyWith(forecast: v),
+          subtitle: 'Tới mốc bạn chọn, mặc định cuối kỳ.',
+          enabled: planOk,
+        ),
+        sw('Chênh lệch so với hôm nay', _o.forecastDelta, (v) => _o = _o.copyWith(forecastDelta: v), enabled: planOk),
+        sw('Ngày số dư thấp nhất', _o.forecastLow, (v) => _o = _o.copyWith(forecastLow: v), enabled: planOk),
+        sw('Biểu đồ thu nhỏ', _o.forecastChart, (v) => _o = _o.copyWith(forecastChart: v), enabled: planOk),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.event_available_outlined),
+          title: const Text('Mốc, ví và giả định'),
+          subtitle: const Text('Dùng chung cho dự báo, mức chi hôm nay và khoản sắp tới'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: planOk ? () => showPlanSettings(context) : null,
+        ),
         sw('Mở sẵn phần giải thích', _o.openExplain, (v) => _o = _o.copyWith(openExplain: v)),
         sw('Ẩn toàn bộ số tiền', _hide, (v) => _hide = v),
         sw('Hiện khối "Tài sản ròng" riêng', _showNetBlock, (v) => _showNetBlock = v, subtitle: 'Ẩn khối riêng vẫn giữ dòng tài sản ròng trên thẻ.'),

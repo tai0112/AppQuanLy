@@ -17,6 +17,10 @@ class BalanceCardOptions {
     this.goldPnl = false,
     this.monthly = true,
     this.openExplain = false,
+    this.forecast = false,
+    this.forecastDelta = false,
+    this.forecastLow = false,
+    this.forecastChart = false,
   });
 
   static const heroCash = 'cash', heroNet = 'net';
@@ -30,6 +34,10 @@ class BalanceCardOptions {
 
   /// Mở sẵn "Cách tính tài sản ròng".
   final bool openExplain;
+
+  /// Dự báo số dư tài khoản (V1): bốn dòng bật tắt độc lập, mặc định tắt để cập nhật app không tự đổi thẻ của người dùng.
+  final bool forecast, forecastDelta, forecastLow, forecastChart;
+  bool get anyForecast => forecast || forecastDelta || forecastLow || forecastChart;
 
   static const defaults = BalanceCardOptions();
 
@@ -46,6 +54,10 @@ class BalanceCardOptions {
       goldPnl: b('goldPnl', defaults.goldPnl),
       monthly: b('monthly', defaults.monthly),
       openExplain: b('openExplain', defaults.openExplain),
+      forecast: b('forecast', defaults.forecast),
+      forecastDelta: b('forecastDelta', defaults.forecastDelta),
+      forecastLow: b('forecastLow', defaults.forecastLow),
+      forecastChart: b('forecastChart', defaults.forecastChart),
     );
   }
 
@@ -59,20 +71,41 @@ class BalanceCardOptions {
     'goldPnl': goldPnl,
     'monthly': monthly,
     'openExplain': openExplain,
+    'forecast': forecast,
+    'forecastDelta': forecastDelta,
+    'forecastLow': forecastLow,
+    'forecastChart': forecastChart,
   };
 
-  BalanceCardOptions copyWith({String? hero, bool? showBoth, bool? lend, bool? owe, bool? jar, bool? gold, bool? goldPnl, bool? monthly, bool? openExplain}) =>
-      BalanceCardOptions(
-        hero: hero ?? this.hero,
-        showBoth: showBoth ?? this.showBoth,
-        lend: lend ?? this.lend,
-        owe: owe ?? this.owe,
-        jar: jar ?? this.jar,
-        gold: gold ?? this.gold,
-        goldPnl: goldPnl ?? this.goldPnl,
-        monthly: monthly ?? this.monthly,
-        openExplain: openExplain ?? this.openExplain,
-      );
+  BalanceCardOptions copyWith({
+    String? hero,
+    bool? showBoth,
+    bool? lend,
+    bool? owe,
+    bool? jar,
+    bool? gold,
+    bool? goldPnl,
+    bool? monthly,
+    bool? openExplain,
+    bool? forecast,
+    bool? forecastDelta,
+    bool? forecastLow,
+    bool? forecastChart,
+  }) => BalanceCardOptions(
+    hero: hero ?? this.hero,
+    showBoth: showBoth ?? this.showBoth,
+    lend: lend ?? this.lend,
+    owe: owe ?? this.owe,
+    jar: jar ?? this.jar,
+    gold: gold ?? this.gold,
+    goldPnl: goldPnl ?? this.goldPnl,
+    monthly: monthly ?? this.monthly,
+    openExplain: openExplain ?? this.openExplain,
+    forecast: forecast ?? this.forecast,
+    forecastDelta: forecastDelta ?? this.forecastDelta,
+    forecastLow: forecastLow ?? this.forecastLow,
+    forecastChart: forecastChart ?? this.forecastChart,
+  );
 
   @override
   bool operator ==(Object other) => other is BalanceCardOptions && other.toJson().toString() == toJson().toString();

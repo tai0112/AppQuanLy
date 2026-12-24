@@ -546,7 +546,8 @@ void main() {
         'order': ['recent', 'utilities', 'balance', 'quick'],
         'hidden': <String>[],
       });
-      expect(old.order.take(5).toList(), ['recent', 'utilities', 'weather', 'balance', 'quick']);
+      expect(old.order.where(const {'recent', 'utilities', 'weather', 'balance', 'quick'}.contains).toList(), ['recent', 'utilities', 'weather', 'balance', 'quick']);
+      expect(old.hidden, containsAll(['alert', 'spendtoday', 'upcoming']), reason: 'khối mới không tự hiện');
       expect(old.hidden, contains('weather'));
       final on = old.copyWith(hidden: {...old.hidden}..remove('weather'));
       expect(HomeLayout.fromJson(on.toJson()).hidden, isNot(contains('weather')));

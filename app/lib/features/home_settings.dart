@@ -5,7 +5,9 @@ import '../core/ui.dart';
 import '../providers.dart';
 import 'registry.dart';
 import '../data/local_store.dart' show E;
+import 'balance_card.dart' show showBalanceCardSettings;
 import 'home.dart';
+import 'home_plan.dart' show showPlanSettings;
 import 'home_style_view.dart';
 import 'banner_settings.dart';
 import 'market.dart' show marketHomeAvailable, marketProvider;
@@ -29,7 +31,15 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
     ('Cuộc sống', Icons.calendar_today_outlined, ['today', 'quick', 'utilities', 'love', 'balance']),
     ('Cặp đôi', Icons.favorite_border_rounded, ['love', 'today', 'utilities', 'quick']),
   ];
+  /// Mẫu có dự báo: bật thêm bốn dòng dự báo trên thẻ số dư. Chỉ vào bản nháp, bấm Lưu mới áp dụng.
+  static const smartPreset = ('Tài chính thông minh', Icons.insights_rounded, [
+    'balance', 'alert', 'quick', 'entry', 'spendtoday', 'upcoming', 'budgets', 'chart', 'recent', 'utilities',
+  ]);
   static const icons = <String, IconData>{
+    'alert': Icons.warning_amber_rounded,
+    'spendtoday': Icons.today_rounded,
+    'upcoming': Icons.upcoming_outlined,
+    'entry': Icons.edit_note_rounded,
     'balance': Icons.account_balance_wallet_outlined,
     'quick': Icons.bolt_rounded,
     'utilities': Icons.grid_view_rounded,
@@ -72,6 +82,29 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
     hidden: HomeLayout.labels.keys.where((id) => !visible.contains(id)).toSet(),
   );
 
+  void smart() {
+    preset(smartPreset.$3);
+    setState(() => layout = layout.copyWith(
+      balanceCard: layout.balanceCard.copyWith(forecast: true, forecastDelta: true, forecastLow: true, forecastChart: true),
+    ));
+  }
+
+  /// Bảng tuỳ chỉnh thẻ số dư tự lưu → nhập lại phần đó vào bản nháp, giữ các thay đổi bố cục chưa lưu.
+  Future<void> balanceCard() async {
+    final store = ref.read(storeProvider);
+    final before = HomeLayout.of(store).toJson().toString();
+    await showBalanceCardSettings(context);
+    if (!mounted) return;
+    final now = HomeLayout.of(store);
+    if (now.toJson().toString() == before) return;
+    setState(() {
+      final hidden = {...layout.hidden};
+      now.hidden.contains('networth') ? hidden.add('networth') : hidden.remove('networth');
+      layout = layout.copyWith(balanceCard: now.balanceCard, hideMoney: now.hideMoney, hidden: hidden);
+      original = now.toJson().toString();
+    });
+  }
+
   void preview() {
     // Xem trước luôn ẩn số tiền (cả với trình đọc màn hình); dùng đúng renderer của trang chủ.
     final snapshot = HomeLayout.fromJson({...layout.toJson(), 'hideMoney': true});
@@ -104,11 +137,11 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
       ]),
     );
 
-    Widget presetCard((String, IconData, List<String>) p) {
+    Widget presetCard((String, IconData, List<String>) p, {VoidCallback? onTap}) {
       final active = visible.join(',') == p.$3.join(',');
       return Expanded(child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => preset(p.$3),
+        onTap: onTap ?? () => preset(p.$3),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.all(12),
@@ -186,6 +219,24 @@ class _HomeSettingsPageState extends ConsumerState<HomeSettingsPage> {
             Row(children: [presetCard(presets[0]), const SizedBox(width: 10), presetCard(presets[1])]),
             const SizedBox(height: 10),
             Row(children: [presetCard(presets[2]), const SizedBox(width: 10), presetCard(presets[3])]),
+            const SizedBox(height: 10),
+            Row(children: [presetCard(smartPreset, onTap: smart)]),
+            heading('Dự báo và mức chi', 'Mỗi dòng trên thẻ số dư có công tắc riêng. Ẩn cả thẻ vẫn giữ các lựa chọn này.'),
+            AppCard(padding: const EdgeInsets.symmetric(horizontal: 6), child: Column(children: [
+              ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: const Text('Tuỳ chỉnh thẻ số dư'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: balanceCard,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.event_available_outlined),
+                title: const Text('Mốc, ví và mức giữ lại'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => showPlanSettings(context),
+              ),
+            ])),
             heading('Mật độ hiển thị'),
             AppCard(child: Wrap(spacing: 8, runSpacing: 4, children: [
               for (final (id, label) in const [('compact', 'Thu gọn'), ('normal', 'Tiêu chuẩn'), ('detail', 'Chi tiết')])

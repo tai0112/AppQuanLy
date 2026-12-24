@@ -253,7 +253,9 @@ void main() {
         'order': ['recent', 'balance', 'quick'],
         'hidden': ['quick'],
       });
-      expect(legacy.order.take(3).toList(), ['recent', 'balance', 'quick']);
+      // Khối mới (Cảnh báo) nằm cạnh thẻ số dư nhưng đang ẩn; thứ tự các khối cũ và phần nhìn thấy không đổi
+      expect(legacy.order.where(const {'recent', 'balance', 'quick'}.contains).toList(), ['recent', 'balance', 'quick']);
+      expect(legacy.order.where((id) => !legacy.hidden.contains(id)).take(2).toList(), ['recent', 'balance']);
       expect(legacy.hidden, contains('debts'));
     });
   });
