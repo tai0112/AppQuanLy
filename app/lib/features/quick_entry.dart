@@ -357,16 +357,25 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   void _remove(DraftLine l) {
     final i = c.lines.indexOf(l);
     c.removeLine(l);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: const Text('Đã bỏ một dòng'),
-          action: SnackBarAction(label: 'Hoàn tác', onPressed: () => mounted ? c.restoreLine(l, i) : null),
-        ),
-      );
+    _offerUndo('Đã bỏ một dòng', l, i);
   }
+
+  /// Hết chỗ để hoàn tác thì nói rõ và vẫn giữ nút, để bỏ bớt một dòng khác rồi hoàn tác lại được.
+  void _offerUndo(String text, DraftLine l, int index) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(text),
+        action: SnackBarAction(
+          label: 'Hoàn tác',
+          onPressed: () {
+            if (!mounted) return;
+            if (c.restoreLine(l, index) case final why?) _offerUndo(why, l, index);
+          },
+        ),
+      ),
+    );
 
   Future<void> _split(DraftLine l) async {
     if (l.amount == null) return;
@@ -379,7 +388,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
       builder: (_) => _SplitSheet(total: f.money(l.amount!, l.currency), currency: l.currency),
     );
     if (part == null || !mounted) return;
-    if (c.splitLine(l, part) == null) showToast(context, 'Số tách ra phải lớn hơn 0 và nhỏ hơn tổng', error: true);
+    final full = c.refuse(c.lines.length + 1);
+    if (c.splitLine(l, part) == null) showToast(context, full ?? 'Số tách ra phải lớn hơn 0 và nhỏ hơn tổng', error: true);
   }
 
   /// Mở form giao dịch có sẵn với ĐÚNG ID của dòng: lưu ở đó hay ở đây cũng chỉ một bản ghi.
@@ -605,7 +615,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                   ? null
                   : () {
                       _flush();
-                      _editLine(c.addLine());
+                      final l = c.addLine();
+                      l == null ? showToast(context, c.refuse(c.lines.length + 1) ?? 'Chưa thêm được, thử lại', error: true) : _editLine(l);
                     },
               icon: const Icon(Icons.add_rounded),
               label: const Text('Thêm dòng'),
@@ -1303,6 +1314,20 @@ class _RecoverButton extends ConsumerWidget {
   const _RecoverButton({required this.c});
   final QuickEntryController c;
 
+  Future<void> _recover(BuildContext context) async {
+    final toast = ScaffoldMessenger.of(context);
+    final r = await c.recoverMissing();
+    if (r.error == null || !toast.mounted) return;
+    toast
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(r.moved == 0 ? r.error! : 'Đã đưa ${r.moved} khoản vào nháp, ${r.left} khoản còn lại vẫn được giữ. ${r.error!}'),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(storeProvider);
@@ -1311,7 +1336,11 @@ class _RecoverButton extends ConsumerWidget {
     if (gone == 0) return const SizedBox.shrink();
     return Align(
       alignment: Alignment.centerLeft,
-      child: TextButton.icon(onPressed: c.recoverMissing, icon: const Icon(Icons.restore_rounded), label: Text('Đưa $gone khoản đó lại vào nháp')),
+      child: TextButton.icon(
+        onPressed: c.saving ? null : () => _recover(context),
+        icon: const Icon(Icons.restore_rounded),
+        label: Text('Đưa $gone khoản đó lại vào nháp'),
+      ),
     );
   }
 }

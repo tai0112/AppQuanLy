@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -41,6 +42,15 @@ class VoiceAddResult {
   final String segment;
 
   /// Không thêm gì; lý do để hiện cho người dùng.
+  final String? error;
+}
+
+/// Kết quả đưa lại vào nháp các khoản máy chủ từ chối.
+class RecoverResult {
+  const RecoverResult({this.moved = 0, this.left = 0, this.error});
+
+  /// Số khoản đã nằm trong nháp, và số khoản vẫn được giữ trong biên nhận.
+  final int moved, left;
   final String? error;
 }
 
@@ -104,6 +114,8 @@ class QuickEntryController extends ChangeNotifier {
     draft = repo.draft() ?? _fresh();
     if (place != null) draft.place = place;
     _reconcile();
+    // Mở lại khi câu gõ còn chưa vào được các dòng: thử lại, vẫn vướng thì vẫn báo và chưa cho lưu bản phân tích cũ.
+    if (draft.textWaiting) _parseText();
   }
 
   final LocalStore store;
@@ -167,7 +179,7 @@ class QuickEntryController extends ChangeNotifier {
         l.status = DraftStatus.failed;
       }
     }
-    if (lines.isNotEmpty && draft.pending.isEmpty) {
+    if (lines.isNotEmpty && draft.pending.isEmpty && !draft.textWaiting) {
       final old = draft;
       draft = _fresh();
       _finishLater(old);
@@ -187,29 +199,55 @@ class QuickEntryController extends ChangeNotifier {
 
   // ------------------------------------------------------------------ Phân tích
 
+  /// Số dòng còn thêm được vào nháp.
+  int get room => math.max(0, quickMaxLines - lines.length);
+
+  /// Giới hạn dùng chung cho MỌI cách thêm dòng (gõ, nói, thêm tay, tách, hoàn tác, khôi phục): [next] = tổng số dòng nếu thao tác
+  /// được làm. Gọi TRƯỚC khi sửa bất cứ gì. Trả lý do từ chối, hoặc null = được phép.
+  /// Nháp cũ đã quá giới hạn vẫn mở, sửa, bớt và lưu được; chỉ không được dài thêm.
+  String? refuse(int next) {
+    if (next <= quickMaxLines || next <= lines.length) return null;
+    return 'Nháp tối đa $quickMaxLines khoản, ${room == 0 ? 'đã hết chỗ' : 'còn $room chỗ'}. Bỏ bớt hoặc lưu trước rồi thêm tiếp.';
+  }
+
   /// Phân tích [text] thay cho câu hiện tại. Không làm gì khi đang lưu.
   void setText(String text) {
     if (_saving || !sessionValid) return;
     draft.text = text;
-    final r = parseQuickEntry(text, quickContextOf(finance, repo, _now()), newId: newId);
-    error = r.error;
-    if (r.error == null) {
-      final before = {for (final l in r.lines) l: l.id};
-      final merged = mergeParsed(lines, r.lines);
-      // Dòng khớp dòng cũ giữ ID cũ → đổi ID trong câu hỏi phạm vi theo. Dòng đã ghi được thay bằng bản cũ: không cần hỏi nữa.
-      final ids = {for (final e in before.entries) e.value: e.key.id};
-      draft
-        ..lines = merged
-        ..hints = [
-          ...draft.hints.where(_spokenHint),
-          for (final h in r.hints)
-            BatchHint.fromJson({
-              ...h.toJson(),
-              'lineIds': [for (final id in h.lineIds) ids[id]!],
-            }),
-        ];
-    }
+    _parseText();
     _changed();
+  }
+
+  /// Đưa câu đang gõ vào các dòng. Câu có lỗi hoặc làm nháp quá giới hạn → giữ nguyên câu và mọi dòng đang có, báo [error] (chặn Lưu,
+  /// vì các dòng đang có là của câu trước đó).
+  void _parseText() {
+    final r = parseQuickEntry(draft.text, quickContextOf(finance, repo, _now()), newId: newId);
+    final before = {for (final l in r.lines) l: l.id};
+    final merged = r.error == null ? mergeParsed(lines, r.lines) : const <DraftLine>[];
+    error = r.error;
+    if (error == null && refuse(merged.length) != null) {
+      final typed = r.lines.length, free = math.max(0, quickMaxLines - (merged.length - typed));
+      error = 'Câu này có $typed khoản mà nháp chỉ còn $free chỗ (tối đa $quickMaxLines). Rút ngắn câu hoặc bỏ bớt dòng, các dòng đang có chưa đổi.';
+    }
+    draft.textWaiting = error != null;
+    if (error != null) return;
+    // Dòng khớp dòng cũ giữ ID cũ → đổi ID trong câu hỏi phạm vi theo. Dòng đã ghi được thay bằng bản cũ: không cần hỏi nữa.
+    final ids = {for (final e in before.entries) e.value: e.key.id};
+    draft
+      ..lines = merged
+      ..hints = [
+        ...draft.hints.where(_spokenHint),
+        for (final h in r.hints)
+          BatchHint.fromJson({
+            ...h.toJson(),
+            'lineIds': [for (final id in h.lineIds) ids[id]!],
+          }),
+      ];
+  }
+
+  /// Vừa bớt dòng: câu gõ đang chờ chỗ thì thử đưa vào lại.
+  void _roomFreed() {
+    if (draft.textWaiting) _parseText();
   }
 
   /// Câu hỏi phạm vi của một lượt nói: sửa câu gõ không được làm mất.
@@ -223,9 +261,7 @@ class QuickEntryController extends ChangeNotifier {
     final r = parseSpokenEntry(transcript, quickContextOf(finance, repo, _now()), newId: newId);
     if (r.error != null) return VoiceAddResult.refused(r.error!);
     if (r.lines.isEmpty) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc gõ');
-    if (lines.length + r.lines.length > quickMaxLines) {
-      return const VoiceAddResult.refused('Nháp tối đa $quickMaxLines khoản — lưu bớt rồi nói tiếp');
-    }
+    if (refuse(lines.length + r.lines.length) case final why?) return VoiceAddResult.refused(why);
     final segment = newId();
     for (final l in r.lines) {
       l.segment = segment;
@@ -241,6 +277,7 @@ class QuickEntryController extends ChangeNotifier {
   void removeSpoken(String segment) {
     if (_saving || segment.isEmpty) return;
     lines.removeWhere((l) => l.segment == segment && !l.status.locked && l.edited.isEmpty);
+    _roomFreed();
     _changed();
   }
 
@@ -393,7 +430,9 @@ class QuickEntryController extends ChangeNotifier {
     return skipped;
   }
 
-  DraftLine addLine() {
+  /// Thêm một dòng trống. null = không thêm được (đang lưu, đổi phiên, hết chỗ: xem [refuse]).
+  DraftLine? addLine() {
+    if (_saving || !sessionValid || refuse(lines.length + 1) != null) return null;
     final f = finance;
     final acc = f.defaultAccount();
     final l = DraftLine(id: newId(), source: EntrySource.manual, at: _now(), accountId: acc?.id, currency: acc?.currencyCode ?? f.baseCurrency);
@@ -405,20 +444,24 @@ class QuickEntryController extends ChangeNotifier {
   void removeLine(DraftLine l) {
     if (_saving || l.status.locked) return;
     lines.remove(l);
+    _roomFreed();
     _changed();
   }
 
-  /// Đưa lại dòng vừa bỏ (nút Hoàn tác).
-  void restoreLine(DraftLine l, int index) {
-    if (_saving || lines.contains(l) || !sessionValid) return;
+  /// Đưa lại dòng vừa bỏ (nút Hoàn tác). Trả lý do khi hết chỗ; dòng cùng ID đã có trong nháp thì thôi.
+  String? restoreLine(DraftLine l, int index) {
+    if (_saving || !sessionValid || lines.any((x) => x.id == l.id)) return null;
+    if (refuse(lines.length + 1) case final why?) return why;
     lines.insert(index.clamp(0, lines.length), l);
     _changed();
+    return null;
   }
 
-  /// Tách [part] khỏi [l] thành dòng mới; tổng không đổi. Trả null nếu [part] không hợp lệ.
+  /// Tách [part] khỏi [l] thành dòng mới; tổng không đổi. Trả null nếu [part] không hợp lệ hoặc hết chỗ (xem [refuse]); khi đó [l] giữ nguyên.
   DraftLine? splitLine(DraftLine l, double part) {
     final total = l.amount;
     if (_saving || l.status.locked || total == null || !part.isFinite || part <= 0 || part >= total) return null;
+    if (refuse(lines.length + 1) != null) return null;
     final dec = finance.decimalsOf(l.currency);
     final cut = roundTo(part, dec);
     final rest = roundTo(total - cut, dec);
@@ -674,7 +717,7 @@ class QuickEntryController extends ChangeNotifier {
     if (!sessionValid) return false;
     final r = _receiptOf(d);
     if (r != null && await _within(repo.saveLastDurable(r)) != true) return false;
-    if (!sessionValid || d.pending.isNotEmpty) return false;
+    if (!sessionValid || d.pending.isNotEmpty || d.textWaiting) return false;
     if (repo.draft()?.batchId == d.batchId) repo.clearDraft();
     return true;
   }
@@ -683,7 +726,8 @@ class QuickEntryController extends ChangeNotifier {
   void _finishLater(EntryDraft d) => unawaited(_finish(d).then<void>((_) {}, onError: (Object e) => debugPrint('Nhập nhanh: dọn nháp lỗi ${e.runtimeType}')));
 
   /// Biên nhận của [d]: các dòng đã ghi (kể cả đang chờ xác nhận — lỗi thì biên nhận báo thiếu và đưa lại được cùng ID),
-  /// giữ dấu xoá của những ID đó từ biên nhận trước.
+  /// giữ dấu xoá của những ID đó từ biên nhận trước. Khoản của lượt trước đang thiếu trong sổ mà chưa đưa lại vào nháp nào
+  /// thì mang sang, không để lượt mới ghi đè mất.
   EntryDraft? _receiptOf(EntryDraft d) {
     final done = [
       for (final l in d.lines)
@@ -691,6 +735,8 @@ class QuickEntryController extends ChangeNotifier {
     ];
     if (done.isEmpty) return null;
     final gone = repo.last()?.deletedIds ?? const <String>{};
+    final here = {for (final l in d.lines) l.id};
+    done.addAll(_missing(repo.last()).where((l) => !here.contains(l.id)));
     return EntryDraft(
       batchId: d.batchId,
       source: d.source,
@@ -711,21 +757,50 @@ class QuickEntryController extends ChangeNotifier {
     if (r != null) repo.saveLast(r);
   }
 
-  /// Khoản của lượt trước không còn trong sổ (máy chủ từ chối) → đưa lại vào bản nháp với cùng ID để người dùng xem và lưu lại.
+  /// Khoản trong biên nhận [last] không còn trong sổ (máy chủ từ chối) và không phải do người dùng xoá.
+  List<DraftLine> _missing(EntryDraft? last) => [
+    for (final l in last?.lines ?? const <DraftLine>[])
+      if (txnSyncState(store, l.id, loggedIn: true, deleted: last!.deletedIds) == TxnSyncState.missing) l,
+  ];
+
+  /// Đưa khoản bị máy chủ từ chối ở lượt trước lại vào bản nháp với cùng ID để người dùng xem và lưu lại.
   /// Khoản người dùng đã xoá (còn dấu xoá mềm hoặc dấu xoá trong biên nhận) KHÔNG bao giờ được đưa lại.
-  void recoverMissing() {
-    if (_saving || !sessionValid) return;
+  /// Thiếu chỗ thì đưa phần vừa chỗ; phần còn lại, và mọi khoản khi nháp chưa ghi được xuống đĩa, vẫn nằm trong biên nhận.
+  Future<RecoverResult> recoverMissing() async {
+    if (_saving || !sessionValid) return const RecoverResult();
     _noteDeleted();
-    final last = repo.last();
-    if (last == null) return;
-    final gone = last.lines.where((l) => txnSyncState(store, l.id, loggedIn: true, deleted: last.deletedIds) == TxnSyncState.missing).toList();
-    for (final l in gone) {
-      if (lines.any((x) => x.id == l.id)) continue;
-      lines.add(DraftLine.fromJson({...l.toJson(), 'status': DraftStatus.failed.name, 'source': EntrySource.manual.name}));
+    final gone = _missing(repo.last());
+    if (gone.isEmpty) return const RecoverResult();
+    final here = {for (final l in lines) l.id};
+    final add = [
+      for (final l in gone)
+        if (!here.contains(l.id)) DraftLine.fromJson({...l.toJson(), 'status': DraftStatus.failed.name, 'source': EntrySource.manual.name}),
+    ];
+    final fits = add.sublist(0, math.min(room, add.length));
+    final why = fits.length < add.length ? refuse(lines.length + add.length) : null;
+    if (fits.isEmpty && add.isNotEmpty) return RecoverResult(left: add.length, error: why);
+
+    // Nháp có các dòng này phải nằm trên đĩa trước, rồi mới bỏ chúng khỏi biên nhận.
+    final next = EntryDraft.fromJson(draft.toJson())..lines = [...lines, ...fits];
+    _saving = true;
+    _changed(persist: false);
+    final ok = await _within(repo.saveDraftDurable(next));
+    _saving = false;
+    if (!sessionValid) return const RecoverResult();
+    if (ok != true) {
+      repo.saveDraft(draft); // bản trong bộ nhớ của kho trở về như cũ
+      _changed(persist: false);
+      return RecoverResult(left: add.length, error: 'Chưa lưu được nháp, các khoản vẫn được giữ. Thử lại.');
     }
-    last.lines.removeWhere(gone.contains);
-    repo.saveLast(last);
+    lines.addAll(fits);
+    final moved = {...here, for (final l in fits) l.id};
+    final last = repo.last(); // đọc lại: có thể vừa thêm dấu xoá
+    if (last != null) {
+      last.lines.removeWhere((l) => moved.contains(l.id) && gone.any((g) => g.id == l.id));
+      repo.saveLast(last);
+    }
     _changed();
+    return RecoverResult(moved: fits.length, left: add.length - fits.length, error: why);
   }
 
   /// Dòng đang sửa trong form đầy đủ đã được lưu ở đó (cùng ID) → xác nhận bằng kết quả ghi đĩa thật của lần lưu đó rồi mới xong.

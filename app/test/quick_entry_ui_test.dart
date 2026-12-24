@@ -247,6 +247,48 @@ void main() {
     expect(txns(), isEmpty);
   });
 
+  testWidgets('đủ 20 dòng (QE-03): tách, thêm dòng, hoàn tác đều báo hết chỗ và giữ nguyên; bỏ bớt một dòng thì hoàn tác được', (t) async {
+    await open(t, size: const Size(400, 3200));
+    await type(t, 'siêu thị 100k, ${[for (var i = 1; i < 20; i++) 'ăn phở ${i}k'].join(', ')}');
+    final c = (t.state(find.byType(QuickEntryPage)) as dynamic).c;
+    expect(c.lines, hasLength(20));
+    Finder line(int i) => find.byKey(ValueKey('line-${c.lines[i].id}'));
+
+    await t.tap(line(0));
+    await settle(t);
+    await t.tap(find.text('Tách dòng'));
+    await settle(t);
+    await t.enterText(find.byType(EditableText).last, '40000');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(t);
+    await t.tap(find.text('Tách'));
+    await settle(t);
+    expect(find.textContaining('20 khoản'), findsWidgets);
+    expect((c.lines.length, c.lines[0].amount), (20, 100000.0));
+    await settle(t, 100);
+
+    final gone = c.lines[4].id;
+    await t.tap(line(4));
+    await settle(t);
+    await t.tap(find.text('Bỏ dòng'));
+    await settle(t);
+    expect(c.lines, hasLength(19));
+    c.addLine();
+    await settle(t);
+    await t.tap(find.text('Hoàn tác'));
+    await settle(t);
+    expect(c.lines, hasLength(20));
+    expect(find.textContaining('20 khoản'), findsWidgets);
+    expect(find.text('Hoàn tác'), findsOneWidget, reason: 'nút còn đó để bớt một dòng rồi hoàn tác');
+    c.removeLine(c.lines.last);
+    await settle(t);
+    await t.tap(find.text('Hoàn tác'));
+    await settle(t);
+    expect((c.lines.length, c.lines[4].id), (20, gone));
+    expect(t.takeException(), isNull);
+    await settle(t, 100);
+  });
+
   testWidgets('tắt công tắc: màn báo đang tắt, giao dịch cũ còn nguyên', (t) async {
     store.put(E.transactions, {
       'id': 'x',

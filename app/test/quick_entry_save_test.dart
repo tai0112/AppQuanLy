@@ -390,7 +390,8 @@ void main() {
       await c.save();
       await sync.sync();
       expect(txnSyncState(store, bad, loggedIn: true), TxnSyncState.missing);
-      final c2 = make()..recoverMissing();
+      final c2 = make();
+      expect((await c2.recoverMissing()).moved, 1);
       expect((c2.lines.single.id, c2.lines.single.note, c2.lines.single.amount), (bad, 'Cà phê', 30000));
       api.reject.clear();
       await c2.save();
@@ -709,7 +710,11 @@ void main() {
     }
 
     TxnSyncState st(String id) => txnSyncState(store, id, loggedIn: true, deleted: QuickEntryRepo(store, 'u1').last()?.deletedIds ?? const {});
-    List<String> recovered() => (make()..recoverMissing()).lines.map((l) => l.id).toList();
+    Future<List<String>> recovered() async {
+      final c = make();
+      await c.recoverMissing();
+      return c.lines.map((l) => l.id).toList();
+    }
 
     test('xoá khi offline: "Đã xóa" (trước nhánh chờ đồng bộ), không đề nghị khôi phục', () async {
       final api = _Api(store)..offline = true;
@@ -721,7 +726,7 @@ void main() {
       expect(st(ids[0]), TxnSyncState.deleted);
       expect(st(ids[0]).label, 'Đã xóa');
       expect(st(ids[1]), TxnSyncState.waiting);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
       sync.dispose();
     });
 
@@ -737,7 +742,7 @@ void main() {
       expect(store.getAny(E.transactions, ids[0])!['revision'], isNotNull);
       expect(st(ids[0]), TxnSyncState.deleted);
       expect(st(ids[1]), TxnSyncState.synced);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
       sync.dispose();
     });
 
@@ -749,7 +754,7 @@ void main() {
       await Hive.close();
       await open();
       expect(st(ids[2]), TxnSyncState.deleted);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
     });
 
     test('xoá từ thiết bị khác: kéo về bản có deletedAt → "Đã xóa", không khôi phục', () async {
@@ -760,7 +765,7 @@ void main() {
       api.db[ids[1]] = {...api.db[ids[1]]!, 'deletedAt': '2026-12-24T13:00:00Z', 'revision': 2};
       await sync.sync(forceFull: true);
       expect(st(ids[1]), TxnSyncState.deleted);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
       sync.dispose();
     });
 
@@ -777,7 +782,7 @@ void main() {
       expect(store.getAny(E.transactions, ids[0]), isNull, reason: 'kho đã bỏ bản ghi, mất dấu deletedAt');
       expect(QuickEntryRepo(store, 'u1').last()!.deletedIds, {ids[0]});
       expect(st(ids[0]), TxnSyncState.deleted);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
       // Tài khoản khác không bị ghi dấu.
       expect(QuickEntryRepo(store, 'u2').last(), isNull);
       sync.dispose();
@@ -793,14 +798,14 @@ void main() {
       await Hive.close();
       await open();
       expect(st(ids[1]), TxnSyncState.deleted);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
     });
 
     test('khoản thiếu thật (bị bỏ, không xoá) vẫn "Không còn trong sổ" và đưa lại được cùng ID', () async {
       final (_, ids) = await saved();
       store.discardLocal(E.transactions, ids[2]);
       expect(st(ids[2]), TxnSyncState.missing);
-      expect(recovered(), [ids[2]]);
+      expect(await recovered(), [ids[2]]);
     });
 
     test('xung đột (máy chủ có bản mới hơn) vẫn đi luồng xung đột, không khôi phục, kể cả khi bản nháp là lệnh xoá', () async {
@@ -812,7 +817,7 @@ void main() {
       await sync.sync();
       expect(st(ids[0]), TxnSyncState.conflict);
       expect(st(ids[1]), TxnSyncState.conflict);
-      expect(recovered(), isEmpty);
+      expect(await recovered(), isEmpty);
       sync.dispose();
     });
 
@@ -827,7 +832,7 @@ void main() {
         ..reject.addAll([ids[0], ids[2]]);
       await sync.sync();
       expect((st(ids[0]), st(ids[2])), (TxnSyncState.deleted, TxnSyncState.missing));
-      expect(recovered(), [ids[2]]);
+      expect(await recovered(), [ids[2]]);
       sync.dispose();
     });
   });

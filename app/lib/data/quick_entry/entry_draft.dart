@@ -214,6 +214,7 @@ class EntryDraft {
     required this.source,
     required this.createdAt,
     this.text = '',
+    this.textWaiting = false,
     List<DraftLine>? lines,
     List<BatchHint>? hints,
     this.place,
@@ -228,6 +229,9 @@ class EntryDraft {
 
   /// Câu đang gõ (để mở lại ô nhập). Chỉ nằm trong bản nháp trên máy, không ghi nhật ký, không gửi đi.
   String text;
+
+  /// Câu gõ chưa vào được [lines] (lỗi, hoặc quá số dòng): các dòng là của câu trước đó, chưa được lưu.
+  bool textWaiting;
   List<DraftLine> lines;
   List<BatchHint> hints;
   DraftPlace? place;
@@ -244,6 +248,7 @@ class EntryDraft {
     'source': source.name,
     'createdAt': createdAt.toIso8601String(),
     'text': text,
+    if (textWaiting) 'textWaiting': true,
     'lines': [for (final l in lines) l.toJson()],
     'hints': [for (final h in hints) h.toJson()],
     'place': place == null ? null : {'name': place!.name, 'lat': place!.lat, 'lng': place!.lng},
@@ -255,6 +260,7 @@ class EntryDraft {
     source: EntrySource.values.asNameMap()[m['source']] ?? EntrySource.text,
     createdAt: DateTime.parse(m['createdAt'] as String),
     text: m['text'] as String? ?? '',
+    textWaiting: m['textWaiting'] == true,
     lines: [for (final l in m['lines'] as List? ?? const []) DraftLine.fromJson((l as Map).cast<String, dynamic>())],
     hints: [for (final h in m['hints'] as List? ?? const []) BatchHint.fromJson((h as Map).cast<String, dynamic>())],
     place: switch (m['place']) {
