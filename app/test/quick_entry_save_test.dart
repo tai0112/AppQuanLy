@@ -1,6 +1,7 @@
 // Nhập nhanh — lớp ghi sổ: đúng một lần, khôi phục sau khi đóng app, thử lại đúng dòng lỗi, đổi tài khoản, đối soát sau đồng bộ.
 // QE-01: chỉ tính đã lưu khi Hive xác nhận ghi (lỗi bất đồng bộ của put / flush / nháp / biên nhận, quá 2 giây, lỗi giữa lô).
 // QE-02: biên nhận phân biệt khoản đã xoá với khoản bị thiếu, xung đột, bị từ chối.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,11 +23,25 @@ const sentence = 'Sáng nay ăn phở 45k, cà phê 30k, đổ xăng 100k bằng
 /// tệp lỗi (box tự quay về giá trị cũ, tệp không có bản ghi, nhưng bộ đệm của kho vẫn có).
 typedef _Fault = ({Duration delay, bool fail});
 
+/// Một lần ghi bị giữ lại cho tới khi test gọi [release] — "đĩa chậm" mà không phải canh giờ, máy nhanh hay chậm đều như nhau.
+class _Gate {
+  final _open = Completer<void>(), _done = Completer<void>();
+  bool fail = false;
+  bool get finished => _done.isCompleted;
+
+  /// Cho ghi tiếp và chờ ghi xong.
+  Future<void> release() {
+    _open.complete();
+    return _done.future;
+  }
+}
+
 /// Kho ném lỗi khi ghi giao dịch thứ [failAt] (đếm từ 1) — mô phỏng lỗi đồng bộ; [faults] — lỗi / chậm bất đồng bộ theo "box|khoá".
 class _Store extends LocalStore {
   int? failAt;
   int writes = 0;
   final faults = <String, _Fault>{};
+  final gates = <String, _Gate>{}; // lần ghi bị giữ lại, theo "box|khoá"
   Object? flushError;
   @override
   Map<String, dynamic> put(String entity, Map<String, dynamic> data, {bool notify = true, bool localOnly = false}) {
@@ -36,6 +51,16 @@ class _Store extends LocalStore {
 
   @override
   Future<void> boxPut<T>(Box<T> box, String key, T? value) async {
+    final g = gates.remove('${box.name}|$key');
+    if (g != null) {
+      try {
+        await g._open.future;
+        if (g.fail) throw const FileSystemException('ghi tệp lỗi');
+        return await super.boxPut(box, key, value);
+      } finally {
+        g._done.complete();
+      }
+    }
     final f = faults.remove('${box.name}|$key');
     if (f == null) return super.boxPut(box, key, value);
     await Future<void>.delayed(f.delay);
@@ -54,11 +79,13 @@ class _Api extends ApiClient {
   final reject = <String>{};
   bool offline = false;
   int pushes = 0;
+  int calls = 0; // mọi lần gọi máy chủ, kể cả khi mất mạng
   String rejectReason = 'forbidden';
   @override
   bool get isLoggedIn => true;
   @override
   Future<T> post<T>(String path, [Object? body]) async {
+    calls++;
     if (offline) throw ApiException('mất mạng', offline: true);
     if (path != '/sync/push') return <String, dynamic>{} as T;
     pushes++;
@@ -77,6 +104,7 @@ class _Api extends ApiClient {
 
   @override
   Future<T> get<T>(String path, {Map<String, dynamic>? query, CancelToken? cancelToken}) async {
+    calls++;
     if (offline) throw ApiException('mất mạng', offline: true);
     if (path != '/sync/pull') return <String, dynamic>{} as T;
     return <String, dynamic>{
@@ -336,9 +364,8 @@ void main() {
       final sync = SyncEngine(store, api);
       final c = make()..setText(sentence);
       approve(c);
-      final w = Stopwatch()..start();
       await c.save();
-      expect(w.elapsed, lessThan(const Duration(seconds: 2)), reason: 'không chờ mạng');
+      expect(api.calls, 0, reason: 'không chờ mạng');
       final ids = make().repo.last()!.lines.map((l) => l.id).toList();
       TxnSyncState st(String id) => txnSyncState(store, id, loggedIn: true);
       await sync.sync();
@@ -377,7 +404,6 @@ void main() {
   // ------------------------------------------------------------------ QE-01
 
   group('QE-01 chỉ tính đã lưu khi ghi đĩa được xác nhận', () {
-    const slow = Duration(milliseconds: 2300); // quá hạn 2 giây
     String draftKey(String owner) => 'meta|quickEntry.draft.$owner';
     String lastKey(String owner) => 'meta|quickEntry.last.$owner';
     String rec(String id) => 'records|${E.transactions}|$id';
@@ -401,6 +427,24 @@ void main() {
       while (!ok() && w.elapsed < const Duration(seconds: 15)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
+    }
+
+    /// Giữ lần ghi kế tiếp của khoản [id]: đĩa chậm quá hạn chờ cho tới khi [_Gate.release].
+    _Gate hold(String id, {bool fail = false}) => store.gates[rec(id)] = _Gate()..fail = fail;
+
+    /// Chạy [body], đếm số lần chờ HẾT hạn [QuickEntryController.confirmWithin] trước khi nó trả về.
+    Future<(T, int)> countingTimeouts<T>(Future<T> Function() body) async {
+      var fired = 0;
+      final result = await runZoned(
+        body,
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, d, f) => parent.createTimer(zone, d, () {
+            if (d == QuickEntryController.confirmWithin) fired++;
+            f();
+          }),
+        ),
+      );
+      return (result, fired);
     }
 
     double spent() => txns().where((t) => t.type == 1).fold<double>(0, (s, t) => s + t.amount);
@@ -491,14 +535,15 @@ void main() {
     test('ghi quá 2 giây rồi thành công: "Đang xác nhận lưu", không tính đã lưu; xong thì đã lưu, dọn nháp sau biên nhận', () async {
       final c = make()..setText('phở 10k');
       final id = c.lines.single.id;
-      store.faults[rec(id)] = (delay: slow, fail: false);
-      final w = Stopwatch()..start();
-      final r = await c.save();
-      expect(w.elapsed, lessThan(slow), reason: 'chỉ chờ tối đa 2 giây');
+      final disk = hold(id);
+      final (r, timeouts) = await countingTimeouts(c.save);
+      expect(QuickEntryController.confirmWithin, const Duration(seconds: 2));
+      expect((disk.finished, timeouts), (false, 1), reason: 'trả về khi đĩa chưa ghi xong, chỉ chờ đúng một lần tối đa 2 giây');
       expect((r.saved.length, r.failed, r.waiting), (0, 0, 1));
       expect(c.lines.single.status, DraftStatus.pending);
       expect(QuickEntryRepo(store, 'u1').draft(), isNotNull);
       expect(c.selected, isEmpty, reason: 'dòng đang xác nhận không được ghi chồng');
+      await disk.release();
       await until(() => QuickEntryRepo(store, 'u1').draft() == null);
       await pumpEventQueue();
       expect(c.lines.single.status, DraftStatus.saved);
@@ -510,10 +555,11 @@ void main() {
     test('ghi quá 2 giây rồi lỗi: "Đang xác nhận lưu" → "Chưa lưu được"; thử lại cùng ID, một bản ghi', () async {
       final c = make()..setText('phở 10k');
       final id = c.lines.single.id;
-      store.faults[rec(id)] = (delay: slow, fail: true);
+      final disk = hold(id, fail: true);
       final r = await c.save();
       expect((r.saved.length, r.waiting), (0, 1));
       expect(c.lines.single.status, DraftStatus.pending);
+      await disk.release();
       await until(() => c.lines.single.status != DraftStatus.pending);
       await pumpEventQueue();
       expect(c.lines.single.status, DraftStatus.failed);
@@ -527,13 +573,14 @@ void main() {
 
     test('bấm Lưu hai lần khi đĩa chậm: lần hai bận; bấm lại khi đang xác nhận không ghi chồng', () async {
       final c = make()..setText('phở 10k');
-      store.faults[rec(c.lines.single.id)] = (delay: slow, fail: false);
+      final disk = hold(c.lines.single.id);
       final both = await Future.wait([c.save(), c.save()]);
       expect(both.last.busy, isTrue);
       expect(both.first.waiting, 1);
       final third = await c.save();
       expect((third.saved.length, third.waiting, third.failed), (0, 0, 0));
       expect(store.writes, 1);
+      await disk.release();
       await until(() => QuickEntryRepo(store, 'u1').draft() == null);
       expect(c.lines.single.status, DraftStatus.saved);
       expect(txns(), hasLength(1));
@@ -552,11 +599,12 @@ void main() {
 
     test('đổi tài khoản khi đang xác nhận ghi: không đụng nháp / biên nhận của ai sau khi ghi xong', () async {
       final c = make()..setText('phở 10k');
-      store.faults[rec(c.lines.single.id)] = (delay: slow, fail: false);
+      final disk = hold(c.lines.single.id);
       final r = await c.save();
       expect(r.waiting, 1);
       final draftU1 = store.meta('quickEntry.draft.u1'), lastU1 = store.meta('quickEntry.last.u1');
       user = 'u2';
+      await disk.release();
       await store.written(E.transactions, c.lines.single.id);
       await store.persistRecords();
       await pumpEventQueue();
@@ -569,10 +617,11 @@ void main() {
 
     test('đăng xuất (xoá kho) khi đang xác nhận ghi: phiên mới không có giao dịch, nháp hay biên nhận cũ', () async {
       final c = make()..setText('phở 10k');
-      store.faults[rec(c.lines.single.id)] = (delay: slow, fail: false);
+      final disk = hold(c.lines.single.id);
       expect((await c.save()).waiting, 1);
       await store.wipe();
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await disk.release(); // lượt ghi cũ xong SAU khi đã xoá kho
+      await store.persistRecords();
       await pumpEventQueue();
       expect(store.all(E.transactions, includeDeleted: true), isEmpty);
       expect(QuickEntryRepo(store, 'u1').draft(), isNull);
@@ -582,11 +631,12 @@ void main() {
     test('rời màn khi đang xác nhận rồi mở lại: theo dõi tiếp đúng thao tác cũ, không tạo ID mới, không ghi lại', () async {
       final c = make()..setText('phở 10k');
       final id = c.lines.single.id;
-      store.faults[rec(id)] = (delay: slow, fail: false);
+      final disk = hold(id);
       expect((await c.save()).waiting, 1);
       c.dispose();
       final c2 = make();
       expect((c2.lines.single.id, c2.lines.single.status), (id, DraftStatus.pending));
+      await disk.release();
       await until(() => QuickEntryRepo(store, 'u1').draft() == null);
       await pumpEventQueue();
       expect(c2.lines.single.status, DraftStatus.saved);
