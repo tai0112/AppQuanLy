@@ -40,16 +40,22 @@ class _IoFileStore implements FileStore {
 
   @override
   Future<void> delete(String id) async {
-    final f = _f(id);
-    if (await f.exists()) await f.delete();
+    await _remove(_f(id));
   }
 
   @override
   Future<void> clear() async {
     if (await dir.exists()) {
       await for (final e in dir.list()) {
-        if (e is File) await e.delete();
+        if (e is File) await _remove(e);
       }
     }
+  }
+
+  /// Tệp đã mất (lượt dọn khác vừa xoá) thì thôi — không để một tệp làm dừng cả việc xoá dữ liệu lúc đăng xuất.
+  static Future<void> _remove(File f) async {
+    try {
+      await f.delete();
+    } on PathNotFoundException catch (_) {}
   }
 }

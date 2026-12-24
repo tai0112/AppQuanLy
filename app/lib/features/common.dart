@@ -261,12 +261,13 @@ class FileImage2 extends ConsumerWidget {
 
   static void _startDownload(WidgetRef ref, String fid) {
     _inFlight.add(fid);
+    final store = ref.read(storeProvider), epoch = store.epoch;
     ref
         .read(apiProvider)
         .download(fid)
         .then((f) async {
           if (f != null) {
-            await ref.read(storeProvider).saveDownloadedFile(fid, f.bytes, f.mime);
+            await store.saveDownloadedFile(fid, f.bytes, f.mime, epoch: epoch);
           }
         })
         .catchError((_) {})

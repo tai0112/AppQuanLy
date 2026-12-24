@@ -670,6 +670,7 @@ class SyncEngine extends ChangeNotifier {
       await store.pruneLocalFiles(immediate: true);
       return;
     }
+    final epoch = store.epoch; // đăng xuất / đổi tài khoản giữa chừng → dừng, không lưu ảnh của người cũ
     final missing = store.prioritizedMissingFiles();
     final gone = (store.meta('goneFiles') ?? '').split(',').where((s) => s.isNotEmpty).toSet();
     final todo = missing.where((id) => !gone.contains(id)).toList();
@@ -687,16 +688,17 @@ class SyncEngine extends ChangeNotifier {
       var index = 0;
 
       Future<void> worker() async {
-        while (true) {
+        while (store.epoch == epoch) {
           final i = index++;
           if (i >= todo.length) break;
           final id = todo[i];
           try {
             final f = await api.download(id);
+            if (store.epoch != epoch) break;
             if (f == null) {
               gone.add(id);
             } else {
-              await store.saveDownloadedFile(id, f.bytes, f.mime);
+              await store.saveDownloadedFile(id, f.bytes, f.mime, epoch: epoch);
             }
           } catch (_) {}
           done++;
@@ -708,9 +710,12 @@ class SyncEngine extends ChangeNotifier {
       await Future.wait(List.generate(concurrency, (_) => worker()));
     } finally {
       fileProgress = null;
-      store.setMeta('goneFiles', gone.isEmpty ? null : gone.join(','));
-      if (todo.isNotEmpty) store.notifyRemoteApplied();
+      if (store.epoch == epoch) {
+        store.setMeta('goneFiles', gone.isEmpty ? null : gone.join(','));
+        if (todo.isNotEmpty) store.notifyRemoteApplied();
+      }
     }
+    if (store.epoch != epoch) return;
     await store.pruneLocalFiles(immediate: true);
   }
 

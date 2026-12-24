@@ -192,6 +192,14 @@ class LocalStore extends ChangeNotifier {
   /// Ảnh vừa chọn đang được ghi xuống đĩa (vài trăm ms) — giữ tạm để hiển thị/tải lên ngay, ghi xong thì bỏ.
   final Map<String, Uint8List> _writing = {};
   final Map<String, Future<void>> _writes = {};
+  final Set<Future<void>> _diskJobs = {}; // mọi lượt ghi nội dung ảnh đang chạy (thêm ảnh, tải về) — [wipe] chờ xong rồi mới xoá
+
+  Future<void> _writeBlob(String id, Uint8List bytes) {
+    final job = _blobs.write(id, bytes);
+    _diskJobs.add(job);
+    return job.whenComplete(() => _diskJobs.remove(job));
+  }
+
   late Box<String> _fileMeta; // ảnh chờ tải lên
   late Box<String> _localFiles; // ảnh đã có trong tệp trên máy (đã tải lên hoặc tải về) — id → "mime|thời điểm lưu (ms)"
   late Box<String> _outbox;
@@ -847,6 +855,10 @@ class LocalStore extends ChangeNotifier {
     await _dirty.clear();
     _editSeq.clear();
     _writing.clear();
+    // Ảnh đang ghi dở phải ghi xong rồi mới xoá: xoá trước thì lượt ghi đó đặt ảnh của người cũ trở lại máy.
+    while (_diskJobs.isNotEmpty) {
+      await Future.wait([for (final j in _diskJobs.toList()) j.then((_) {}, onError: (_) {})]);
+    }
     await _blobs.clear();
     await _fileMeta.clear();
     await _localFiles.clear();
@@ -893,7 +905,7 @@ class LocalStore extends ChangeNotifier {
         if (uploadBytes != null) ...{'up': true, 'upMime': uploadMime ?? 'image/jpeg', 'origSize': bytes.length},
       }),
     );
-    final writes = [_blobs.write(id, bytes), if (uploadBytes != null) _blobs.write(_upKey(id), uploadBytes)];
+    final writes = [_writeBlob(id, bytes), if (uploadBytes != null) _writeBlob(_upKey(id), uploadBytes)];
     _writes[id] = Future.wait(writes).whenComplete(() {
       _writing.remove(id);
       _writes.remove(id);
@@ -1003,8 +1015,13 @@ class LocalStore extends ChangeNotifier {
   Future<void> fileUploaded(String id, {bool missing = false}) async {
     await _writes[id]; // còn đang ghi thì đợi xong
     final m = _fileMeta.get(id);
+    // Không còn trong hàng đợi: đã huỷ tải (tệp đã ghi nhận lúc huỷ) hoặc đã đăng xuất trong lúc tải lên (tệp đã xoá).
+    if (m == null && !missing) return;
+    final e = _epoch;
     await _fileMeta.delete(id);
+    if (e != _epoch) return;
     if (m != null && (jsonDecode(m) as Map)['up'] == true) await _blobs.delete(_upKey(id)); // bản nén chỉ để gửi; ảnh gốc giữ lại
+    if (e != _epoch) return;
     if (missing) {
       await _blobs.delete(id);
     } else {
@@ -1014,8 +1031,12 @@ class LocalStore extends ChangeNotifier {
   }
 
   /// Ảnh tải về từ server → lưu vào tệp trên máy.
-  Future<void> saveDownloadedFile(String id, Uint8List bytes, String mime) async {
-    await _blobs.write(id, bytes);
+  /// [epoch] = [LocalStore.epoch] lúc BẮT ĐẦU tải: dữ liệu đã bị xoá từ đó (đăng xuất, đổi tài khoản) → bỏ ảnh, không lưu.
+  Future<void> saveDownloadedFile(String id, Uint8List bytes, String mime, {int? epoch}) async {
+    final e = epoch ?? _epoch;
+    if (e != _epoch) return;
+    await _writeBlob(id, bytes);
+    if (e != _epoch) return; // xoá trong lúc ghi: [wipe] đã chờ lượt ghi này rồi xoá tệp
     await _localFiles.put(id, '$mime|${DateTime.now().millisecondsSinceEpoch}');
   }
 
