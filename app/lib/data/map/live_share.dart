@@ -10,6 +10,7 @@
 // Người nhận ([LiveSharesStore]): chỉ giữ trong RAM (không ghi Hive), dọn khi kết nối lại / đổi tài khoản / rời phòng / chặn;
 // đọc lại qua API (máy chủ kiểm quyền + hạn cuối) nên không hiện lại vị trí đã mất quyền hoặc đã hết hạn.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
@@ -311,8 +312,11 @@ class _LiveIntent {
 
 /// Yêu cầu dừng chưa được máy chủ xác nhận (chỉ có mã phiên, không bao giờ có toạ độ).
 class _PendingStop {
-  _PendingStop(this.id, this.until, {this.loud = true, this.unsure = false});
+  _PendingStop(this.id, this.until, {required this.owner, this.loud = true, this.unsure = false});
   final String id;
+
+  /// Chủ phiên. Chỉ gửi khi chính người này đang đăng nhập (không bao giờ dùng phiên đăng nhập của người khác).
+  final String owner;
 
   /// Quá mốc này phiên chắc chắn đã hết hạn trên máy chủ → thôi gửi lại.
   final DateTime until;
@@ -351,6 +355,7 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     LivePlatform? platform,
     bool observeLifecycle = true,
     this.autoTimers = true,
+    this.signOutWait = const Duration(seconds: 8),
   }) : _source = source ?? const GeolocatorLiveSource(),
        _clock = clock ?? DateTime.now,
        platform = platform ?? currentLivePlatform() {
@@ -364,6 +369,7 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       _observing = true;
     }
+    _loadParked();
     _restore();
   }
 
@@ -377,6 +383,9 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Tự chạy nhịp kiểm tra 5 giây (test tắt và gọi [tick] tay với đồng hồ giả).
   final bool autoTimers;
+
+  /// Đăng xuất chờ máy chủ xác nhận dừng tối đa chừng này rồi đi tiếp (không chặn đăng xuất).
+  final Duration signOutWait;
   bool _observing = false, _disposed = false;
   StreamSubscription<RtEvent>? _sub;
   String? _user;
@@ -398,6 +407,19 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   bool backgroundActive = false;
 
   final Map<String, _PendingStop> _stops = {};
+
+  /// Mã chưa xác nhận dừng của các chủ KHÔNG đang đăng nhập (đã đăng xuất / đổi tài khoản): chỉ giữ, không gửi, cho tới khi chính chủ đăng
+  /// nhập lại, máy chủ xác nhận (phản hồi tới muộn) hoặc phiên chắc chắn đã hết hạn.
+  final Map<String, Map<String, _PendingStop>> _parked = {};
+
+  /// Chủ vừa rời tài khoản khi máy chủ CHƯA xác nhận dừng phiên của họ → thanh cảnh báo (nằm ngoài Navigator nên đọc được cả ở màn đăng nhập).
+  String? _signedOutOwner;
+
+  /// Máy đã ngừng gửi vị trí nhưng máy chủ chưa xác nhận dừng phiên của tài khoản vừa rời.
+  bool get stopUnconfirmedAfterSignOut => _signedOutOwner != null;
+
+  static const signOutWarningTitle = 'Máy này đã ngừng gửi vị trí.';
+  static const signOutWarningBody = 'Máy chủ chưa xác nhận dừng chia sẻ. Người nhận có thể vẫn thấy vị trí cuối đến khi phiên hết hạn.';
 
   /// Mã phiên đang chờ máy chủ xác nhận dừng (bấm Dừng lúc mất mạng). Lưu trên máy để gửi lại cả sau khi mở lại app.
   String? get pendingStopId => _stops.keys.firstOrNull;
@@ -459,10 +481,109 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// Hạn cuối (giờ máy, đã bù lệch theo máy chủ) + cờ "im lặng" của từng mã, theo chủ. Cũng là danh mục các chủ còn mã chờ (đọc lại khi mở
+  /// app lúc chưa đăng nhập, và ghi lại sau khi kho bị xoá lúc đăng xuất / đăng nhập tài khoản khác). Danh sách mã vẫn ở khoá
+  /// `live.pendingStop.v1.<uid>` như bản trước (bản cũ đọc được).
+  static const _untilKey = 'live.pendingStopUntil.v1';
+  static const _signedOutKey = 'live.signedOutUnconfirmed.v1';
+
   /// Ghi các mã cần dừng (kể cả lần bắt đầu chưa rõ kết quả: app bị tắt giữa chừng thì lần sau vẫn dừng được).
   void _saveStops() {
     final ids = {..._stops.keys, ?_unresolved?.id};
     _store.setMeta(_key('pendingStop', _user), ids.isEmpty ? null : ids.join(','));
+    _saveIndex();
+  }
+
+  void _saveIndex() {
+    final all = <String, Map<String, Object>>{};
+    void put(String owner, String id, DateTime until, bool loud) => (all[owner] ??= {})[id] = {'u': until.millisecondsSinceEpoch, if (!loud) 'q': 1};
+    for (final e in _parked.entries) {
+      for (final s in e.value.values) {
+        put(e.key, s.id, s.until, s.loud);
+      }
+    }
+    final u = _user;
+    if (u != null) {
+      for (final s in _stops.values) {
+        put(u, s.id, s.until, s.loud);
+      }
+      final it = _unresolved;
+      if (it != null) put(u, it.id, it.at.add(Duration(minutes: it.minutes + 1)), false);
+      final run = _run;
+      if (run != null) put(u, run.id, run.share.expiresLocal(), true);
+    }
+    _store.setMeta(_untilKey, all.isEmpty ? null : jsonEncode(all));
+    _store.setMeta(_signedOutKey, _signedOutOwner);
+  }
+
+  /// Ghi lại mã của các chủ đang chờ (kho có thể vừa bị xoá khi đăng xuất / đăng nhập tài khoản khác).
+  void _saveParked() {
+    for (final e in _parked.entries) {
+      _store.setMeta(_key('pendingStop', e.key), e.value.isEmpty ? null : e.value.keys.join(','));
+    }
+    _saveIndex();
+  }
+
+  /// {chủ: {mã: (hạn cuối, ồn)}} đã lưu.
+  Map<String, Map<String, (DateTime, bool)>> _savedIndex() {
+    try {
+      final raw = _store.meta(_untilKey);
+      if (raw == null) return {};
+      return {
+        for (final o in (jsonDecode(raw) as Map<String, dynamic>).entries)
+          o.key: {
+            for (final x in (o.value as Map<String, dynamic>).entries)
+              x.key: (DateTime.fromMillisecondsSinceEpoch(((x.value as Map)['u'] as num).toInt()), (x.value as Map)['q'] == null),
+          },
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Mở app: nạp mã chờ của các chủ KHÁC người đang đăng nhập (bỏ mã đã chắc chắn hết hạn).
+  void _loadParked() {
+    final now = _clock();
+    for (final o in _savedIndex().entries) {
+      if (o.key == _user) continue;
+      final ids = (_store.meta(_key('pendingStop', o.key)) ?? '').split(',').where((x) => x.isNotEmpty);
+      for (final id in ids) {
+        final (until, loud) = o.value[id] ?? (now.add(const Duration(hours: 24)), true);
+        if (now.isBefore(until)) (_parked[o.key] ??= {})[id] = _PendingStop(id, until, owner: o.key, loud: loud);
+      }
+    }
+    final who = _store.meta(_signedOutKey);
+    if (_user == null && who != null && (_parked[who]?.values.any((s) => s.loud) ?? false)) {
+      _signedOutOwner = who;
+      _ensureTick();
+    }
+  }
+
+  /// Bỏ mã chờ của chủ khác đã chắc chắn hết hạn; hết mã "ồn" của chủ vừa rời → thôi cảnh báo.
+  void _pruneParked() {
+    final now = _clock();
+    var changed = false;
+    for (final m in _parked.values) {
+      final before = m.length;
+      m.removeWhere((_, s) => !now.isBefore(s.until));
+      changed |= m.length != before;
+    }
+    final empty = [
+      for (final e in _parked.entries)
+        if (e.value.isEmpty) e.key,
+    ];
+    for (final o in empty) {
+      _parked.remove(o);
+      _store.setMeta(_key('pendingStop', o), null);
+    }
+    if (changed || empty.isNotEmpty) _afterParkedChange();
+  }
+
+  void _afterParkedChange() {
+    final who = _signedOutOwner;
+    if (who != null && !(_parked[who]?.values.any((s) => s.loud) ?? false)) _signedOutOwner = null;
+    _saveParked();
+    notifyListeners();
   }
 
   /// Trạng thái khi không có phiên nào chạy.
@@ -472,18 +593,23 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   void _restore() {
     final u = _user;
     if (u == null) return;
+    // Mã của chính chủ này đang được giữ trong RAM (đăng xuất rồi đăng nhập lại cùng lúc chạy app): dùng lại đúng đối tượng (giữ yêu cầu đang bay).
+    final parked = _parked.remove(u) ?? const <String, _PendingStop>{};
     final ids = {
       for (final x in (_store.meta(_key('pendingStop', u)) ?? '').split(','))
         if (x.isNotEmpty) x,
+      ...parked.keys,
     };
     final left = _store.meta(_key('active', u));
     if (left != null) {
       if (ids.isEmpty) endedNote = 'Phiên chia sẻ vị trí còn mở từ lần trước đã được dừng.';
       ids.add(left);
     }
-    final until = _clock().add(const Duration(hours: 24)); // thời hạn dài nhất máy chủ cho phép
+    final saved = _savedIndex()[u] ?? const {};
+    final fallback = _clock().add(const Duration(hours: 24)); // không rõ hạn cuối: thời hạn dài nhất máy chủ cho phép
     for (final id in ids) {
-      _stops[id] = _PendingStop(id, until);
+      final (until, loud) = saved[id] ?? (fallback, true);
+      _stops[id] = parked[id] ?? _PendingStop(id, until, owner: u, loud: loud);
     }
     _saveStops();
     _store.setMeta(_key('active', u), null);
@@ -500,13 +626,29 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     // Đổi tài khoản / đăng xuất: dừng lấy vị trí NGAY (máy chủ cũng dừng phiên khi đăng xuất). Mã chưa xác nhận dừng ghi lại cho CHỦ CŨ
     // (kho có thể vừa bị xoá khi đăng xuất) — chỉ gửi khi họ đăng nhập lại, không dùng phiên đăng nhập của người khác.
     final old = _user;
-    final left = {..._stops.keys, ?_unresolved?.id, ?_run?.id};
+    if (old != null) {
+      final it = _unresolved, run = _run;
+      final left = <_PendingStop>[
+        ..._stops.values,
+        if (it != null) _PendingStop(it.id, it.at.add(Duration(minutes: it.minutes + 1)), owner: old, loud: false, unsure: true),
+        if (run != null) _PendingStop(run.id, run.share.expiresLocal(), owner: old),
+      ];
+      final m = _parked[old] ??= {};
+      for (final s in left) {
+        m[s.id] ??= s;
+      }
+      if (m.isEmpty) _parked.remove(old);
+    }
     _close(LiveSendState.idle);
     _stops.clear();
     _unresolved = null;
-    if (old != null && left.isNotEmpty) _store.setMeta(_key('pendingStop', old), left.join(','));
+    // Rời tài khoản mà máy chủ chưa xác nhận dừng → cảnh báo (đọc được sau khi chuyển màn); có người đăng nhập → thôi (chủ cũ đăng nhập lại
+    // thì thanh "Đã dừng lấy vị trí trên máy" của chính họ thay thế).
+    _signedOutOwner = u == null && old != null && (_parked[old]?.values.any((s) => s.loud) ?? false) ? old : null;
     _user = u;
     _restore();
+    _saveParked();
+    if (_signedOutOwner != null) _ensureTick();
     notifyListeners();
   }
 
@@ -521,7 +663,7 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
       await s.done.timeout(const Duration(seconds: 6), onTimeout: () => null);
     }
     cancelStart();
-    await flushPendingStop().timeout(const Duration(seconds: 8), onTimeout: () {});
+    await flushPendingStop().timeout(signOutWait, onTimeout: () {});
     // Chưa xác nhận được thì GIỮ mã (đăng xuất thất bại → vẫn gửi lại; đăng xuất xong → [_onSession] ghi cho chủ cũ).
     // Máy chủ cũng dừng mọi phiên khi nhận /auth/logout; còn sót thì tự hết hạn theo UTC.
     if (_run == null) state = _restState;
@@ -1025,12 +1167,13 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   @visibleForTesting
   Future<void> tick() async {
     _checkExpiry();
+    if (_parked.isNotEmpty) _pruneParked();
     for (final id in _stops.keys.toList()) {
       unawaited(_flush(id));
     }
     final run = _run;
     if (run == null) {
-      if (_stops.isEmpty) {
+      if (_stops.isEmpty && _signedOutOwner == null) {
         _tick?.cancel();
         _tick = null;
       }
@@ -1086,7 +1229,9 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _queueStop(String id, {required DateTime until, bool loud = true, bool unsure = false}) {
-    _stops[id] ??= _PendingStop(id, until, loud: loud, unsure: unsure);
+    final u = _user;
+    if (u == null) return;
+    _stops[id] ??= _PendingStop(id, until, owner: u, loud: loud, unsure: unsure);
     _saveStops();
     _ensureTick();
   }
@@ -1121,7 +1266,21 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     } on ApiException catch (e) {
       error = e;
     } catch (_) {}
-    if (_disposed || !identical(_stops[s.id], s)) return true; // đổi tài khoản / đã xác nhận bằng đường khác
+    if (_disposed) return true;
+    if (!identical(_stops[s.id], s)) {
+      // Đổi tài khoản / đã xác nhận bằng đường khác. Phản hồi tới muộn của chủ cũ vẫn là xác nhận thật (đã gửi bằng phiên của họ).
+      final gone = ok || ((error?.status == 404 || error?.status == 410) && !s.unsure);
+      final m = _parked[s.owner];
+      if (gone && m != null && identical(m[s.id], s)) {
+        m.remove(s.id);
+        if (m.isEmpty) {
+          _parked.remove(s.owner);
+          _store.setMeta(_key('pendingStop', s.owner), null);
+        }
+        _afterParkedChange();
+      }
+      return true;
+    }
     if (error?.status == 404 || error?.status == 410) {
       ok = true;
       if (s.unsure && ++s.absent < 3) {
@@ -1158,6 +1317,10 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   /// Bỏ câu kết thúc (người dùng đóng thanh trạng thái).
   void dismissNote() {
     endedNote = null;
+    if (_signedOutOwner != null) {
+      _signedOutOwner = null;
+      _saveIndex();
+    }
     if (state == LiveSendState.ended) state = _restState;
     notifyListeners();
   }

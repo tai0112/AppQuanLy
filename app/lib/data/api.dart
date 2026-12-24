@@ -84,14 +84,18 @@ class ApiClient {
       InterceptorsWrapper(
         onRequest: (o, h) {
           o.baseUrl = baseUrl;
+          o.extra['loginEpoch'] ??= _loginEpoch;
           final t = accessToken;
           if (t != null) o.headers['Authorization'] = 'Bearer $t';
           h.next(o);
         },
         onError: (e, h) async {
           final req = e.requestOptions;
-          if (e.response?.statusCode == 401 && refreshToken != null && req.extra['retried'] != true && !req.path.contains('/auth/')) {
-            if (await _refresh()) {
+          // Chỉ làm mới / gửi lại trong CÙNG lượt đăng nhập đã gửi yêu cầu: đã đăng xuất rồi đăng nhập tài khoản khác thì không dùng token của
+          // người mới cho yêu cầu cũ (vd. lệnh dừng chia sẻ vị trí của tài khoản trước).
+          bool sameLogin() => req.extra['loginEpoch'] == _loginEpoch;
+          if (e.response?.statusCode == 401 && refreshToken != null && req.extra['retried'] != true && !req.path.contains('/auth/') && sameLogin()) {
+            if (await _refresh() && sameLogin()) {
               req.extra['retried'] = true;
               req.headers['Authorization'] = 'Bearer $accessToken';
               try {
@@ -110,6 +114,9 @@ class ApiClient {
   final LocalStore store;
   late final Dio _dio;
   Completer<bool>? _refreshing;
+
+  /// Tăng mỗi khi rời một lượt đăng nhập (xoá token) hoặc bắt đầu lượt mới từ trạng thái chưa đăng nhập. Làm mới token không đổi số này.
+  int _loginEpoch = 0;
 
   /// Chỉ dùng trong test: thay đường truyền HTTP bằng bản giả.
   set testAdapter(HttpClientAdapter adapter) => _dio.httpClientAdapter = adapter;
@@ -133,12 +140,14 @@ class ApiClient {
   }
 
   void saveTokens(Map<String, dynamic> auth) {
+    if (refreshToken == null) _loginEpoch++;
     store.setMeta('accessToken', auth['accessToken'] as String);
     store.setMeta('refreshToken', auth['refreshToken'] as String);
     store.setMeta('user', jsonEncode(auth['user']));
   }
 
   void clearTokens() {
+    _loginEpoch++;
     store.setMeta('accessToken', null);
     store.setMeta('refreshToken', null);
   }
@@ -146,13 +155,17 @@ class ApiClient {
   Future<bool> _refresh() async {
     if (_refreshing != null) return _refreshing!.future;
     final c = _refreshing = Completer<bool>();
+    final epoch = _loginEpoch;
     var ok = false;
     try {
       final r = await Dio(BaseOptions(baseUrl: baseUrl)).post('/api/v1/auth/refresh', data: {'refreshToken': refreshToken});
-      saveTokens((r.data as Map)['data'] as Map<String, dynamic>);
-      ok = true;
+      // Trong lúc chờ đã đăng xuất / đăng nhập tài khoản khác → bỏ kết quả, không ghi đè token của lượt đăng nhập mới.
+      if (epoch == _loginEpoch) {
+        saveTokens((r.data as Map)['data'] as Map<String, dynamic>);
+        ok = true;
+      }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) {
+      if (e.response?.statusCode == 401 && epoch == _loginEpoch) {
         clearTokens();
         onSessionExpired?.call();
       }

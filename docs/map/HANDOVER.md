@@ -585,6 +585,87 @@ Toàn bộ: Flutter 1890 đạt, 6 bỏ qua, 10 hỏng — đúng 10 ca này cũ
 **Giới hạn còn lại**
 
 1. Android: nếu hệ thống ném lỗi ngay khi khởi động foreground service, `EventChannel` chỉ ghi lỗi chứ không đẩy vào luồng → app không biết để hạ chế độ (nhìn qua mã plugin `geolocator_android` 4.6.2, chưa tái hiện). Phải thử trên máy thật.
-2. Đăng xuất khi mất mạng: máy ngừng lấy vị trí ngay, nhưng điểm cuối còn trên máy chủ tới khi chủ đăng nhập lại (app gửi `stop`) hoặc phiên hết hạn.
-3. Hai máy cùng một tài khoản bắt đầu hai phiên KHÁC mã đúng cùng lúc: cả hai có thể cùng chạy (không có ràng buộc duy nhất; nhìn qua mã, chưa tái hiện).
+2. Đăng xuất khi mất mạng: máy ngừng lấy vị trí ngay, nhưng điểm cuối còn trên máy chủ tới khi chủ đăng nhập lại (app gửi `stop`) hoặc phiên hết hạn. → §15 (MAP-02): nay có cảnh báo sau khi đăng xuất, mã dừng không còn mất khi tài khoản khác đăng nhập.
+3. Hai máy cùng một tài khoản bắt đầu hai phiên KHÁC mã đúng cùng lúc: cả hai có thể cùng chạy (không có ràng buộc duy nhất; nhìn qua mã, chưa tái hiện). → §15 (MAP-01): đã tái hiện (30/30 lượt) và sửa bằng transaction + khoá theo chủ + unique filtered index.
 4. Gói đã rời máy trước lúc bấm Dừng vẫn có thể tới máy chủ trước lệnh dừng.
+
+## 15. MAP-01 / MAP-02 — Một phiên chia sẻ / người ở CSDL; đăng xuất khi máy chủ chưa xác nhận dừng (24/12/2026, nhánh `fix/map-v6`)
+
+Theo "LinTin Map V6 & Nhập nhanh — kế hoạch sửa" §2, §4, §5 (phần bản đồ). Mốc rà soát `main` 153a83a; commit máy chủ `7f79587`, app + tài liệu ở commit kế tiếp trên cùng nhánh, đều "Cập nhật", chưa push / merge / deploy. **Không đổi hợp đồng API** (request / response / mã lỗi như cũ). Mục 14.12 "Giới hạn còn lại" 2 và 3 được xử lý ở đây.
+
+### 15.1. Bằng chứng, nguyên nhân, kết quả
+
+| Mã | Bằng chứng trên 153a83a | Nguyên nhân | Sửa |
+|---|---|---|---|
+| MAP-01 (P1) | `M01` (hai DbContext / hai kết nối độc lập, cùng chủ, hai mã, chạy song song 30 lượt): **15/15 lượt khi chưa có phiên và 15/15 lượt khi đã có phiên** còn 2 phiên chưa dừng. `M04` (lỗi giữa dừng và tạo): phiên cũ đã bị dừng + đã phát `LiveShareEnded` dù phiên mới không tạo được. `M05`: phiên quá hạn chưa dọn bị ghi lý do "thay phiên" thay vì "hết hạn". `M06`, `M07`: CSDL không có ràng buộc nào. | `StartAsync` đọc "phiên đang chạy" rồi dừng từng phiên (`EndAsync` = `SaveChanges` + phát sự kiện riêng) rồi mới thêm phiên mới — không transaction, không khoá, không ràng buộc duy nhất. | Một transaction + `sp_getapplock` theo chủ (`live-share:{userId}`, có hiệu lực giữa nhiều tiến trình API): kiểm lại mã → đóng mọi phiên chưa dừng của chủ (quá hạn → "hết hạn" tại `HetHanLuc`; còn lại → "thay phiên mới") → lưu → thêm phiên + người nhận → commit. Sự kiện / push chỉ phát sau commit. Unique filtered index `UX_ChiaSeViTri_NguoiDungId_DangChay` (`NguoiDungId` WHERE `DungLuc IS NULL AND NgayXoa IS NULL`) làm chốt chặn; trùng chủ (2601) → làm lại trong khoá (tối đa 3 lần, rồi 503 thử lại được); trùng `PK_ChiaSeViTri` → xử lý như gửi lại cùng mã; lỗi CSDL khác ném nguyên. |
+| MAP-02 (P2) | `S04`: A đăng xuất khi mất mạng → B đăng nhập (`_afterAuth` xoá kho) → **mã dừng của A mất**, A đăng nhập lại không gửi `stop`. `S10`: yêu cầu dừng của A nhận 401 sau khi B đăng nhập → interceptor **làm mới token bằng phiên của B và gửi lại**. `S05`: hạn cuối không được lưu (đoán 24 giờ) → vẫn gửi `stop` cho phiên đã hết hạn. `S09`: sau đăng xuất không có cảnh báo nào. | Mã chờ chỉ lưu trong Hive meta (bị xoá khi đăng nhập tài khoản khác); `ApiClient` làm mới / gửi lại bằng token hiện hành, không biết lượt đăng nhập đã đổi; `_onSession` xoá trạng thái nên thanh trạng thái biến mất. | `LiveShareController` giữ mã chờ của chủ không đăng nhập trong RAM (`_parked`) + khoá `live.pendingStopUntil.v1` (chủ → mã → hạn cuối máy chủ đã bù lệch, cờ im lặng), ghi lại sau mỗi lần đổi phiên đăng nhập (sau khi kho bị xoá). Chỉ gửi khi đúng chủ đăng nhập lại; bỏ khi máy chủ xác nhận (200 / 404 / 410, kể cả phản hồi tới muộn sau khi đã đăng xuất) hoặc quá hạn cuối. `ApiClient`: số lượt đăng nhập (`_loginEpoch`) — 401 của yêu cầu thuộc lượt cũ không làm mới / gửi lại; kết quả làm mới về muộn của lượt cũ bị bỏ. Thanh cảnh báo ngoài Navigator: "Máy này đã ngừng gửi vị trí." / "Máy chủ chưa xác nhận dừng chia sẻ. Người nhận có thể vẫn thấy vị trí cuối đến khi phiên hết hạn." + "Đóng"; lưu được qua lần mở lại app khi chưa đăng nhập; tự ẩn khi có xác nhận / hết hạn / có người đăng nhập. Đăng xuất chờ xác nhận tối đa 8 giây (như cũ, nay cấu hình được để test). |
+
+Đã đúng sẵn (giữ làm test hồi quy): gửi lại cùng mã (`S02`, `M02`), mã cũ gửi lại sau khi bị thay → 409, không hồi sinh, không dừng phiên mới (`M02`), hai chủ độc lập (`M03`); app: GPS dừng ngay khi đăng xuất (`S01`), mất phản hồi dù máy chủ đã dừng (`S03`), đăng xuất có mạng (`S06`).
+
+**Thứ tự sự kiện:** điểm đã ghi (cập nhật có điều kiện `DungLuc IS NULL AND HetHanLuc > now`) trước lúc commit thay phiên vẫn có thể phát `LiveShareUpdated` SAU `LiveShareEnded` (phát ngoài khoá). App người nhận nhớ phiên đã kết thúc (tối đa 256 mã, T03 ở 14.12) nên không hiện lại; sau commit mọi `PUT point` vào phiên cũ → 410.
+
+### 15.2. Lệnh và kết quả (máy này)
+
+| Lệnh | Trước (153a83a) | Sau |
+|---|---|---|
+| `cd server && set -a && . <server/.env> && set +a && dotnet test tests/LHT.Tests` (SQL Server 2022 trong Docker `lht-sqlserver`, mỗi lớp test tạo CSDL riêng `LHT_<Tên>_<guid>` bằng `MigrateAsync` rồi `EnsureDeletedAsync`) | 558 đạt / 558 | 568 đạt / 568 (+10 ca mới) |
+| Riêng MAP-01 mới (`M01`–`M07`) trên mã 153a83a | 5 hỏng / 7 (`M02`, `M03` đạt) | 7 / 7, chạy lại 3 lần đều đạt |
+| Migration (`M10`–`M12`, lớp `MapV6LiveShareMigrationTests`) | — (chưa có migration) | 3 / 3 |
+| `flutter test test/map_v6_signout_test.dart test/map_v6_signout_http_test.dart` | 4 hỏng / 7 ca không cần API mới (`S04`, `S05`, `S09`, `S10`) | 11 / 11 (thêm `S02`, `S07` ×2, `S08` dùng API mới của controller) |
+| `flutter test` (toàn bộ, `TMPDIR` ngoài `/tmp` — xem 15.7.8) | không chạy toàn bộ trên 153a83a | 2021 đạt, 6 bỏ qua, 0 hỏng (gồm 11 ca mới) |
+| `flutter analyze` | 83 mục, không mục nào ở tệp đã sửa | 83 mục (như trước), không mục nào ở tệp mới / đã sửa |
+
+### 15.3. Migration `20261224082041_ChiaSeViTriMotPhien` — hướng dẫn
+
+Chỉ THÊM index. Trước index có bước dữ liệu (một transaction, khoá `TABLOCKX` bảng `ChiaSeViTri` tới hết migration để không có lệnh ghi xen): chỉ chạm các chủ có > 1 phiên chưa dừng, chưa xoá — phiên đã quá hạn → `LyDoDung = 2`, `DungLuc = HetHanLuc`; còn lại giữ phiên `NgayTao` mới nhất (giờ máy chủ; bằng nhau thì `Id` lớn hơn theo thứ tự SQL Server), phiên khác → `LyDoDung = 3`, `DungLuc` = lúc chạy; xoá toạ độ / tạm dừng như khi dừng bình thường. Không xoá dòng nào (giữ lịch sử; worker xoá sau 7 ngày như cũ). Còn nhóm trùng sau bước này → `THROW 51001` có thông báo, rollback, không tạo index.
+
+1. **Sao lưu** CSDL (full, `COPY_ONLY`), khôi phục ra **bản sao**.
+2. Trên bản sao: chạy `database/KiemTra_20261224_ChiaSeViTri_Trung.sql` (chỉ đọc) — (1) nhóm trùng, (2) dự kiến giữ / dừng từng dòng.
+3. Trên bản sao: áp migration (khởi động API trỏ vào bản sao — API tự migrate; hoặc `dotnet ef database update -p src/LHT.Infrastructure -s src/LHT.Api` với chuỗi kết nối bản sao; hoặc `database/CapNhat_20261224_ChiaSeViTriMotPhien.sql`, idempotent, `SET XACT_ABORT ON`). Chạy lại phần (3) của tệp kiểm tra: phải rỗng + có index.
+4. Thật: giờ thấp điểm, sao lưu lại, rồi deploy API (tự migrate). Bước khoá bảng chỉ kéo dài bằng thời gian quét bảng `ChiaSeViTri` (nhỏ: một dòng / phiên).
+5. Kiểm tra: phần (3) của tệp kiểm tra; `GET /api/v1/live-shares/config`.
+
+Không chạy migration này trên CSDL thật trong nhiệm vụ này — chỉ trên CSDL thử của test (đã kiểm: DB rỗng; DB có trùng / đã xoá / quá hạn / đã dừng / trùng `NgayTao`; Down; chạy lại Up; ba tệp SQL).
+
+### 15.4. Thứ tự triển khai
+
+1. Sao lưu → migration + **API trước** (bản này) → kiểm tra 15.3.5.
+2. Sau đó mới phát hành **app** (bản này). App mới với API cũ: chạy được (chỉ thiếu khoá + index); app cũ với API mới: không đổi gì (hợp đồng giữ nguyên, cùng 409 khi gửi lại mã đã bị thay).
+3. Nhiều tiến trình API: khoá là `sp_getapplock` trong CSDL nên có hiệu lực giữa các tiến trình; trong lúc cuốn chiếu, tiến trình bản cũ không lấy khoá nhưng index vẫn chặn trùng (yêu cầu của bản cũ khi trùng nhận 500, không tạo phiên thứ hai).
+
+### 15.5. Quay lui
+
+- **App:** đưa lại bản trước (revert commit app của §15). Mã chờ ở khoá `live.pendingStop.v1.<uid>` vẫn cùng định dạng nên bản cũ đọc được; khoá mới `live.pendingStopUntil.v1`, `live.signedOutUnconfirmed.v1` bị bỏ qua.
+- **API:** đưa lại bản API trước — chạy được với index còn nguyên (bản cũ dừng phiên cũ rồi mới thêm; chỉ khi hai yêu cầu trùng lúc thì yêu cầu sau lỗi 500 thay vì tạo phiên thứ hai). **Không cần** gỡ index.
+- **CSDL (chỉ khi buộc phải):** `dotnet ef database update ChiaSeViTri -p src/LHT.Infrastructure -s src/LHT.Api` hoặc `database/QuayLui_20261224_ChiaSeViTriMotPhien.sql`. Down chỉ `DROP INDEX`; các phiên đã bị đánh dấu dừng vẫn dừng (test `M11`, `M12`), không có gì được "hồi sinh". Gỡ index thì quay về nguy cơ hai phiên cùng lúc của 14.12.
+
+### 15.6. Thử trên máy thật (chưa làm được ở đây: không có thiết bị / `adb` / macOS)
+
+Hai máy cùng tài khoản A (A1 Android, A2 iPhone) + một tài khoản nhận B (máy thứ ba), cùng một nhóm; API + CSDL thử đã áp migration.
+
+**Trước TestFlight / bản nội bộ Android**
+
+1. A1 và A2 cùng bấm "Bắt đầu chia sẻ" (đếm 3-2-1), lặp 5 lần, cả khi đang có phiên và khi chưa: B chỉ thấy **một** "A đang chia sẻ"; máy thua hiện "Phiên này đã được thay bằng phiên mới.", tắt GPS (Android: thông báo cố định biến mất; iOS: chỉ báo xanh tắt). CSDL thử: phần (3) tệp kiểm tra rỗng.
+2. A1 đang chia sẻ, A2 bắt đầu phiên khác: A1 dừng ngay; B chuyển sang phiên của A2, không nhấp nháy phiên cũ.
+3. A1 bật chế độ máy bay → Cài đặt → Đăng xuất (đồng ý bỏ thay đổi nếu hỏi): đăng xuất xong trong ≤ ~10 giây; màn đăng nhập có thanh đỏ "Máy này đã ngừng gửi vị trí." ; B vẫn thấy điểm cuối (đúng như cảnh báo). Tắt / mở lại app khi chưa đăng nhập: thanh vẫn còn.
+4. Tiếp: bật mạng, đăng nhập tài khoản B trên A1: thanh biến mất, **không** có lệnh dừng nào bằng tài khoản B (nhật ký API); đăng xuất B, đăng nhập lại A: phiên cũ của A dừng trên máy chủ, B thấy dải biến mất.
+5. Đăng xuất có mạng: không có thanh cảnh báo; B thấy dừng ngay.
+6. Đóng hẳn app (vuốt tắt) khi đang chia sẻ rồi mở lại (Android và iPhone): không tự chạy lại, gửi `stop`.
+
+**Trước phát hành rộng**
+
+1. Chạy 15.3 bước 1–3 trên bản sao CSDL thật; ghi lại số nhóm trùng.
+2. Lặp mục 1–6 ở trên với bản phát hành (TestFlight / Play nội bộ), thêm: mạng chập chờn (3G / Wi-Fi yếu) khi đăng xuất; phiên 8 giờ bị thay giữa chừng; Doze / tiết kiệm pin Android (Samsung / Xiaomi) với chạy nền.
+3. Nhiều tiến trình API (nếu có cân bằng tải): lặp mục 1 khi hai máy vào hai tiến trình khác nhau.
+4. Kiểm nhật ký API / app: không có toạ độ, không có token.
+
+### 15.7. Rủi ro còn lại
+
+1. Ràng buộc CSDL đã kiểm trên SQL Server 2022 (Docker) của máy này với CSDL thử; **chưa** chạy trên bản sao CSDL thật — số nhóm trùng thực tế chưa biết.
+2. Bước "không xác định được phiên hợp lệ" (`THROW 51001`) chỉ là chốt an toàn: với `NgayTao` bắt buộc và `Id` là khoá chính thì luôn xác định được, nên nhánh này chưa có test kích hoạt.
+3. `LiveShareUpdated` của một điểm đã ghi trước lúc thay phiên có thể tới người nhận sau `LiveShareEnded` — app hiện tại bỏ qua (nhớ 256 mã đã kết thúc); app khác / bản rất cũ không có bảo đảm này.
+4. Đăng xuất khi mất mạng: người nhận vẫn thấy điểm cuối tới khi chủ đăng nhập lại trên máy đó (app gửi `stop`), đăng nhập ở máy khác rồi tự dừng / bắt đầu phiên mới, hoặc phiên hết hạn. Cảnh báo chỉ nằm trên máy đã đăng xuất.
+5. Gỡ app / xoá dữ liệu app khi đang có mã chờ: mã mất, phiên tự hết hạn theo UTC.
+6. Chưa thử trên Android / iPhone thật, chưa build iOS (không có macOS).
+7. Đăng xuất không bị chặn vô hạn nhưng có thể chậm khi mạng treo (không phải mất hẳn): chờ dừng tối đa 8 giây (+ tối đa 6 giây nếu lệnh bắt đầu còn bay), rồi `POST /auth/logout` theo thời gian chờ mặc định của `ApiClient` (kết nối 8 giây, nhận 20 giây). GPS đã dừng ngay từ đầu.
+8. Máy dựng / test: `/tmp` là tmpfs có hạn mức theo người dùng; khi đầy, `flutter test` treo im lặng sau lỗi "Disk quota exceeded" lúc dịch tệp test. Chạy với `TMPDIR=<thư mục trên ổ đĩa>`.

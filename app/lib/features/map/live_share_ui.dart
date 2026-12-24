@@ -281,7 +281,7 @@ class LiveShareSenderShell extends ConsumerWidget {
     final ctl = ref.watch(liveShareControllerProvider);
     // Tạo sẵn kho người nhận (không theo dõi → không dựng lại cả app): nhận LiveShareUpdated ngay từ đầu phiên.
     ref.read(liveSharesProvider);
-    final show = ctl.state != LiveSendState.idle || ctl.endedNote != null;
+    final show = ctl.state != LiveSendState.idle || ctl.endedNote != null || ctl.stopUnconfirmedAfterSignOut;
     if (!show) return child;
     return Column(
       children: [
@@ -324,9 +324,13 @@ class _LiveShareSenderBarState extends State<LiveShareSenderBar> {
   Widget build(BuildContext context) {
     final ctl = widget.controller;
     final scheme = Theme.of(context).colorScheme;
+    // Vừa đăng xuất / đổi tài khoản khi máy chủ chưa xác nhận dừng (MAP-02): cảnh báo ở mọi màn kể cả màn đăng nhập, tới khi Đóng / có xác nhận
+    // / phiên hết hạn / có người đăng nhập.
+    final unconfirmed = ctl.state == LiveSendState.idle && ctl.endedNote == null && ctl.stopUnconfirmedAfterSignOut;
     final (Color bg, Color fg) = switch (ctl.state) {
       LiveSendState.sharing => (scheme.primaryContainer, scheme.onPrimaryContainer),
       LiveSendState.stopping => (scheme.errorContainer, scheme.onErrorContainer),
+      _ when unconfirmed => (scheme.errorContainer, scheme.onErrorContainer),
       _ => (scheme.surfaceContainerHighest, scheme.onSurface),
     };
     final String title;
@@ -356,6 +360,10 @@ class _LiveShareSenderBarState extends State<LiveShareSenderBar> {
         title = 'Đã dừng lấy vị trí trên máy';
         sub = 'Máy chủ chưa xác nhận dừng — sẽ tự gửi lại yêu cầu dừng khi có mạng.';
         action = TextButton(key: const ValueKey('live-retry-stop'), onPressed: () => unawaited(ctl.flushPendingStop()), child: const Text('Thử lại'));
+      case LiveSendState.idle when unconfirmed:
+        title = LiveShareController.signOutWarningTitle;
+        sub = LiveShareController.signOutWarningBody;
+        action = TextButton(key: const ValueKey('live-dismiss'), onPressed: ctl.dismissNote, child: const Text('Đóng'));
       case LiveSendState.ended:
       case LiveSendState.idle:
         title = ctl.endedNote ?? 'Đã dừng chia sẻ vị trí';
