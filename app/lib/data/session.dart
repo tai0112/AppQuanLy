@@ -196,8 +196,20 @@ class Session extends ChangeNotifier {
   /// Hook gọi trước khi xoá token đăng nhập (vd: thu hồi FCM push token).
   Future<void> Function()? onBeforeLogout;
 
+  /// Các việc phải làm trước khi rời tài khoản (đăng xuất / xoá tài khoản) — vd. Map V6 dừng chia sẻ vị trí trực tiếp ngay.
+  final List<Future<void> Function()> beforeSignOut = [];
+
+  Future<void> _runBeforeSignOut() async {
+    for (final f in List.of(beforeSignOut)) {
+      try {
+        await f();
+      } catch (_) {}
+    }
+  }
+
   /// Xoá tài khoản vĩnh viễn trên máy chủ (cần mật khẩu), rồi xoá sạch dữ liệu trên máy. Không đẩy dữ liệu chờ lên nữa.
   Future<void> deleteAccount(String password) async {
+    await _runBeforeSignOut();
     try {
       await onBeforeLogout?.call();
     } catch (_) {}
@@ -236,6 +248,7 @@ class Session extends ChangeNotifier {
       final left = sync.pendingForLogout;
       if (left > 0) return left;
     }
+    await _runBeforeSignOut();
     try {
       await onBeforeLogout?.call();
       final rt = api.refreshToken;

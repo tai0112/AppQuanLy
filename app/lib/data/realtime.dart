@@ -42,6 +42,8 @@ class Realtime extends ChangeNotifier {
     'ConversationRemoved',
     'SharedPlaceUpdated', // Map V5: địa điểm chia sẻ đổi (bình chọn, trả lời, sửa điểm hẹn, check-in)
     'SharedPlaceRemoved', // Map V5: thu hồi / xoá — app bỏ ngay khỏi RAM
+    'LiveShareUpdated', // Map V6: điểm mới nhất / tạm dừng / phiên mới của người chia sẻ với mình
+    'LiveShareEnded', // Map V6: dừng / hết hạn / mất quyền — app bỏ ngay khỏi RAM (người chia sẻ: dừng lấy vị trí)
   ];
 
   /// Phải khớp tên máy chủ gửi qua NotificationHub (IRealtimeNotifier.ToUsersAsync) — thiếu tên nào thì listener tương ứng không bao giờ chạy.

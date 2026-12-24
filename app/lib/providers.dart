@@ -11,6 +11,7 @@ import 'data/couple.dart';
 import 'data/home_style.dart';
 import 'data/local_store.dart';
 import 'data/logic.dart';
+import 'data/map/live_share.dart';
 import 'data/map/shared_places.dart';
 import 'data/lunar.dart';
 import 'data/notifications.dart';
@@ -132,6 +133,14 @@ final unreadNotificationsProvider = ChangeNotifierProvider<UnreadCounter>(
 /// Người yêu xác nhận hai chiều + lời mời.
 /// Map V5: địa điểm chia sẻ trong phiên (chỉ RAM, tự dọn khi đổi tài khoản / kết nối lại / mất quyền).
 final sharedPlacesProvider = ChangeNotifierProvider<SharedPlacesStore>((ref) => SharedPlacesStore(services.api, services.session, services.realtime));
+
+/// Map V6 — phiên người khác chia sẻ vị trí trực tiếp với mình (chỉ RAM).
+final liveSharesProvider = ChangeNotifierProvider<LiveSharesStore>((ref) => LiveSharesStore(services.api, services.session, services.realtime));
+
+/// Map V6 — phiên chia sẻ vị trí của chính mình (lấy vị trí chỉ khi phiên đang chạy).
+final liveShareControllerProvider = ChangeNotifierProvider<LiveShareController>(
+  (ref) => LiveShareController(services.api, services.session, services.realtime, services.store),
+);
 final coupleProvider = ChangeNotifierProvider<CoupleStore>((ref) => CoupleStore(services.api, services.session, services.realtime, services.store));
 
 /// Số đếm hiện trên ô chức năng (0 = không hiện).

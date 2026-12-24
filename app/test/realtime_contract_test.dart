@@ -22,7 +22,7 @@ void main() {
         chat.add(m.group(1)!);
       }
     }
-    expect(chat, containsAll(['SharedPlaceUpdated', 'SharedPlaceRemoved']));
+    expect(chat, containsAll(['SharedPlaceUpdated', 'SharedPlaceRemoved', 'LiveShareUpdated', 'LiveShareEnded']));
     expect(notify, isNotEmpty);
     expect(notify.difference(Realtime.notifyMethods.toSet()), isEmpty, reason: 'NotificationHub');
     expect(chat.difference(Realtime.chatMethods.toSet()), isEmpty, reason: 'ChatHub');
