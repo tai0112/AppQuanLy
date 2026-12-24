@@ -133,7 +133,9 @@ class VoiceInput extends ChangeNotifier {
 
   /// null = không có lượt nào còn hiệu lực. Mọi sự kiện mang mã khác đều bị bỏ.
   _Ticket? _ticket;
-  VoiceTarget? _offerTarget;
+
+  /// Màn đang dùng dịch vụ (lượt gần nhất). Màn khác không thấy và không dọn được lượt của màn này.
+  VoiceTarget? _user;
   String? _offerOwner, _offerDraft;
   int _seq = 0;
   Timer? _wait;
@@ -144,12 +146,15 @@ class VoiceInput extends ChangeNotifier {
   /// Đang có gì để hiện (nghe, lỗi, đoạn chờ, đoạn vừa thêm).
   bool get visible => busy || issue != null || offer != null || added != null;
 
+  bool isFor(VoiceTarget target) => identical(_user, target) && visible;
+
   /// Bắt đầu một lượt nói cho [target]. false = đang có lượt khác hoặc không được phép.
   Future<bool> start(VoiceTarget target) async {
     if (busy || !engine.supported || !target.alive) return false;
     final t = _Ticket(++_seq, target, target.owner, target.draftId, target.revision);
     _ticket = t;
     _clearNotes();
+    _user = target;
     _set(VoicePhase.starting);
     try {
       await engine.start(_Events(this, t.id));
@@ -185,6 +190,11 @@ class VoiceInput extends ChangeNotifier {
     await _quiet(engine.cancel);
   }
 
+  /// [target] rời màn hoặc bỏ nháp: dọn nếu lượt hiện tại là của nó.
+  Future<void> release(VoiceTarget target) async {
+    if (identical(_user, target)) await reset();
+  }
+
   /// Dọn hết khi rời màn / đổi chủ / tắt tính năng, kể cả đoạn đang chờ quyết định.
   Future<void> reset() async {
     final was = busy;
@@ -205,7 +215,7 @@ class VoiceInput extends ChangeNotifier {
 
   /// Người dùng chọn dùng đoạn đang chờ.
   void useOffer() {
-    final o = offer, target = _offerTarget;
+    final o = offer, target = _user;
     if (o == null || target == null) return;
     final ok = target.alive && target.owner == _offerOwner && target.draftId == _offerDraft;
     offer = null;
@@ -288,7 +298,6 @@ class VoiceInput extends ChangeNotifier {
     final target = t.target;
     // Đổi tài khoản, tắt tính năng, bỏ nháp cũ: đoạn nói không còn chỗ thuộc về.
     if (!target.alive || target.owner != t.owner || target.draftId != t.draftId) return;
-    _offerTarget = target;
     _offerOwner = t.owner;
     _offerDraft = t.draftId;
     if (onlyPartial) {
@@ -320,7 +329,6 @@ class VoiceInput extends ChangeNotifier {
     issue = null;
     offer = null;
     added = null;
-    _offerTarget = null;
   }
 
   void _set(VoicePhase p) {

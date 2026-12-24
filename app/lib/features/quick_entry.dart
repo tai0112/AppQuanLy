@@ -17,9 +17,11 @@ import '../data/quick_entry/entry_draft.dart';
 import '../data/quick_entry/quick_entry_controller.dart';
 import '../data/quick_entry/quick_entry_repo.dart';
 import '../data/quick_entry/quick_parser.dart';
+import '../data/quick_entry/voice_input.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'map/map_form_hints.dart';
+import 'quick_entry_voice.dart';
 import 'registry.dart' show HomeLayout;
 import 'transactions.dart' show TransactionEditPage, txColor;
 
@@ -37,9 +39,18 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
   int _pending = 0;
   String? _owner;
 
+  Future<void> _open({bool voice = false}) async {
+    await context.push('/tx/quick', extra: voice ? {'voice': true} : null);
+    if (mounted) setState(() => _pending = quickEntryRepoOf(ref).pendingCount());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final owner = QuickEntryRepo.ownerOf(ref.watch(sessionProvider.select((s) => s.userId)));
+    final session = ref.watch(sessionProvider);
+    final engine = ref.watch(speechEngineProvider);
+    // Lối tắt micro (mặc định ẩn): bấm mới mở màn duyệt và nghe.
+    final mic = ref.watch(storeProvider.select((s) => voiceEnabled(s, session, engine) && QuickEntryRepo(s, QuickEntryRepo.ownerOf(session.userId)).voiceHome));
+    final owner = QuickEntryRepo.ownerOf(session.userId);
     if (owner != _owner) {
       _owner = owner;
       _pending = quickEntryRepoOf(ref).pendingCount();
@@ -48,10 +59,7 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
     return AppCard(
       key: const ValueKey('home-quick-entry'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      onTap: () async {
-        await context.push('/tx/quick');
-        if (mounted) setState(() => _pending = quickEntryRepoOf(ref).pendingCount());
-      },
+      onTap: _open,
       child: Row(
         children: [
           Container(
@@ -72,19 +80,31 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
               ],
             ),
           ),
-          Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+          if (mic)
+            IconButton.filledTonal(
+              key: const ValueKey('home-quick-mic'),
+              tooltip: 'Nói để nhập khoản thu chi',
+              onPressed: () => _open(voice: true),
+              icon: const Icon(Icons.mic_rounded),
+            )
+          else
+            Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
         ],
       ),
     );
   }
 }
 
-/// Nhập nhiều giao dịch bằng một câu tiếng Việt → duyệt từng dòng → lưu một lần. Phân tích trên máy, không gửi câu đi đâu.
+/// Nhập nhiều giao dịch bằng một câu tiếng Việt → duyệt từng dòng → lưu một lần. Câu chữ phân tích trên máy, không gửi đi đâu.
+/// Nói thay cho gõ: hệ điều hành chuyển lời thành chữ (có thể qua mạng), phần còn lại dùng chung đường duyệt và lưu.
 class QuickEntryPage extends ConsumerStatefulWidget {
-  const QuickEntryPage({super.key, this.place});
+  const QuickEntryPage({super.key, this.place, this.voice = false});
 
   /// Địa điểm người dùng chủ động chọn (mở từ nơi quen). Không bao giờ là GPS tự lấy.
   final DraftPlace? place;
+
+  /// Mở từ nút micro ở Tổng quan: nghe ngay một lượt. Mọi cách mở khác không tự nghe.
+  final bool voice;
 
   @override
   ConsumerState<QuickEntryPage> createState() => _QuickEntryPageState();
@@ -98,6 +118,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   final _keys = <String, GlobalKey>{};
   Timer? _debounce;
   bool _closing = false, _disposing = false;
+  late final VoiceInput _voice = ref.read(voiceInputProvider);
+  late final DraftVoiceTarget _voiceTarget;
 
   @override
   void initState() {
@@ -110,10 +132,23 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     );
     _text.text = c.draft.text;
     c.addListener(_refresh);
+    _voiceTarget = DraftVoiceTarget(c, allowed: () => !_closing && !_disposing && _voiceOn, flush: _flush);
+    _voice.addListener(_refresh);
     _text.addListener(_onText);
     _focus.addListener(() {
       if (!_focus.hasFocus) _flush();
     });
+    if (widget.voice) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _speak() : null);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Màn khác hoặc bảng chọn che lên: không nghe khi người dùng không thấy trạng thái micro.
+    final covered = ModalRoute.of(context)?.isCurrent == false;
+    if (covered && _voice.isFor(_voiceTarget) && (_voice.phase == VoicePhase.starting || _voice.phase == VoicePhase.listening)) {
+      scheduleMicrotask(() => _voice.cancel(because: VoiceIssue.interrupted));
+    }
   }
 
   @override
@@ -121,6 +156,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     // Rời màn giữa lúc đang gõ: phân tích nốt để bản nháp giữ đúng câu cuối.
     _debounce?.cancel();
     _disposing = true;
+    _voice.removeListener(_refresh);
+    unawaited(_voice.release(_voiceTarget));
     c.removeListener(_refresh);
     if (!c.saving && !_closing && _text.text != c.draft.text) c.setText(_text.text);
     c.dispose();
@@ -144,10 +181,33 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     if (mounted && !_closing && _text.text != c.draft.text) c.setText(_text.text);
   }
 
+  // ------------------------------------------------------------------ Giọng nói
+
+  bool get _voiceOn => voiceEnabled(_store, services.session, _voice.engine);
+
+  /// Lượt nói đang chạy hoặc còn đoạn chờ quyết định ở màn này.
+  bool get _voicePending => _voice.isFor(_voiceTarget) && (_voice.busy || _voice.offer != null);
+
+  /// Bắt đầu một lượt nói. Lần đầu giải thích trước khi hệ điều hành xin quyền.
+  Future<void> _speak() async {
+    if (_voice.busy || c.saving || _closing || !_voiceOn || !c.sessionValid) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (!c.repo.voiceIntroSeen) {
+      if (!await showVoiceIntro(context) || !mounted) return;
+      c.repo.markVoiceIntroSeen();
+    }
+    unawaited(Haptic.selectionClick());
+    await _voice.start(_voiceTarget);
+  }
+
   // ------------------------------------------------------------------ Lưu
 
   Future<void> _save() async {
     if (c.saving || _closing) return;
+    if (_voicePending) {
+      showToast(context, _voice.busy ? 'Đang nghe — bấm Dừng hoặc Hủy trước khi lưu' : 'Chọn dùng hoặc bỏ đoạn vừa nói trước khi lưu', error: true);
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     _flush();
     final f = ref.read(financeProvider);
@@ -344,6 +404,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     if (!await confirm(context, 'Huỷ bản nháp?', message: 'Các dòng chưa lưu sẽ bị bỏ. Giao dịch đã lưu giữ nguyên.', ok: 'Huỷ bản nháp', danger: true)) return;
     if (!mounted) return;
     _debounce?.cancel();
+    unawaited(_voice.release(_voiceTarget));
     c.discard();
     _text.clear();
   }
@@ -353,7 +414,10 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   @override
   Widget build(BuildContext context) {
     final f = ref.watch(financeProvider);
-    ref.watch(sessionProvider.select((s) => s.userId));
+    ref.watch(voiceInputProvider);
+    final session = ref.watch(sessionProvider);
+    final (voiceOn, micShown) = ref.watch(storeProvider.select((s) => (voiceEnabled(s, session, _voice.engine), c.repo.voiceButton)));
+    final voiceShown = voiceOn && _voice.isFor(_voiceTarget);
     final scheme = Theme.of(context).colorScheme;
     if (!c.sessionValid) {
       return Scaffold(
@@ -415,7 +479,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                   key: const ValueKey('quick-text'),
                   controller: _text,
                   focusNode: _focus,
-                  autofocus: c.draft.isEmpty,
+                  autofocus: c.draft.isEmpty && !widget.voice,
                   enabled: !c.saving,
                   minLines: 2,
                   maxLines: 6,
@@ -438,7 +502,30 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                     style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
                   )
                 else
-                  Text('Phân tích ngay trên máy, câu gõ không gửi đi đâu.', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          voiceOn ? 'Câu chữ phân tích trên máy, lời nói có thể qua mạng.' : 'Phân tích ngay trên máy, câu gõ không gửi đi đâu.',
+                          key: const ValueKey('quick-privacy'),
+                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                      if (voiceOn && micShown && !_voice.busy)
+                        IconButton.filledTonal(
+                          key: const ValueKey('quick-mic'),
+                          tooltip: hasLines ? 'Nói thêm' : 'Nói để nhập',
+                          onPressed: c.saving || _closing ? null : _speak,
+                          icon: const Icon(Icons.mic_rounded),
+                        ),
+                    ],
+                  ),
+                AnimatedSize(
+                  duration: Motion.d(context, const Duration(milliseconds: 280)),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: voiceShown ? VoicePanel(voice: _voice, onRetry: _speak, onUndo: c.removeSpoken) : const SizedBox(width: double.infinity),
+                ),
               ],
             ),
           ),
@@ -456,7 +543,13 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
               ),
             ),
           for (final h in c.openHints)
-            _HintCard(key: ValueKey('hint-${h.need.name}'), hint: h, f: f, hideMoney: HomeLayout.of(_store).hideMoney, onAnswer: c.answerHint),
+            _HintCard(
+              key: ValueKey('hint-${h.need.name}-${h.lineIds.first}'),
+              hint: h,
+              f: f,
+              hideMoney: HomeLayout.of(_store).hideMoney,
+              onAnswer: c.answerHint,
+            ),
           AnimatedSize(
             duration: Motion.d(context, const Duration(milliseconds: 280)),
             curve: Curves.easeOutCubic,
@@ -474,6 +567,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                       f: f,
                       problems: issues[l.id] ?? const {},
                       duplicate: c.duplicateOf(l, f: f),
+                      repeat: c.repeatOf(l),
                       syncState: l.status == DraftStatus.saved
                           ? txnSyncState(_store, l.id, loggedIn: ref.read(sessionProvider).isLoggedIn, deleted: gone)
                           : null,
@@ -708,6 +802,7 @@ class _LineCard extends StatelessWidget {
     required this.f,
     required this.problems,
     required this.duplicate,
+    required this.repeat,
     required this.syncState,
     required this.c,
     required this.onOpen,
@@ -721,6 +816,9 @@ class _LineCard extends StatelessWidget {
   final Finance f;
   final Map<DraftNeed, String> problems;
   final Txn? duplicate;
+
+  /// Dòng khác trong nháp giống dòng này (nói lặp lại).
+  final DraftLine? repeat;
   final TxnSyncState? syncState;
   final QuickEntryController c;
   final VoidCallback onOpen, onAccount, onToAccount, onCategory, onDate;
@@ -827,6 +925,7 @@ class _LineCard extends StatelessWidget {
                   if (l.status == DraftStatus.failed) _reason(context, 'Chưa lưu được, thử lại'),
                   for (final p in problems.entries) _problem(context, p.key, p.value),
                   if (duplicate case final d?) _duplicate(context, d),
+                  if (repeat case final r?) _repeated(context, r),
                 ],
               ),
             ),
@@ -898,27 +997,35 @@ class _LineCard extends StatelessWidget {
 
   String _accountLabel(String id) => _walletLabel(f, id, hide: HomeLayout.of(c.store).hideMoney);
 
-  Widget _duplicate(BuildContext context, Txn t) {
+  Widget _duplicate(BuildContext context, Txn t) => _warning(
+    context,
+    'dup-${line.id}',
+    'Có thể trùng với “${t.note ?? t.categoryName ?? 'giao dịch'}” ${Fmt.time(t.occurredAt)} ${Fmt.dateShort(t.occurredAt)}, cùng số tiền và ví.',
+    [
+      TextButton(onPressed: () => c.useExisting(line, t.id), child: const Text('Dùng khoản đã có')),
+      TextButton(onPressed: () => c.keepDuplicate(line), child: const Text('Vẫn lưu')),
+      TextButton(onPressed: () => onViewDuplicate(t), child: const Text('Xem')),
+    ],
+  );
+
+  Widget _repeated(BuildContext context, DraftLine r) =>
+      _warning(context, 'repeat-${line.id}', 'Giống “${r.note.isEmpty ? 'một khoản' : r.note}” đã có trong bản nháp này, cùng số tiền, ví và ngày.', [
+        TextButton(onPressed: () => c.removeLine(line), child: const Text('Bỏ dòng này')),
+        TextButton(onPressed: () => c.keepRepeat(line), child: const Text('Giữ cả hai')),
+      ]);
+
+  Widget _warning(BuildContext context, String key, String text, List<Widget> actions) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      key: ValueKey('dup-${line.id}'),
+      key: ValueKey(key),
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
       decoration: BoxDecoration(color: scheme.tertiaryContainer.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Có thể trùng với “${t.note ?? t.categoryName ?? 'giao dịch'}” ${Fmt.time(t.occurredAt)} ${Fmt.dateShort(t.occurredAt)}, cùng số tiền và ví.',
-            style: const TextStyle(fontSize: 12.5),
-          ),
-          Wrap(
-            children: [
-              TextButton(onPressed: () => c.useExisting(line, t.id), child: const Text('Dùng khoản đã có')),
-              TextButton(onPressed: () => c.keepDuplicate(line), child: const Text('Vẫn lưu')),
-              TextButton(onPressed: () => onViewDuplicate(t), child: const Text('Xem')),
-            ],
-          ),
+          Text(text, style: const TextStyle(fontSize: 12.5)),
+          Wrap(children: actions),
         ],
       ),
     );

@@ -133,7 +133,7 @@ final router = GoRouter(
     ),
     GoRoute(
       path: '/tx/quick',
-      pageBuilder: (c, s) => _page(s, QuickEntryPage(place: _extra(s)['place'] as DraftPlace?)),
+      pageBuilder: (c, s) => _page(s, QuickEntryPage(place: _extra(s)['place'] as DraftPlace?, voice: _extra(s)['voice'] == true)),
     ),
     GoRoute(
       path: '/stats',

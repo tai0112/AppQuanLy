@@ -29,6 +29,7 @@ import 'social.dart';
 import '../core/motion.dart';
 import 'banner_settings.dart';
 import 'color_picker.dart';
+import 'quick_entry_voice.dart' show speechEngineProvider;
 import '../data/banner_style.dart' show parseHex;
 import '../core/app_style.dart' show presetAccent;
 import 'schedule.dart' show ScheduleRangeToggle;

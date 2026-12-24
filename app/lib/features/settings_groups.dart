@@ -95,6 +95,14 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
   void update(Map<String, dynamic> v) => store.put(E.appSettings, {...settings.m, ...v});
   final mode = TxEntry.mode(store);
   final version = appVersionLabel;
+  // Nhập bằng giọng nói: riêng từng tài khoản (khách tách riêng), chỉ có nghĩa khi Nhập nhanh đang bật và được ghi giao dịch.
+  final quick = QuickEntryRepo(store, QuickEntryRepo.ownerOf(session.userId));
+  final voiceable = ref.read(speechEngineProvider).supported && QuickEntryRepo.enabled(store) && session.can(Perm.giaoDich);
+  // Báo kho đổi: Tổng quan dựng lại, lượt đang nghe tự hủy (voiceInputProvider theo dõi).
+  void voiceChanged() {
+    store.notifyRemoteApplied();
+    refresh();
+  }
 
   return [
     _SettingGroup(
@@ -303,10 +311,51 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
           switchValue: QuickEntryRepo.enabled(store),
           onSwitch: (v) {
             QuickEntryRepo.setEnabled(store, v);
-            store.notifyRemoteApplied(); // Tổng quan đang mở phía sau dựng lại, không đánh dấu cần đồng bộ
-            refresh();
+            voiceChanged(); // Tổng quan đang mở phía sau dựng lại, không đánh dấu cần đồng bộ; đang nghe thì hủy
           },
         ),
+        if (voiceable)
+          _S(
+            id: 'quick-voice',
+            icon: Icons.mic_rounded,
+            color: const Color(0xFF8E4EC6),
+            title: 'Nhập bằng giọng nói',
+            subtitle: 'Nói thành câu trong Nhập nhanh rồi duyệt. Dịch vụ nhận diện của hệ điều hành có thể gửi âm thanh qua mạng',
+            keywords: 'giong noi micro mic noi ghi am voice nhap nhanh',
+            switchValue: quick.voice,
+            onSwitch: (v) {
+              quick.voice = v;
+              voiceChanged();
+            },
+          ),
+        if (voiceable && quick.voice) ...[
+          _S(
+            id: 'quick-voice-button',
+            icon: Icons.keyboard_voice_outlined,
+            color: const Color(0xFF8E4EC6),
+            title: 'Nút micro trong Nhập nhanh',
+            subtitle: 'Hiện nút nói cạnh ô gõ',
+            keywords: 'giong noi micro mic nut nhap nhanh',
+            switchValue: quick.voiceButton,
+            onSwitch: (v) {
+              quick.voiceButton = v;
+              voiceChanged();
+            },
+          ),
+          _S(
+            id: 'quick-voice-home',
+            icon: Icons.home_outlined,
+            color: const Color(0xFF8E4EC6),
+            title: 'Nút micro ở Tổng quan',
+            subtitle: 'Bấm micro trên thẻ Nhập nhanh để mở và nói ngay',
+            keywords: 'giong noi micro mic nut tong quan loi tat',
+            switchValue: quick.voiceHome,
+            onSwitch: (v) {
+              quick.voiceHome = v;
+              voiceChanged();
+            },
+          ),
+        ],
         _S(
           id: 'tx-location',
           icon: Icons.location_on_outlined,
@@ -967,7 +1016,12 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
     }
     return Scaffold(
       appBar: AppBar(title: Text(g.title)),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: children),
+      body: ListView(
+        // Cần cuộn tới một mục: dựng cả khối nằm ngoài màn, nếu không thì chưa có vị trí để cuộn.
+        cacheExtent: widget.focus == null ? null : 3000,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: children,
+      ),
     );
   }
 }
