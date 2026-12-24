@@ -23,8 +23,26 @@ class Realtime extends ChangeNotifier {
   Stream<RtEvent> get events => _events.stream;
   bool get connected => _notify?.state == HubConnectionState.Connected;
 
+  /// Tăng mỗi lần (kết nối lại) một hub — sự kiện trong lúc rớt mạng có thể đã lỡ, nơi giữ dữ liệu theo quyền nên bỏ bản cũ.
+  int connectionEpoch = 0;
+
+  /// Phải gồm mọi tên máy chủ gửi qua ChatHub (kể cả qua hàm bọc SafeRealtimeAsync / SafeChatAsync): thiếu tên nào thì listener
+  /// tương ứng không chạy — trước Map V5 các sự kiện nhóm (đổi quyền / rời / bị xoá) không tới app.
   @visibleForTesting
-  static const chatMethods = ['MessageReceived', 'MessageRead', 'Typing', 'ConversationCreated', 'MessageUpdated', 'MessageHidden', 'MessageReactions'];
+  static const chatMethods = [
+    'MessageReceived',
+    'MessageRead',
+    'Typing',
+    'ConversationCreated',
+    'MessageUpdated',
+    'MessageHidden',
+    'MessageReactions',
+    'ConversationUpdated',
+    'ConversationMembersChanged',
+    'ConversationRemoved',
+    'SharedPlaceUpdated', // Map V5: địa điểm chia sẻ đổi (bình chọn, trả lời, sửa điểm hẹn, check-in)
+    'SharedPlaceRemoved', // Map V5: thu hồi / xoá — app bỏ ngay khỏi RAM
+  ];
 
   /// Phải khớp tên máy chủ gửi qua NotificationHub (IRealtimeNotifier.ToUsersAsync) — thiếu tên nào thì listener tương ứng không bao giờ chạy.
   @visibleForTesting
@@ -56,7 +74,10 @@ class Realtime extends ChangeNotifier {
       _notify!.on(m, (args) => _emit(m, args));
     }
     for (final c in [_chat!, _notify!]) {
-      c.onreconnected(({connectionId}) => notifyListeners());
+      c.onreconnected(({connectionId}) {
+        connectionEpoch++;
+        notifyListeners();
+      });
       c.onclose(({error}) => notifyListeners());
     }
     try {
@@ -64,6 +85,7 @@ class Realtime extends ChangeNotifier {
     } catch (e) {
       debugPrint('SignalR: $e');
     }
+    connectionEpoch++;
     notifyListeners();
   }
 
@@ -88,6 +110,13 @@ class Realtime extends ChangeNotifier {
   /// Chỉ dùng trong test: giả lập một sự kiện từ máy chủ.
   @visibleForTesting
   void debugEmit(String method, Map<String, dynamic> data) => _emit(method, [data]);
+
+  /// Chỉ dùng trong test: giả lập một lần kết nối lại.
+  @visibleForTesting
+  void debugReconnected() {
+    connectionEpoch++;
+    notifyListeners();
+  }
 
   Future<void> disconnect() async {
     final c = _chat, n = _notify;

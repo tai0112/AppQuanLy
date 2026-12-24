@@ -28,21 +28,34 @@ class PickedLocation {
 /// Lấy vị trí hiện tại khi người dùng bấm (test thay bằng bản giả).
 typedef CurrentLocationFetcher = Future<LocationResult?> Function(BuildContext context);
 
-Future<PickedLocation?> showLocationPicker(BuildContext context, {String? name, double? lat, double? lng, CurrentLocationFetcher? fetchCurrent}) {
+/// [includeHistory] = false (Map V5, chia sẻ cho người khác): KHÔNG gợi ý địa điểm lấy từ lịch sử giao dịch — chỉ nơi quen,
+/// điểm chạm trên bản đồ hoặc vị trí hiện tại một lần khi bấm.
+Future<PickedLocation?> showLocationPicker(
+  BuildContext context, {
+  String? name,
+  double? lat,
+  double? lng,
+  CurrentLocationFetcher? fetchCurrent,
+  bool includeHistory = true,
+  String title = 'Chọn địa điểm',
+}) {
   Haptic.selectionClick();
   return Navigator.of(context).push<PickedLocation>(
     MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => LocationPickerPage(name: name, lat: lat, lng: lng, fetchCurrent: fetchCurrent ?? fetchCurrentLocation),
+      builder: (_) =>
+          LocationPickerPage(name: name, lat: lat, lng: lng, fetchCurrent: fetchCurrent ?? fetchCurrentLocation, includeHistory: includeHistory, title: title),
     ),
   );
 }
 
 class LocationPickerPage extends ConsumerStatefulWidget {
-  const LocationPickerPage({super.key, this.name, this.lat, this.lng, required this.fetchCurrent});
+  const LocationPickerPage({super.key, this.name, this.lat, this.lng, required this.fetchCurrent, this.includeHistory = true, this.title = 'Chọn địa điểm'});
   final String? name;
   final double? lat, lng;
   final CurrentLocationFetcher fetchCurrent;
+  final bool includeHistory;
+  final String title;
 
   @override
   ConsumerState<LocationPickerPage> createState() => _LocationPickerPageState();
@@ -58,7 +71,7 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
 
   /// Mỗi thao tác tay tăng số này → kết quả GPS về muộn của lượt trước bị bỏ (không ghi đè lựa chọn tay).
   int _gen = 0;
-  late final List<SavedPlace> places = savedPlaces(ref.read(financeProvider).transactions);
+  late final List<SavedPlace> places = widget.includeHistory ? savedPlaces(ref.read(financeProvider).transactions) : const [];
 
   /// Nơi quen (đồng bộ theo tài khoản; khách: chỉ trên máy) của tài khoản / khách đang dùng — tìm được cả khi mất GPS.
   late final List<FavoritePlace> favorites = placesRepoOf(ref).all();
@@ -155,7 +168,7 @@ class _LocationPickerPageState extends ConsumerState<LocationPickerPage> {
     final matches = _searching ? searchPlaces(places, nameCtl.text, limit: 6) : const <SavedPlace>[];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Chọn địa điểm'),
+        title: Text(widget.title),
         leading: IconButton(tooltip: 'Huỷ', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded)),
       ),
       body: Column(
