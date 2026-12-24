@@ -496,4 +496,160 @@ public sealed class MapV5SharedPlacesTests : IAsyncLifetime
         await Do(s => s.Friends.UnfriendAsync(b, a, default));
         Assert.Empty(await As(s => s.Places.FriendMapAsync(b, default)));
     }
+
+    // ───────────────────────────── Gửi lại sau khi mất phản hồi (M5-01)
+
+    private async Task<(int Places, int Messages, int Push, int Events)> SideEffectsAsync(Guid room)
+    {
+        await using var db = CreateDb();
+        var messages = await db.Set<Message>().Where(m => m.ConversationId == room).Select(m => m.Id).ToListAsync();
+        return (await db.Set<SharedPlace>().CountAsync(s => s.ConversationId == room), messages.Count,
+            await db.Set<PushOutbox>().CountAsync(o => messages.Contains(o.MessageId)),
+            _rt.Sent.Count(x => x.Method is "MessageReceived" or "SharedPlaceUpdated"));
+    }
+
+    [Theory]
+    [InlineData(SharedPlaceKind.Pin)]
+    [InlineData(SharedPlaceKind.Meeting)]
+    [InlineData(SharedPlaceKind.Vote)]
+    [InlineData(SharedPlaceKind.GroupPlace)]
+    public async Task S01_RetrySameId_StoredOnce_NoRepeatedSideEffects_NewIdIsANewShare(SharedPlaceKind kind)
+    {
+        var (a, _, _, _, g) = await TrioAsync();
+        SharePlaceRequest Req() => kind switch
+        {
+            SharedPlaceKind.Vote => VoteReq(),
+            SharedPlaceKind.Meeting => Pin("Họp lớp") with { MeetAt = DateTimeOffset.UtcNow.AddDays(2) },
+            _ => Pin(),
+        };
+        Task<SharedPlaceDto> Send(SharePlaceRequest r) => As(async s => kind switch
+        {
+            SharedPlaceKind.Meeting => (await s.Places.CreateMeetingAsync(a, g, r, default)).SharedPlace!,
+            SharedPlaceKind.Vote => (await s.Places.CreateVoteAsync(a, g, r, default)).SharedPlace!,
+            SharedPlaceKind.GroupPlace => await s.Places.AddGroupPlaceAsync(a, g, r, default),
+            _ => (await s.Places.SharePinAsync(a, g, r, default)).SharedPlace!,
+        });
+
+        var req = Req();
+        var first = await Send(req);
+        var once = await SideEffectsAsync(g);
+        Assert.Equal((1, kind == SharedPlaceKind.GroupPlace ? 0 : 1, kind == SharedPlaceKind.GroupPlace ? 0 : 2), (once.Places, once.Messages, once.Push));
+
+        // Gửi lại cùng Id (kể cả đã sửa nội dung): trả bản đã lưu, không thêm bản ghi / tin / thông báo đẩy / sự kiện
+        Assert.Equal(first.Id, (await Send(req)).Id);
+        Assert.Equal(first.Name, (await Send(req with { Name = "Tên đã sửa" })).Name);
+        Assert.Equal(once, await SideEffectsAsync(g));
+
+        // Hai yêu cầu cùng Id song song → vẫn một bản
+        var par = Req();
+        var both = await Task.WhenAll(Send(par), Send(par));
+        Assert.Equal(both[0].Id, both[1].Id);
+        var twice = await SideEffectsAsync(g);
+        Assert.Equal((once.Places * 2, once.Messages * 2, once.Push * 2, once.Events * 2), twice);
+
+        // Chủ ý gửi lại cùng nội dung bằng Id mới → bản thứ ba hợp lệ
+        await Send(par with { Id = Guid.CreateVersion7() });
+        Assert.Equal(3, (await SideEffectsAsync(g)).Places);
+    }
+
+    [Fact]
+    public async Task S02_CheckIn_PutIsPerPost_RetryUpdatesInPlace()
+    {
+        var (a, _, _, _, _) = await TrioAsync();
+        var postId = Guid.CreateVersion7();
+        await using (var db = CreateDb())
+        {
+            db.Set<Post>().Add(new Post { Id = postId, AuthorId = a, Content = "x", Visibility = PostVisibility.Friends });
+            await db.SaveChangesAsync();
+        }
+        var first = await As(s => s.Places.SetCheckInAsync(a, postId, Pin("Lần 1"), default));
+        var second = await As(s => s.Places.SetCheckInAsync(a, postId, Pin("Lần 2"), default));
+        Assert.Equal((first.Id, "Lần 2"), (second.Id, second.Name));
+        await using var check = CreateDb();
+        Assert.Equal(1, await check.Set<SharedPlace>().CountAsync(s => s.PostId == postId));
+    }
+
+    [Fact]
+    public async Task S05_CheckIn_NarrowedOrDeletedPost_TellsOnlyThoseWhoLostAccess()
+    {
+        var (a, b, c, d, _) = await TrioAsync();
+        var postId = Guid.CreateVersion7();
+        await using (var db = CreateDb())
+        {
+            db.Set<Post>().Add(new Post { Id = postId, AuthorId = a, Content = "x", Visibility = PostVisibility.Friends });
+            await db.SaveChangesAsync();
+        }
+        await As(s => s.Places.SetCheckInAsync(a, postId, Pin(), default));
+        const string removed = "SharedPlaceRemoved";
+        await As(s => s.Posts.UpdateAsync(a, postId, new UpdatePostRequest("x", PostVisibility.Custom, [b], null, null, null, null), default));
+        Assert.Equal((0, 1, 1), (Events(b, removed), Events(c, removed), Events(d, removed)));
+        Assert.DoesNotContain("Góc Phố", System.Text.Json.JsonSerializer.Serialize(_rt.Sent.Where(x => x.Method == removed).Select(x => x.Payload)));
+        await Do(s => s.Posts.DeleteAsync(a, postId, default));
+        Assert.Equal((1, 1, 1), (Events(b, removed), Events(c, removed), Events(d, removed)));
+    }
+
+    // ───────────────────────────── Trần 200 / 500 (M5-04, M5-05)
+
+    private async Task SeedAsync(Guid owner, Guid room, SharedPlaceKind kind, int n, DateTimeOffset at)
+    {
+        await using var db = CreateDb();
+        for (var i = 0; i < n; i++)
+            db.Set<SharedPlace>().Add(new SharedPlace
+            {
+                Id = Guid.NewGuid(), UserId = owner, ConversationId = room, Kind = kind, Name = $"Nơi {i}", Latitude = 21.02, Longitude = 105.85,
+                Precision = PlacePrecision.Exact, CreatedAt = at,
+            });
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task S03_GroupLimit200_ClearError_RetryOfStoredOneStillAnswers()
+    {
+        var (a, _, _, _, g) = await TrioAsync();
+        await SeedAsync(a, g, SharedPlaceKind.GroupPlace, 199, DateTimeOffset.UtcNow.AddDays(-1));
+        var last = Pin("Thứ 200");
+        await As(s => s.Places.AddGroupPlaceAsync(a, g, last, default));
+        Assert.Equal(422, await StatusOf(() => As(s => s.Places.AddGroupPlaceAsync(a, g, Pin("Thứ 201"), default))));
+        Assert.Equal(last.Id, (await As(s => s.Places.AddGroupPlaceAsync(a, g, last, default))).Id); // mất phản hồi đúng lúc chạm trần
+        var list = await As(s => s.Places.ListForConversationAsync(a, g, SharedPlaceKind.GroupPlace, default));
+        Assert.Equal(200, list.Count);
+        Assert.DoesNotContain(list, x => x.Name == "Thứ 201");
+    }
+
+    [Fact]
+    public async Task S04_FriendMap_499_500_501_EqualTimes_StableNewestFirst()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var at = new DateTimeOffset(2026, 12, 20, 1, 0, 0, TimeSpan.Zero);
+        Task<List<FriendMapItemDto>> Map() => As(s => s.Places.FriendMapAsync(b, default));
+        await SeedAsync(a, g, SharedPlaceKind.GroupPlace, 499, at);
+        Assert.Equal(499, (await Map()).Count);
+        // Check-in cùng thời điểm: hai nguồn gộp lại vẫn một thứ tự
+        await using (var db = CreateDb())
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var post = Guid.CreateVersion7();
+                db.Set<Post>().Add(new Post { Id = post, AuthorId = a, Content = "x", Visibility = PostVisibility.Friends });
+                db.Set<SharedPlace>().Add(new SharedPlace
+                {
+                    Id = Guid.NewGuid(), UserId = a, PostId = post, Kind = SharedPlaceKind.CheckIn, Name = "Check-in", Latitude = 21.02, Longitude = 105.85,
+                    Precision = PlacePrecision.Exact, CreatedAt = at,
+                });
+                await db.SaveChangesAsync();
+                Assert.Equal(500, (await Map()).Count); // 500 rồi 501 bản ghi
+            }
+        }
+        await SeedAsync(a, g, SharedPlaceKind.Pin, 60, at);
+        var newest = (await SharePinAsync(a, g)).SharedPlace!.Id;
+
+        // Thứ tự chuẩn của SQL Server cho (thời điểm, Id) trên toàn bộ dữ liệu → trần phải cắt đúng 500 dòng đầu
+        List<Guid> expected;
+        await using (var db = CreateDb())
+            expected = await db.Set<SharedPlace>().Where(s => s.UserId == a).OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id)
+                .Take(SharedPlaceService.FriendMapMax).Select(s => s.Id).ToListAsync();
+        var got = (await Map()).Select(x => x.Id).ToList();
+        Assert.Equal(newest, got[0]);
+        Assert.Equal(expected, got);
+    }
 }

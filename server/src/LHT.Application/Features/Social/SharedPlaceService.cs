@@ -1,3 +1,4 @@
+using System.Data.SqlTypes;
 using LHT.Application.Abstractions;
 using LHT.Application.Common;
 using LHT.Domain.Entities;
@@ -223,16 +224,17 @@ public class SharedPlaceService(IAppDbContext db, SocialLookup lookup, IRealtime
             .Where(s => s.ConversationId != null && myRooms.Contains(s.ConversationId.Value) && friends.Contains(s.UserId)
                 && (s.Kind == SharedPlaceKind.Pin || s.Kind == SharedPlaceKind.Meeting || s.Kind == SharedPlaceKind.GroupPlace)
                 && s.Latitude != null && s.Longitude != null)
-            .OrderByDescending(s => s.CreatedAt).Take(FriendMapMax).ToListAsync(ct);
+            .OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id).Take(FriendMapMax).ToListAsync(ct);
         var checkIns = await (from s in db.Set<SharedPlace>().AsNoTracking()
                               join p in db.Set<Post>().AsNoTracking() on s.PostId equals p.Id
                               where s.Kind == SharedPlaceKind.CheckIn && p.AuthorId == s.UserId && friends.Contains(s.UserId)
                                   && s.Latitude != null && s.Longitude != null
                                   && (p.Visibility == PostVisibility.Friends ||
                                       (p.Visibility == PostVisibility.Custom && db.Set<PostAudience>().Any(a => a.PostId == p.Id && a.ViewerUserId == me)))
-                              orderby s.CreatedAt descending
+                              orderby s.CreatedAt descending, s.Id descending
                               select s).Take(FriendMapMax).ToListAsync(ct);
-        var all = room.Concat(checkIns).OrderByDescending(s => s.CreatedAt).Take(FriendMapMax).ToList();
+        // Cùng thời điểm thì xếp theo Id, đúng cách SQL Server so uniqueidentifier → chỗ cắt ở trần không đổi giữa các lần tải
+        var all = room.Concat(checkIns).OrderByDescending(s => s.CreatedAt).ThenByDescending(s => new SqlGuid(s.Id)).Take(FriendMapMax).ToList();
         var users = await lookup.UsersAsync(all.Select(s => s.UserId), ct);
         return all.Select(s => new FriendMapItemDto(s.Id, s.Kind, users[s.UserId], s.Name, s.Address, s.Latitude!.Value, s.Longitude!.Value,
             s.Precision, s.MeetAt, s.CreatedAt, s.ConversationId, s.PostId)).ToList();

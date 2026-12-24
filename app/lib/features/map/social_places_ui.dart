@@ -2,6 +2,8 @@
 // danh sách "Địa điểm chung" của nhóm, check-in gắn bài, bản đồ bạn bè và màn xem một điểm.
 // Mọi dữ liệu là do người dùng tự chọn để gửi (nơi quen / chạm bản đồ / vị trí hiện tại một lần khi bấm). Không chia sẻ trực tiếp,
 // không GPS nền, không gợi ý từ lịch sử chi tiêu. Điểm nằm trong vùng riêng tư (V4) bị chặn trước khi gửi.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +14,7 @@ import '../../core/motion.dart';
 import '../../core/theme.dart';
 import '../../core/ui.dart';
 import '../../data/api.dart';
-import '../../data/local_store.dart' show E;
+import '../../data/local_store.dart' show E, newId;
 import '../../data/map/favorite_places.dart';
 import '../../data/map/map_tiles.dart';
 import '../../data/map/regions.dart';
@@ -157,6 +159,16 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
   bool busy = false;
   String? error;
 
+  /// Mã của ý định gửi hiện tại: giữ nguyên qua mọi lần thử lại (kể cả khi đã sửa nội dung), chỉ đổi khi chủ động gửi thêm bản mới
+  /// hoặc máy chủ báo mã đã bị thu hồi. Chỉ sống cùng màn soạn — đóng màn / tắt app là mất, không ghi toạ độ xuống máy.
+  String _sendId = newId();
+
+  /// Nội dung của các lần gửi mà không biết máy chủ đã nhận hay chưa.
+  final List<Map<String, dynamic>> _unsure = [];
+
+  /// Bản cũ máy chủ đã nhận từ lần gửi trước, khác nội dung đang soạn → chờ người dùng chọn.
+  Map<String, dynamic>? _delivered;
+
   int get kind => widget.kind;
   bool get isVote => kind == SharedKind.vote;
   bool get isMeeting => kind == SharedKind.meeting;
@@ -248,6 +260,7 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
   }
 
   Future<void> _submit() async {
+    if (busy) return; // chạm đúp trong cùng một khung hình: nút chưa kịp khoá
     final v = _validate();
     if (v != null) {
       setState(() => error = v);
@@ -256,39 +269,84 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
     setState(() {
       busy = true;
       error = null;
+      _delivered = null;
     });
     final store = ref.read(sharedPlacesProvider);
     final p = (place ?? const PlaceDraft(name: '')).withPrecision(precision);
     final n = note.text.trim().isEmpty ? null : note.text.trim();
+    final t = (isMeeting || isVote) ? title.text.trim() : null;
+    final opts = [for (final o in options) o.withPrecision(precision)];
+    final body = shareBody(kind, place: p, title: t, note: n, meetAt: meetAt, options: opts);
     try {
-      Object? result;
+      final Map<String, dynamic> result;
       if (kind == SharedKind.checkIn) {
-        result = await store.setCheckIn(widget.postId!, p);
+        result = (await store.setCheckIn(widget.postId!, p)).m;
       } else if (kind == SharedKind.groupPlace) {
-        result = await store.addGroupPlace(widget.conversation!['id'] as String, p, note: n);
+        result = (await store.addGroupPlace(widget.conversation!['id'] as String, p, id: _sendId, note: n)).m;
       } else {
-        result = await store.sendToRoom(
-          widget.conversation!['id'] as String,
-          kind,
-          place: p,
-          title: (isMeeting || isVote) ? title.text.trim() : null,
-          note: n,
-          meetAt: meetAt,
-          options: [for (final o in options) o.withPrecision(precision)],
-        );
+        result = await store.sendToRoom(widget.conversation!['id'] as String, kind, id: _sendId, place: p, title: t, note: n, meetAt: meetAt, options: opts);
       }
       if (!mounted) return;
-      Haptic.selectionClick();
-      Navigator.of(context).pop(result is SharedPlace ? result.m : result);
-    } catch (e) {
-      if (mounted) {
+      // Gửi lại cùng mã sau khi đã sửa: máy chủ có thể trả bản của lần gửi trước → nói rõ, không coi như đã gửi nội dung mới.
+      final saved = SharedPlace.tryParse(kind == SharedKind.groupPlace ? result : result['sharedPlace']);
+      final edited = _unsure.any((b) => jsonEncode(b) != jsonEncode(body));
+      if (kind != SharedKind.checkIn && edited && saved != null && !sharedAsSent(saved, body)) {
         setState(() {
           busy = false;
-          error = _err(e);
+          _delivered = result;
         });
+        return;
       }
+      Haptic.selectionClick();
+      Navigator.of(context).pop(result);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        if (e is ApiException && e.status == 409 && _unsure.isNotEmpty) {
+          // Lần gửi trước đã tới nơi rồi bị thu hồi: mã đó không dùng lại được.
+          _newIntent();
+          error = 'Lần gửi trước đã tới nơi và đã bị thu hồi. Bấm lại nếu muốn gửi bản mới.';
+          return;
+        }
+        if (e is! ApiException || e.transient) _unsure.add(body);
+        error = _err(e);
+      });
     }
   }
+
+  void _newIntent() {
+    _sendId = newId();
+    _unsure.clear();
+    _delivered = null;
+  }
+
+  Widget _deliveredBar(ColorScheme scheme) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      child: Column(
+        key: const ValueKey('share-old-delivered'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Bản trước khi sửa đã được gửi. Nội dung vừa sửa chưa được gửi.',
+            style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          FilledButton(onPressed: () => Navigator.of(context).pop(_delivered), child: const Text('Giữ bản đã gửi')),
+          TextButton(
+            onPressed: () {
+              if (busy) return;
+              _newIntent();
+              _submit();
+            },
+            child: const Text('Gửi thêm bản mới'),
+          ),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -298,7 +356,7 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(_heading),
-        leading: IconButton(tooltip: 'Huỷ', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded)),
+        leading: IconButton(tooltip: 'Huỷ', onPressed: () => Navigator.of(context).pop(_delivered), icon: const Icon(Icons.close_rounded)),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
@@ -329,6 +387,7 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
             TextField(
               key: const ValueKey('share-title'),
               controller: title,
+              readOnly: busy,
               maxLength: 150,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(labelText: isVote ? 'Câu hỏi (vd: Tối thứ 7 đi đâu?)' : 'Tên điểm hẹn'),
@@ -414,6 +473,7 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
           const SizedBox(height: 12),
           TextField(
             controller: note,
+            readOnly: busy,
             maxLength: 500,
             minLines: 1,
             maxLines: 3,
@@ -429,15 +489,6 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
             'Không kèm số tiền, giao dịch, ảnh hay lịch sử nơi quen. Bạn thu hồi được bất cứ lúc nào.',
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                error!,
-                key: const ValueKey('share-error'),
-                style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
-              ),
-            ),
         ],
       ),
       // Nút xác nhận ghim đáy, ẩn khi đang mở bàn phím, hiện lại mượt khi đóng.
@@ -445,14 +496,32 @@ class _SharePlaceComposePageState extends ConsumerState<SharePlaceComposePage> {
         duration: Motion.d(context, const Duration(milliseconds: 180)),
         child: keyboard
             ? const SizedBox.shrink()
+            : _delivered != null
+            ? _deliveredBar(scheme)
             : SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-                  child: FilledButton.icon(
-                    key: const ValueKey('share-submit'),
-                    onPressed: busy ? null : _submit,
-                    icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
-                    label: Text(kind == SharedKind.checkIn || kind == SharedKind.groupPlace ? 'Lưu' : 'Gửi'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Ngay trên nút: màn soạn dài, để cuối danh sách thì không thấy là gửi hỏng
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            error!,
+                            key: const ValueKey('share-error'),
+                            style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      FilledButton.icon(
+                        key: const ValueKey('share-submit'),
+                        onPressed: busy ? null : _submit,
+                        icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
+                        label: Text(kind == SharedKind.checkIn || kind == SharedKind.groupPlace ? 'Lưu' : 'Gửi'),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -510,6 +579,55 @@ class _PreviewCard extends StatelessWidget {
   }
 }
 
+// ───────────────────────────── Một địa điểm sống theo kho
+
+/// Trạng thái hiện tại của một địa điểm đang hiện trên màn (thẻ chat, màn bản đồ): đổi theo realtime, thu hồi thì mất ngay.
+/// Ảnh chụp [snapshot] (kèm tin nhắn / bài) chỉ dùng khi kho chưa từng bỏ bản này; đã bỏ (kết nối lại / đổi quyền) thì hỏi lại máy chủ.
+class _LivePlace extends ConsumerStatefulWidget {
+  const _LivePlace({required this.snapshot, required this.builder});
+  final SharedPlace snapshot;
+
+  /// `place` null: `loading` = đang hỏi máy chủ, `retry` != null = hỏi lỗi, còn lại = không còn được chia sẻ.
+  final Widget Function(BuildContext context, SharedPlace? place, {required bool loading, VoidCallback? retry}) builder;
+
+  @override
+  ConsumerState<_LivePlace> createState() => _LivePlaceState();
+}
+
+class _LivePlaceState extends ConsumerState<_LivePlace> {
+  bool _fetching = false;
+  int? _failedGen;
+
+  void _fetch(SharedPlacesStore store, String id) {
+    _fetching = true;
+    final gen = store.generation;
+    store.fetch(id).then<void>((_) {}, onError: (Object _) => _failedGen = gen).whenComplete(() {
+      _fetching = false;
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = ref.watch(sharedPlacesProvider);
+    final id = widget.snapshot.id;
+    if (store.isGone(id)) return widget.builder(context, null, loading: false);
+    final cur = store.get(id);
+    if (cur != null) return widget.builder(context, cur, loading: false);
+    if (!store.needsRefetch(id)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && store.get(id) == null && !store.isGone(id) && !store.needsRefetch(id)) store.put(widget.snapshot);
+      });
+      return widget.builder(context, widget.snapshot, loading: false);
+    }
+    if (!_fetching && _failedGen == store.generation) {
+      return widget.builder(context, null, loading: false, retry: () => setState(() => _failedGen = null));
+    }
+    if (!_fetching) _fetch(store, id);
+    return widget.builder(context, null, loading: true);
+  }
+}
+
 // ───────────────────────────── Thẻ trong phòng chat
 
 /// Thẻ của tin địa điểm (loại 4). Dữ liệu lấy từ kho trong RAM (cập nhật realtime); mất quyền / đã thu hồi → chỉ còn dòng thông báo.
@@ -523,7 +641,6 @@ class SharedPlaceBubble extends ConsumerStatefulWidget {
 
 class _SharedPlaceBubbleState extends ConsumerState<SharedPlaceBubble> {
   bool busy = false;
-  int? _seenGen;
 
   SharedPlace? get _initial => SharedPlace.tryParse(widget.message['sharedPlace']);
 
@@ -541,32 +658,13 @@ class _SharedPlaceBubbleState extends ConsumerState<SharedPlaceBubble> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(sharedPlacesProvider);
-    final scheme = Theme.of(context).colorScheme;
     final init = _initial;
-    final id = init?.id;
-    SharedPlace? p;
-    var loading = false;
-    if (id != null && !store.isGone(id)) {
-      p = store.get(id);
-      if (p == null) {
-        if (_seenGen == null) {
-          // Lần đầu: bản trong tin là ảnh chụp lúc tải (đã lọc quyền) → đưa vào kho để realtime cập nhật tiếp.
-          _seenGen = store.generation;
-          p = init;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && store.get(id) == null && !store.isGone(id)) store.put(init!);
-          });
-        } else {
-          // Kho vừa bị dọn (kết nối lại / đổi vai trò / rời nhóm / chặn) → hỏi lại máy chủ, không dùng ảnh chụp cũ.
-          loading = true;
-          if (_seenGen != store.generation) {
-            _seenGen = store.generation;
-            store.fetch(id).catchError((_) => null);
-          }
-        }
-      }
-    }
+    if (init == null) return _card(context, null, loading: false);
+    return _LivePlace(snapshot: init, builder: _card);
+  }
+
+  Widget _card(BuildContext context, SharedPlace? p, {required bool loading, VoidCallback? retry}) {
+    final scheme = Theme.of(context).colorScheme;
     final width = (MediaQuery.sizeOf(context).width * 0.72 - 6).clamp(180.0, 320.0);
     if (loading) {
       return Container(
@@ -576,6 +674,22 @@ class _SharedPlaceBubbleState extends ConsumerState<SharedPlaceBubble> {
         alignment: Alignment.center,
         decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
         child: const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (p == null && retry != null) {
+      return Container(
+        key: const ValueKey('place-failed'),
+        width: width,
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        decoration: BoxDecoration(color: scheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text('Không tải được địa điểm', style: TextStyle(color: scheme.onSurfaceVariant)),
+            ),
+            TextButton(key: const ValueKey('place-retry'), onPressed: retry, child: const Text('Thử lại')),
+          ],
+        ),
       );
     }
     if (p == null) {
@@ -590,7 +704,7 @@ class _SharedPlaceBubbleState extends ConsumerState<SharedPlaceBubble> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                id == null ? (widget.message['content'] as String? ?? 'Địa điểm') : 'Địa điểm không còn được chia sẻ',
+                _initial == null ? (widget.message['content'] as String? ?? 'Địa điểm') : 'Địa điểm không còn được chia sẻ',
                 style: TextStyle(color: scheme.onSurfaceVariant, fontStyle: FontStyle.italic),
               ),
             ),
@@ -645,22 +759,22 @@ class _SharedPlaceBubbleState extends ConsumerState<SharedPlaceBubble> {
             spacing: 0,
             children: [
               if (p.hasCoord)
-                TextButton.icon(onPressed: () => openPlaceMap(context, p!), icon: const Icon(Icons.map_rounded, size: 18), label: const Text('Xem bản đồ')),
+                TextButton.icon(onPressed: () => openPlaceMap(context, p), icon: const Icon(Icons.map_rounded, size: 18), label: const Text('Xem bản đồ')),
               if (p.kind == SharedKind.meeting && p.meetAt != null)
                 TextButton.icon(
                   key: ValueKey('meeting-calendar:${p.id}'),
-                  onPressed: () => addMeetingToSchedule(context, ref, p!),
+                  onPressed: () => addMeetingToSchedule(context, ref, p),
                   icon: const Icon(Icons.event_rounded, size: 18),
                   label: const Text('Thêm vào lịch trình'),
                 ),
               if (p.kind == SharedKind.vote && p.canManage && !p.closed)
                 TextButton(
                   key: ValueKey('vote-close:${p.id}'),
-                  onPressed: busy ? null : () => _run(() => ref.read(sharedPlacesProvider).closeVote(p!.id)),
+                  onPressed: busy ? null : () => _run(() => ref.read(sharedPlacesProvider).closeVote(p.id)),
                   child: const Text('Đóng bình chọn'),
                 ),
               if (p.kind == SharedKind.meeting && p.canManage)
-                TextButton(key: ValueKey('meeting-time:${p.id}'), onPressed: busy ? null : () => _changeTime(p!), child: const Text('Đổi giờ')),
+                TextButton(key: ValueKey('meeting-time:${p.id}'), onPressed: busy ? null : () => _changeTime(p), child: const Text('Đổi giờ')),
             ],
           ),
         ],
@@ -805,43 +919,67 @@ Future<void> addMeetingToSchedule(BuildContext context, WidgetRef ref, SharedPla
 
 // ───────────────────────────── Xem một điểm trên bản đồ
 
-Future<void> openPlaceMap(BuildContext context, SharedPlace p) => Navigator.of(context).push(
-  MaterialPageRoute(
-    builder: (_) => PlaceMapPage(name: p.name, lat: p.lat!, lng: p.lng!, approximate: p.approximate, subtitle: p.address),
-  ),
-);
+Future<void> openPlaceMap(BuildContext context, SharedPlace p) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaceMapPage(place: p)));
 
 /// Một điểm trên bản đồ (nền OSM theo công tắc / kill switch; gần đúng → vẽ vòng ~1 km thay vì ghim chính xác).
-class PlaceMapPage extends ConsumerWidget {
-  const PlaceMapPage({super.key, required this.name, required this.lat, required this.lng, this.approximate = false, this.subtitle});
-  final String name;
-  final double lat, lng;
-  final bool approximate;
-  final String? subtitle;
+/// Đang mở mà điểm bị thu hồi / mất quyền → bỏ bản đồ và toạ độ ngay, chỉ còn dòng thông báo.
+class PlaceMapPage extends ConsumerStatefulWidget {
+  const PlaceMapPage({super.key, required this.place});
+  final SharedPlace place;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlaceMapPage> createState() => _PlaceMapPageState();
+}
+
+class _PlaceMapPageState extends ConsumerState<PlaceMapPage> {
+  final ctrl = MapController();
+
+  @override
+  void dispose() {
+    ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _LivePlace(snapshot: widget.place, builder: _page);
+
+  Widget _page(BuildContext context, SharedPlace? p, {required bool loading, VoidCallback? retry}) {
+    if (p == null || !p.hasCoord) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Địa điểm')),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : retry != null
+            ? EmptyState(
+                icon: Icons.cloud_off_rounded,
+                title: 'Không tải được địa điểm',
+                action: TextButton(onPressed: retry, child: const Text('Thử lại')),
+              )
+            : EmptyState(icon: Icons.location_off_rounded, title: p == null ? 'Địa điểm không còn được chia sẻ' : 'Địa điểm không còn toạ độ'),
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     final store = ref.read(storeProvider);
     final tilesOn = MapTileConfig.enabled(store) && !TileClient.shared.tripped;
+    final lat = p.lat!, lng = p.lng!;
     final point = LatLng(lat, lng);
     return Scaffold(
-      appBar: AppBar(title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
       body: Column(
         children: [
           Expanded(
             child: LhtMapView(
-              controller: MapController(),
+              controller: ctrl,
               tilesOn: tilesOn,
               options: MapOptions(
                 initialCenter: point,
-                initialZoom: approximate ? 13 : 16,
+                initialZoom: p.approximate ? 13 : 16,
                 minZoom: 3,
                 maxZoom: 18,
                 interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
               ),
               children: [
-                if (approximate)
+                if (p.approximate)
                   CircleLayer(
                     circles: [
                       CircleMarker(
@@ -863,7 +1001,7 @@ class PlaceMapPage extends ConsumerWidget {
                         height: 40,
                         alignment: Alignment.topCenter,
                         child: Semantics(
-                          label: name,
+                          label: p.name,
                           child: Icon(Icons.location_on_rounded, size: 40, color: scheme.primary),
                         ),
                       ),
@@ -875,9 +1013,9 @@ class PlaceMapPage extends ConsumerWidget {
           SafeArea(
             top: false,
             child: ListTile(
-              leading: Icon(approximate ? Icons.blur_on_rounded : Icons.place_rounded, color: scheme.primary),
-              title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text([?subtitle, approximate ? 'Vị trí gần đúng (~1 km)' : '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}'].join(' · ')),
+              leading: Icon(p.approximate ? Icons.blur_on_rounded : Icons.place_rounded, color: scheme.primary),
+              title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text([?p.address, p.approximate ? 'Vị trí gần đúng (~1 km)' : '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}'].join(' · ')),
             ),
           ),
         ],
@@ -897,42 +1035,30 @@ class GroupPlacesPage extends ConsumerStatefulWidget {
 }
 
 class _GroupPlacesPageState extends ConsumerState<GroupPlacesPage> {
-  List<String>? ids;
-  String? error;
-  int _gen = -1;
-
-  String get cid => widget.conversation['id'] as String;
+  late final RoomPlaces live = RoomPlaces(ref.read(sharedPlacesProvider), widget.conversation['id'] as String);
 
   @override
   void initState() {
     super.initState();
-    _load();
+    live.addListener(_changed);
   }
 
-  Future<void> _load() async {
-    final store = ref.read(sharedPlacesProvider);
-    _gen = store.generation;
-    try {
-      final list = await store.listRoom(cid, kind: SharedKind.groupPlace);
-      if (mounted) {
-        setState(() {
-          ids = [for (final p in list) p.id];
-          error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = _err(e));
-    }
+  void _changed() => setState(() {});
+
+  @override
+  void dispose() {
+    live.dispose();
+    super.dispose();
   }
 
   Future<void> _add() async {
-    final r = await Navigator.of(context).push<Map<String, dynamic>>(
+    // Bản mới vào kho từ phản hồi API (và sự kiện) → danh sách tự có, không chèn tay
+    await Navigator.of(context).push<Map<String, dynamic>>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => SharePlaceComposePage(kind: SharedKind.groupPlace, conversation: widget.conversation),
       ),
     );
-    if (r != null && mounted) setState(() => ids = [r['id'] as String, ...?ids]);
   }
 
   Future<void> _remove(SharedPlace p) async {
@@ -946,19 +1072,8 @@ class _GroupPlacesPageState extends ConsumerState<GroupPlacesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(sharedPlacesProvider);
     final scheme = Theme.of(context).colorScheme;
-    if (store.generation != _gen && ids != null) {
-      // Kho vừa bị dọn (kết nối lại / đổi quyền / rời nhóm) → tải lại từ máy chủ
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _load();
-      });
-      _gen = store.generation;
-    }
-    final items = [
-      for (final id in ids ?? const <String>[])
-        if (store.get(id) case final p? when !store.isGone(id)) p,
-    ];
+    final items = live.items;
     return Scaffold(
       appBar: AppBar(title: const Text('Địa điểm chung')),
       floatingActionButton: FloatingActionButton.extended(
@@ -967,9 +1082,14 @@ class _GroupPlacesPageState extends ConsumerState<GroupPlacesPage> {
         icon: const Icon(Icons.add_location_alt_rounded),
         label: const Text('Thêm'),
       ),
-      body: error != null
-          ? EmptyState(icon: Icons.lock_outline_rounded, title: 'Không tải được', subtitle: error)
-          : ids == null
+      body: live.error != null
+          ? EmptyState(
+              icon: Icons.lock_outline_rounded,
+              title: 'Không tải được',
+              subtitle: _err(live.error!),
+              action: TextButton(onPressed: live.load, child: const Text('Thử lại')),
+            )
+          : !live.loaded || (items.isEmpty && live.loading)
           ? const Center(child: CircularProgressIndicator())
           : items.isEmpty
           ? const EmptyState(
@@ -1049,55 +1169,33 @@ class FriendMapPage extends ConsumerStatefulWidget {
 }
 
 class _FriendMapPageState extends ConsumerState<FriendMapPage> {
-  List<FriendMapItem>? items;
-  String? error;
+  late final FriendMapPlaces live = FriendMapPlaces(ref.read(sharedPlacesProvider), ref.read(realtimeProvider));
   int? filter;
   String? selected;
   final ctrl = MapController();
-  int _gen = -1;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    live.addListener(_changed);
   }
+
+  void _changed() => setState(() {
+    // Điểm đang chọn vừa bị thu hồi / mất quyền
+    if (selected != null && !live.items.any((i) => i.id == selected)) selected = null;
+  });
 
   @override
   void dispose() {
+    live.dispose();
     ctrl.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    _gen = ref.read(sharedPlacesProvider).generation;
-    try {
-      final r = await ref.read(sharedPlacesProvider).friendMap();
-      if (mounted) {
-        setState(() {
-          items = r;
-          error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = _err(e));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(sharedPlacesProvider);
-    if (store.generation != _gen && items != null) {
-      // Chặn / huỷ kết bạn / rời nhóm / kết nối lại → tải lại (máy chủ chỉ trả phần còn quyền)
-      _gen = store.generation;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _load();
-      });
-    }
     final scheme = Theme.of(context).colorScheme;
-    final all = [
-      for (final i in items ?? const <FriendMapItem>[])
-        if (!store.isGone(i.id)) i,
-    ];
+    final all = live.items;
     final shown = [
       for (final i in all)
         if (filter == null || i.kind == filter) i,
@@ -1107,14 +1205,14 @@ class _FriendMapPageState extends ConsumerState<FriendMapPage> {
       padding: const EdgeInsets.only(right: 6),
       child: ChoiceChip(key: ValueKey('fm-filter:${k ?? 0}'), label: Text(label), selected: filter == k, onSelected: (_) => setState(() => filter = k)),
     );
-    final body = error != null
+    final body = live.error != null
         ? EmptyState(
             icon: Icons.cloud_off_rounded,
             title: 'Không tải được bản đồ bạn bè',
-            subtitle: error,
-            action: TextButton(onPressed: _load, child: const Text('Thử lại')),
+            subtitle: _err(live.error!),
+            action: TextButton(onPressed: live.load, child: const Text('Thử lại')),
           )
-        : items == null
+        : !live.loaded
         ? const Center(child: CircularProgressIndicator())
         : Column(
             children: [
@@ -1132,6 +1230,15 @@ class _FriendMapPageState extends ConsumerState<FriendMapPage> {
                   ],
                 ),
               ),
+              if (live.atLimit)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                  child: Text(
+                    'Hiển thị tối đa ${FriendMapPlaces.max} địa điểm gần nhất',
+                    key: const ValueKey('fm-limit'),
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
+                ),
               if (shown.isNotEmpty)
                 Expanded(
                   flex: 5,
@@ -1233,7 +1340,7 @@ class _FriendMapPageState extends ConsumerState<FriendMapPage> {
             },
             itemBuilder: (_) => const [PopupMenuItem(value: 'live-start', child: Text('Chia sẻ vị trí trực tiếp với bạn bè…'))],
           ),
-          IconButton(tooltip: 'Tải lại', onPressed: _load, icon: const Icon(Icons.refresh_rounded)),
+          IconButton(tooltip: 'Tải lại', onPressed: live.load, icon: const Icon(Icons.refresh_rounded)),
         ],
       ),
       body: Column(
