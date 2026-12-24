@@ -1,4 +1,5 @@
 // Nhập nhanh — giao diện qua đúng bảng route của app: 320 dp, chữ lớn, tối/sáng, bàn phím, luồng BIDV, form đầy đủ, công tắc tắt.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -23,6 +24,23 @@ import 'package:lht_money/providers.dart';
 
 const sentence = 'Sáng nay ăn phở 45k, cà phê 30k, đổ xăng 100k bằng BIDV';
 
+/// Kho của ca giao diện: ghi Hive thật nhưng báo "đã ghi" ngay, không chờ Future / flush của Hive. Lý do: sau ca testWidgets
+/// đầu tiên, khoá ghi của các box Hive treo ở vùng giờ giả đã kết thúc (có từ 153a83a, đo bằng flush trong setUp) — chờ thật thì
+/// mọi ca sau treo. Ngữ nghĩa xác nhận ghi đĩa (lỗi, quá 2 giây, mở lại) được kiểm bằng Hive thật trong quick_entry_save_test.
+class _AckStore extends LocalStore {
+  @override
+  Future<void> boxPut<T>(Box<T> box, String key, T? value) {
+    unawaited(super.boxPut(box, key, value).catchError((Object _) {}));
+    return Future<void>.value();
+  }
+
+  @override
+  Future<void> persistMeta() => Future<void>.value();
+
+  @override
+  Future<void> persistRecords() => Future<void>.value();
+}
+
 void main() {
   late Directory dir;
   late LocalStore store;
@@ -32,7 +50,7 @@ void main() {
     await initializeDateFormatting('vi');
     dir = await Directory.systemTemp.createTemp('lht_quick_ui');
     Hive.init(dir.path);
-    store = LocalStore();
+    store = _AckStore();
     await store.initForTest(filesDir: '${dir.path}/f');
     services = Services.forTest(store);
     box = ProviderContainer();

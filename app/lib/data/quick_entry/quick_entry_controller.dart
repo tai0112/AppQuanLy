@@ -13,17 +13,29 @@ import 'quick_parser.dart';
 
 /// Kết quả một lần bấm Lưu.
 class QuickSaveResult {
-  const QuickSaveResult({this.saved = const [], this.failed = 0, this.sessionChanged = false, this.busy = false});
+  const QuickSaveResult({this.saved = const [], this.failed = 0, this.waiting = 0, this.draftFailed = false, this.sessionChanged = false, this.busy = false});
 
-  /// Bản ghi vừa ghi trong lần này.
+  /// Bản ghi vừa ghi trong lần này VÀ đã xác nhận nằm trên đĩa — chỉ những khoản này mới tính là đã lưu.
   final List<Map<String, dynamic>> saved;
+
+  /// Số khoản ghi lỗi ("Chưa lưu được, thử lại").
   final int failed;
+
+  /// Số khoản quá 2 giây chưa xác nhận ("Đang xác nhận lưu") — vẫn theo dõi thao tác ghi cũ.
+  final int waiting;
+
+  /// Chưa lưu được bản nháp (có ID từng dòng) nên chưa ghi khoản nào; nội dung trên màn giữ nguyên để thử lại.
+  final bool draftFailed;
   final bool sessionChanged;
   final bool busy;
+
+  /// Lần này có ghi vào kho trên máy (cần báo các màn khác).
+  bool get wrote => saved.isNotEmpty || waiting > 0;
 }
 
 /// Trạng thái đối soát của một khoản đã ghi.
 enum TxnSyncState {
+  deleted('Đã xóa'),
   localOnly('Chỉ lưu trên máy'),
   waiting('Chờ đồng bộ'),
   sent('Đã gửi, chờ đối chiếu'),
@@ -36,9 +48,15 @@ enum TxnSyncState {
 }
 
 /// Đọc trạng thái thật từ kho. "Đã đồng bộ" chỉ khi máy chủ đã trả bản ghi về (có trường `revision` do máy chủ quản lý).
-TxnSyncState txnSyncState(LocalStore store, String id, {required bool loggedIn}) {
+/// Đã xoá (xoá trên máy này dù chưa đồng bộ, hay máy khác xoá rồi kéo về) → "Đã xóa", xét TRƯỚC chờ đồng bộ / revision.
+/// Kho không còn bản ghi: xung đột → xung đột; có dấu xoá trong biên nhận ([deleted]) → đã xoá; còn lại mới là "không còn trong sổ".
+TxnSyncState txnSyncState(LocalStore store, String id, {required bool loggedIn, Set<String> deleted = const {}}) {
   final rec = store.getAny(E.transactions, id);
-  if (rec == null) return store.txnConflicts().any((c) => c['id'] == id) ? TxnSyncState.conflict : TxnSyncState.missing;
+  if (rec == null) {
+    if (store.txnConflicts().any((c) => c['id'] == id)) return TxnSyncState.conflict;
+    return deleted.contains(id) ? TxnSyncState.deleted : TxnSyncState.missing;
+  }
+  if (rec['deletedAt'] != null) return TxnSyncState.deleted;
   if (!loggedIn) return TxnSyncState.localOnly;
   if (store.isDirty(E.transactions, id)) return TxnSyncState.waiting;
   return rec['revision'] != null ? TxnSyncState.synced : TxnSyncState.sent;
@@ -62,8 +80,9 @@ QuickContext quickContextOf(Finance f, QuickEntryRepo repo, DateTime now) => Qui
 
 /// Bản nháp đang duyệt: phân tích, sửa, lưu. Dùng chung cho mọi nguồn nhập (văn bản, sau này giọng nói / ảnh).
 ///
-/// Chống ghi trùng: id dòng = id giao dịch và được lưu cùng bản nháp TRƯỚC khi ghi; dòng đã có trong kho thì chỉ đánh dấu xong.
-/// Kho không ghi nguyên tử cả lô → lưu tiến độ sau từng dòng.
+/// Chống ghi trùng: id dòng = id giao dịch và bản nháp phải nằm trên đĩa TRƯỚC khi ghi; dòng đã có trong kho thì chỉ đánh dấu xong.
+/// Kho không ghi nguyên tử cả lô → lưu tiến độ sau từng dòng. Mỗi dòng có ba kết quả: đã lưu (đã xác nhận ghi đĩa), đang xác nhận
+/// (quá 2 giây, vẫn theo dõi thao tác cũ), chưa lưu được. Nháp chỉ được dọn khi mọi dòng và biên nhận đã xác nhận.
 class QuickEntryController extends ChangeNotifier {
   QuickEntryController({required this.store, required String? Function() userId, Finance Function()? finance, DateTime Function()? now, DraftPlace? place})
     : _userId = userId,
@@ -88,6 +107,9 @@ class QuickEntryController extends ChangeNotifier {
   bool _saving = false, _disposed = false;
   bool get saving => _saving;
 
+  /// Thời hạn chờ đĩa cho một lần ghi trước khi báo "Đang xác nhận lưu".
+  static const confirmWithin = Duration(seconds: 2);
+
   List<DraftLine> get lines => draft.lines;
   Finance get finance => _finance();
 
@@ -107,19 +129,44 @@ class QuickEntryController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// Khớp bản nháp với kho (mở lại sau khi app đóng giữa chừng): dòng đã nằm trong kho → xong; đánh dấu xong mà kho không có → ghi lại được.
+  /// Khớp bản nháp với kho theo ID (mở lại sau khi app đóng giữa chừng, hoặc mở lại màn khi lần ghi trước còn dở):
+  ///  - lần ghi của dòng còn đang chờ đĩa trong phiên chạy này → "Đang xác nhận lưu", theo dõi tiếp đúng thao tác đó;
+  ///  - bản ghi có trên máy và không có lần ghi lỗi (đọc từ đĩa lúc mở kho, hoặc Future ghi đã xong) → xong;
+  ///  - kho không có mà biên nhận có dấu xoá → xong (người dùng đã xoá, không ghi lại);
+  ///  - đánh dấu xong / đang chờ mà kho không có → "chưa lưu được", ghi lại cùng ID.
   void _reconcile() {
+    _noteDeleted();
+    final gone = repo.last()?.deletedIds ?? const <String>{};
     for (final l in lines) {
       if (l.status == DraftStatus.linked) continue;
-      final there = store.exists(E.transactions, l.id);
-      if (there && l.status != DraftStatus.saved) l.status = DraftStatus.saved;
-      if (!there && l.status == DraftStatus.saved) l.status = DraftStatus.failed;
+      if (store.writePending(E.transactions, l.id)) {
+        l.status = DraftStatus.pending;
+        _watch(l, _confirm(store.written(E.transactions, l.id)));
+        continue;
+      }
+      final there = store.exists(E.transactions, l.id) && !store.writeFailed(E.transactions, l.id);
+      if (there || gone.contains(l.id)) {
+        l.status = DraftStatus.saved;
+      } else if (l.status == DraftStatus.saved || l.status == DraftStatus.pending) {
+        l.status = DraftStatus.failed;
+      }
     }
     if (lines.isNotEmpty && draft.pending.isEmpty) {
-      _receipt();
+      final old = draft;
       draft = _fresh();
-      if (sessionValid) repo.clearDraft();
+      _finishLater(old);
     }
+  }
+
+  /// Khoản của lượt gần nhất đang mang dấu xoá mềm → ghi dấu xoá tối thiểu vào biên nhận (phòng khi kho bỏ bản ghi đó sau này).
+  void _noteDeleted() {
+    if (!sessionValid) return;
+    final last = repo.last();
+    if (last == null) return;
+    repo.markDeleted([
+      for (final l in last.lines)
+        if (store.getAny(E.transactions, l.id)?['deletedAt'] != null) l.id,
+    ]);
   }
 
   // ------------------------------------------------------------------ Phân tích
@@ -151,7 +198,7 @@ class QuickEntryController extends ChangeNotifier {
   /// Câu hỏi phạm vi còn hiệu lực (còn dòng chờ xác nhận trường đó).
   List<BatchHint> get openHints => [
     for (final h in draft.hints)
-      if (lines.any((l) => !l.status.done && h.lineIds.contains(l.id) && l.needs.containsKey(h.need))) h,
+      if (lines.any((l) => !l.status.locked && h.lineIds.contains(l.id) && l.needs.containsKey(h.need))) h,
   ];
 
   /// Trả lời câu hỏi phạm vi. [all] = false: chỉ khoản được nhắc; các khoản còn lại dùng ví mặc định / hôm nay.
@@ -159,7 +206,7 @@ class QuickEntryController extends ChangeNotifier {
     final f = finance;
     final def = f.defaultAccount();
     for (final l in lines) {
-      if (l.status.done || !h.lineIds.contains(l.id)) continue;
+      if (l.status.locked || !h.lineIds.contains(l.id)) continue;
       final waiting = l.needs.containsKey(h.need);
       if (h.need == DraftNeed.account) {
         if (all) {
@@ -190,7 +237,7 @@ class QuickEntryController extends ChangeNotifier {
   // ------------------------------------------------------------------ Sửa dòng
 
   void _edit(DraftLine l, void Function() run) {
-    if (_saving || l.status.done) return;
+    if (_saving || l.status.locked) return;
     run();
     if (l.status == DraftStatus.failed) l.status = DraftStatus.draft;
     _changed();
@@ -282,7 +329,7 @@ class QuickEntryController extends ChangeNotifier {
     final cur = finance.account(id)?.currencyCode;
     var skipped = 0;
     for (final l in lines) {
-      if (l.status.done || !l.selected || l.type == TxType.transfer) continue;
+      if (l.status.locked || !l.selected || l.type == TxType.transfer) continue;
       if (l.currency != cur) {
         skipped++;
         continue;
@@ -307,7 +354,7 @@ class QuickEntryController extends ChangeNotifier {
   }
 
   void removeLine(DraftLine l) {
-    if (_saving || l.status.done) return;
+    if (_saving || l.status.locked) return;
     lines.remove(l);
     _changed();
   }
@@ -322,7 +369,7 @@ class QuickEntryController extends ChangeNotifier {
   /// Tách [part] khỏi [l] thành dòng mới; tổng không đổi. Trả null nếu [part] không hợp lệ.
   DraftLine? splitLine(DraftLine l, double part) {
     final total = l.amount;
-    if (_saving || l.status.done || total == null || !part.isFinite || part <= 0 || part >= total) return null;
+    if (_saving || l.status.locked || total == null || !part.isFinite || part <= 0 || part >= total) return null;
     final dec = finance.decimalsOf(l.currency);
     final cut = roundTo(part, dec);
     final rest = roundTo(total - cut, dec);
@@ -399,7 +446,7 @@ class QuickEntryController extends ChangeNotifier {
   /// Khoản đã có trong sổ trông giống dòng này: cùng loại, số tiền, ví và cùng khoảng giờ (giờ ước chừng → cùng ngày).
   /// Chỉ để cảnh báo — hai lần mua thật có thể giống hệt nhau.
   Txn? duplicateOf(DraftLine l, {Finance? f}) {
-    if (l.status.done || l.duplicateOk || l.amount == null || l.accountId == null) return null;
+    if (l.status.locked || l.duplicateOk || l.amount == null || l.accountId == null) return null;
     final own = {for (final x in lines) x.id};
     final day = dateOnly(l.at);
     for (final t in (f ?? finance).inRange(day.subtract(const Duration(days: 1)), day.add(const Duration(days: 2)))) {
@@ -410,11 +457,14 @@ class QuickEntryController extends ChangeNotifier {
     return null;
   }
 
-  Iterable<DraftLine> get selected => lines.where((l) => l.selected && !l.status.done);
+  /// Dòng đang chọn còn phải ghi (không tính dòng đã xong hay đang chờ xác nhận — không ghi chồng).
+  Iterable<DraftLine> get selected => lines.where((l) => l.selected && !l.status.locked);
 
   // ------------------------------------------------------------------ Lưu
 
-  /// Ghi các dòng đang chọn và hợp lệ. Chỉ chờ đĩa trên máy (có hạn), không chờ mạng.
+  /// Ghi các dòng đang chọn và hợp lệ. Chỉ chờ đĩa trên máy (tối đa 2 giây mỗi lần), không chờ mạng.
+  /// Thứ tự: nháp (có ID mọi dòng) nằm trên đĩa → từng dòng ghi và xác nhận → biên nhận nằm trên đĩa → mới dọn nháp.
+  /// Sau mỗi lần chờ đều kiểm tra phiên trước khi đụng tới giao diện, nháp hay biên nhận.
   /// Chưa báo cho các màn khác: nơi gọi [LocalStore.commit] khi thích hợp (sau hiệu ứng đóng màn).
   Future<QuickSaveResult> save() async {
     if (_saving) return const QuickSaveResult(busy: true);
@@ -422,60 +472,169 @@ class QuickEntryController extends ChangeNotifier {
     if (error != null) return const QuickSaveResult();
     _saving = true;
     final saved = <Map<String, dynamic>>[];
-    var failed = 0;
+    var failed = 0, waiting = 0;
+    QuickSaveResult moved() => QuickSaveResult(saved: saved, failed: failed, waiting: waiting, sessionChanged: true);
     try {
       final f = finance;
       final todo = selected.where((l) => problems(l, f: f).isEmpty).toList();
-      if (todo.isEmpty) return const QuickSaveResult();
-      _changed(); // ID của mọi dòng nằm trong bản nháp trước khi ghi dòng đầu tiên
-      var disk = await _settle(store.persistMeta());
+      if (todo.isEmpty) {
+        // Mọi dòng đã xong mà lần trước biên nhận chưa ghi được → ghi lại rồi mới dọn nháp.
+        if (lines.isNotEmpty && draft.pending.isEmpty) await _finish(draft);
+        return sessionValid ? const QuickSaveResult() : moved();
+      }
+      if (!_disposed) notifyListeners();
+      // Nháp có ID của mọi dòng phải nằm trên đĩa TRƯỚC khi ghi dòng đầu: app chết giữa lô vẫn mở lại đúng ID, không ghi trùng.
+      final kept = await _within(repo.saveDraftDurable(draft));
+      if (!sessionValid) return moved();
+      if (kept != true) return const QuickSaveResult(draftFailed: true);
+      var slow = false;
       for (final l in todo) {
-        if (!sessionValid) return QuickSaveResult(saved: saved, failed: failed, sessionChanged: true);
-        if (!store.exists(E.transactions, l.id)) {
-          try {
-            final input = _input(f, l);
-            saved.add(writeTxn(store, l.id, txnRecord(input, toAmount: checkTxn(f, input).value)));
-          } catch (e) {
-            debugPrint('Nhập nhanh: ghi lỗi ${e.runtimeType}'); // không ghi nội dung
-            l.status = DraftStatus.failed;
-            failed++;
+        if (!sessionValid) return moved();
+        // Bản ghi đã có (lần trước ghi được mà chưa kịp đánh dấu, hoặc vừa lưu ở form đầy đủ): xác nhận bằng kết quả ghi thật,
+        // không ghi lại. Chỉ ghi lại khi lần ghi đó đã lỗi.
+        if (store.exists(E.transactions, l.id) && !store.writeFailed(E.transactions, l.id)) {
+          final there = _confirm(store.written(E.transactions, l.id));
+          final ok = slow ? null : await _within(there);
+          if (!sessionValid) return moved();
+          if (ok != false) {
+            if (ok == true) {
+              l.status = DraftStatus.saved;
+            } else {
+              l.status = DraftStatus.pending;
+              waiting++;
+              slow = true;
+              _watch(l, there);
+            }
             _changed();
             continue;
           }
-          if (disk) disk = await _settle(store.persistRecords());
         }
-        l.status = DraftStatus.saved;
+        final Map<String, dynamic> rec;
+        final Future<bool> confirm;
+        try {
+          final input = _input(f, l);
+          final w = writeTxnTracked(store, l.id, txnRecord(input, toAmount: checkTxn(f, input).value));
+          rec = w.rec;
+          confirm = _confirm(w.written);
+        } catch (e) {
+          debugPrint('Nhập nhanh: ghi lỗi ${e.runtimeType}'); // không ghi nội dung
+          l.status = DraftStatus.failed;
+          failed++;
+          _changed();
+          continue;
+        }
+        l.status = DraftStatus.pending;
+        // Đĩa đã chậm ở dòng trước: không chờ thêm, các dòng sau cũng theo dõi ngầm.
+        final ok = slow ? null : await _within(confirm);
+        if (!sessionValid) return moved();
+        switch (ok) {
+          case true:
+            l.status = DraftStatus.saved;
+            saved.add(rec);
+          case false:
+            l.status = DraftStatus.failed;
+            failed++;
+          case null:
+            waiting++;
+            slow = true;
+            _watch(l, confirm);
+        }
         _changed();
+        // Đĩa từ chối ghi: kho không sẵn sàng → dừng lô, giữ nguyên các dòng còn lại để thử lại.
+        if (ok == false) break;
       }
-      if (saved.isNotEmpty && sessionValid) store.setMeta('lastAccountId', saved.last['accountId'] as String);
-      _receipt();
-      if (draft.pending.isEmpty && sessionValid) repo.clearDraft();
-      return QuickSaveResult(saved: saved, failed: failed);
+      if (saved.isNotEmpty) store.setMeta('lastAccountId', saved.last['accountId'] as String);
+      if (draft.pending.isEmpty) {
+        await _finish(draft);
+        if (!sessionValid) return moved();
+      } else {
+        _receipt();
+      }
+      return QuickSaveResult(saved: saved, failed: failed, waiting: waiting);
     } finally {
       _saving = false;
       if (!_disposed) notifyListeners();
     }
   }
 
-  /// Đợi đĩa tối đa 2 giây; quá hạn thì đi tiếp (bản ghi đã ở trong kho, lần mở sau sẽ đối chiếu lại theo ID).
-  static Future<bool> _settle(Future<void> f) => f.then((_) => true).timeout(const Duration(seconds: 2), onTimeout: () => false).catchError((_) => false);
+  /// Chờ [f] tối đa [confirmWithin]: true / false = kết quả thật, null = quá hạn (thao tác vẫn chạy, theo dõi bằng [_watch]).
+  static Future<bool?> _within(Future<bool> f) => f.then<bool?>((v) => v).timeout(confirmWithin, onTimeout: () => null);
 
-  /// Ghi biên nhận lượt này để đối soát sau đồng bộ.
+  /// Ghi đĩa thật của bản ghi + cờ chờ đồng bộ (Future của put), rồi flush. Flush thành công một mình không chứng minh gì.
+  Future<bool> _confirm(Future<bool> written) async {
+    if (!await written) return false;
+    try {
+      await store.persistRecords();
+      return true;
+    } catch (e) {
+      debugPrint('Nhập nhanh: flush lỗi ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Theo dõi tiếp thao tác ghi đã quá hạn. Màn đã đóng / đổi phiên → không đụng gì (lần mở sau đối chiếu lại theo ID).
+  void _watch(DraftLine l, Future<bool> confirm) {
+    unawaited(
+      confirm.then((ok) {
+        if (_disposed || !sessionValid || l.status != DraftStatus.pending || !lines.contains(l)) return;
+        l.status = ok ? DraftStatus.saved : DraftStatus.failed;
+        _changed();
+        if (!_saving && draft.pending.isEmpty) _finishLater(draft);
+      }),
+    );
+  }
+
+  /// Mọi dòng của [d] đã xác nhận: ghi biên nhận và CHỜ ghi xong mới dọn nháp. Biên nhận lỗi / quá hạn → giữ nháp, lần sau
+  /// (bấm Lưu hoặc mở lại) đối chiếu và ghi lại. Chỉ dọn khi nháp trên đĩa vẫn là lượt này (người dùng có thể đã bắt đầu lượt mới).
+  Future<bool> _finish(EntryDraft d) async {
+    if (!sessionValid) return false;
+    final r = _receiptOf(d);
+    if (r != null && await _within(repo.saveLastDurable(r)) != true) return false;
+    if (!sessionValid || d.pending.isNotEmpty) return false;
+    if (repo.draft()?.batchId == d.batchId) repo.clearDraft();
+    return true;
+  }
+
+  /// [_finish] chạy ngầm (mở lại màn, thao tác ghi quá hạn vừa xong): lỗi không được thoát ra ngoài, lần sau đối chiếu lại.
+  void _finishLater(EntryDraft d) => unawaited(_finish(d).then<void>((_) {}, onError: (Object e) => debugPrint('Nhập nhanh: dọn nháp lỗi ${e.runtimeType}')));
+
+  /// Biên nhận của [d]: các dòng đã ghi (kể cả đang chờ xác nhận — lỗi thì biên nhận báo thiếu và đưa lại được cùng ID),
+  /// giữ dấu xoá của những ID đó từ biên nhận trước.
+  EntryDraft? _receiptOf(EntryDraft d) {
+    final done = [
+      for (final l in d.lines)
+        if (l.status == DraftStatus.saved || l.status == DraftStatus.pending) DraftLine.fromJson({...l.toJson(), 'status': DraftStatus.saved.name}),
+    ];
+    if (done.isEmpty) return null;
+    final gone = repo.last()?.deletedIds ?? const <String>{};
+    return EntryDraft(
+      batchId: d.batchId,
+      source: d.source,
+      createdAt: _now(),
+      lines: done,
+      place: d.place,
+      deletedIds: {
+        for (final l in done)
+          if (gone.contains(l.id)) l.id,
+      },
+    );
+  }
+
+  /// Ghi biên nhận lượt này (không chờ đĩa) để đối soát sau đồng bộ.
   void _receipt() {
     if (!sessionValid) return;
-    final done = [
-      for (final l in lines)
-        if (l.status == DraftStatus.saved) DraftLine.fromJson(l.toJson()),
-    ];
-    if (done.isEmpty) return;
-    repo.saveLast(EntryDraft(batchId: draft.batchId, source: draft.source, createdAt: _now(), lines: done, place: draft.place));
+    final r = _receiptOf(draft);
+    if (r != null) repo.saveLast(r);
   }
 
   /// Khoản của lượt trước không còn trong sổ (máy chủ từ chối) → đưa lại vào bản nháp với cùng ID để người dùng xem và lưu lại.
+  /// Khoản người dùng đã xoá (còn dấu xoá mềm hoặc dấu xoá trong biên nhận) KHÔNG bao giờ được đưa lại.
   void recoverMissing() {
+    if (_saving || !sessionValid) return;
+    _noteDeleted();
     final last = repo.last();
-    if (last == null || _saving || !sessionValid) return;
-    final gone = last.lines.where((l) => txnSyncState(store, l.id, loggedIn: true) == TxnSyncState.missing).toList();
+    if (last == null) return;
+    final gone = last.lines.where((l) => txnSyncState(store, l.id, loggedIn: true, deleted: last.deletedIds) == TxnSyncState.missing).toList();
     for (final l in gone) {
       if (lines.any((x) => x.id == l.id)) continue;
       lines.add(DraftLine.fromJson({...l.toJson(), 'status': DraftStatus.failed.name, 'source': EntrySource.manual.name}));
@@ -485,16 +644,21 @@ class QuickEntryController extends ChangeNotifier {
     _changed();
   }
 
-  /// Dòng đang sửa trong form đầy đủ đã được lưu ở đó (cùng ID) → xong.
-  void refreshFromStore(DraftLine l) {
-    if (l.status.done || !store.exists(E.transactions, l.id)) return;
-    l.status = DraftStatus.saved;
-    _receipt();
-    if (draft.pending.isEmpty && sessionValid) {
-      repo.clearDraft();
-      if (!_disposed) notifyListeners();
+  /// Dòng đang sửa trong form đầy đủ đã được lưu ở đó (cùng ID) → xác nhận bằng kết quả ghi đĩa thật của lần lưu đó rồi mới xong.
+  Future<void> refreshFromStore(DraftLine l) async {
+    if (_saving || l.status.locked || !sessionValid || !store.exists(E.transactions, l.id)) return;
+    l.status = DraftStatus.pending;
+    _changed();
+    final confirm = _confirm(store.written(E.transactions, l.id));
+    final ok = await _within(confirm);
+    if (_disposed || !sessionValid || l.status != DraftStatus.pending || !lines.contains(l)) return;
+    if (ok == null) return _watch(l, confirm);
+    l.status = ok ? DraftStatus.saved : DraftStatus.failed;
+    _changed();
+    if (draft.pending.isEmpty) {
+      await _finish(draft);
     } else {
-      _changed();
+      _receipt();
     }
   }
 }

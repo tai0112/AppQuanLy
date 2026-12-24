@@ -16,6 +16,7 @@ import 'data/map/shared_places.dart';
 import 'data/lunar.dart';
 import 'data/notifications.dart';
 import 'data/notify_prefs.dart';
+import 'data/quick_entry/quick_entry_repo.dart';
 import 'data/realtime.dart';
 import 'data/session.dart';
 import 'data/sync.dart';
@@ -39,6 +40,7 @@ class Services {
     final sync = SyncEngine(store, api);
     final realtime = Realtime();
     final session = Session(store, api, sync, realtime);
+    store.onDeletedDropped = QuickEntryRepo.deletionHook(store, () => session.userId);
     final notifier = LocalNotifier()..prefs = () => NotifyPrefs.of(store);
     await notifier.init();
     return Services._(store, api, sync, realtime, session, notifier);
@@ -50,6 +52,7 @@ class Services {
     final sync = SyncEngine(store, api);
     final realtime = Realtime();
     final session = Session(store, api, sync, realtime);
+    store.onDeletedDropped = QuickEntryRepo.deletionHook(store, () => session.userId);
     final notifier = LocalNotifier()..prefs = () => NotifyPrefs.of(store);
     return Services._(store, api, sync, realtime, session, notifier);
   }

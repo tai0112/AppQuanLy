@@ -14,8 +14,11 @@ enum DraftStatus {
   /// Chưa ghi.
   draft,
 
-  /// Đã ghi vào kho trên máy (id giao dịch = id dòng).
+  /// Đã ghi vào kho trên máy (id giao dịch = id dòng) và đã xác nhận ghi đĩa.
   saved,
+
+  /// Đã gửi lệnh ghi nhưng quá 2 giây chưa xác nhận: "Đang xác nhận lưu", tiếp tục theo dõi đúng thao tác đó, không ghi chồng.
+  pending,
 
   /// Người dùng chọn dùng khoản đã có ([DraftLine.linkedId]) — không ghi thêm.
   linked,
@@ -24,6 +27,9 @@ enum DraftStatus {
   failed;
 
   bool get done => this == saved || this == linked;
+
+  /// Không sửa, không ghi lại được: đã xong hoặc đang chờ xác nhận ghi.
+  bool get locked => done || this == pending;
 }
 
 /// Một dòng nháp. [id] cấp một lần, cũng là ID giao dịch sẽ ghi → ghi lại bao nhiêu lần cũng chỉ một bản ghi.
@@ -184,9 +190,18 @@ typedef DraftPlace = ({String name, double? lat, double? lng});
 
 /// Một đợt nhập.
 class EntryDraft {
-  EntryDraft({required this.batchId, required this.source, required this.createdAt, this.text = '', List<DraftLine>? lines, List<BatchHint>? hints, this.place})
-    : lines = lines ?? [],
-      hints = hints ?? [];
+  EntryDraft({
+    required this.batchId,
+    required this.source,
+    required this.createdAt,
+    this.text = '',
+    List<DraftLine>? lines,
+    List<BatchHint>? hints,
+    this.place,
+    Set<String>? deletedIds,
+  }) : lines = lines ?? [],
+       hints = hints ?? [],
+       deletedIds = deletedIds ?? {};
 
   final String batchId;
   final EntrySource source;
@@ -197,6 +212,9 @@ class EntryDraft {
   List<DraftLine> lines;
   List<BatchHint> hints;
   DraftPlace? place;
+
+  /// Chỉ dùng trong biên nhận: ID các khoản người dùng đã xoá (dấu xoá tối thiểu), giữ cả khi kho đã bỏ bản ghi xoá mềm.
+  Set<String> deletedIds;
 
   bool get isEmpty => text.trim().isEmpty && lines.isEmpty;
   Iterable<DraftLine> get pending => lines.where((l) => !l.status.done);
@@ -210,6 +228,7 @@ class EntryDraft {
     'lines': [for (final l in lines) l.toJson()],
     'hints': [for (final h in hints) h.toJson()],
     'place': place == null ? null : {'name': place!.name, 'lat': place!.lat, 'lng': place!.lng},
+    if (deletedIds.isNotEmpty) 'deleted': deletedIds.toList(),
   };
 
   static EntryDraft fromJson(Map<String, dynamic> m) => EntryDraft(
@@ -223,6 +242,7 @@ class EntryDraft {
       final Map p => (name: p['name'] as String, lat: (p['lat'] as num?)?.toDouble(), lng: (p['lng'] as num?)?.toDouble()),
       _ => null,
     },
+    deletedIds: {for (final id in m['deleted'] as List? ?? const []) ?(id is String ? id : null)},
   );
 }
 
@@ -255,7 +275,7 @@ List<DraftLine> mergeParsed(List<DraftLine> old, List<DraftLine> parsed) {
       out.add(n);
       continue;
     }
-    if (o.status.done) {
+    if (o.status.locked) {
       out.add(o);
       continue;
     }
@@ -296,6 +316,6 @@ List<DraftLine> mergeParsed(List<DraftLine> old, List<DraftLine> parsed) {
     if (o.edited.contains(DraftField.type) && !o.edited.contains(DraftField.category)) n.categoryId = o.categoryId;
     out.add(n);
   }
-  out.addAll(old.where((o) => !used.contains(o) && (o.status.done || o.edited.isNotEmpty || o.source == EntrySource.manual)));
+  out.addAll(old.where((o) => !used.contains(o) && (o.status.locked || o.edited.isNotEmpty || o.source == EntrySource.manual)));
   return out;
 }

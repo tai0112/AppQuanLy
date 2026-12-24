@@ -1,4 +1,6 @@
 // Nhập nhanh — lớp ghi sổ: đúng một lần, khôi phục sau khi đóng app, thử lại đúng dòng lỗi, đổi tài khoản, đối soát sau đồng bộ.
+// QE-01: chỉ tính đã lưu khi Hive xác nhận ghi (lỗi bất đồng bộ của put / flush / nháp / biên nhận, quá 2 giây, lỗi giữa lô).
+// QE-02: biên nhận phân biệt khoản đã xoá với khoản bị thiếu, xung đột, bị từ chối.
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,15 +18,33 @@ import 'package:lht_money/data/sync.dart';
 
 const sentence = 'Sáng nay ăn phở 45k, cà phê 30k, đổ xăng 100k bằng BIDV';
 
-/// Kho ném lỗi khi ghi giao dịch thứ [failAt] (đếm từ 1) — mô phỏng đĩa đầy.
+/// Lỗi / chậm của một lần ghi Hive: chờ [delay] rồi ghi thật, hoặc (fail) KHÔNG ghi gì và trả Future lỗi — đúng như Hive khi ghi
+/// tệp lỗi (box tự quay về giá trị cũ, tệp không có bản ghi, nhưng bộ đệm của kho vẫn có).
+typedef _Fault = ({Duration delay, bool fail});
+
+/// Kho ném lỗi khi ghi giao dịch thứ [failAt] (đếm từ 1) — mô phỏng lỗi đồng bộ; [faults] — lỗi / chậm bất đồng bộ theo "box|khoá".
 class _Store extends LocalStore {
   int? failAt;
   int writes = 0;
+  final faults = <String, _Fault>{};
+  Object? flushError;
   @override
   Map<String, dynamic> put(String entity, Map<String, dynamic> data, {bool notify = true, bool localOnly = false}) {
     if (entity == E.transactions && ++writes == failAt) throw const FileSystemException('đầy');
     return super.put(entity, data, notify: notify, localOnly: localOnly);
   }
+
+  @override
+  Future<void> boxPut<T>(Box<T> box, String key, T? value) async {
+    final f = faults.remove('${box.name}|$key');
+    if (f == null) return super.boxPut(box, key, value);
+    await Future<void>.delayed(f.delay);
+    if (f.fail) throw const FileSystemException('ghi tệp lỗi');
+    return super.boxPut(box, key, value);
+  }
+
+  @override
+  Future<void> persistRecords() => flushError == null ? super.persistRecords() : Future.error(flushError!);
 }
 
 /// Máy chủ giả: upsert theo id như SyncService; [reject] = id bị từ chối.
@@ -34,6 +54,7 @@ class _Api extends ApiClient {
   final reject = <String>{};
   bool offline = false;
   int pushes = 0;
+  String rejectReason = 'forbidden';
   @override
   bool get isLoggedIn => true;
   @override
@@ -45,10 +66,10 @@ class _Api extends ApiClient {
     for (final c in ((body as Map)['changes'] as List).cast<Map>()) {
       final r = (c['data'] as Map).cast<String, dynamic>(), id = r['id'] as String;
       if (reject.contains(id)) {
-        rejected.add({'entity': c['entity'], 'id': id, 'reason': 'forbidden'});
+        rejected.add({'entity': c['entity'], 'id': id, 'reason': rejectReason});
       } else {
         accepted.add(id);
-        if (c['entity'] == E.transactions) db[id] = {...r, 'revision': 1};
+        if (c['entity'] == E.transactions) db[id] = {...r, 'revision': ((db[id]?['revision'] as num?)?.toInt() ?? 0) + 1};
       }
     }
     return <String, dynamic>{'accepted': accepted, 'rejected': rejected} as T;
@@ -349,6 +370,414 @@ void main() {
       await sync.sync();
       expect(api.db, hasLength(3));
       expect(txns(), hasLength(3));
+      sync.dispose();
+    });
+  });
+
+  // ------------------------------------------------------------------ QE-01
+
+  group('QE-01 chỉ tính đã lưu khi ghi đĩa được xác nhận', () {
+    const slow = Duration(milliseconds: 2300); // quá hạn 2 giây
+    String draftKey(String owner) => 'meta|quickEntry.draft.$owner';
+    String lastKey(String owner) => 'meta|quickEntry.last.$owner';
+    String rec(String id) => 'records|${E.transactions}|$id';
+
+    /// Ba khoản chi 10.000 / 20.000 / 30.000 cùng loại "Ăn uống", ví tiền mặt.
+    QuickEntryController batch() {
+      final c = make()..setText('phở 10k, bún 20k, cơm 30k');
+      for (final l in c.lines) {
+        c
+          ..setCategory(l, 'an')
+          ..setAccount(l, 'cash');
+      }
+      expect(c.lines.map((l) => l.amount), [10000, 20000, 30000]);
+      expect(c.lines.every((l) => c.problems(l).isEmpty), isTrue);
+      return c;
+    }
+
+    /// Chờ tới khi [ok] đúng (IO thật của Hive: ghi, flush), tối đa 15 giây — không dựa vào một khoảng chờ cố định.
+    Future<void> until(bool Function() ok) async {
+      final w = Stopwatch()..start();
+      while (!ok() && w.elapsed < const Duration(seconds: 15)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    double spent() => txns().where((t) => t.type == 1).fold<double>(0, (s, t) => s + t.amount);
+    double cash() => Finance(store).balance(Finance(store).account('cash')!);
+
+    test('ghi nháp lỗi bất đồng bộ: chưa ghi khoản nào, giữ nguyên màn để thử lại', () async {
+      final c = batch();
+      final ids = c.lines.map((l) => l.id).toList();
+      store.faults[draftKey('u1')] = (delay: Duration.zero, fail: true);
+      final r = await c.save();
+      expect((r.draftFailed, r.saved.length, r.failed, r.waiting), (true, 0, 0, 0));
+      expect(txns(), isEmpty, reason: 'không ghi giao dịch khi ID chưa nằm trên đĩa');
+      expect(c.lines.map((l) => (l.id, l.status)), [for (final id in ids) (id, DraftStatus.draft)]);
+      expect(c.draft.text, 'phở 10k, bún 20k, cơm 30k');
+      final again = await c.save();
+      expect(again.saved, hasLength(3));
+      expect(txns().map((t) => t.id).toSet(), ids.toSet());
+    });
+
+    test('put dòng 2 lỗi bất đồng bộ: dòng 1 đã lưu, dòng 2 chưa lưu được, dừng lô, số dư không tính khoản lỗi', () async {
+      final c = batch();
+      final ids = c.lines.map((l) => l.id).toList();
+      store.faults[rec(ids[1])] = (delay: Duration.zero, fail: true);
+      final r = await c.save();
+      expect([for (final x in r.saved) x['id'] as String], [ids[0]]);
+      expect((r.failed, r.waiting), (1, 0));
+      expect(c.lines.map((l) => l.status), [DraftStatus.saved, DraftStatus.failed, DraftStatus.draft]);
+      expect(txns().map((t) => t.id), [ids[0]], reason: 'bản trong bộ nhớ của dòng lỗi được trả về như trước');
+      expect(cash(), 1000000 - 10000);
+      expect(QuickEntryRepo(store, 'u1').draft()!.pending, hasLength(2), reason: 'nháp còn nguyên hai dòng chưa xong');
+    });
+
+    test('ghi cờ chờ đồng bộ lỗi cũng là chưa lưu (không để bản ghi nằm trên đĩa mà không bao giờ được gửi)', () async {
+      final c = make()..setText('phở 10k');
+      final id = c.lines.single.id;
+      store.faults['dirty|${E.transactions}|$id'] = (delay: Duration.zero, fail: true);
+      final r = await c.save();
+      expect((r.saved.length, r.failed), (0, 1));
+      expect(c.lines.single.status, DraftStatus.failed);
+      expect(store.isDirty(E.transactions, id), isFalse);
+      expect(txns(), isEmpty);
+      expect((await c.save()).saved, hasLength(1));
+      expect(store.isDirty(E.transactions, id), isTrue);
+    });
+
+    test('flush lỗi: không báo đã lưu, nháp còn; thử lại xác nhận đúng bản ghi cũ, không ghi thêm', () async {
+      final c = make()..setText('phở 10k');
+      store.flushError = const FileSystemException('flush');
+      final r = await c.save();
+      expect((r.saved.length, r.failed), (0, 1));
+      expect(QuickEntryRepo(store, 'u1').draft(), isNotNull);
+      store.flushError = null;
+      final before = store.writes;
+      await c.save();
+      expect(c.lines.single.status, DraftStatus.saved);
+      expect(store.writes, before, reason: 'bản ghi đã nằm trên đĩa → chỉ xác nhận, không ghi lại');
+      expect(txns(), hasLength(1));
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+    });
+
+    test('ghi biên nhận lỗi: các khoản đã lưu nhưng KHÔNG dọn nháp; bấm Lưu lần nữa ghi biên nhận rồi mới dọn', () async {
+      final c = batch();
+      store.faults[lastKey('u1')] = (delay: Duration.zero, fail: true);
+      final r = await c.save();
+      expect(r.saved, hasLength(3));
+      expect(QuickEntryRepo(store, 'u1').last(), isNull);
+      expect(QuickEntryRepo(store, 'u1').draft(), isNotNull, reason: 'biên nhận chưa nằm trên đĩa thì chưa dọn nháp');
+      final again = await c.save();
+      expect(again.saved, isEmpty);
+      expect(QuickEntryRepo(store, 'u1').last()!.lines, hasLength(3));
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+      expect(txns(), hasLength(3));
+    });
+
+    test('mở lại khi biên nhận chưa ghi được: đối chiếu theo ID, ghi biên nhận rồi dọn nháp, không ghi lại khoản nào', () async {
+      final c = batch();
+      store.faults[lastKey('u1')] = (delay: Duration.zero, fail: true);
+      await c.save();
+      final writes = store.writes;
+      final c2 = make();
+      expect(c2.lines, isEmpty);
+      await until(() => QuickEntryRepo(store, 'u1').draft() == null); // ghi biên nhận + flush là IO thật
+      expect(QuickEntryRepo(store, 'u1').last()!.lines, hasLength(3));
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+      expect(store.writes, writes);
+    });
+
+    test('ghi quá 2 giây rồi thành công: "Đang xác nhận lưu", không tính đã lưu; xong thì đã lưu, dọn nháp sau biên nhận', () async {
+      final c = make()..setText('phở 10k');
+      final id = c.lines.single.id;
+      store.faults[rec(id)] = (delay: slow, fail: false);
+      final w = Stopwatch()..start();
+      final r = await c.save();
+      expect(w.elapsed, lessThan(slow), reason: 'chỉ chờ tối đa 2 giây');
+      expect((r.saved.length, r.failed, r.waiting), (0, 0, 1));
+      expect(c.lines.single.status, DraftStatus.pending);
+      expect(QuickEntryRepo(store, 'u1').draft(), isNotNull);
+      expect(c.selected, isEmpty, reason: 'dòng đang xác nhận không được ghi chồng');
+      await until(() => QuickEntryRepo(store, 'u1').draft() == null);
+      await pumpEventQueue();
+      expect(c.lines.single.status, DraftStatus.saved);
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+      expect(QuickEntryRepo(store, 'u1').last()!.lines.single.id, id);
+      expect(txns().single.id, id);
+    });
+
+    test('ghi quá 2 giây rồi lỗi: "Đang xác nhận lưu" → "Chưa lưu được"; thử lại cùng ID, một bản ghi', () async {
+      final c = make()..setText('phở 10k');
+      final id = c.lines.single.id;
+      store.faults[rec(id)] = (delay: slow, fail: true);
+      final r = await c.save();
+      expect((r.saved.length, r.waiting), (0, 1));
+      expect(c.lines.single.status, DraftStatus.pending);
+      await until(() => c.lines.single.status != DraftStatus.pending);
+      await pumpEventQueue();
+      expect(c.lines.single.status, DraftStatus.failed);
+      expect(txns(), isEmpty, reason: 'lỗi thì số dư không tính khoản đó');
+      expect(QuickEntryRepo(store, 'u1').draft()!.lines.single.id, id);
+      final again = await c.save();
+      expect(again.saved.single['id'], id);
+      expect(txns().single.id, id);
+      expect(cash(), 1000000 - 10000);
+    });
+
+    test('bấm Lưu hai lần khi đĩa chậm: lần hai bận; bấm lại khi đang xác nhận không ghi chồng', () async {
+      final c = make()..setText('phở 10k');
+      store.faults[rec(c.lines.single.id)] = (delay: slow, fail: false);
+      final both = await Future.wait([c.save(), c.save()]);
+      expect(both.last.busy, isTrue);
+      expect(both.first.waiting, 1);
+      final third = await c.save();
+      expect((third.saved.length, third.waiting, third.failed), (0, 0, 0));
+      expect(store.writes, 1);
+      await until(() => QuickEntryRepo(store, 'u1').draft() == null);
+      expect(c.lines.single.status, DraftStatus.saved);
+      expect(txns(), hasLength(1));
+      expect(store.writes, 1);
+    });
+
+    test('đổi tài khoản khi đang chờ ghi nháp: không ghi giao dịch nào vào phiên mới', () async {
+      final c = make()..setText('phở 10k');
+      store.faults[draftKey('u1')] = (delay: const Duration(milliseconds: 200), fail: false);
+      final pending = c.save();
+      user = 'u2';
+      expect((await pending).sessionChanged, isTrue);
+      expect(txns(), isEmpty);
+      expect(QuickEntryRepo(store, 'u2').draft(), isNull);
+    });
+
+    test('đổi tài khoản khi đang xác nhận ghi: không đụng nháp / biên nhận của ai sau khi ghi xong', () async {
+      final c = make()..setText('phở 10k');
+      store.faults[rec(c.lines.single.id)] = (delay: slow, fail: false);
+      final r = await c.save();
+      expect(r.waiting, 1);
+      final draftU1 = store.meta('quickEntry.draft.u1'), lastU1 = store.meta('quickEntry.last.u1');
+      user = 'u2';
+      await store.written(E.transactions, c.lines.single.id);
+      await store.persistRecords();
+      await pumpEventQueue();
+      expect(c.lines.single.status, DraftStatus.pending, reason: 'phiên đã đổi: không cập nhật giao diện');
+      expect(store.meta('quickEntry.draft.u1'), draftU1);
+      expect(QuickEntryRepo(store, 'u2').draft(), isNull);
+      expect(QuickEntryRepo(store, 'u2').last(), isNull);
+      expect(store.meta('quickEntry.last.u1'), lastU1);
+    });
+
+    test('đăng xuất (xoá kho) khi đang xác nhận ghi: phiên mới không có giao dịch, nháp hay biên nhận cũ', () async {
+      final c = make()..setText('phở 10k');
+      store.faults[rec(c.lines.single.id)] = (delay: slow, fail: false);
+      expect((await c.save()).waiting, 1);
+      await store.wipe();
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await pumpEventQueue();
+      expect(store.all(E.transactions, includeDeleted: true), isEmpty);
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+      expect(QuickEntryRepo(store, 'u1').last(), isNull);
+    });
+
+    test('rời màn khi đang xác nhận rồi mở lại: theo dõi tiếp đúng thao tác cũ, không tạo ID mới, không ghi lại', () async {
+      final c = make()..setText('phở 10k');
+      final id = c.lines.single.id;
+      store.faults[rec(id)] = (delay: slow, fail: false);
+      expect((await c.save()).waiting, 1);
+      c.dispose();
+      final c2 = make();
+      expect((c2.lines.single.id, c2.lines.single.status), (id, DraftStatus.pending));
+      await until(() => QuickEntryRepo(store, 'u1').draft() == null);
+      await pumpEventQueue();
+      expect(c2.lines.single.status, DraftStatus.saved);
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+      expect(store.writes, 1);
+      expect(txns().single.id, id);
+    });
+
+    test('lô 3 khoản 10k/20k/30k, dòng 2 lỗi, đóng app, mở lại thử lại: đúng 3 ID, tổng chi 60.000, đồng bộ không nhân bản', () async {
+      final api = _Api(store)..offline = true;
+      final c = batch();
+      final ids = c.lines.map((l) => l.id).toList();
+      store.faults[rec(ids[1])] = (delay: Duration.zero, fail: true);
+      final r = await c.save();
+      expect((r.saved.length, r.failed), (1, 1));
+      // Đóng app: Hive đóng hẳn, mở lại từ tệp.
+      c.dispose();
+      await Hive.close();
+      await open();
+      expect(store.getAny(E.transactions, ids[1]), isNull, reason: 'dòng lỗi không nằm trên đĩa');
+      final c2 = make();
+      expect(c2.lines.map((l) => l.id), ids, reason: 'mở lại dùng đúng ID cũ');
+      expect(c2.lines.map((l) => l.status), [DraftStatus.saved, DraftStatus.failed, DraftStatus.draft], reason: 'lô đã dừng ở dòng lỗi');
+      final again = await c2.save();
+      expect(again.saved.map((s) => s['id']), [ids[1], ids[2]]);
+      expect(QuickEntryRepo(store, 'u1').draft(), isNull);
+      expect(QuickEntryRepo(store, 'u1').last()!.lines.map((l) => l.id), ids);
+      // Đóng mở lần nữa: số liệu đọc từ đĩa.
+      await Hive.close();
+      await open();
+      expect(txns().map((t) => t.id).toSet(), ids.toSet());
+      expect(spent(), 60000);
+      expect(cash(), 1000000 - 60000);
+      // Đồng bộ (cả gửi lại lần hai) không tạo bản sao.
+      final api2 = _Api(store);
+      final sync = SyncEngine(store, api2);
+      await sync.sync();
+      await sync.sync();
+      expect(api2.db.keys.toSet(), ids.toSet());
+      expect(txns(), hasLength(3));
+      expect(spent(), 60000);
+      sync.dispose();
+      expect(api.pushes, 0);
+    });
+
+    test('kho thật (Hive): put trả Future, flush vẫn thành công khi put trước đó lỗi — vì vậy không dùng flush làm bằng chứng', () async {
+      store.faults[rec('x')] = (delay: Duration.zero, fail: true);
+      store.put(E.transactions, {'id': 'x', 'type': 1, 'amount': 1, 'currencyCode': 'VND', 'accountId': 'cash', 'categoryId': 'an'}, notify: false);
+      expect(store.exists(E.transactions, 'x'), isTrue, reason: 'bộ đệm có ngay');
+      await store.persistRecords(); // flush không lỗi
+      expect(await store.written(E.transactions, 'x'), isFalse);
+      expect(store.writeFailed(E.transactions, 'x'), isTrue);
+      store.put(E.transactions, {'id': 'y', 'type': 1, 'amount': 1, 'currencyCode': 'VND', 'accountId': 'cash', 'categoryId': 'an'}, notify: false);
+      expect(store.writePending(E.transactions, 'y'), isTrue);
+      expect(await store.written(E.transactions, 'y'), isTrue);
+      await Hive.close();
+      await open();
+      expect((store.exists(E.transactions, 'x'), store.exists(E.transactions, 'y')), (false, true));
+    });
+  });
+
+  // ------------------------------------------------------------------ QE-02
+
+  group('QE-02 biên nhận: đã xoá khác thiếu / xung đột / bị từ chối', () {
+    Future<(QuickEntryController, List<String>)> saved() async {
+      final c = make()..setText(sentence);
+      approve(c);
+      await c.save();
+      return (c, make().repo.last()!.lines.map((l) => l.id).toList());
+    }
+
+    TxnSyncState st(String id) => txnSyncState(store, id, loggedIn: true, deleted: QuickEntryRepo(store, 'u1').last()?.deletedIds ?? const {});
+    List<String> recovered() => (make()..recoverMissing()).lines.map((l) => l.id).toList();
+
+    test('xoá khi offline: "Đã xóa" (trước nhánh chờ đồng bộ), không đề nghị khôi phục', () async {
+      final api = _Api(store)..offline = true;
+      final sync = SyncEngine(store, api);
+      final (_, ids) = await saved();
+      store.remove(E.transactions, ids[0]);
+      await sync.sync();
+      expect(store.isDirty(E.transactions, ids[0]), isTrue);
+      expect(st(ids[0]), TxnSyncState.deleted);
+      expect(st(ids[0]).label, 'Đã xóa');
+      expect(st(ids[1]), TxnSyncState.waiting);
+      expect(recovered(), isEmpty);
+      sync.dispose();
+    });
+
+    test('đồng bộ sau khi xoá: máy chủ trả bản có revision + deletedAt → vẫn "Đã xóa", không phải "Đã đồng bộ"', () async {
+      final api = _Api(store);
+      final sync = SyncEngine(store, api);
+      final (_, ids) = await saved();
+      await sync.sync();
+      store.remove(E.transactions, ids[0]);
+      await sync.sync();
+      await sync.sync();
+      expect(api.db[ids[0]]!['deletedAt'], isNotNull);
+      expect(store.getAny(E.transactions, ids[0])!['revision'], isNotNull);
+      expect(st(ids[0]), TxnSyncState.deleted);
+      expect(st(ids[1]), TxnSyncState.synced);
+      expect(recovered(), isEmpty);
+      sync.dispose();
+    });
+
+    test('mở lại app sau khi xoá: vẫn "Đã xóa"', () async {
+      final (c, ids) = await saved();
+      store.remove(E.transactions, ids[2]);
+      c.dispose();
+      await store.persistRecords();
+      await Hive.close();
+      await open();
+      expect(st(ids[2]), TxnSyncState.deleted);
+      expect(recovered(), isEmpty);
+    });
+
+    test('xoá từ thiết bị khác: kéo về bản có deletedAt → "Đã xóa", không khôi phục', () async {
+      final api = _Api(store);
+      final sync = SyncEngine(store, api);
+      final (_, ids) = await saved();
+      await sync.sync();
+      api.db[ids[1]] = {...api.db[ids[1]]!, 'deletedAt': '2026-12-24T13:00:00Z', 'revision': 2};
+      await sync.sync(forceFull: true);
+      expect(st(ids[1]), TxnSyncState.deleted);
+      expect(recovered(), isEmpty);
+      sync.dispose();
+    });
+
+    test('kho bỏ bản ghi đã xoá (máy chủ từ chối lệnh xoá khoản chưa từng lên máy chủ): dấu xoá trong biên nhận, không khôi phục', () async {
+      store.onDeletedDropped = QuickEntryRepo.deletionHook(store, () => user);
+      final api = _Api(store)..offline = true;
+      final sync = SyncEngine(store, api);
+      final (_, ids) = await saved();
+      store.remove(E.transactions, ids[0]);
+      api
+        ..offline = false
+        ..reject.add(ids[0]);
+      await sync.sync();
+      expect(store.getAny(E.transactions, ids[0]), isNull, reason: 'kho đã bỏ bản ghi, mất dấu deletedAt');
+      expect(QuickEntryRepo(store, 'u1').last()!.deletedIds, {ids[0]});
+      expect(st(ids[0]), TxnSyncState.deleted);
+      expect(recovered(), isEmpty);
+      // Tài khoản khác không bị ghi dấu.
+      expect(QuickEntryRepo(store, 'u2').last(), isNull);
+      sync.dispose();
+    });
+
+    test('dấu xoá ghi khi mở màn (kho chưa có móc): bị bỏ bản ghi sau đó vẫn là "Đã xóa"; mở lại vẫn giữ', () async {
+      final (_, ids) = await saved();
+      store.remove(E.transactions, ids[1]);
+      make(); // mở màn: thấy deletedAt → ghi dấu xoá
+      store.discardLocal(E.transactions, ids[1]);
+      expect(st(ids[1]), TxnSyncState.deleted);
+      await store.persistMeta();
+      await Hive.close();
+      await open();
+      expect(st(ids[1]), TxnSyncState.deleted);
+      expect(recovered(), isEmpty);
+    });
+
+    test('khoản thiếu thật (bị bỏ, không xoá) vẫn "Không còn trong sổ" và đưa lại được cùng ID', () async {
+      final (_, ids) = await saved();
+      store.discardLocal(E.transactions, ids[2]);
+      expect(st(ids[2]), TxnSyncState.missing);
+      expect(recovered(), [ids[2]]);
+    });
+
+    test('xung đột (máy chủ có bản mới hơn) vẫn đi luồng xung đột, không khôi phục, kể cả khi bản nháp là lệnh xoá', () async {
+      final api = _Api(store)..rejectReason = 'revision_conflict';
+      final sync = SyncEngine(store, api);
+      final (_, ids) = await saved();
+      store.remove(E.transactions, ids[0]);
+      api.reject.addAll([ids[0], ids[1]]);
+      await sync.sync();
+      expect(st(ids[0]), TxnSyncState.conflict);
+      expect(st(ids[1]), TxnSyncState.conflict);
+      expect(recovered(), isEmpty);
+      sync.dispose();
+    });
+
+    test('khoản bị máy chủ từ chối (không xoá) vẫn "Không còn trong sổ" khi đã có dấu xoá của khoản khác', () async {
+      store.onDeletedDropped = QuickEntryRepo.deletionHook(store, () => user);
+      final api = _Api(store)..offline = true;
+      final sync = SyncEngine(store, api);
+      final (_, ids) = await saved();
+      store.remove(E.transactions, ids[0]);
+      api
+        ..offline = false
+        ..reject.addAll([ids[0], ids[2]]);
+      await sync.sync();
+      expect((st(ids[0]), st(ids[2])), (TxnSyncState.deleted, TxnSyncState.missing));
+      expect(recovered(), [ids[2]]);
       sync.dispose();
     });
   });
