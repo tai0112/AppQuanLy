@@ -3,6 +3,7 @@
 // Nguyên tắc: điều gì không chắc (đơn vị tiền, ví, ngày, loại giao dịch) thì để trống + ghi vào [DraftLine.needs] cho người dùng
 // xác nhận ở màn duyệt. Không tự tạo ví / danh mục. Không ghi câu gốc vào nhật ký.
 import 'entry_draft.dart';
+import 'spoken_amount.dart';
 import 'vn_text.dart';
 
 class QuickAccount {
@@ -80,6 +81,17 @@ QuickParse parseQuickEntry(String text, QuickContext c, {required String Functio
   }
   if (text.trim().isEmpty) return const QuickParse([]);
   return _Parser(VnText(text), c, newId).run();
+}
+
+/// Phân tích một đoạn GIỌNG NÓI đã được chấp nhận: đọc thêm số tiền nói bằng chữ và hỏi lại các cách nói tắt, rồi dùng cùng bộ phân tích.
+/// Dòng tạo ra mang nguồn [EntrySource.voice].
+QuickParse parseSpokenEntry(String transcript, QuickContext c, {required String Function() newId}) {
+  if (transcript.length > quickMaxChars) {
+    return QuickParse(const [], error: 'Đoạn nói dài ${transcript.length} ký tự, tối đa 1.000 — hãy chia làm nhiều lượt');
+  }
+  if (transcript.trim().isEmpty) return const QuickParse([]);
+  final s = readSpokenMoney(transcript);
+  return _Parser(VnText(s.text), c, newId, spoken: s.moneys).run();
 }
 
 // ───────────────────────────────────────────────────────── Từ điển
@@ -255,11 +267,14 @@ class _Seg {
 // ───────────────────────────────────────────────────────── Bộ phân tích
 
 class _Parser {
-  _Parser(this.t, this.c, this.newId) : f = t.fold, l = t.lower, mask = List.filled(t.text.length, null);
+  _Parser(this.t, this.c, this.newId, {this.spoken}) : f = t.fold, l = t.lower, mask = List.filled(t.text.length, null);
 
   final VnText t;
   final QuickContext c;
   final String Function() newId;
+
+  /// Các cụm tiền đã đọc từ lời nói; null = câu gõ (mọi nhánh riêng cho giọng nói đều tắt).
+  final List<SpokenMoney>? spoken;
   final String f, l;
   final List<_K?> mask;
   final moneys = <_Money>[];
@@ -282,6 +297,10 @@ class _Parser {
   }
 
   QuickParse run() {
+    for (final m in spoken ?? const <SpokenMoney>[]) {
+      moneys.add(_Money(m.start, m.end, m.certain ? m.values.single : null, m.currency, choices: m.certain ? const [] : m.values, reason: m.reason));
+      _mark(m.start, m.end, _K.money);
+    }
     _codes();
     _times();
     _unitMoney();
@@ -301,7 +320,7 @@ class _Parser {
   void _codes() {
     for (final m in _codeRe.allMatches(f)) {
       final s = m[0]!;
-      if (_unitTail.hasMatch(s)) continue;
+      if (_unitTail.hasMatch(s) || !_free(m.start, m.end)) continue;
       // 10000000 (gõ đủ số 0) là tiền, không phải mã.
       if (RegExp(r'^[1-9]\d{0,3}0{6,}$').hasMatch(s) && s.length <= 10) continue;
       _mark(m.start, m.end, _K.code);
@@ -764,9 +783,15 @@ class _Parser {
     }
     hard.add(_Seg(a, f.length));
 
+    if (spoken != null) _joinChange(hard);
+
     // "và", "rồi": chỉ ngắt khi hai bên đều có tiền ("phở và trà đá 60k" là một khoản)
     final soft = <_Seg>[];
     for (final h in hard) {
+      if (_change(h.start, h.end)) {
+        soft.add(h);
+        continue;
+      }
       var s = h.start;
       final joins = [
         for (final w in const ['và', 'rồi', 'sau đó', 'xong']) ...t.find(w, from: h.start, to: h.end),
@@ -788,12 +813,15 @@ class _Parser {
         continue;
       }
       final descFirst = _hasContent(s.start, ms.first.start);
+      // Nói liền không dấu câu: đoạn mở đầu bằng mốc thời gian thì mốc kế tiếp cũng mở đầu khoản sau.
+      final dateFirst = spoken != null && _startsWithWhen(s.start);
       var from = s.start;
       for (var i = 0; i < ms.length - 1; i++) {
         var cut = descFirst ? ms[i].end : ms[i + 1].start;
         if (descFirst) {
           // Ví / giờ / ngày đứng ngay sau số tiền thuộc về khoản đó
-          while (cut < s.end && (f[cut] == ' ' || (mask[cut] != null && mask[cut] != _K.money))) {
+          while (cut < s.end &&
+              (f[cut] == ' ' || (mask[cut] != null && mask[cut] != _K.money && !(dateFirst && (mask[cut] == _K.date || mask[cut] == _K.time))))) {
             cut++;
           }
         }
@@ -805,8 +833,31 @@ class _Parser {
     return out;
   }
 
+  /// Lời nói kể cả tiền thối lại trong [a, b).
+  bool _change(int a, int b) => spoken != null && changeCue(t, from: a, to: b) != null;
+
+  /// "ăn phở 35 nghìn, trả 50 nghìn, thối lại 15 nghìn": vế chỉ nói trả / thối nhập vào khoản đứng trước.
+  void _joinChange(List<_Seg> segs) {
+    const words = {'tra', 'dua', 'thoi', 'lai', 'duoc', 'thua', 'tien', 'nguoi', 'ta', 'ho'};
+    bool only(_Seg s) => _content(s.start, s.end).split(RegExp(r'[^a-z0-9]+')).every((w) => w.isEmpty || words.contains(w) || _fillers.contains(w));
+    for (var i = segs.length - 1; i > 0; i--) {
+      if (!_change(segs[i].start, segs[i].end) || !only(segs[i])) continue;
+      segs[i - 1] = _Seg(segs[i - 1].start, segs[i].end);
+      segs.removeAt(i);
+    }
+  }
+
+  bool _startsWithWhen(int a) {
+    var i = a;
+    while (i < f.length && f[i] == ' ') {
+      i++;
+    }
+    return i < f.length && (mask[i] == _K.date || mask[i] == _K.time || RegExp(r'(?:sang|trua|chieu|toi|dem)(?![a-z])').matchAsPrefix(f, i) != null);
+  }
+
   /// Nhiều số tiền nhưng cùng một khoản (giảm giá, tổng, còn lại…): không cộng, không đoán.
   bool _oneDeal(_Seg s, List<_Money> ms) {
+    if (_change(s.start, s.end)) return true;
     final words = t.first(
       const ['giảm', 'giảm còn', 'còn', 'tổng', 'tổng cộng', 'sale', 'khuyến mãi', 'số dư', 'thối lại', 'trả lại'],
       from: s.start,
@@ -869,7 +920,12 @@ class _Parser {
         return const QuickParse([], error: 'Nhiều hơn 20 khoản trong một lượt — hãy chia làm nhiều lượt');
       }
 
-      final line = DraftLine(id: newId(), at: c.now, sourceKey: f.substring(s.start, s.end).replaceAll(RegExp(r'\s+'), ' ').trim());
+      final line = DraftLine(
+        id: newId(),
+        source: spoken == null ? EntrySource.text : EntrySource.voice,
+        at: c.now,
+        sourceKey: f.substring(s.start, s.end).replaceAll(RegExp(r'\s+'), ' ').trim(),
+      );
       _amount(line, ms, s);
 
       // Ngày
@@ -964,6 +1020,14 @@ class _Parser {
     }
     final m = ms.first;
     line.currency = m.currency ?? c.baseCurrency;
+    if (_change(s.start, s.end)) {
+      final all = {
+        for (final x in ms) ...[?x.value, ...x.choices],
+      }.toList();
+      line.amountChoices = all.length == 2 && all[0] != all[1] ? [(all[0] - all[1]).abs(), ...all] : all;
+      line.needs[DraftNeed.amount] = 'Có tiền thối lại trong câu — chọn số thực trả';
+      return;
+    }
     if (ms.length > 1) {
       line.amountChoices = {
         for (final x in ms) ...[?x.value, ...x.choices],
