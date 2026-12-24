@@ -85,6 +85,6 @@ Hai màn này dùng chung `ForecastEngine` nên số có thể khác bản trư�
 | `flutter build web --release` | Đạt |
 | 10.000 giao dịch giả, môi trường test | Dự báo, mức chi và cảnh báo khoảng 30 ms; biểu đồ khoảng 4 ms |
 
-Hai tệp test ảnh chờ cố định khoảng 200 ms cho ảnh ghi xong xuống đĩa, nên hỏng khi thư mục tạm nằm trên ổ đĩa đang bận. Đã thử đối chứng; không liên quan đến phần này.
+Hai tệp test ảnh lúc đó chờ cố định 50–200 ms nên hỏng khi ổ đĩa bận; sau đó đã sửa để chờ ảnh ghi xong thật.
 
 **Chưa chạy:** Android và iPhone thật, VoiceOver, TalkBack, chế độ máy bay và thời gian mở trang trên máy thật. Test máy chủ không chạy vì không đổi máy chủ.

@@ -127,70 +127,79 @@ void main() {
     await frames(t);
     final amountField = find.byType(TextField).first;
 
+    // Hai phép đo cho mỗi khung:
+    //  - số widget dựng lại: không phụ thuộc tốc độ máy, tính ở MỌI vòng;
+    //  - thời gian: máy bận chỉ làm chậm thêm, nên mỗi khung lấy vòng nhanh nhất. Khung chậm thật thì vòng nào cũng chậm.
+    const rounds = 3;
     final sw = Stopwatch();
-    var worst = 0;
-    // Phím đầu tiên để làm nóng (biên dịch / bố cục lần đầu), không tính.
-    t.widget<EditableText>(find.descendant(of: amountField, matching: find.byType(EditableText))).controller.text = '9';
-    await frames(t, 5);
-    for (final s in ['1', '12', '123', '1234', '12345', '123456']) {
+    var built = 0;
+    debugOnRebuildDirtyWidget = (_, _) => built++;
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final times = <String, int>{}, builds = <String, int>{};
+    Future<void> measure(String key, Future<void> Function() step) async {
+      built = 0;
       sw
         ..reset()
         ..start();
-      t.widget<EditableText>(find.descendant(of: amountField, matching: find.byType(EditableText))).controller.text = s;
-      await t.pump();
+      await step();
       sw.stop();
-      if (sw.elapsedMicroseconds > worst) worst = sw.elapsedMicroseconds;
+      final us = sw.elapsedMicroseconds;
+      times.update(key, (v) => us < v ? us : v, ifAbsent: () => us);
+      builds.update(key, (v) => built > v ? built : v, ifAbsent: () => built);
     }
-    // ignore: avoid_print
-    print('Gõ 1 phím: khung chậm nhất ${(worst / 1000).toStringAsFixed(1)} ms');
-    var idle = 0;
-    for (var i = 0; i < 6; i++) {
-      sw
-        ..reset()
-        ..start();
-      await t.pump(const Duration(milliseconds: 16));
-      sw.stop();
-      if (sw.elapsedMicroseconds > idle) idle = sw.elapsedMicroseconds;
+
+    int worst(Map<String, int> m, String prefix) => [
+      for (final e in m.entries)
+        if (e.key.startsWith(prefix)) e.value,
+    ].reduce((a, b) => a > b ? a : b);
+
+    final amount = t.widget<EditableText>(find.descendant(of: amountField, matching: find.byType(EditableText))).controller;
+    for (var r = 0; r < rounds; r++) {
+      amount.text = '9'; // phím đầu tiên để làm nóng (biên dịch / bố cục lần đầu), không tính
+      await frames(t, 5);
+      for (final s in ['1', '12', '123', '1234', '12345', '123456']) {
+        await measure('gõ $s', () async {
+          amount.text = s;
+          await t.pump();
+        });
+      }
     }
-    // ignore: avoid_print
-    print('Khung không đổi gì (nền): ${(idle / 1000).toStringAsFixed(1)} ms');
-    var full = 0;
-    for (var i = 0; i < 3; i++) {
-      sw
-        ..reset()
-        ..start();
-      t.binding.buildOwner!.reassemble(t.binding.rootElement!);
-      await t.pump();
-      sw.stop();
-      if (sw.elapsedMicroseconds > full) full = sw.elapsedMicroseconds;
+    for (var r = 0; r < rounds; r++) {
+      await measure('cả màn', () async {
+        t.binding.buildOwner!.reassemble(t.binding.rootElement!);
+        await t.pump();
+      });
     }
-    // ignore: avoid_print
-    print('Dựng lại TOÀN BỘ màn (để so): ${(full / 1000).toStringAsFixed(1)} ms');
-    expect(worst, lessThan(full * 0.5), reason: 'gõ một phím chỉ được dựng lại phần nghe số tiền, không phải cả màn');
 
     FocusManager.instance.primaryFocus?.unfocus();
     await frames(t, 5);
     final scroller = find.byType(SingleChildScrollView).first;
-    worst = 0;
-    for (var i = 0; i < 2; i++) {
+    for (var r = 0; r < rounds; r++) {
       for (final dy in [-900.0, 900.0]) {
         final g = await t.startGesture(t.getCenter(scroller));
         for (var k = 0; k < 15; k++) {
-          sw
-            ..reset()
-            ..start();
-          await g.moveBy(Offset(0, dy / 15));
-          await t.pump(const Duration(milliseconds: 16));
-          sw.stop();
-          if (sw.elapsedMicroseconds > worst) worst = sw.elapsedMicroseconds;
+          await measure('cuộn $dy/$k', () async {
+            await g.moveBy(Offset(0, dy / 15));
+            await t.pump(const Duration(milliseconds: 16));
+          });
         }
         await g.up();
         await frames(t, 10);
       }
     }
-    // ignore: avoid_print
-    print('Cuộn: khung chậm nhất ${(worst / 1000).toStringAsFixed(1)} ms');
-    expect(worst, lessThan(full * 0.5), reason: 'cuộn không được dựng lại các khối (nhẹ hơn nhiều so với dựng lại cả màn)');
+    debugOnRebuildDirtyWidget = null;
+
+    final fullTime = times['cả màn']!, fullBuilds = builds['cả màn']!;
+    for (final (key, why) in [
+      ('gõ', 'gõ một phím chỉ được dựng lại phần nghe số tiền, không phải cả màn'),
+      ('cuộn', 'cuộn không được dựng lại các khối (nhẹ hơn nhiều so với dựng lại cả màn)'),
+    ]) {
+      final time = worst(times, key), n = worst(builds, key);
+      // ignore: avoid_print
+      print('$key: khung nặng nhất ${(time / 1000).toStringAsFixed(1)} ms, $n widget (cả màn ${(fullTime / 1000).toStringAsFixed(1)} ms, $fullBuilds widget)');
+      expect(n, lessThan(fullBuilds * 0.5), reason: why);
+      expect(time, lessThan(fullTime * 0.5), reason: why);
+    }
 
     // ---- hành vi
     await t.pumpWidget(app(const TransactionEditPage(key: ValueKey('second'))));
@@ -225,5 +234,5 @@ void main() {
     expect(editable.controller.text, '25.000');
     expect(find.text('2.500.000'), findsNothing, reason: 'đã chọn gợi ý → trở lại chip cộng nhanh');
     expect(t.takeException(), isNull);
-  }, retry: 2); // đo thời gian thật: máy bận (test chạy song song) có thể trượt ngẫu nhiên
+  });
 }

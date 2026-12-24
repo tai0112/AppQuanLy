@@ -65,6 +65,7 @@ void main() {
   late LocalStore store;
   late _Server server;
   late SyncEngine sync;
+  final added = <String>[]; // ảnh đã thêm trong ca
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('lht_debt_photos');
@@ -78,13 +79,28 @@ void main() {
     sync = SyncEngine(store, server);
   });
 
+  /// Chờ mọi ảnh của ca ghi xong xuống đĩa (kể cả ảnh đã huỷ tải) — không đoán số mili giây.
+  Future<void> written() async {
+    for (final id in added) {
+      await store.readUploadBytes(id);
+    }
+  }
+
   tearDown(() async {
     sync.dispose();
+    await written(); // xoá thư mục khi ảnh còn đang ghi → lỗi đổi tên tệp
+    added.clear();
     await Hive.close();
     await dir.delete(recursive: true);
   });
 
   Uint8List img() => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+  String photo() {
+    final id = store.addFile(img(), 'image/jpeg');
+    added.add(id);
+    return id;
+  }
+
   List<String> files(Finance f, int type, String id) => [for (final a in f.photosFor(type, id)) a.fileId];
 
   for (final kind in [DebtKind.lend, DebtKind.borrow]) {
@@ -96,13 +112,13 @@ void main() {
         final at = DateTime(2026, 12, 1, 9);
         final debt =
             DebtActions.saveDebt(store, kind: kind, person: 'Bạn A', amount: 10000000, currencyCode: 'VND', accountId: accId, occurredAt: at)['id'] as String;
-        final loan = store.addFile(img(), 'image/jpeg');
+        final loan = photo();
         DebtPhotos.setPhotos(store, AttachmentOwner.debt, debt, [loan]);
         final p3 = DebtActions.savePayment(store, debtId: debt, amount: 3000000, accountId: accId, occurredAt: at)['id'] as String;
-        final t1 = store.addFile(img(), 'image/jpeg'), t2 = store.addFile(img(), 'image/jpeg');
+        final t1 = photo(), t2 = photo();
         DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, p3, [t1, t2]);
         final p2 = DebtActions.savePayment(store, debtId: debt, amount: 2000000, accountId: accId, occurredAt: at)['id'] as String;
-        final r = store.addFile(img(), 'image/jpeg');
+        final r = photo();
         DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, p2, [r]);
 
         var f = Finance(store);
@@ -172,10 +188,10 @@ void main() {
     final at = DateTime(2026, 12, 1, 9);
     final debt = DebtActions.saveDebt(store, kind: DebtKind.lend, person: 'A', amount: 10000000, currencyCode: 'VND', occurredAt: at)['id'] as String;
     final pay = DebtActions.savePayment(store, debtId: debt, amount: 3000000, occurredAt: at)['id'] as String;
-    final good = store.addFile(img(), 'image/jpeg');
-    final bad = store.addFile(img(), 'image/jpeg');
+    final good = photo();
+    final bad = photo();
     DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, pay, [good, bad]);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await written();
     server.rejectUpload[bad] = 422;
 
     await sync.sync(manual: false);
@@ -205,10 +221,10 @@ void main() {
     final debt = DebtActions.saveDebt(store, kind: DebtKind.borrow, person: 'A', amount: 5000000, currencyCode: 'VND', occurredAt: at)['id'] as String;
     await sync.sync();
     final pay = DebtActions.savePayment(store, debtId: debt, amount: 4000000, occurredAt: at)['id'] as String;
-    final fid = store.addFile(img(), 'image/jpeg');
+    final fid = photo();
     DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, pay, [fid]);
     final link = Finance(store).photosFor(AttachmentOwner.debtPayment, pay).single;
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await written();
     server.reject[pay] = 'overpayment';
     server.reject[link.id] = 'parent_missing';
 
@@ -239,13 +255,13 @@ void main() {
     final at = DateTime(2026, 12, 1, 9);
     final debt = DebtActions.saveDebt(store, kind: DebtKind.lend, person: 'A', amount: 5000000, currencyCode: 'VND', occurredAt: at)['id'] as String;
     final pay = DebtActions.savePayment(store, debtId: debt, amount: 1000000, occurredAt: at)['id'] as String;
-    final fid = store.addFile(img(), 'image/jpeg');
+    final fid = photo();
     DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, pay, [fid]);
     expect(store.isPendingUpload(fid), isTrue);
 
     DebtActions.deletePayment(store, pay);
     expect(store.isPendingUpload(fid), isFalse);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await written();
     await sync.sync();
     expect(server.uploaded, isNot(contains(fid)));
     expect(server.pushedIds(E.attachments).length, 1); // chỉ dấu xoá (máy chủ chưa có → bỏ qua)
@@ -254,7 +270,7 @@ void main() {
 
     // Bản ghi bị từ chối rồi người dùng bỏ: liên kết ảnh cũng bị bỏ trên máy.
     final pay2 = DebtActions.savePayment(store, debtId: debt, amount: 1000000, occurredAt: at)['id'] as String;
-    final f2 = store.addFile(img(), 'image/jpeg');
+    final f2 = photo();
     DebtPhotos.setPhotos(store, AttachmentOwner.debtPayment, pay2, [f2]);
     store.markRejected(E.debtPayments, pay2, 'overpayment');
     DebtActions.deletePayment(store, pay2);

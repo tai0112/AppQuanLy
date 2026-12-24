@@ -1,4 +1,5 @@
 // Mục 2–3 kế hoạch đồng bộ: cursor pull chỉ tiến sau khi dữ liệu đã lưu; hàng đợi bài viết / tin nhắn không mất khi lỗi tạm thời.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -51,24 +52,33 @@ void main() {
   late LocalStore store;
   late _FakeApi api;
   late SyncEngine engine;
+  late DateTime clock; // giờ đứng yên trong mỗi ca: máy chậm không làm hết thời gian chờ thử lại
 
   Future<void> open() async {
     Hive.init(dir.path);
     store = LocalStore();
     await store.initForTest(filesDir: '${dir.path}/f');
     api = _FakeApi(store);
-    engine = SyncEngine(store, api);
+    engine = SyncEngine(store, api)
+      ..now = (() => clock)
+      // Các ca tự gọi sync(); hẹn giờ thật mà nổ giữa ca (hoặc sau khi đóng box) thì kết quả tuỳ tốc độ máy.
+      ..newTimer = (_, run) => Timer(const Duration(days: 1), run);
   }
 
   setUp(() async {
-    // Đóng box của ca trước: box còn mở sẽ vẫn nằm ở thư mục cũ, "mở lại app" sẽ đọc nhầm chỗ
-    await Hive.close();
+    clock = DateTime.now();
     dir = await Directory.systemTemp.createTemp('lht_sync_outbox');
     await open();
     store.setMeta('lastUserId', 'u1');
     store.put(E.appSettings, {'baseCurrencyCode': 'VND', 'financeMonthStartDay': 1});
     // Máy đã có dữ liệu → pull theo cursor/since (máy trống luôn kéo toàn bộ)
     store.put(E.accounts, {'name': 'Ví', 'type': 1, 'currencyCode': 'VND', 'openingBalance': 0});
+  });
+
+  tearDown(() async {
+    engine.dispose(); // huỷ hẹn giờ thử lại trước khi đóng box
+    await Hive.close();
+    await dir.delete(recursive: true);
   });
 
   void enqueueMessage(String id) => store.enqueue('message', {'id': id, 'conversationId': 'c1', 'content': 'hi $id'});
@@ -90,7 +100,7 @@ void main() {
         expect(api.sent, ['m1'], reason: 'dừng ở mục đầu, không gửi vượt');
         expect(engine.outboxRetryAt, isNotNull);
         if (err.retryAfter != null) {
-          final wait = engine.outboxRetryAt!.difference(DateTime.now());
+          final wait = engine.outboxRetryAt!.difference(clock);
           expect(wait.inSeconds, inInclusiveRange(5, 7), reason: 'theo Retry-After');
         }
         // Lượt tự động trong thời gian chờ không gửi

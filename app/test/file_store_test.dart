@@ -31,7 +31,7 @@ void main() {
     expect(store.hasLocalFile(id), isTrue);
     expect((await store.readFile(id))!.length, 300 * 1024, reason: 'đọc được ngay cả khi đang ghi');
 
-    await Future<void>.delayed(const Duration(milliseconds: 200)); // chờ ghi xong
+    await store.readUploadBytes(id); // chờ ghi xong thật (không đoán số mili giây: đĩa bận ghi lâu hơn)
     final f = File('$filesDir/$id');
     expect(f.existsSync(), isTrue);
     expect(f.lengthSync(), 300 * 1024);
@@ -72,7 +72,7 @@ void main() {
     final store = LocalStore();
     await store.initForTest(filesDir: filesDir);
     final id = store.addFile(img(10, 3), 'image/jpeg');
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await store.readUploadBytes(id); // chờ ghi xong
     await store.wipe();
     expect(store.hasLocalFile(id), isFalse);
     expect(Directory(filesDir).listSync(), isEmpty);
