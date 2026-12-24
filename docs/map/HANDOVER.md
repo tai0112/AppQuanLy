@@ -1,6 +1,6 @@
-# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3, Map V4)
+# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3, Map V4, Map V5)
 
-V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** (mục 11) đã có trên `main` (db6665d); V3 **không đổi backend / CSDL**. **Map V4** làm trên nhánh `feature/map-v4` (từ `main` db6665d), chưa push, chưa merge — xem mục 12; V4 **có đổi backend + CSDL** (bảng mới `ChuyenDi`, migration `20261223130018_ChuyenDi`, chỉ thêm). V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
+V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** (mục 11) đã có trên `main` (db6665d); V3 **không đổi backend / CSDL**. **Map V4** (mục 12) đã có trên `main` (f4e3892); **Map V5** làm trên nhánh `feature/map-v5` (từ `main` f4e3892), chưa push, chưa merge — xem mục 13; V5 **có đổi backend + CSDL** (4 bảng mới, migration `20261224012431_ChiaSeDiaDiem`, chỉ thêm). V4 **có đổi backend + CSDL** (bảng mới `ChuyenDi`, migration `20261223130018_ChuyenDi`, chỉ thêm). V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
 
 ## 1. Gói và phiên bản
 
@@ -365,3 +365,69 @@ Theo "Triển khai V4" của prompt và plan §5, §8. Nhánh `feature/map-v4` (
 Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c, V6 như mục 10.9):
 
 - **V5:** "Triển khai V5 theo prompt và plan §6: ghim tĩnh trong chat, điểm hẹn, bình chọn, check-in gắn bài, bản đồ bạn bè, địa điểm chung — dữ liệu chia sẻ riêng do người dùng chọn, không lấy từ lịch sử tài chính (kể cả chuyến đi V4); kiểm quyền ở API, realtime, reconnect; test ba tài khoản (chặn, thu hồi, đổi quyền, rời nhóm); không tự gửi tin thật. Tái dùng vùng riêng tư / bỏ metadata ảnh của V4 (mục 12)."
+
+## 13. Map V5 — Địa điểm chia sẻ: ghim tĩnh, điểm hẹn, bình chọn, check-in, địa điểm chung, bản đồ bạn bè
+
+Theo "Triển khai V5" của prompt và plan §6. Nhánh `feature/map-v5` (từ `main` f4e3892), các commit đều "Cập nhật", chưa push / merge / deploy. **Có đổi API + CSDL** (4 bảng mới, chỉ thêm). Web Admin, NGINX, Codemagic, chứng chỉ, số build, cấu hình phát hành giữ nguyên. Không thêm gói, không dịch vụ trả phí / khoá API, không GPS nền, **không chia sẻ vị trí trực tiếp** (V6).
+
+### 13.1. Đã làm
+
+| Nhóm | File chính | Ghi chú |
+|---|---|---|
+| Kho riêng (máy chủ) | `LHT.Domain/Entities/Social/SharedPlace.cs`, `Enums/SharedPlaceEnums.cs`, `Configurations/SharedPlaceConfig.cs`, `DbNames.cs`, migration `20261224012431_ChiaSeDiaDiem` | Bảng `ChiaSeDiaDiem` (loại 1 ghim, 2 điểm hẹn, 3 bình chọn, 4 check-in, 5 địa điểm chung; phòng / bài / tin mang nó; tên ≤ 150, địa chỉ ≤ 300, toạ độ, mức chính xác, ghi chú ≤ 500, `HenLuc`, `DongBinhChonLuc`), `LuaChonBinhChon`, `PhieuBinhChon` (duy nhất mỗi người / bình chọn), `TraLoiDiemHen` (duy nhất mỗi người / điểm hẹn). Chỉ tạo khi người dùng bấm gửi; **không đọc** giao dịch / nơi quen / chuyến đi. |
+| Dịch vụ + API | `Features/Social/SharedPlaceService.cs`, `PostAccess.cs`, `LHT.Api/Controllers/SharedPlacesController.cs`, `Dtos/Chat/SharedPlaceDtos.cs` | `api/v1/shared-places`: `POST conversations/{id}/pin|meeting|vote|places`, `GET conversations/{id}?kind=`, `GET {id}`, `PATCH {id}/meeting`, `PUT {id}/rsvp`, `PUT {id}/vote`, `POST {id}/options`, `POST {id}/close`, `DELETE {id}`, `PUT|DELETE posts/{postId}/checkin`, `GET friends-map`. Gửi lại cùng Id → trả bản cũ. Toạ độ: chính xác 5 chữ số, gần đúng 2 chữ số (~1 km), từ chối NaN / ngoài khoảng / (0,0) / thiếu một trục. Bình chọn 2–10 lựa chọn; điểm hẹn từ hôm qua đến +366 ngày; tối đa 200 địa điểm chung / phòng. |
+| Tin nhắn | `MessageType.Location = 4`, `MessageDto.SharedPlace`, `ChatService.cs`, `ChatPushDispatcher.cs` | Ghim / điểm hẹn / bình chọn là tin loại 4 có `content` dự phòng **không chứa tên / toạ độ** ("📍 Đã chia sẻ một địa điểm · cập nhật LinTin để xem"…). Thông báo đẩy chỉ "Đã chia sẻ một địa điểm". Tin loại 4 không chuyển tiếp được (422), không tạo thủ công qua `/messages`. Thu hồi tin ↔ thu hồi địa điểm. |
+| Check-in | `PostDto.CheckIn`, `PostService.cs` | Chỉ tác giả, một check-in / bài; người xem = đúng quyền xem bài (bạn bè trừ chặn, Tuỳ chỉnh, Riêng tư). Xoá bài → xoá check-in. |
+| Xoá tài khoản | `AccountService.cs` | Xoá phiếu, trả lời, lựa chọn và địa điểm chia sẻ của người đó. |
+| App — dữ liệu | `app/lib/data/map/shared_places.dart`, `providers.dart` (`sharedPlacesProvider`), `data/realtime.dart` | Kho **chỉ trong RAM** (không ghi Hive). Dọn khi: đổi tài khoản, kết nối lại (`connectionEpoch`), `SharedPlaceRemoved`, tin bị thu hồi, `ConversationRemoved`, `ConversationMembersChanged`, `RelationshipChanged`. App nay đăng ký thêm `ConversationUpdated / ConversationMembersChanged / ConversationRemoved` (trước V5 máy chủ có gửi nhưng app không nhận) và `SharedPlaceUpdated / SharedPlaceRemoved`. Vùng riêng tư V4 kiểm trước khi gửi. |
+| App — giao diện | `app/lib/features/map/social_places_ui.dart`, `chat_room.dart`, `chat_actions.dart`, `group_info.dart`, `social.dart`, `map/spend_map_page.dart`, `map/location_picker.dart` (`includeHistory`, `title`) | Màn soạn (người nhận, địa điểm, chính xác / gần đúng, giờ, lựa chọn, ghi chú, xem trước), thẻ trong chat, xem trên bản đồ (gần đúng → vòng ~1 km), "Thêm vào lịch trình" (bản ghi lịch trình của mình, không trùng), danh sách địa điểm chung, bản đồ bạn bè, chip check-in trên bài. Bộ chọn địa điểm khi chia sẻ **không** gợi ý từ lịch sử giao dịch. |
+
+### 13.2. Cách mở
+
+- **Ghim / điểm hẹn / bình chọn:** phòng chat → nút "Chia sẻ địa điểm" (cạnh nút ảnh) → chọn loại → chọn địa điểm (nơi quen, chạm bản đồ, hoặc "vị trí hiện tại" lấy một lần khi bấm) → xem trước → "Gửi". Trên thẻ: bình chọn (chạm lựa chọn; chạm lại để bỏ), "Đề xuất địa điểm", "Đóng bình chọn" (người tạo / Trưởng / Phó nhóm); điểm hẹn: Đi / Chưa chắc / Không đi, "Đổi giờ", "Thêm vào lịch trình"; "Xem bản đồ". Thu hồi = thu hồi tin như thường.
+- **Địa điểm chung:** bảng chia sẻ → "Địa điểm chung", hoặc Thông tin nhóm → "Địa điểm".
+- **Check-in:** bài của mình → ⋯ → "Gắn check-in" / "Đổi check-in" / "Gỡ check-in".
+- **Bản đồ bạn bè:** Bản đồ chi tiêu → ⋮ → "Bản đồ bạn bè", hoặc bảng chia sẻ trong chat → "Bản đồ bạn bè".
+
+### 13.3. Mô hình quyền
+
+- Mọi endpoint và mọi lần đẩy realtime kiểm **tại thời điểm đó** trên CSDL: thành viên hiện tại của phòng (rời / bị xoá → 403, không nhận sự kiện), quan hệ chặn hai chiều (phòng 1-1 có chặn → không gửi được; địa điểm của người bị chặn / đã chặn mình bị ẩn ở danh sách, đọc lẻ, bản đồ bạn bè, trả lời điểm hẹn), quyền xem bài cho check-in.
+- Sự kiện realtime dựng **theo từng người nhận** (`canManage`, phiếu của mình, ẩn trả lời của người bị chặn). Phiếu / trả lời chỉ tính thành viên hiện tại.
+- Sửa điểm hẹn / đóng bình chọn / gỡ địa điểm của người khác: người tạo, hoặc Trưởng / Phó nhóm (đọc vai trò lúc thao tác — đổi vai trò có hiệu lực ngay). Check-in: chỉ tác giả.
+- **Bản đồ bạn bè:** chỉ bạn bè (không chặn); ghim / điểm hẹn / địa điểm chung có toạ độ trong phòng mình đang là thành viên + check-in của bài mình xem được. Không có nguồn nào từ giao dịch, nơi quen, chuyến đi.
+- Kết nối lại: app bỏ toàn bộ bản trong RAM, đọc lại qua API (đã kiểm quyền) → không hiện lại thứ đã mất quyền.
+
+### 13.4. Migration và thứ tự deploy
+
+- **Migration:** `20261224012431_ChiaSeDiaDiem` — chỉ `CreateTable` 4 bảng + chỉ mục (lọc `NgayXoa IS NULL`). Không sửa bảng cũ. Migration liền trước: `20261223130018_ChuyenDi`.
+- **Thứ tự:** (1) sao lưu CSDL; (2) deploy **API trước** (tự áp migration) → kiểm `GET /api/v1/shared-places/friends-map` trả `[]`; (3) phát hành app mobile / web.
+- **App cũ gặp API mới:** tin loại 4 hiện như tin chữ với câu dự phòng (không lộ tên / toạ độ); không nhận / không xử lý sự kiện `SharedPlace*`; không tạo được tin loại 4. **App mới gặp API cũ:** nút chia sẻ báo lỗi (404), không mất dữ liệu.
+
+### 13.5. Kiểm thử V5
+
+| Ca | Test |
+|---|---|
+| Ba tài khoản A/B/C: ghim realtime + idempotent + làm tròn + câu dự phòng, người ngoài 403, chuyển tiếp / tạo tay loại 4 → 422; kiểm tra dữ liệu; chặn (gửi, đọc, danh sách, trả lời); thu hồi (xoá mềm + thu hồi tin + sự kiện, thu hồi tin → thu hồi địa điểm); đổi vai trò; rời nhóm / bị xoá / đọc lại sau reconnect; bình chọn (một phiếu, đổi, bỏ, đóng → 409, thành viên rời không tính); quyền điểm hẹn; check-in theo quyền xem bài + xoá bài; bản đồ bạn bè (không có giao dịch / nơi quen / chuyến đi, huỷ kết bạn → mất) | `server/tests/LHT.Tests/MapV5SharedPlacesTests.cs` (10) |
+| Làm tròn, vùng riêng tư, kho RAM theo sự kiện quyền + kết nối lại + đổi tài khoản, 403/404 → "không còn", gộp yêu cầu, body gửi đi, bản đồ bạn bè, menu / xem trước tin loại 4 và loại lạ | `app/test/map_v5_data_test.dart` (10) |
+| Bình chọn / đổi / bỏ trong chat, thu hồi realtime, loại tin lạ (99) + loại 4 thiếu dữ liệu, trả lời điểm hẹn, soạn ghim (vùng riêng tư chặn, gần đúng), bản đồ bạn bè (lọc, chặn, kết nối lại), kết nối lại → hỏi lại máy chủ; 320 dp + chữ 200% + nền tối + giảm chuyển động | `app/test/map_v5_ui_test.dart` (7) |
+| Hợp đồng realtime (kể cả hàm bọc `SafeRealtimeAsync` / `SafeChatAsync`) | `app/test/realtime_contract_test.dart` |
+
+### 13.6. Cần xác nhận trước khi phát hành V5
+
+1. Thử trên máy thật Android + iOS với hai–ba tài khoản thật (iOS chưa build được ở đây): bàn phím che nút gửi, TalkBack / VoiceOver ở thẻ bình chọn, "vị trí hiện tại" xin quyền khi bấm.
+2. Vùng riêng tư vẫn **chỉ trên máy** (V4) → chỉ app kiểm trước khi gửi; máy chủ không biết vùng riêng tư.
+3. Địa điểm chia sẻ không kèm ảnh nên không có bước bỏ metadata ảnh; nếu sau này cho đính kèm ảnh thì dùng lại `stripPngMetadata` / xử lý ảnh của V4.
+4. Bản đồ bạn bè gồm ghim trong **nhóm** có bạn bè chung (không chỉ phòng 1-1) — xác nhận phạm vi này.
+5. Người nhận đã xem / chụp màn hình trước khi thu hồi thì không thu lại được (ghi rõ trong bảng chia sẻ).
+6. Thông báo đẩy chỉ ghi chung "Đã chia sẻ một địa điểm"; RSVP / phiếu bầu không gửi thông báo đẩy.
+
+### 13.7. Quay lui V5
+
+- **App:** revert các commit Flutter của `feature/map-v5`, build lại. App cũ hiện tin loại 4 bằng câu dự phòng; kho V5 chỉ trong RAM nên không có gì cần dọn trên máy. (Lưu ý: revert cũng bỏ việc đăng ký `ConversationUpdated / MembersChanged / Removed`.)
+- **API / CSDL:** có thể để nguyên 4 bảng. Nếu buộc gỡ: deploy API bản trước (tin loại 4 còn lại hiện câu dự phòng) rồi `dotnet ef database update ChuyenDi` chỉ khi chắc không cần dữ liệu chia sẻ (Down xoá 4 bảng). Không revert API khi app mới còn đang dùng (nút chia sẻ sẽ báo lỗi, không mất dữ liệu).
+
+### 13.8. Lệnh tiếp tục
+
+Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c như mục 10.9):
+
+- **V6:** "Triển khai V6 theo prompt và plan §7: chia sẻ vị trí foreground 15 phút / 1 giờ / 8 giờ, server thực thi hạn cuối và quyền nhận, hiện cập nhật / dừng / tạm dừng / mất mạng / thu hồi, không lưu đường đi, test hết hạn khi offline và sau reconnect; tách lớp Đi chợ, Lịch trình, Nhà trọ, Thời tiết, Widget theo dữ liệu thực có; không bật GPS nền. Tái dùng mô hình quyền / dọn RAM khi reconnect của V5 (mục 13)."
