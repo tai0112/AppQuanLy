@@ -298,7 +298,8 @@ void main() {
     expect(find.text('Tạm dừng (đã thoát ứng dụng) · Cập nhật lần cuối 09:00'), findsOneWidget);
 
     // Không còn gói mới quá 5 phút (người gửi mất sóng) → tự hiện "Tạm dừng · … phút trước".
-    services.realtime.debugEmit('LiveShareUpdated', _share('s1', pointAt: _now.subtract(const Duration(minutes: 1))));
+    // (Máy chủ chỉ xoá "Tạm dừng" khi có điểm MỚI hơn; cùng một điểm mà hết tạm dừng là gói cũ đến muộn.)
+    services.realtime.debugEmit('LiveShareUpdated', _share('s1', pointAt: _now.subtract(const Duration(seconds: 30))));
     await settle(t);
     expect(find.text('Cập nhật lần cuối 09:00'), findsOneWidget);
     _now = _now.add(const Duration(minutes: 6));

@@ -216,6 +216,65 @@ public sealed class MapV6LiveShareTests : IAsyncLifetime
         Assert.Equal(next.Id, (await As(s => s.Live.MineAsync(a, default))).Single().Id);
     }
 
+    /// <summary>
+    /// App mất phản hồi rồi gửi lại cùng Id (T08): một phiên, một lần báo, hạn không đổi; hai yêu cầu đồng thời cũng vậy; phiên đã bị máy khác thay
+    /// → 409 và KHÔNG đá phiên của máy kia; huỷ trước khi máy chủ biết phiên → 404.
+    /// </summary>
+    [Fact]
+    public async Task S02_RetrySameId_NoExtension_Concurrent_SecondDevice()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var req = InRoom(g, 15);
+        Assert.Equal(404, await StatusOf(() => Do(x => x.Live.StopAsync(a, req.Id, default))));
+        var first = await StartAsync(a, req);
+        _clock.Now = T0.AddMinutes(2);
+        var retry = await StartAsync(a, req);
+        Assert.Equal((first.Id, T0.AddMinutes(15)), (retry.Id, retry.ExpiresAt));
+        Assert.Single(_push.Sent, x => x.User == b);
+
+        // Máy thứ hai bắt đầu phiên khác → máy đầu gửi lại Id cũ: 409, phiên máy hai vẫn chạy
+        var second = await StartAsync(a, InRoom(g, 60));
+        Assert.Equal(409, await StatusOf(() => StartAsync(a, req)));
+        Assert.Equal(second.Id, (await As(x => x.Live.MineAsync(a, default))).Single().Id);
+
+        // Hai yêu cầu cùng Id đồng thời (app hết giờ chờ rồi gửi lại khi máy chủ còn xử lý yêu cầu đầu): một phiên còn chạy, một thông báo.
+        // Trước khi sửa: yêu cầu thứ hai dừng luôn phiên vừa tạo rồi lỗi 500.
+        for (var i = 0; i < 6; i++)
+        {
+            var pushes = _push.Sent.Count(x => x.User == b);
+            var twin = InRoom(g, 60);
+            var both = await Task.WhenAll(StartAsync(a, twin), StartAsync(a, twin));
+            Assert.All(both, x => Assert.Equal(twin.Id, x.Id));
+            Assert.Equal(pushes + 1, _push.Sent.Count(x => x.User == b));
+            Assert.Equal(twin.Id, (await As(x => x.Live.MineAsync(a, default))).Single().Id);
+        }
+    }
+
+    /// <summary>Phiên đã dừng không nhận lại điểm / tạm dừng; lệnh tạm dừng tới sau điểm mới giữ "Tạm dừng" tới điểm kế tiếp (nên app phải gửi tuần tự).</summary>
+    [Fact]
+    public async Task P02_LatePauseAndPointAfterStop()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var s = await StartAsync(a, InRoom(g));
+        Assert.True((await PointAsync(a, s.Id, 1)).Accepted);
+        await Do(x => x.Live.PauseAsync(a, s.Id, LiveSharePauseReason.AppInBackground, default)); // lệnh cũ tới muộn
+        Assert.NotNull((await As(x => x.Live.VisibleAsync(b, g, default))).Single().PausedAt);
+        _clock.Now = T0.AddSeconds(20);
+        Assert.True((await PointAsync(a, s.Id, 2)).Accepted);
+        Assert.Null((await As(x => x.Live.VisibleAsync(b, g, default))).Single().PausedAt);
+
+        await Do(x => x.Live.StopAsync(a, s.Id, default));
+        var mark = Mark;
+        _clock.Now = T0.AddSeconds(40);
+        Assert.Equal(410, await StatusOf(() => PointAsync(a, s.Id, 3)));
+        Assert.Equal(410, await StatusOf(() => As(x => x.Live.PauseAsync(a, s.Id, LiveSharePauseReason.AppInBackground, default))));
+        Assert.Empty(Since(mark));
+        await using var db = CreateDb();
+        var row = await db.Set<LiveShare>().SingleAsync();
+        Assert.Null(row.Latitude);
+        Assert.Equal(LiveShareStopReason.Stopped, row.StopReason);
+    }
+
     // ───────────────────────────── Chỉ điểm mới nhất, bỏ gói cũ / sai thứ tự
 
     [Fact]

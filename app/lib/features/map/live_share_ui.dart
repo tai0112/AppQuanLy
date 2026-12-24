@@ -54,10 +54,21 @@ class _LiveShareStartSheetState extends ConsumerState<LiveShareStartSheet> {
   bool busy = false;
   String? error;
 
+  /// Đặt khi đã bấm Bắt đầu mà chưa thành công — đóng bảng lúc này là huỷ.
+  LiveShareController? _pendingStart;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    final c = _pendingStart;
+    // Đóng bảng khi máy chủ chưa trả lời (hoặc vừa lỗi mạng): phản hồi muộn không được tự bật chia sẻ, phiên lỡ tạo thì dừng.
+    if (c != null) scheduleMicrotask(c.cancelStart);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -99,11 +110,18 @@ class _LiveShareStartSheetState extends ConsumerState<LiveShareStartSheet> {
       busy = true;
       error = null;
     });
-    final err = await ref
-        .read(liveShareControllerProvider)
-        .start(conversationId: widget.conversation?['id'] as String?, recipientIds: picked.toList(), precision: precision, minutes: m, background: background);
+    final ctl = ref.read(liveShareControllerProvider);
+    _pendingStart = ctl;
+    final err = await ctl.start(
+      conversationId: widget.conversation?['id'] as String?,
+      recipientIds: picked.toList(),
+      precision: precision,
+      minutes: m,
+      background: background,
+    );
     if (!mounted) return;
     if (err == null) {
+      _pendingStart = null;
       Navigator.pop(context, true);
       showToast(context, 'Đang chia sẻ vị trí ${liveDurationLabel(m)}');
     } else {
@@ -336,7 +354,7 @@ class _LiveShareSenderBarState extends State<LiveShareSenderBar> {
         );
       case LiveSendState.stopping:
         title = 'Đã dừng lấy vị trí trên máy';
-        sub = ctl.endedNote ?? 'Máy chủ chưa xác nhận dừng — sẽ tự gửi lại yêu cầu dừng khi có mạng.';
+        sub = 'Máy chủ chưa xác nhận dừng — sẽ tự gửi lại yêu cầu dừng khi có mạng.';
         action = TextButton(key: const ValueKey('live-retry-stop'), onPressed: () => unawaited(ctl.flushPendingStop()), child: const Text('Thử lại'));
       case LiveSendState.ended:
       case LiveSendState.idle:
@@ -529,6 +547,9 @@ class _LiveMapPageState extends ConsumerState<LiveMapPage> {
   bool loading = true;
   String? error;
   int _gen = -1;
+
+  /// Lượt dữ liệu ([LiveSharesStore.generation]) đã tải xong — chỉ khi đó "không thấy phiên" mới có nghĩa là đã hết.
+  int _loadedGen = -1;
   Timer? _t;
   late String? selected = widget.focus;
 
@@ -553,8 +574,14 @@ class _LiveMapPageState extends ConsumerState<LiveMapPage> {
     final store = ref.read(liveSharesProvider);
     _gen = store.generation;
     try {
-      await store.load(conversationId: widget.conversationId, directOwners: widget.directOwners);
-      if (mounted) setState(() => error = null);
+      final gen = store.generation;
+      final list = await store.load(conversationId: widget.conversationId, directOwners: widget.directOwners);
+      if (!mounted) return;
+      setState(() {
+        error = null;
+        if (_loadedGen < 0) selected ??= list.where((s) => s.hasPoint).firstOrNull?.id;
+        if (gen == store.generation) _loadedGen = gen;
+      });
     } catch (e) {
       if (mounted) setState(() => error = e is ApiException ? e.message : 'Không tải được vị trí trực tiếp');
     } finally {
@@ -575,6 +602,8 @@ class _LiveMapPageState extends ConsumerState<LiveMapPage> {
       for (final s in all)
         if (s.hasPoint) s,
     ];
+    // Phiên đang chọn đã kết thúc / mất quyền → bỏ chọn, không lặng lẽ chuyển dấu chọn sang người khác.
+    if (selected != null && _loadedGen == store.generation && !all.any((s) => s.id == selected)) selected = null;
     final tilesOn = MapTileConfig.enabled(ref.read(storeProvider)) && !TileClient.shared.tripped;
     final focus = withPoint.where((s) => s.id == selected).firstOrNull ?? withPoint.firstOrNull;
     Widget body;
@@ -659,7 +688,7 @@ class _LiveMapPageState extends ConsumerState<LiveMapPage> {
                 for (final s in all)
                   ListTile(
                     key: ValueKey('live-item:${s.id}'),
-                    selected: s.id == focus?.id,
+                    selected: s.id == selected,
                     leading: Icon(
                       Icons.share_location_rounded,
                       color: liveViewerStatus(s, store.now()).state == LiveViewerState.live ? scheme.primary : scheme.outline,

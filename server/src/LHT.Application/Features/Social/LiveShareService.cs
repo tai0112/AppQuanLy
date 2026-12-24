@@ -84,7 +84,8 @@ public class LiveShareService(
         }
 
         // Một phiên đang chạy / người: bắt đầu phiên mới thay phiên cũ (người nhận cũ nhận LiveShareEnded).
-        var running = await db.Set<LiveShare>().AsNoTracking().Where(s => s.UserId == me && s.StoppedAt == null).Select(s => s.Id).ToListAsync(ct);
+        // Trừ chính Id này: yêu cầu gửi lại chạy song song có thể vừa tạo xong phiên — không được dừng nó, để lưu trùng khoá rồi trả về phiên đó.
+        var running = await db.Set<LiveShare>().AsNoTracking().Where(s => s.UserId == me && s.Id != req.Id && s.StoppedAt == null).Select(s => s.Id).ToListAsync(ct);
         foreach (var rid in running) await EndAsync(rid, LiveShareStopReason.Replaced, ct);
 
         var share = new LiveShare

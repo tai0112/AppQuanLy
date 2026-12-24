@@ -11,6 +11,7 @@
 // đọc lại qua API (máy chủ kiểm quyền + hạn cuối) nên không hiện lại vị trí đã mất quyền hoặc đã hết hạn.
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:geolocator/geolocator.dart';
@@ -194,12 +195,14 @@ bool liveBackgroundSupported(LivePlatform p) => p == LivePlatform.android || p =
 /// gần đúng dùng độ chính xác thấp. [background] = true:
 ///  - Android: foreground service loại location (thông báo cố định "LinTin đang chia sẻ vị trí · đến HH:mm");
 ///  - iOS: allowBackgroundLocationUpdates + showBackgroundLocationIndicator, không tự tạm dừng.
+/// [timeLimit] chỉ cho một lần đo: quá giờ thì plugin tự huỷ yêu cầu ở hệ điều hành.
 /// [background] = false: Android không có thông báo / service; iOS TẮT allowBackgroundLocationUpdates (mặc định của plugin là bật).
 LocationSettings buildLiveLocationSettings({
   required LivePlatform platform,
   required bool background,
   required bool approximate,
   required DateTime endsAtLocal,
+  Duration? timeLimit,
 }) {
   final accuracy = approximate ? LocationAccuracy.low : LocationAccuracy.high;
   final distance = approximate ? 500 : 50;
@@ -209,6 +212,7 @@ LocationSettings buildLiveLocationSettings({
       return AndroidSettings(
         accuracy: accuracy,
         distanceFilter: distance,
+        timeLimit: timeLimit,
         intervalDuration: Duration(seconds: approximate ? 60 : 15),
         foregroundNotificationConfig: bg
             ? ForegroundNotificationConfig(
@@ -223,6 +227,7 @@ LocationSettings buildLiveLocationSettings({
       return AppleSettings(
         accuracy: accuracy,
         distanceFilter: distance,
+        timeLimit: timeLimit,
         activityType: ActivityType.other,
         pauseLocationUpdatesAutomatically: !bg,
         allowBackgroundLocationUpdates: bg,
@@ -230,7 +235,7 @@ LocationSettings buildLiveLocationSettings({
       );
     case LivePlatform.web:
     case LivePlatform.other:
-      return LocationSettings(accuracy: accuracy, distanceFilter: distance);
+      return LocationSettings(accuracy: accuracy, distanceFilter: distance, timeLimit: timeLimit);
   }
 }
 
@@ -241,7 +246,100 @@ enum LiveSendState { idle, sharing, stopping, ended }
 /// Vấn đề hiện tại của phiên đang chia sẻ (hiện rõ cho người chia sẻ).
 enum LiveSendIssue { none, gpsOff, permissionDenied, offline, backgroundUnavailable, inBackground }
 
+/// Một phiên đang chạy. Mọi bộ đếm, khoá, bộ hẹn giờ và điểm chờ nằm Ở ĐÂY (không ở controller), nên tác vụ của phiên cũ không thể
+/// đụng tới phiên mới: sau mỗi await phải qua [LiveShareController._alive] / [LiveShareController._holds].
+class _LiveRun {
+  _LiveRun(this.share, {required this.background, required this.downgraded});
+  LiveShare share;
+  String get id => share.id;
+
+  /// Còn được chạy nền: người dùng chọn + nền tảng hỗ trợ + máy chủ xác nhận + dịch vụ chưa lỗi.
+  bool background;
+
+  /// Đã mở được luồng nền lúc app đang hiện (hệ điều hành không cho khởi động dịch vụ vị trí từ nền).
+  bool established = false;
+
+  /// Người dùng bật nền nhưng phải hạ về "chỉ khi mở app".
+  bool downgraded;
+
+  int seq = 0, sent = 0;
+
+  /// [sentAt] = lần máy chủ CHẤP NHẬN gần nhất; [triedAt] = lần thử gửi gần nhất (giữ nhịp kể cả khi lỗi / bị từ chối).
+  DateTime? sentAt, triedAt, notBefore, nextMeasure, restartAt;
+  int misses = 0, restarts = 0;
+  bool sending = false, checking = false, pausing = false;
+  CancelToken? put;
+
+  /// Chỉ một điểm mới nhất chờ tới lượt — không có hàng đợi.
+  LiveFix? waiting;
+  Timer? timer;
+  int? reportedPause, nextPause;
+
+  LiveSendIssue get restingIssue => downgraded ? LiveSendIssue.backgroundUnavailable : LiveSendIssue.none;
+}
+
+/// Một lần người dùng xác nhận "Bắt đầu chia sẻ". Giữ nguyên [id] khi thử lại cùng nội dung.
+class _LiveIntent {
+  _LiveIntent(this.user, this.conversationId, this.recipients, this.precision, this.minutes, this.background, this.wantsBackground, this.at);
+  String id = newId();
+  final String? user, conversationId;
+  final List<String> recipients;
+  final int precision, minutes;
+  final bool background, wantsBackground;
+  DateTime at;
+
+  /// Đã gửi mà chưa biết máy chủ có tạo phiên không (hết thời gian chờ, mất mạng, 5xx).
+  bool unsure = false;
+  bool cancelled = false, ended = false;
+
+  bool sameAs(_LiveIntent o) =>
+      user == o.user &&
+      conversationId == o.conversationId &&
+      setEquals(recipients.toSet(), o.recipients.toSet()) &&
+      precision == o.precision &&
+      minutes == o.minutes &&
+      wantsBackground == o.wantsBackground;
+
+  /// Phiên máy chủ trả về có đúng nội dung này không.
+  bool matches(LiveShare s) =>
+      s.id == id &&
+      s.conversationId == conversationId &&
+      s.precision == precision &&
+      s.durationMinutes == minutes &&
+      (s.m['recipientIds'] == null || setEquals(s.recipientIds.toSet(), recipients.toSet()));
+}
+
+/// Yêu cầu dừng chưa được máy chủ xác nhận (chỉ có mã phiên, không bao giờ có toạ độ).
+class _PendingStop {
+  _PendingStop(this.id, this.until, {this.loud = true, this.unsure = false});
+  final String id;
+
+  /// Quá mốc này phiên chắc chắn đã hết hạn trên máy chủ → thôi gửi lại.
+  final DateTime until;
+
+  /// Hiện trên thanh trạng thái. false = lần bắt đầu bị huỷ, chưa từng chia sẻ.
+  bool loud;
+
+  /// Chưa chắc máy chủ có phiên này: 404 có thể chỉ vì lệnh bắt đầu tới sau → hỏi lại vài lần.
+  bool unsure;
+  int fails = 0, absent = 0;
+  DateTime? next;
+  Future<bool>? flight;
+}
+
+/// Giãn cách thử lại: [base] giây, gấp đôi mỗi lần, tối đa [cap] giây.
+Duration _backoff(int fails, {required int base, required int cap}) {
+  var s = base;
+  for (var i = 1; i < fails && s < cap; i++) {
+    s *= 2;
+  }
+  return Duration(seconds: s > cap ? cap : s);
+}
+
 /// Điều khiển phiên chia sẻ của chính mình. Một phiên / lúc (máy chủ cũng chỉ giữ một: bắt đầu phiên mới thay phiên cũ).
+///
+/// Quy tắc bất đồng bộ: [_LiveRun] = một phiên; [_lease] = một lượt thu GPS (đổi mỗi lần mở / đóng luồng: Dừng, về Home, lỗi GPS, đổi
+/// tài khoản). Điểm, lỗi, bộ hẹn giờ, phản hồi HTTP và finally chỉ có tác dụng khi phiên và lượt thu của nó vẫn hiện hành.
 class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   LiveShareController(
     this._api,
@@ -279,7 +377,7 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Tự chạy nhịp kiểm tra 5 giây (test tắt và gọi [tick] tay với đồng hồ giả).
   final bool autoTimers;
-  bool _observing = false;
+  bool _observing = false, _disposed = false;
   StreamSubscription<RtEvent>? _sub;
   String? _user;
   int _epoch = 0;
@@ -287,36 +385,44 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   LiveSendState state = LiveSendState.idle;
   LiveSendIssue issue = LiveSendIssue.none;
 
+  _LiveRun? _run;
+
   /// Phiên đang chạy (bản của người chia sẻ).
-  LiveShare? active;
+  LiveShare? get active => _run?.share;
 
   /// Câu kết thúc gần nhất (hết hạn, máy chủ dừng…) — hiện một lần trên thanh trạng thái.
   String? endedNote;
 
-  /// Người dùng chọn chạy nền và nền tảng hỗ trợ; [backgroundActive] = đang thật sự chạy nền (false khi đã hạ về foreground).
-  bool backgroundWanted = false;
+  /// Phiên còn được chạy nền (người dùng bật, nền tảng hỗ trợ, máy chủ xác nhận); [backgroundActive] = đang thật sự chạy nền.
+  bool get backgroundWanted => _run?.background ?? false;
   bool backgroundActive = false;
 
-  /// Mã phiên đang chờ gửi yêu cầu dừng (bấm Dừng lúc mất mạng). Lưu trên máy để gửi lại cả sau khi mở lại app.
-  String? pendingStopId;
+  final Map<String, _PendingStop> _stops = {};
+
+  /// Mã phiên đang chờ máy chủ xác nhận dừng (bấm Dừng lúc mất mạng). Lưu trên máy để gửi lại cả sau khi mở lại app.
+  String? get pendingStopId => _stops.keys.firstOrNull;
+
+  /// Lần bắt đầu đang xử lý / chưa rõ kết quả.
+  ({_LiveIntent intent, Future<String?> done})? _starting;
+  _LiveIntent? _unresolved;
 
   LiveShareConfig config = const LiveShareConfig();
-  DateTime? lastSentAt;
+  DateTime? get lastSentAt => _run?.sentAt;
   DateTime? lastFixAt;
-  int _seq = 0;
+  int _lease = 0;
+  int? _measuring;
+  bool _collecting = false;
   StreamSubscription<LiveFix>? _fixes;
-  Timer? _tick;
-  LiveFix? _waiting;
-  Timer? _waitTimer;
-  bool _sending = false;
+  Future<void>? _closing;
+  Timer? _tick, _expiry;
   bool _inForeground = true;
 
-  /// Số lần đã gửi điểm (test / chẩn đoán).
+  /// Số điểm máy chủ đã chấp nhận trong phiên này (test / chẩn đoán).
   @visibleForTesting
-  int sentCount = 0;
+  int get sentCount => _run?.sent ?? 0;
 
   bool get isSharing => state == LiveSendState.sharing;
-  bool get collecting => _fixes != null;
+  bool get collecting => _collecting;
 
   DateTime? get expiresLocal => active?.expiresLocal();
   Duration get remaining {
@@ -324,10 +430,24 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     return e == null ? Duration.zero : e.difference(_clock());
   }
 
-  String _metaKey(String what) => 'live.$what.v1.${_user ?? 'guest'}';
+  bool _alive(_LiveRun r) => !_disposed && identical(_run, r);
+
+  /// Phiên còn hiện hành VÀ vẫn là lượt thu GPS đó.
+  bool _holds(_LiveRun r, int lease) => _alive(r) && _lease == lease;
+
+  /// Được lấy / gửi vị trí lúc này: app đang hiện, hoặc phiên có chế độ nền hợp lệ đã khởi động được.
+  bool _canRun(_LiveRun r) => _inForeground || (r.background && r.established);
+
+  static String _key(String what, String? user) => 'live.$what.v1.${user ?? 'guest'}';
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
 
   @override
   void dispose() {
+    _disposed = true;
     _session.removeListener(_onSession);
     _session.beforeSignOut.remove(_beforeSignOut);
     _realtime.removeListener(_onRealtime);
@@ -335,21 +455,39 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     if (_observing) WidgetsBinding.instance.removeObserver(this);
     _stopCollecting();
     _tick?.cancel();
+    _expiry?.cancel();
     super.dispose();
   }
 
+  /// Ghi các mã cần dừng (kể cả lần bắt đầu chưa rõ kết quả: app bị tắt giữa chừng thì lần sau vẫn dừng được).
+  void _saveStops() {
+    final ids = {..._stops.keys, ?_unresolved?.id};
+    _store.setMeta(_key('pendingStop', _user), ids.isEmpty ? null : ids.join(','));
+  }
+
+  /// Trạng thái khi không có phiên nào chạy.
+  LiveSendState get _restState => _stops.values.any((s) => s.loud) ? LiveSendState.stopping : LiveSendState.idle;
+
   // ───── Khởi động lại app: phiên còn mở từ lần trước KHÔNG tự chạy lại — gửi yêu cầu dừng (an toàn riêng tư).
   void _restore() {
-    if (_user == null) return;
-    pendingStopId = _store.meta(_metaKey('pendingStop'));
-    final left = _store.meta(_metaKey('active'));
-    if (left != null && pendingStopId == null) {
-      pendingStopId = left;
-      _store.setMeta(_metaKey('pendingStop'), left);
-      endedNote = 'Phiên chia sẻ vị trí còn mở từ lần trước đã được dừng.';
+    final u = _user;
+    if (u == null) return;
+    final ids = {
+      for (final x in (_store.meta(_key('pendingStop', u)) ?? '').split(','))
+        if (x.isNotEmpty) x,
+    };
+    final left = _store.meta(_key('active', u));
+    if (left != null) {
+      if (ids.isEmpty) endedNote = 'Phiên chia sẻ vị trí còn mở từ lần trước đã được dừng.';
+      ids.add(left);
     }
-    _store.setMeta(_metaKey('active'), null);
-    if (pendingStopId != null) {
+    final until = _clock().add(const Duration(hours: 24)); // thời hạn dài nhất máy chủ cho phép
+    for (final id in ids) {
+      _stops[id] = _PendingStop(id, until);
+    }
+    _saveStops();
+    _store.setMeta(_key('active', u), null);
+    if (_stops.isNotEmpty) {
       state = LiveSendState.stopping;
       _ensureTick();
       unawaited(flushPendingStop());
@@ -359,32 +497,35 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   void _onSession() {
     final u = _session.isLoggedIn ? _session.userId : null;
     if (u == _user) return;
-    // Đổi tài khoản / đăng xuất: dừng lấy vị trí NGAY (máy chủ cũng dừng phiên khi đăng xuất).
-    _stopCollecting();
-    active = null;
-    state = LiveSendState.idle;
-    issue = LiveSendIssue.none;
-    pendingStopId = null;
-    endedNote = null;
+    // Đổi tài khoản / đăng xuất: dừng lấy vị trí NGAY (máy chủ cũng dừng phiên khi đăng xuất). Mã chưa xác nhận dừng ghi lại cho CHỦ CŨ
+    // (kho có thể vừa bị xoá khi đăng xuất) — chỉ gửi khi họ đăng nhập lại, không dùng phiên đăng nhập của người khác.
+    final old = _user;
+    final left = {..._stops.keys, ?_unresolved?.id, ?_run?.id};
+    _close(LiveSendState.idle);
+    _stops.clear();
+    _unresolved = null;
+    if (old != null && left.isNotEmpty) _store.setMeta(_key('pendingStop', old), left.join(','));
     _user = u;
     _restore();
     notifyListeners();
   }
 
   Future<void> _beforeSignOut() async {
-    final a = active;
-    _stopCollecting();
-    if (a != null) {
-      try {
-        await _api.post('/live-shares/${a.id}/stop');
-      } catch (_) {
-        // Máy chủ cũng dừng mọi phiên khi nhận /auth/logout; còn sót thì tự hết hạn theo UTC.
-      }
+    final run = _run;
+    _close(LiveSendState.idle);
+    if (run != null) _queueStop(run.id, until: run.share.expiresLocal());
+    // Lệnh bắt đầu còn bay: chờ một chút để biết có phiên hay không rồi dừng bằng chính phiên đăng nhập này.
+    final s = _starting;
+    if (s != null) {
+      s.intent.cancelled = true;
+      await s.done.timeout(const Duration(seconds: 6), onTimeout: () => null);
     }
-    _store.setMeta(_metaKey('active'), null);
-    _store.setMeta(_metaKey('pendingStop'), null);
-    active = null;
-    state = LiveSendState.idle;
+    cancelStart();
+    await flushPendingStop().timeout(const Duration(seconds: 8), onTimeout: () {});
+    // Chưa xác nhận được thì GIỮ mã (đăng xuất thất bại → vẫn gửi lại; đăng xuất xong → [_onSession] ghi cho chủ cũ).
+    // Máy chủ cũng dừng mọi phiên khi nhận /auth/logout; còn sót thì tự hết hạn theo UTC.
+    if (_run == null) state = _restState;
+    notifyListeners();
   }
 
   void _onRealtime() {
@@ -392,15 +533,20 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     if (e == _epoch) return;
     _epoch = e;
     unawaited(flushPendingStop());
-    final a = active;
-    if (a != null && state == LiveSendState.sharing) unawaited(_verifyStillLive(a.id));
+    final run = _run;
+    if (run == null) return;
+    if (issue == LiveSendIssue.offline) {
+      run.misses = 0;
+      run.nextMeasure = null;
+    }
+    unawaited(_verifyStillLive(run));
   }
 
   /// Kết nối lại: có thể đã lỡ LiveShareEnded (thu hồi ở máy khác, rời phòng…) → hỏi lại máy chủ.
-  Future<void> _verifyStillLive(String id) async {
+  Future<void> _verifyStillLive(_LiveRun run) async {
     try {
       final mine = await _api.get<List<dynamic>>('/live-shares/mine');
-      if (active?.id == id && !mine.any((x) => x is Map && x['id'] == id)) _endedByServer('Phiên chia sẻ đã kết thúc.');
+      if (_alive(run) && !mine.any((x) => x is Map && x['id'] == run.id)) _ended('Phiên chia sẻ đã kết thúc.');
     } catch (_) {}
   }
 
@@ -408,9 +554,13 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
   void onEvent(RtEvent e) {
     if (e.method != 'LiveShareEnded') return;
     final id = e.data['id'];
-    if (id != null && id == active?.id) {
+    if (id == null) return;
+    final stop = _stops[id];
+    if (stop != null) _confirmStopped(stop); // máy chủ đã báo dừng: không cần chờ phản hồi HTTP
+    if (_starting?.intent.id == id) _starting!.intent.ended = true;
+    if (id == active?.id) {
       final reason = (e.data['reason'] as num?)?.toInt();
-      _endedByServer(switch (reason) {
+      _ended(switch (reason) {
         2 => 'Đã hết thời gian chia sẻ vị trí.',
         3 => 'Phiên này đã được thay bằng phiên mới.',
         4 => 'Bạn không còn ở cuộc trò chuyện này — đã dừng chia sẻ.',
@@ -428,12 +578,13 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     return config;
   }
 
-  /// Kiểm tra GPS + quyền (xin quyền "khi dùng ứng dụng" nếu chưa hỏi). Trả về câu lỗi hoặc null.
-  Future<String?> checkLocationReady() async {
+  /// Kiểm tra GPS + quyền. [ask] = được mở hộp xin quyền "khi dùng ứng dụng" (chỉ khi người dùng vừa bấm; nhịp tự động không hỏi).
+  /// Trả về câu lỗi hoặc null.
+  Future<String?> checkLocationReady({bool ask = true}) async {
     try {
       if (!await _source.serviceEnabled()) return 'GPS / dịch vụ vị trí đang tắt. Hãy bật lên rồi thử lại.';
       var perm = await _source.checkPermission();
-      if (perm == LocationPermission.denied) perm = await _source.requestPermission();
+      if (ask && perm == LocationPermission.denied) perm = await _source.requestPermission();
       if (perm == LocationPermission.deniedForever) return 'Quyền vị trí đang bị chặn. Mở Cài đặt của máy để cho phép LinTin dùng vị trí.';
       if (perm != LocationPermission.whileInUse && perm != LocationPermission.always) return 'Chưa được cấp quyền vị trí.';
       return null;
@@ -442,219 +593,474 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  static const _startCancelled = 'Đã huỷ bắt đầu chia sẻ.';
+
   /// Bắt đầu phiên (người dùng đã xác nhận). Trả về câu lỗi hoặc null khi đã bắt đầu.
   /// Kiểm GPS / quyền TRƯỚC khi tạo phiên trên máy chủ — bị từ chối thì không tạo gì.
-  Future<String?> start({
-    String? conversationId,
-    List<String> recipientIds = const [],
-    required int precision,
-    required int minutes,
-    bool background = false,
-  }) async {
+  /// Một ý định = một mã phiên: nhấn đúp dùng chung một yêu cầu; mất phản hồi rồi bấm lại cùng nội dung → gửi lại đúng mã cũ (máy chủ trả
+  /// phiên đã tạo, không báo lại, không gia hạn); đổi nội dung → dừng lần cũ trước rồi mới tạo mã mới.
+  Future<String?> start({String? conversationId, List<String> recipientIds = const [], required int precision, required int minutes, bool background = false}) {
+    final want = _LiveIntent(
+      _user,
+      conversationId,
+      conversationId == null ? List.of(recipientIds) : const [],
+      precision,
+      minutes,
+      background && config.backgroundAllowed && liveBackgroundSupported(platform),
+      background,
+      _clock(),
+    );
+    final cur = _starting;
+    if (cur != null && !cur.intent.cancelled && cur.intent.sameAs(want)) return cur.done;
+    final done = _start(want, cur?.done);
+    _starting = (intent: want, done: done);
+    unawaited(
+      done.whenComplete(() {
+        if (identical(_starting?.intent, want)) _starting = null;
+      }),
+    );
+    return done;
+  }
+
+  /// Người dùng đóng bảng khi chưa bắt đầu xong: phản hồi về muộn không được bật chia sẻ; phiên máy chủ lỡ tạo thì dừng.
+  void cancelStart() {
+    _starting?.intent.cancelled = true;
+    final u = _unresolved;
+    if (_starting == null && u != null) _abandon(u);
+  }
+
+  /// Bỏ một lần bắt đầu chưa rõ kết quả: dừng đúng mã đó (im lặng — chưa từng lấy vị trí).
+  void _abandon(_LiveIntent it) {
+    if (identical(_unresolved, it)) _unresolved = null;
+    _queueStop(it.id, until: it.at.add(Duration(minutes: it.minutes + 1)), loud: false, unsure: true);
+    unawaited(_flush(it.id));
+  }
+
+  Future<String?> _start(_LiveIntent want, Future<String?>? after) async {
+    bool gone() => _disposed || want.cancelled || _user != want.user;
+    if (after != null) await after;
+    if (gone()) return _startCancelled;
     final issueText = await checkLocationReady();
+    if (gone()) return _startCancelled;
     if (issueText != null) return issueText;
-    final wantBg = background && config.backgroundAllowed && liveBackgroundSupported(platform);
-    final Map<String, dynamic> r;
-    try {
-      r = await _api.post<Map<String, dynamic>>('/live-shares', {
-        'id': newId(),
-        'conversationId': ?conversationId,
-        if (conversationId == null) 'recipientIds': recipientIds,
-        'precision': precision,
-        'durationMinutes': minutes,
-        'background': wantBg,
-      });
-    } on ApiException catch (e) {
-      return e.offline ? 'Cần có mạng để bắt đầu chia sẻ vị trí.' : e.message;
+
+    final prev = _unresolved;
+    if (prev != null) {
+      if (prev.sameAs(want) && _clock().isBefore(prev.at.add(Duration(minutes: prev.minutes)))) {
+        want
+          ..id = prev.id
+          ..at = prev.at
+          ..unsure = true;
+      } else {
+        _abandon(prev);
+      }
     }
-    _stopCollecting();
-    active = LiveShare(r, receivedAt: _clock());
-    _seq = 0;
-    lastSentAt = null;
+    // Lần bắt đầu trước (nội dung khác / đã huỷ) phải được đối soát xong, nếu không hai phiên với hai nhóm người nhận có thể lẫn nhau.
+    for (final s in _stops.values.where((s) => s.unsure && s.absent == 0).toList()) {
+      if (!await _flush(s.id, force: true)) return 'Chưa xác nhận được lần chia sẻ trước đã dừng. Kiểm tra mạng rồi thử lại.';
+      if (gone()) return _startCancelled;
+    }
+
+    _unresolved = want;
+    _saveStops();
+    // Mốc quy đổi giờ máy chủ lấy lúc GỬI: phản hồi chậm không làm máy tưởng phiên dài hơn hạn thật.
+    final sentAt = _clock();
+    String? error;
+    LiveShare? share;
+    try {
+      final r = await _api
+          .post<dynamic>('/live-shares', {
+            'id': want.id,
+            'conversationId': ?want.conversationId,
+            if (want.conversationId == null) 'recipientIds': want.recipients,
+            'precision': want.precision,
+            'durationMinutes': want.minutes,
+            'background': want.background,
+          })
+          .timeout(const Duration(seconds: 35));
+      share = LiveShare.tryParse(r, receivedAt: sentAt);
+      if (share == null) {
+        want.unsure = true;
+        error = 'Phản hồi không hợp lệ từ máy chủ. Hãy thử lại.';
+      }
+    } on ApiException catch (e) {
+      if (e.status == 409) {
+        // Mã này đã dừng / hết hạn / bị phiên ở máy khác thay. Không tự tạo phiên mới (sẽ đá phiên kia) — người dùng bấm lại mới là ý định mới.
+        want.unsure = false;
+        error = 'Lần chia sẻ trước đã kết thúc. Bấm "Bắt đầu chia sẻ" lần nữa để tạo phiên mới.';
+      } else {
+        if (e.status == null || e.status == 408 || e.status! >= 500) want.unsure = true;
+        error = e.offline ? 'Cần có mạng để bắt đầu chia sẻ vị trí.' : e.message;
+      }
+    } catch (_) {
+      want.unsure = true;
+      error = 'Máy chủ chưa trả lời. Hãy thử lại.';
+    }
+    // Đổi tài khoản / tắt app giữa chừng: mã đã được ghi cho chủ cũ, không đụng gì tới tài khoản hiện tại.
+    if (_disposed || _user != want.user) return _startCancelled;
+    if (share == null) {
+      if (!want.unsure) {
+        _unresolved = null;
+        _saveStops();
+      } else if (want.cancelled) {
+        _abandon(want);
+      }
+      return error;
+    }
+
+    final mismatch = !want.matches(share);
+    if (want.cancelled || mismatch) {
+      _unresolved = null;
+      _queueStop(share.id, until: share.expiresLocal(), loud: false);
+      await _flush(share.id, force: true);
+      return mismatch ? 'Máy chủ trả về phiên chia sẻ khác với lựa chọn của bạn. Hãy thử lại.' : _startCancelled;
+    }
+    if (want.ended || !_clock().isBefore(share.expiresLocal())) {
+      _unresolved = null;
+      _saveStops();
+      return 'Phiên chia sẻ đã kết thúc.';
+    }
+    _stopCollecting(); // phiên trước (nếu có) đã được máy chủ thay bằng phiên này
+    final run = _LiveRun(share, background: want.background && share.background, downgraded: want.wantsBackground && !(want.background && share.background));
+    _run = run;
     lastFixAt = null;
     endedNote = null;
-    issue = LiveSendIssue.none;
-    backgroundWanted = wantBg;
+    issue = run.restingIssue;
     state = LiveSendState.sharing;
-    _store.setMeta(_metaKey('active'), active!.id);
-    _startCollecting();
+    _store.setMeta(_key('active', _user), run.id);
+    _unresolved = null;
+    _saveStops();
+    _armExpiry(run);
     _ensureTick();
+    if (_inForeground) {
+      _startCollecting(run);
+      unawaited(_measure(run));
+    } else {
+      // Về Home trong lúc chờ máy chủ: chưa lấy vị trí, chờ mở lại app (dịch vụ nền cũng không khởi động được từ nền).
+      issue = LiveSendIssue.inBackground;
+      unawaited(_pause(run, LivePause.background));
+    }
     notifyListeners();
-    unawaited(_sendCurrent());
     return null;
   }
 
   // ───── Lấy vị trí
 
-  LocationSettings _settings({required bool background}) =>
-      buildLiveLocationSettings(platform: platform, background: background, approximate: active?.approximate ?? false, endsAtLocal: expiresLocal ?? _clock());
+  LocationSettings _settings(_LiveRun run, {required bool background, Duration? timeLimit}) => buildLiveLocationSettings(
+    platform: platform,
+    background: background,
+    approximate: run.share.approximate,
+    endsAtLocal: run.share.expiresLocal(),
+    timeLimit: timeLimit,
+  );
 
-  void _startCollecting() {
-    if (active == null || _fixes != null) return;
-    final bg = backgroundWanted && liveBackgroundSupported(platform);
-    backgroundActive = bg;
-    _fixes = _source.watch(_settings(background: bg)).listen(_onFix, onError: _onFixError);
+  void _startCollecting(_LiveRun run) {
+    if (!_alive(run) || _collecting || !_canRun(run)) return;
+    final lease = ++_lease;
+    _collecting = true;
+    void open() {
+      if (!_holds(run, lease) || !_canRun(run)) return;
+      backgroundActive = run.background;
+      if (run.background) run.established = true;
+      try {
+        _fixes = _source
+            .watch(_settings(run, background: run.background))
+            .listen(
+              (f) {
+                if (_holds(run, lease)) _onFix(run, f);
+              },
+              onError: (Object e) {
+                if (_holds(run, lease)) _onFixError(run, e);
+              },
+            );
+      } catch (e) {
+        _onFixError(run, e);
+      }
+    }
+
+    // geolocator giữ một luồng dùng chung: mở khi luồng cũ chưa huỷ xong sẽ nhận lại luồng cũ với thiết lập cũ (vd. còn chế độ nền).
+    final closing = _closing;
+    closing == null ? open() : unawaited(closing.then((_) => open()));
   }
 
+  /// Vô hiệu hoá lượt thu hiện tại TRƯỚC, rồi mới huỷ luồng, bộ hẹn giờ, điểm chờ và PUT đang bay.
   void _stopCollecting() {
-    _fixes?.cancel();
-    _fixes = null;
-    _waitTimer?.cancel();
-    _waitTimer = null;
-    _waiting = null;
+    _lease++;
+    _collecting = false;
     backgroundActive = false;
+    final run = _run;
+    if (run != null) {
+      run.timer?.cancel();
+      run.timer = null;
+      run.waiting = null;
+      run.put?.cancel(); // không rút lại được gói đã rời máy, nhưng chặn việc gửi lại sau khi làm mới token
+      run.put = null;
+    }
+    final f = _fixes;
+    _fixes = null;
+    if (f == null) return;
+    late final Future<void> closing;
+    closing = Future.wait([?_closing, f.cancel()]).then<void>((_) {}, onError: (_) {}).timeout(const Duration(seconds: 5), onTimeout: () {}).whenComplete(() {
+      if (identical(_closing, closing)) _closing = null;
+    });
+    _closing = closing;
   }
 
-  void _onFixError(Object e) {
-    if (active == null) return;
-    _fixes?.cancel();
-    _fixes = null;
+  void _onFixError(_LiveRun run, Object e) {
+    final wasBackground = backgroundActive;
+    _stopCollecting();
+    run.restarts++;
+    run.restartAt = run.restarts < 2 ? null : _clock().add(_backoff(run.restarts - 1, base: 5, cap: 60));
     if (e is LocationServiceDisabledException) {
-      _setIssue(LiveSendIssue.gpsOff, pause: LivePause.gpsOff);
+      _setIssue(run, LiveSendIssue.gpsOff, LivePause.gpsOff);
     } else if (e is PermissionDeniedException) {
-      _setIssue(LiveSendIssue.permissionDenied, pause: LivePause.permission);
-    } else if (backgroundActive) {
-      // Không chạy được foreground service / cập nhật nền (bị hệ thống chặn) → hạ về chỉ cập nhật khi mở app.
-      backgroundWanted = false;
+      _setIssue(run, LiveSendIssue.permissionDenied, LivePause.permission);
+    } else if (wasBackground) {
+      // Không chạy được foreground service / cập nhật nền (bị hệ thống chặn) → hạ về chỉ cập nhật khi mở app, không tự bật nền lại.
+      run
+        ..background = false
+        ..downgraded = true;
       issue = LiveSendIssue.backgroundUnavailable;
+      if (_inForeground) {
+        _startCollecting(run);
+      } else {
+        unawaited(_pause(run, LivePause.background));
+      }
       notifyListeners();
-      if (_inForeground) _startCollecting();
     } else {
-      _setIssue(LiveSendIssue.gpsOff, pause: LivePause.noSignal);
+      _setIssue(run, LiveSendIssue.gpsOff, LivePause.noSignal);
     }
   }
 
-  void _setIssue(LiveSendIssue i, {int? pause}) {
+  void _setIssue(_LiveRun run, LiveSendIssue i, int pause) {
     issue = i;
     notifyListeners();
-    final a = active;
-    if (a != null && pause != null) unawaited(_pause(a.id, pause));
+    unawaited(_pause(run, pause));
   }
 
-  void _onFix(LiveFix f) {
+  void _onFix(_LiveRun run, LiveFix f) {
     if (!_checkExpiry()) return;
     lastFixAt = _clock();
+    run.restarts = 0;
     if (issue == LiveSendIssue.gpsOff || issue == LiveSendIssue.permissionDenied) {
-      issue = LiveSendIssue.none;
+      issue = run.restingIssue;
       notifyListeners();
     }
-    final last = lastSentAt;
-    final gap = Duration(seconds: config.minIntervalSeconds);
-    if (last != null && _clock().difference(last) < gap) {
-      // Chỉ giữ điểm MỚI NHẤT chờ tới lượt — không xếp hàng.
-      _waiting = f;
-      _waitTimer ??= Timer(gap - _clock().difference(last), () {
-        _waitTimer = null;
-        final w = _waiting;
-        _waiting = null;
-        if (w != null) unawaited(sendFix(w));
+    run.waiting = f; // chỉ giữ điểm MỚI NHẤT chờ tới lượt — không xếp hàng
+    _pump(run);
+  }
+
+  /// Gửi điểm đang chờ khi tới lượt: đủ khoảng cách từ lần THỬ trước (kể cả lần lỗi), hết Retry-After, không có PUT / pause đang chạy.
+  void _pump(_LiveRun run) {
+    run.timer?.cancel();
+    run.timer = null;
+    final f = run.waiting;
+    if (f == null || run.sending || run.pausing) return;
+    final now = _clock();
+    var wait = Duration.zero;
+    final tried = run.triedAt, nb = run.notBefore;
+    if (tried != null) {
+      final d = Duration(seconds: config.minIntervalSeconds) - now.difference(tried);
+      if (d > wait) wait = d;
+    }
+    if (nb != null && nb.difference(now) > wait) wait = nb.difference(now);
+    if (wait > Duration.zero) {
+      run.timer = Timer(wait, () {
+        if (_alive(run)) _pump(run);
       });
       return;
     }
-    unawaited(sendFix(f));
+    run.waiting = null;
+    unawaited(_send(run, f));
   }
 
-  Future<void> _sendCurrent() async {
+  /// Đo một lần (điểm đầu, mở lại app, giữ nhịp khi đứng yên). Tối đa một lượt đang chờ cho mỗi lượt thu; thử lại thưa dần khi không có kết quả.
+  Future<void> _measure(_LiveRun run) async {
+    final lease = _lease;
+    if (!_alive(run) || !_collecting || !_canRun(run) || _measuring == lease) return;
+    _measuring = lease;
+    run.misses++;
+    run.nextMeasure = _clock().add(_backoff(run.misses, base: 15, cap: 120));
     try {
-      final f = await _source.current(_settings(background: false));
-      if (f != null) _onFix(f);
+      const limit = Duration(seconds: 40);
+      final f = await _source.current(_settings(run, background: false, timeLimit: limit)).timeout(limit + const Duration(seconds: 2));
+      if (f != null && _holds(run, lease)) _onFix(run, f);
     } catch (e) {
-      _onFixError(e);
+      // Một lần đo hụt (hết giờ, sóng yếu) không phải lỗi của luồng: chỉ GPS tắt / mất quyền mới dừng lượt thu.
+      if (_holds(run, lease) && (e is LocationServiceDisabledException || e is PermissionDeniedException)) _onFixError(run, e);
+    } finally {
+      if (_measuring == lease) _measuring = null;
     }
   }
 
-  /// Gửi một điểm. Mất mạng → bỏ điểm này (không xếp hàng, không gửi lại); 410 → máy chủ đã dừng phiên → dừng ngay.
+  /// Gửi một điểm. Mất mạng / bị từ chối → bỏ điểm này (không xếp hàng, không gửi lại); 410 → máy chủ đã dừng phiên → dừng ngay.
   @visibleForTesting
   Future<void> sendFix(LiveFix f) async {
-    final a = active;
-    if (a == null || state != LiveSendState.sharing || _sending) return;
+    final run = _run;
+    if (run != null) await _send(run, f);
+  }
+
+  Future<void> _send(_LiveRun run, LiveFix f) async {
+    if (!_alive(run) || run.sending || !_canRun(run) || !_checkExpiry()) return;
     final now = _clock();
     final age = now.difference(f.at).inMilliseconds;
     if (age > config.staleAfterSeconds * 1000) return; // điểm cũ: bỏ ngay trên máy
-    _sending = true;
+    final token = run.put = CancelToken();
+    run
+      ..sending = true
+      ..triedAt = now;
     try {
-      await _api.put<Map<String, dynamic>>('/live-shares/${a.id}/point', {
-        'seq': ++_seq,
-        'latitude': f.lat,
-        'longitude': f.lng,
-        'accuracyMeters': f.accuracy,
-        'ageMs': age < 0 ? 0 : age,
-      });
-      sentCount++;
-      lastSentAt = now;
-      if (issue == LiveSendIssue.offline) issue = LiveSendIssue.none;
+      final r = await _api
+          .put<dynamic>('/live-shares/${run.id}/point', {
+            'seq': ++run.seq,
+            'latitude': f.lat,
+            'longitude': f.lng,
+            'accuracyMeters': f.accuracy,
+            'ageMs': age < 0 ? 0 : age,
+          }, token)
+          .timeout(const Duration(seconds: 30));
+      if (!_alive(run)) return;
+      if (issue == LiveSendIssue.offline) issue = run.restingIssue;
+      if (r is Map && r['accepted'] == true) {
+        run
+          ..sent += 1
+          ..sentAt = now
+          ..misses = 0
+          ..reportedPause = null;
+      }
+      // accepted = false (stale / out_of_order) hoặc thiếu trường: điểm bị bỏ, KHÔNG tính là đã cập nhật và không gửi lại.
+      _syncClock(run, r, now);
       notifyListeners();
     } on ApiException catch (e) {
+      if (!_alive(run) || e.canceled) return;
       if (e.status == 410 || e.status == 404) {
-        _endedByServer(e.message);
-      } else if (e.offline || e.transient) {
+        _ended(e.message);
+      } else if (e.transient) {
+        final ra = e.retryAfter;
+        if (ra != null) run.notBefore = _clock().add(ra);
         issue = LiveSendIssue.offline;
         notifyListeners();
       }
+    } catch (_) {
+      token.cancel();
+      if (!_alive(run)) return;
+      issue = LiveSendIssue.offline;
+      notifyListeners();
     } finally {
-      _sending = false;
+      run.sending = false;
+      if (identical(run.put, token)) run.put = null;
+      if (_alive(run)) _pump(run);
     }
   }
 
-  Future<void> _pause(String id, int reason) async {
+  /// Máy chủ kèm giờ của nó trong mỗi phản hồi: chỉnh lại độ lệch (người dùng / mạng đổi giờ máy giữa phiên). Phản hồi chậm thì bỏ qua.
+  void _syncClock(_LiveRun run, Object? r, DateTime sentAt) {
+    if (r is! Map || r['serverNow'] is! String || r['expiresAt'] is! String) return;
+    if (_clock().difference(sentAt) > const Duration(seconds: 3)) return;
+    run.share = LiveShare({...run.share.m, 'serverNow': r['serverNow'], 'expiresAt': r['expiresAt']}, receivedAt: sentAt);
+    _armExpiry(run);
+  }
+
+  /// Báo tạm dừng — một lần cho mỗi lý do, tối đa một yêu cầu đang chạy. Điểm mới chờ yêu cầu này xong ([_pump]) để lệnh tạm dừng cũ không
+  /// tới máy chủ sau điểm mới rồi giữ người nhận ở "Tạm dừng".
+  Future<void> _pause(_LiveRun run, int reason) async {
+    if (run.pausing) {
+      run.nextPause = reason;
+      return;
+    }
+    if (run.reportedPause == reason) return;
+    run.pausing = true;
     try {
-      await _api.post('/live-shares/$id/pause', {'reason': reason});
+      await _api.post<dynamic>('/live-shares/${run.id}/pause', {'reason': reason}).timeout(const Duration(seconds: 10));
+      run.reportedPause = reason;
     } on ApiException catch (e) {
-      if (e.status == 410 || e.status == 404) _endedByServer(e.message);
-    } catch (_) {}
+      if (_alive(run) && (e.status == 410 || e.status == 404)) _ended(e.message);
+    } catch (_) {
+    } finally {
+      run.pausing = false;
+      final next = run.nextPause;
+      run.nextPause = null;
+      if (_alive(run)) next == null ? _pump(run) : unawaited(_pause(run, next));
+    }
   }
 
   // ───── Hết hạn / kết thúc
 
   /// Còn hạn? Hết (theo giờ máy đã bù lệch máy chủ) → dừng lấy vị trí ngay. Trả về true nếu còn chạy.
   bool _checkExpiry() {
-    final a = active;
-    if (a == null || state != LiveSendState.sharing) return false;
-    if (_clock().isBefore(a.expiresLocal())) return true;
-    _stopCollecting();
-    _store.setMeta(_metaKey('active'), null);
-    active = null;
-    state = LiveSendState.ended;
-    endedNote = 'Đã hết thời gian chia sẻ vị trí.';
-    notifyListeners();
+    final run = _run;
+    if (run == null) return false;
+    if (_clock().isBefore(run.share.expiresLocal())) return true;
+    _ended('Đã hết thời gian chia sẻ vị trí.');
     return false;
   }
 
-  void _endedByServer(String note) {
+  /// Bộ hẹn giờ riêng cho hạn cuối: không phụ thuộc nhịp 5 giây, mạng hay việc giờ máy bị chỉnh lùi.
+  void _armExpiry(_LiveRun run) {
+    _expiry?.cancel();
+    if (!autoTimers) return;
+    final left = run.share.expiresLocal().difference(_clock());
+    _expiry = Timer(left.isNegative ? Duration.zero : left, () {
+      if (_alive(run)) _ended('Đã hết thời gian chia sẻ vị trí.');
+    });
+  }
+
+  /// Gỡ phiên hiện hành: từ đây mọi tác vụ của nó mất tác dụng.
+  void _close(LiveSendState next, {String? note}) {
     _stopCollecting();
-    _store.setMeta(_metaKey('active'), null);
-    active = null;
-    state = LiveSendState.ended;
+    _expiry?.cancel();
+    _run = null;
+    _store.setMeta(_key('active', _user), null);
+    state = next;
     issue = LiveSendIssue.none;
     endedNote = note;
+  }
+
+  void _ended(String note) {
+    _close(LiveSendState.ended, note: note);
     notifyListeners();
   }
 
-  /// Nhịp kiểm tra (mỗi 5 giây khi có phiên / yêu cầu dừng chờ gửi): hết hạn, GPS bật lại, gửi lại yêu cầu dừng, giữ nhịp 2 phút / lần.
+  /// Nhịp kiểm tra (mỗi 5 giây khi có phiên / yêu cầu dừng chờ gửi). Hạn cuối kiểm TRƯỚC và không chờ mạng.
   @visibleForTesting
   Future<void> tick() async {
-    if (pendingStopId != null) await flushPendingStop();
-    if (state != LiveSendState.sharing) {
-      if (pendingStopId == null) {
+    _checkExpiry();
+    for (final id in _stops.keys.toList()) {
+      unawaited(_flush(id));
+    }
+    final run = _run;
+    if (run == null) {
+      if (_stops.isEmpty) {
         _tick?.cancel();
         _tick = null;
       }
       return;
     }
-    if (!_checkExpiry()) return;
-    final canRun = _inForeground || backgroundActive;
-    if (!canRun) return;
-    if (_fixes == null && (issue == LiveSendIssue.gpsOff || issue == LiveSendIssue.permissionDenied)) {
-      if (await checkLocationReady() == null) {
-        issue = LiveSendIssue.none;
-        _startCollecting();
-        notifyListeners();
-        unawaited(_sendCurrent());
-      }
-      return;
+    if (!_canRun(run)) return;
+    if (!_collecting) return _recover(run);
+    final now = _clock(), last = run.sentAt, nm = run.nextMeasure;
+    final due = last == null || now.difference(last) >= const Duration(minutes: 2);
+    if (due && (nm == null || !now.isBefore(nm))) unawaited(_measure(run));
+  }
+
+  /// GPS / quyền đã có lại → thu tiếp. Không bao giờ mở hộp xin quyền từ nhịp tự động.
+  Future<void> _recover(_LiveRun run) async {
+    final ra = run.restartAt;
+    if (run.checking || (ra != null && _clock().isBefore(ra))) return;
+    run.checking = true;
+    String? err;
+    try {
+      err = await checkLocationReady(ask: false).timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      err = 'timeout';
+    } finally {
+      run.checking = false;
     }
-    final last = lastSentAt;
-    if (last == null || _clock().difference(last) >= const Duration(minutes: 2)) unawaited(_sendCurrent());
+    if (err != null || !_alive(run) || _collecting || !_canRun(run) || !_checkExpiry()) return;
+    issue = run.restingIssue;
+    _startCollecting(run);
+    notifyListeners();
+    unawaited(_measure(run));
   }
 
   void _ensureTick() {
@@ -666,54 +1072,93 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Người dùng bấm Dừng: ngừng lấy vị trí NGAY trên máy, rồi gửi yêu cầu dừng; mất mạng → ghi nhớ, cảnh báo, gửi lại khi có mạng.
   Future<void> stop() async {
-    final a = active;
-    _stopCollecting();
-    _store.setMeta(_metaKey('active'), null);
-    active = null;
-    issue = LiveSendIssue.none;
-    if (a == null) {
-      state = pendingStopId == null ? LiveSendState.idle : LiveSendState.stopping;
+    final run = _run;
+    if (run == null) {
+      state = _restState;
+      issue = LiveSendIssue.none;
       notifyListeners();
       return;
     }
-    pendingStopId = a.id;
-    _store.setMeta(_metaKey('pendingStop'), a.id);
-    state = LiveSendState.stopping;
-    endedNote = null;
+    _queueStop(run.id, until: run.share.expiresLocal()); // ghi mã cần dừng trước khi xoá dấu phiên đang chạy
+    _close(LiveSendState.stopping);
     notifyListeners();
-    _ensureTick();
-    await flushPendingStop();
+    await _flush(run.id, force: true);
   }
 
-  /// Gửi yêu cầu dừng còn chờ (khi có mạng lại / kết nối lại / mở lại app). Không bao giờ gửi kèm toạ độ cũ.
+  void _queueStop(String id, {required DateTime until, bool loud = true, bool unsure = false}) {
+    _stops[id] ??= _PendingStop(id, until, loud: loud, unsure: unsure);
+    _saveStops();
+    _ensureTick();
+  }
+
+  /// Gửi mọi yêu cầu dừng còn chờ ngay (người dùng bấm Thử lại / kết nối lại / mở lại app). Không bao giờ kèm toạ độ.
   Future<void> flushPendingStop() async {
-    final id = pendingStopId;
-    if (id == null) return;
-    try {
-      await _api.post('/live-shares/$id/stop');
-    } on ApiException catch (e) {
-      if (!(e.status == 404 || e.status == 410)) {
-        if (e.offline || e.transient) {
-          issue = LiveSendIssue.offline;
-          notifyListeners();
-        }
-        return;
-      }
-    } catch (_) {
-      return;
+    await Future.wait([for (final id in _stops.keys.toList()) _flush(id, force: true)]);
+  }
+
+  /// Tối đa một yêu cầu đang chạy cho mỗi mã; tự động thì giãn cách, [force] bỏ qua giãn cách. Trả về true khi máy chủ không còn phiên đó.
+  Future<bool> _flush(String id, {bool force = false}) {
+    final s = _stops[id];
+    if (s == null) return Future.value(true);
+    final flight = s.flight;
+    if (flight != null) return flight;
+    final now = _clock();
+    if (!now.isBefore(s.until)) {
+      _confirmStopped(s);
+      return Future.value(true);
     }
-    if (pendingStopId != id) return;
-    pendingStopId = null;
-    _store.setMeta(_metaKey('pendingStop'), null);
-    if (state == LiveSendState.stopping) state = LiveSendState.idle;
-    issue = LiveSendIssue.none;
+    final next = s.next;
+    if (!force && next != null && now.isBefore(next)) return Future.value(false);
+    return s.flight = _sendStop(s).whenComplete(() => s.flight = null);
+  }
+
+  Future<bool> _sendStop(_PendingStop s) async {
+    ApiException? error;
+    var ok = false;
+    try {
+      await _api.post<dynamic>('/live-shares/${s.id}/stop').timeout(const Duration(seconds: 30));
+      ok = true;
+    } on ApiException catch (e) {
+      error = e;
+    } catch (_) {}
+    if (_disposed || !identical(_stops[s.id], s)) return true; // đổi tài khoản / đã xác nhận bằng đường khác
+    if (error?.status == 404 || error?.status == 410) {
+      ok = true;
+      if (s.unsure && ++s.absent < 3) {
+        s.next = _clock().add(_backoff(s.absent, base: 15, cap: 60));
+        return true;
+      }
+    }
+    if (ok) {
+      _confirmStopped(s);
+      return true;
+    }
+    s.fails++;
+    final wait = _backoff(s.fails, base: 10, cap: 60), ra = error?.retryAfter;
+    s.next = _clock().add(ra != null && ra > wait ? ra : wait);
+    if (!s.unsure) s.loud = true; // chắc chắn có phiên trên máy chủ → phải nói cho người dùng biết là chưa dừng xong
+    if (_run == null && state != LiveSendState.ended) state = _restState;
+    if (state == LiveSendState.stopping && (error == null || error.transient)) issue = LiveSendIssue.offline;
+    notifyListeners();
+    return false;
+  }
+
+  void _confirmStopped(_PendingStop s) {
+    if (!identical(_stops[s.id], s)) return;
+    _stops.remove(s.id);
+    _saveStops();
+    // Chỉ đổi trạng thái khi không có phiên khác đang chạy: dừng A xong không đụng cảnh báo của B.
+    if (state == LiveSendState.stopping) {
+      state = _restState;
+      if (state == LiveSendState.idle) issue = LiveSendIssue.none;
+    }
     notifyListeners();
   }
 
   /// Bỏ câu kết thúc (người dùng đóng thanh trạng thái).
   void dismissNote() {
     endedNote = null;
-    if (state == LiveSendState.ended) state = LiveSendState.idle;
+    if (state == LiveSendState.ended) state = _restState;
     notifyListeners();
   }
 
@@ -724,25 +1169,26 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
 
   @visibleForTesting
   void onLifecycle(AppLifecycleState s) {
+    final run = _run;
     switch (s) {
       case AppLifecycleState.resumed:
         _inForeground = true;
         unawaited(flushPendingStop());
-        if (state == LiveSendState.sharing && _checkExpiry()) {
-          if (issue == LiveSendIssue.inBackground) issue = LiveSendIssue.none;
-          _startCollecting();
+        if (run != null && _checkExpiry()) {
+          run.nextPause = null;
+          if (issue == LiveSendIssue.inBackground) issue = run.restingIssue;
+          _startCollecting(run);
           notifyListeners();
-          unawaited(_sendCurrent());
+          unawaited(_measure(run));
         }
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
         if (!_inForeground) return;
         _inForeground = false;
-        if (state == LiveSendState.sharing && !backgroundActive) {
+        if (run != null && !_canRun(run)) {
           _stopCollecting();
           issue = LiveSendIssue.inBackground;
-          final a = active;
-          if (a != null) unawaited(_pause(a.id, LivePause.background));
+          unawaited(_pause(run, LivePause.background));
           notifyListeners();
         }
       case AppLifecycleState.inactive:
@@ -755,7 +1201,11 @@ class LiveShareController extends ChangeNotifier with WidgetsBindingObserver {
 // ───────────────────────────── Người nhận
 
 /// Kho phiên người khác chia sẻ với mình (RAM). Dọn khi: đổi tài khoản, kết nối lại (tải lại qua API có kiểm quyền), LiveShareEnded,
-/// rời / bị xoá khỏi phòng (ConversationRemoved), chặn / huỷ kết bạn (RelationshipChanged).
+/// rời / bị xoá khỏi phòng (ConversationRemoved), chặn / huỷ kết bạn (RelationshipChanged), hết hạn (bộ hẹn giờ, không cần SignalR).
+///
+/// Thứ tự: mỗi lần tải và mỗi thay đổi nhận một số thứ tự ([_seq]). Phản hồi HTTP bắt đầu TRƯỚC một thay đổi không được đè lên thay đổi đó.
+/// Phiên đã kết thúc được nhớ ([_ended]) để gói đến muộn không làm nó sống lại; mất quyền (rời phòng, chặn — có thể được cấp lại) thì khác:
+/// gói sau đó chỉ được nhận khi máy chủ xác nhận qua API ([_verify]).
 class LiveSharesStore extends ChangeNotifier {
   LiveSharesStore(this._api, this._session, this._realtime, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now {
     _user = _session.isLoggedIn ? _session.userId : null;
@@ -776,27 +1226,49 @@ class LiveSharesStore extends ChangeNotifier {
 
   /// Tăng mỗi lần dọn toàn bộ — màn đang mở tải lại.
   int generation = 0;
-  int pausedAfterSeconds = 300;
+  bool _disposed = false;
+
+  int _seq = 0;
+
+  /// Lần gần nhất có bằng chứng phiên còn sống (sự kiện, hoặc lần tải có nó).
+  final Map<String, int> _seen = {};
+
+  /// Phiên đã kết thúc hẳn. Mã không dùng lại nên giữ qua lần kết nối lại; giới hạn số lượng.
+  final Set<String> _ended = {};
+
+  /// Mất quyền xem (có thể được cấp lại) → số thứ tự lúc mất.
+  final Map<String, int> _lost = {}, _lostRooms = {}, _lostOwners = {};
+
+  /// Lần tải mới nhất đã áp dụng: toàn bộ / từng phòng.
+  int _allAt = 0;
+  final Map<String, int> _roomAt = {};
+  final Set<String> _verifying = {};
+  Timer? _expiry;
+  static const _maxMarks = 256;
 
   DateTime now() => _clock();
 
   /// Phiên còn hạn (theo đồng hồ máy chủ suy ra) — hết hạn mà chưa nhận sự kiện (offline) cũng không hiện.
+  /// Phòng 1-1: thêm phiên "bạn bè chọn riêng" của người kia (không gồm phiên họ chia sẻ vào phòng khác) — như máy chủ.
   List<LiveShare> visible({String? conversationId}) => [
     for (final s in _byId.values)
-      if ((conversationId == null || s.conversationId == conversationId || _directOwners[conversationId]?.contains(s.ownerId) == true) &&
-          liveViewerStatus(s, _clock()).state != LiveViewerState.ended)
-        s,
+      if ((conversationId == null || _inRoom(s, conversationId)) && !_expired(s)) s,
   ];
 
   final Map<String, Set<String>> _directOwners = {};
+
+  bool _inRoom(LiveShare s, String room) => s.conversationId == room || (s.conversationId == null && (_directOwners[room]?.contains(s.ownerId) ?? false));
+  bool _expired(LiveShare s) => liveViewerStatus(s, _clock()).state == LiveViewerState.ended;
 
   LiveShare? get(String id) => _byId[id];
 
   @override
   void dispose() {
+    _disposed = true;
     _session.removeListener(_onSession);
     _realtime.removeListener(_onRealtime);
     _sub?.cancel();
+    _expiry?.cancel();
     super.dispose();
   }
 
@@ -804,6 +1276,7 @@ class LiveSharesStore extends ChangeNotifier {
     final u = _session.isLoggedIn ? _session.userId : null;
     if (u != _user) {
       _user = u;
+      _ended.clear();
       clear();
     }
   }
@@ -816,63 +1289,178 @@ class LiveSharesStore extends ChangeNotifier {
   }
 
   void clear() {
-    generation++;
+    generation++; // mọi phản hồi / xác nhận đang chờ của lượt trước bị bỏ
     _byId.clear();
     _directOwners.clear();
+    for (final m in [_seen, _lost, _lostRooms, _lostOwners, _roomAt]) {
+      m.clear();
+    }
+    _verifying.clear();
+    _allAt = 0;
+    _changed();
+  }
+
+  void _changed() {
+    if (_disposed) return;
+    _seen.removeWhere((id, _) => !_byId.containsKey(id));
+    // Hết hạn phải tự biến mất (kể cả số đếm) khi mất SignalR: hẹn đúng phiên hết hạn sớm nhất.
+    _expiry?.cancel();
+    _expiry = null;
+    if (_byId.isNotEmpty) {
+      final t = _clock();
+      final left = _byId.values.map((s) => s.expiresLocal().difference(t)).reduce((a, b) => a < b ? a : b) + const Duration(milliseconds: 50);
+      const least = Duration(milliseconds: 100);
+      _expiry = Timer(left < least ? least : left, () {
+        final n = _byId.length;
+        _byId.removeWhere((_, s) => _expired(s));
+        _byId.length == n ? _armAgain() : _changed();
+      });
+    }
     notifyListeners();
   }
 
-  void _remove(bool Function(LiveShare s) test) {
-    final before = _byId.length;
-    _byId.removeWhere((_, s) => test(s));
-    if (_byId.length != before) notifyListeners();
+  /// Bộ hẹn giờ chạy sớm hơn giờ máy (giờ bị chỉnh lùi): thử lại sau 1 phút, không báo gì.
+  void _armAgain() => _expiry = Timer(const Duration(minutes: 1), _changed);
+
+  static void _mark(Map<String, int> m, String id, int seq) {
+    m.remove(id);
+    m[id] = seq;
+    if (m.length > _maxMarks) m.remove(m.keys.first);
+  }
+
+  /// Bỏ các phiên khớp [test]; trả về mã đã bỏ.
+  List<String> _remove(bool Function(LiveShare s) test) {
+    final ids = [
+      for (final s in _byId.values)
+        if (test(s)) s.id,
+    ];
+    ids.forEach(_byId.remove);
+    if (ids.isNotEmpty) _changed();
+    return ids;
+  }
+
+  /// [inc] không cũ hơn [cur]? Trong một phiên, điểm chỉ tiến; cùng một điểm thì chỉ có thể chuyển sang (hoặc đổi lý do) tạm dừng —
+  /// muốn hết tạm dừng phải có điểm mới. Vì vậy không cần tin thứ tự gói đến.
+  static bool _newer(LiveShare inc, LiveShare cur) {
+    final a = inc.pointAt, b = cur.pointAt;
+    if (a != b) return b == null || (a != null && a.isAfter(b));
+    final p = inc.pausedAt, q = cur.pausedAt;
+    return q == null || (p != null && !p.isBefore(q));
+  }
+
+  /// Phiên thuộc diện vừa mất quyền: chưa xác nhận lại thì không hiện.
+  bool _doubtful(LiveShare s) =>
+      !_byId.containsKey(s.id) && (_lost.containsKey(s.id) || _lostRooms.containsKey(s.conversationId) || _lostOwners.containsKey(s.ownerId));
+
+  /// Mất quyền SAU thời điểm [at]?
+  bool _lostSince(LiveShare s, int at) => (_lost[s.id] ?? 0) > at || (_lostRooms[s.conversationId] ?? 0) > at || (_lostOwners[s.ownerId] ?? 0) > at;
+
+  bool _put(LiveShare s, int at) {
+    if (_ended.contains(s.id) || _expired(s) || _lostSince(s, at)) return false;
+    _lost.remove(s.id);
+    final cur = _byId[s.id];
+    if ((_seen[s.id] ?? 0) < at) _seen[s.id] = at;
+    if (cur != null && !_newer(s, cur)) return false;
+    _byId[s.id] = s;
+    return true;
   }
 
   @visibleForTesting
   void onEvent(RtEvent e) {
+    if (_user == null) return;
     switch (e.method) {
       case 'LiveShareUpdated':
         final s = LiveShare.tryParse(e.data, receivedAt: _clock());
-        if (s == null) return;
-        final cur = _byId[s.id];
-        // Bỏ bản cũ hơn bản đang có (gói realtime đến trễ)
-        if (cur != null && (cur.pointAt?.isAfter(s.pointAt ?? DateTime.utc(2000)) ?? false)) return;
-        _byId[s.id] = s;
-        notifyListeners();
+        if (s == null || _ended.contains(s.id)) return;
+        if (_doubtful(s)) {
+          unawaited(_verify(s.id));
+        } else if (_put(s, ++_seq)) {
+          _changed();
+        }
       case 'LiveShareEnded':
         final id = e.data['id'];
+        if (id is! String) return;
+        if (e.data['reason'] == null) {
+          _mark(_lost, id, ++_seq); // chỉ mình mất quyền; phiên có thể vẫn chạy với người khác
+        } else {
+          _ended.add(id);
+          if (_ended.length > _maxMarks) _ended.remove(_ended.first);
+        }
         _remove((s) => s.id == id);
       case 'ConversationRemoved':
         final cid = e.data['conversationId'];
-        _remove((s) => s.conversationId == cid);
+        if (cid is! String) return;
+        _mark(_lostRooms, cid, ++_seq);
         _directOwners.remove(cid);
+        _remove((s) => s.conversationId == cid);
       case 'RelationshipChanged':
         final uid = e.data['userId'];
-        _remove((s) => s.ownerId == uid);
+        if (uid is! String) return;
+        _mark(_lostOwners, uid, ++_seq);
+        // Sự kiện không nói quan hệ đổi thế nào: ẩn ngay, phiên nào còn quyền (vd. trong nhóm chung) thì máy chủ xác nhận và hiện lại.
+        for (final id in _remove((s) => s.ownerId == uid)) {
+          unawaited(_verify(id));
+        }
     }
+  }
+
+  /// Hỏi lại máy chủ (kiểm quyền + hạn) trước khi hiện lại một phiên từng mất quyền.
+  Future<void> _verify(String id) async {
+    if (!_verifying.add(id)) return;
+    final gen = generation, at = ++_seq, sent = _clock();
+    try {
+      final s = LiveShare.tryParse(await _api.get<dynamic>('/live-shares/$id'), receivedAt: sent);
+      if (gen == generation && !_disposed && s != null && _put(s, at)) _changed();
+    } catch (_) {
+      // 404 = không còn quyền / đã dừng; lỗi mạng: giữ ẩn, gói sau sẽ hỏi lại.
+    } finally {
+      if (gen == generation) _verifying.remove(id);
+    }
+  }
+
+  /// Lần tải mới nhất đã áp dụng có phạm vi gồm [s].
+  int _loadedAt(LiveShare s) {
+    var at = _allAt;
+    for (final e in _roomAt.entries) {
+      if (e.value > at && _inRoom(s, e.key)) at = e.value;
+    }
+    return at;
   }
 
   /// Tải lại (mở phòng / bản đồ / sau khi kết nối lại). [conversationId] → chỉ phòng đó (403 → bỏ mọi phiên của phòng).
   Future<List<LiveShare>> load({String? conversationId, Set<String> directOwners = const {}}) async {
-    final gen = generation;
+    final gen = generation, at = ++_seq, sent = _clock();
     final List<dynamic> r;
     try {
       r = await _api.get<List<dynamic>>('/live-shares/visible', query: {'conversationId': ?conversationId});
     } on ApiException catch (e) {
-      if (e.status == 403 && conversationId != null) _remove((s) => s.conversationId == conversationId);
+      if (gen == generation && !_disposed && e.status == 403 && conversationId != null && at > (_roomAt[conversationId] ?? 0)) {
+        _roomAt[conversationId] = at;
+        _mark(_lostRooms, conversationId, at);
+        _remove((s) => s.conversationId == conversationId);
+      }
       rethrow;
     }
-    final at = _clock();
-    final list = [for (final x in r) LiveShare((x as Map).cast<String, dynamic>(), receivedAt: at)];
-    if (gen != generation) return list;
-    final ids = list.map((s) => s.id).toSet();
-    // Phiên không còn trong phản hồi (mất quyền / đã dừng) → bỏ
-    _byId.removeWhere((id, s) => !ids.contains(id) && (conversationId == null || s.conversationId == conversationId));
-    if (conversationId != null && directOwners.isNotEmpty) _directOwners[conversationId] = directOwners;
-    for (final s in list) {
-      _byId[s.id] = s;
+    if (gen != generation || _disposed) return const []; // tài khoản / kết nối trước
+    if (conversationId != null) {
+      if (at < (_roomAt[conversationId] ?? 0)) return visible(conversationId: conversationId); // đã có lần tải mới hơn của phòng này
+      if (directOwners.isNotEmpty) _directOwners[conversationId] = directOwners;
+      if ((_lostRooms[conversationId] ?? at) < at) _lostRooms.remove(conversationId); // máy chủ vừa xác nhận còn ở phòng
     }
-    notifyListeners();
-    return list;
+    final list = [for (final x in r) ?LiveShare.tryParse(x, receivedAt: sent)];
+    final ids = {for (final s in list) s.id};
+    // Phiên trong phạm vi mà phản hồi không có (mất quyền / đã dừng) → bỏ, trừ khi có tin mới hơn lần tải này.
+    _byId.removeWhere((id, s) => !ids.contains(id) && (conversationId == null || _inRoom(s, conversationId)) && (_seen[id] ?? 0) < at && _loadedAt(s) < at);
+    for (final s in list) {
+      if (!_byId.containsKey(s.id) && _loadedAt(s) > at) continue; // lần tải mới hơn đã không còn phiên này
+      _put(s, at);
+    }
+    if (conversationId == null) {
+      if (at > _allAt) _allAt = at;
+    } else {
+      _roomAt[conversationId] = at;
+    }
+    _changed();
+    return visible(conversationId: conversationId);
   }
 }

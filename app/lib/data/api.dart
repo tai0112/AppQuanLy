@@ -205,7 +205,8 @@ class ApiClient {
   Future<T> get<T>(String path, {Map<String, dynamic>? query, CancelToken? cancelToken}) =>
       _call<T>(() => _dio.get('/api/v1$path', queryParameters: query, cancelToken: cancelToken));
   Future<T> post<T>(String path, [Object? body]) => _call<T>(() => _dio.post('/api/v1$path', data: body ?? {}));
-  Future<T> put<T>(String path, [Object? body]) => _call<T>(() => _dio.put('/api/v1$path', data: body ?? {}));
+  Future<T> put<T>(String path, [Object? body, CancelToken? cancelToken]) =>
+      _call<T>(() => _dio.put('/api/v1$path', data: body ?? {}, cancelToken: cancelToken));
   Future<T> patch<T>(String path, [Object? body]) => _call<T>(() => _dio.patch('/api/v1$path', data: body ?? {}));
   Future<T> delete<T>(String path) => _call<T>(() => _dio.delete('/api/v1$path'));
 

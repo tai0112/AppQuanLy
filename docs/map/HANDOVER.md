@@ -498,7 +498,8 @@ Theo "Triển khai V6 có chạy nền" + plan §7. Nhánh `feature/map-v6` (t�
 - **Android:** geolocator `AndroidSettings.foregroundNotificationConfig` → foreground service **loại location** (service đã khai báo trong manifest của plugin `geolocator_android`), thông báo cố định "LinTin đang chia sẻ vị trí · Đến HH:mm · mở LinTin để dừng" (kênh "Chia sẻ vị trí trực tiếp"). Thêm `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_LOCATION`. **Không** xin `ACCESS_BACKGROUND_LOCATION`: service khởi động khi app đang mở nên quyền "khi dùng ứng dụng" là đủ (Android 10+). Không bật nền → thoát app = ngừng lấy vị trí + báo `pause` (người nhận thấy "Tạm dừng (đã thoát ứng dụng)").
 - **iOS:** `UIBackgroundModes` thêm `location`; `AppleSettings.allowBackgroundLocationUpdates` / `showBackgroundLocationIndicator` **chỉ bật trong phiên có công tắc** (ngoài ra đặt `false` rõ ràng vì mặc định plugin là `true`). Chỉ xin quyền "Khi dùng ứng dụng". Đã viết lại `NSLocationWhenInUseUsageDescription` và `NSLocationAlwaysAndWhenInUseUsageDescription` (câu cũ "không theo dõi vị trí chạy nền" không còn đúng).
 - **Pin:** lọc 50 m (gần đúng 500 m), tối thiểu 15 giây (gần đúng 60 giây), gần đúng dùng độ chính xác thấp; giữ nhịp 2 phút / lần khi đứng yên; chỉ gửi điểm mới nhất.
-- **Hạ cấp:** GPS tắt / mất quyền → báo `pause` (lý do), thanh trạng thái nói rõ, tự tiếp tục khi bật lại; hệ thống chặn service (lỗi luồng khi đang chạy nền) → hạ về chỉ cập nhật khi mở app ("Không chạy nền được…").
+- **Chế độ thực tế** = người dùng bật **và** nền tảng hỗ trợ **và** `LiveShare:BackgroundAllowed` lúc bắt đầu **và** `background` máy chủ trả về **và** luồng nền đã mở được lúc app đang hiện. Thiếu một điều → chỉ chạy khi mở app, thanh trạng thái ghi "Không chạy nền được…". Tắt `BackgroundAllowed` chỉ áp dụng cho phiên MỚI; phiên nền đang chạy vẫn tiếp tục tới khi dừng / hết hạn (muốn dừng hết: `Enabled=false`).
+- **Hạ cấp:** GPS tắt / mất quyền → báo `pause` (lý do), thanh trạng thái nói rõ, tự tiếp tục khi bật lại (nhịp tự động **không** mở hộp xin quyền); hệ thống chặn service (lỗi luồng khi đang chạy nền) → hạ về chỉ cập nhật khi mở app; đang ở nền thì ngừng hẳn + `pause`, mở lại không tự bật nền.
 - **Hết hạn:** đồng hồ máy (đã bù lệch theo `serverNow`) dừng luồng / service đúng hạn, độc lập với máy chủ.
 
 ### 14.6. Kiểm thử V6
@@ -507,6 +508,7 @@ Theo "Triển khai V6 có chạy nền" + plan §7. Nhánh `feature/map-v6` (t�
 |---|---|
 | Bắt đầu / kiểm tra / idempotent / người nhận / push; chỉ điểm mới nhất, stale, out-of-order, gần đúng; ranh giới 15/60/480 không cần worker; hết hạn khi offline → kết nối lại 410, worker báo + dọn; Dừng offline gửi muộn, không backlog; chặn + thu hồi 3 tài khoản; rời / bị xoá / đổi vai trò; bạn bè: huỷ kết bạn, chặn, phòng 1-1; đăng xuất / xoá tài khoản; kill switch, cờ nền, tạm dừng; không toạ độ trong push / log | `server/tests/LHT.Tests/MapV6LiveShareTests.cs` (13, đồng hồ giả) |
 | Thiết lập geolocator theo công tắc (Android / iOS / web), nhãn, trạng thái người nhận + lệch đồng hồ, GPS tắt / từ chối quyền, điểm cũ, hết hạn 15/60/480 (service dừng), mất mạng + Dừng + kết nối lại (không gửi bù), mở lại app, 410 / `LiveShareEnded` / kết nối lại, vòng đời app, hạ cấp nền, đăng xuất; kho người nhận; lớp tuỳ chọn | `app/test/map_v6_live_test.dart` (24) |
+| Thứ tự bất đồng bộ T01–T12 (14.12) | `app/test/map_v6_sync_test.dart` (54), `map_v6_cancel_test.dart` (2) |
 | Bảng bắt đầu, thanh người chia sẻ, Dừng offline, GPS tắt, dải người nhận "Cập nhật lần cuối" / "Tạm dừng"; 320 dp + chữ 200% + nền tối + giảm chuyển động | `app/test/map_v6_ui_test.dart` (4), `map_v2a_ui_test.dart` (lớp Lịch trình), `map_v5_ui_test.dart` U06 (bảng chia sẻ có mục mới) |
 
 ### 14.7. Lớp tuỳ chọn (plan §7): đã làm và còn thiếu
@@ -519,7 +521,7 @@ Theo "Triển khai V6 có chạy nền" + plan §7. Nhánh `feature/map-v6` (t�
 ### 14.8. Hồ sơ cửa hàng (chủ dự án)
 
 1. **Google Play:** khai báo quyền foreground service loại **location** (Play Console → App content → Foreground service permissions): mô tả "chia sẻ vị trí trực tiếp do người dùng bắt đầu, có thời hạn, thông báo cố định" + **video demo** (bắt đầu phiên bật công tắc → thoát app → thông báo → Dừng). Cập nhật **Data safety**: vị trí chính xác + gần đúng, thu thập, chia sẻ với người dùng khác do người dùng chọn, không bắt buộc, mã hoá khi truyền, xoá được.
-2. **App Store:** Review notes cho background location: tài khoản demo + bước bật "Tiếp tục cập nhật khi thoát app", chỉ báo xanh, thời hạn tối đa 8 giờ, nút Dừng; kiểm câu Info.plist (14.5). App Privacy: Location (Precise + Coarse) — "App Functionality", liên kết danh tính, không tracking.
+2. **App Store:** Review notes cho background location: tài khoản demo + bước bật "Tiếp tục cập nhật khi thoát app", chỉ báo xanh, thời hạn tối đa 8 giờ, nút Dừng; kiểm câu Info.plist (14.5). App Privacy: Location (Precise + Coarse) — "App Functionality", **cả hai đều "Linked to the user"**, không tracking (khớp `PrivacyInfo.xcprivacy`; trước đây Coarse khai không gắn danh tính vì chỉ có thời tiết).
 3. **Chính sách quyền riêng tư:** `legal.json` mục 4 đã thêm đoạn chia sẻ vị trí trực tiếp / chạy nền (ngày cập nhật 24/12/2026); đồng bộ bản web nếu có.
 
 ### 14.9. Thử trên máy thật (chưa làm được ở đây)
@@ -539,6 +541,50 @@ Theo "Triển khai V6 có chạy nền" + plan §7. Nhánh `feature/map-v6` (t�
 
 ### 14.11. Quay lui V6
 
-- **Tắt nhanh không deploy app:** `LiveShare:Enabled=false` (dừng mọi phiên ở lần quét kế tiếp, API từ chối bắt đầu / gửi điểm — app dừng khi nhận 410) và/hoặc `LiveShare:BackgroundAllowed=false` (phiên mới chỉ chạy khi mở app). Cấu hình nóng (`IOptionsMonitor`).
+- **Tắt nhanh không deploy app:** `LiveShare:Enabled=false`: ngay lập tức `visible` / `mine` trả rỗng, bắt đầu → 403, gửi điểm / tạm dừng → 410 (app dừng) và phiên đó được kết thúc; phiên không gửi gì thì worker kết thúc ở lượt quét kế tiếp (mặc định 30 giây, tối đa 500 phiên / lượt), xoá toạ độ, gửi `LiveShareEnded`. Đừng bật lại trước khi quét xong: phiên chưa bị kết thúc sẽ chạy tiếp. Kiểm: `SELECT COUNT(*) FROM ChiaSeViTri WHERE DungLuc IS NULL` = 0 và/hoặc `LiveShare:BackgroundAllowed=false` (phiên mới chỉ chạy khi mở app). Cấu hình nóng (`IOptionsMonitor`).
 - **App:** revert các commit Flutter của `feature/map-v6` (gồm manifest / Info.plist / legal.json), build lại. Không có dữ liệu Hive cần dọn ngoài 2 khoá meta `live.*`.
 - **API / CSDL:** để nguyên 2 bảng được. Buộc gỡ: deploy API bản trước rồi `dotnet ef database update ChiaSeDiaDiem` (Down xoá `ChiaSeViTri`, `NguoiNhanChiaSeViTri`).
+
+### 14.12. Sửa lỗi thứ tự bất đồng bộ của V6 (24/12/2026, nhánh `fix/map-v6-live`)
+
+Theo "LinTin Map V6 — Sửa chia sẻ vị trí trực tiếp" (V6-01…V6-09). Không đổi hợp đồng API, không migration mới.
+
+**Mô hình ở app (`data/map/live_share.dart`)**
+
+- `_LiveRun` = một phiên (bộ đếm, khoá gửi, điểm chờ, bộ hẹn giờ, `CancelToken` nằm trong phiên). `_lease` = một lượt thu GPS, đổi mỗi lần mở / đóng luồng. Sau mỗi `await`, trong callback, `catch`, `finally` phải qua `_alive(run)` / `_holds(run, lease)`. Thêm tác vụ mới thì giữ đúng quy tắc này.
+- `_LiveIntent` = một lần bấm "Bắt đầu". Mã phiên giữ nguyên khi gửi lại cùng nội dung; đổi nội dung / đóng bảng → dừng mã cũ trước. Mã được ghi vào `live.pendingStop.v1.<uid>` TRƯỚC khi gửi, nên app bị tắt giữa chừng vẫn dừng được ở lần mở sau. Khoá này nay có thể chứa nhiều mã, cách nhau bằng dấu phẩy.
+- `_PendingStop`: một yêu cầu đang chạy / mã, giãn cách 10 → 60 giây, theo `Retry-After`, thôi gửi khi phiên chắc chắn đã hết hạn. Mã chưa xác nhận của chủ cũ chỉ gửi khi chính họ đăng nhập lại.
+- PUT điểm và `pause` chạy tuần tự: điểm mới chờ `pause` đang bay xong (máy chủ không có thứ tự giữa hai lệnh; test `P02`). PUT đang bay bị huỷ khi Dừng / về Home để interceptor 401 không gửi lại toạ độ. Gói đã rời máy thì không rút lại được.
+- `LiveSharesStore`: mỗi lần tải / thay đổi có số thứ tự; phiên đã kết thúc được nhớ (tối đa 256 mã); mất quyền (rời phòng, chặn) chỉ hiện lại sau khi `GET /live-shares/{id}` xác nhận. So bản mới / cũ bằng `pointAt`, rồi `pausedAt` (muốn hết "Tạm dừng" phải có điểm mới). Bộ hẹn giờ tự bỏ phiên hết hạn khi không có SignalR.
+
+**Máy chủ:** `LiveShareService.StartAsync` — hai yêu cầu cùng `Id` chạy song song: yêu cầu sau coi phiên vừa tạo là "phiên cũ", dừng nó rồi lỗi 500. Nay loại chính `Id` đó khỏi danh sách bị thay (test `S02`).
+
+**Kiểm thử** — `app/test/map_v6_sync_test.dart` (54 ca, API / GPS / đồng hồ / SignalR giả, `Completer`), `app/test/map_v6_cancel_test.dart` (2 ca, HTTP loopback), `MapV6LiveShareTests.cs` +`S02`, `P02`. "Trước" = cùng bộ test trên `lib` của `efb0a56`, chạy riêng từng ca.
+
+| Ca | Trước (hỏng / tổng) | Sau |
+|---|---|---|
+| T01 GPS của A không tới B | 3 / 3 | đạt |
+| T02 phản hồi HTTP của A không dừng B | 5 / 5 | đạt |
+| T03 phiên đã kết thúc không hiện lại (gồm 1 ca bản đồ) | 6 / 6 | đạt |
+| T04 thứ tự tải / sự kiện | 4 / 4 | đạt |
+| T05 Home khi không bật nền | 4 / 4 | đạt |
+| T06 chế độ nền thực tế | 4 / 4 | đạt |
+| T07 `accepted` | 1 / 1 | đạt |
+| T08 một ý định = một phiên (gồm 1 ca giao diện) | 8 / 8 | đạt |
+| T09 giới hạn công việc | 5 / 5 | đạt |
+| T10 dừng offline, đổi tài khoản (gồm 1 ca giao diện) | 2 / 3 | đạt |
+| T11 hết hạn theo giờ máy chủ | 2 / 8 | đạt |
+| T12 phạm vi phòng / bạn bè | 2 / 3 | đạt |
+
+Toàn bộ: Flutter 1890 đạt, 6 bỏ qua, 10 hỏng — đúng 10 ca này cũng hỏng trên `efb0a56` (savings_goals_ui, v5_chat_messages M01, weather WW06, notify_navigation, lunar_prefs_reactive ×2, ui_4_screens ×3, midnight_route_audit). Máy chủ 558 / 558. `flutter analyze` 83 mục, không lỗi, không mục nào ở tệp đã sửa. Ca `UI04` cũ được sửa dữ liệu: hết "Tạm dừng" phải kèm điểm mới hơn, như máy chủ thật.
+
+**Chưa kiểm được ở đây:** build iOS (không có macOS / `xcodebuild`), Android / iPhone thật (không có thiết bị, `adb`).
+
+**Triển khai:** build lại API và app; không migration mới. API trước, app sau; app mới chạy được với API cũ (thiếu bản vá hai yêu cầu cùng mã). Quay lui: 14.11, hoặc đưa lại từng thành phần bản trước — không đụng CSDL.
+
+**Giới hạn còn lại**
+
+1. Android: nếu hệ thống ném lỗi ngay khi khởi động foreground service, `EventChannel` chỉ ghi lỗi chứ không đẩy vào luồng → app không biết để hạ chế độ (nhìn qua mã plugin `geolocator_android` 4.6.2, chưa tái hiện). Phải thử trên máy thật.
+2. Đăng xuất khi mất mạng: máy ngừng lấy vị trí ngay, nhưng điểm cuối còn trên máy chủ tới khi chủ đăng nhập lại (app gửi `stop`) hoặc phiên hết hạn.
+3. Hai máy cùng một tài khoản bắt đầu hai phiên KHÁC mã đúng cùng lúc: cả hai có thể cùng chạy (không có ràng buộc duy nhất; nhìn qua mã, chưa tái hiện).
+4. Gói đã rời máy trước lúc bấm Dừng vẫn có thể tới máy chủ trước lệnh dừng.
