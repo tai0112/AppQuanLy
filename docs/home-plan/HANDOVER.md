@@ -19,7 +19,7 @@ Làm trên nền `153a83a`, chưa push. Chỉ sửa app Flutter: không đổi m
 **Dự báo** = số dư các ví + thu có lịch − chi có lịch − nợ phải trả còn lại đến hạn − góp hũ − chi linh hoạt ước tính.
 
 - Tính từ hôm nay đến hết ngày đích. Mỗi điểm là số dư cuối đúng ngày ghi trên nhãn.
-- Chi linh hoạt là trung vị chi mỗi ngày, tối đa 90 ngày gần nhất. Hôm nay chỉ trừ `max(0, mức thường ngày − đã chi)`. Dưới 30 ngày lịch sử thì chỉ tính khoản có lịch; từ 60 ngày có thêm dải thấp và cao.
+- Chi linh hoạt là trung vị chi mỗi ngày, tối đa 90 ngày gần nhất, tính từ ngày **mọi ví đã chọn** đều có giao dịch. Hôm nay chỉ trừ `max(0, mức thường ngày − đã chi)`. Dưới 30 ngày lịch sử, có ví chưa có giao dịch nào, hoặc lịch sử thiếu tỷ giá thì chỉ tính khoản có lịch; từ 60 ngày có thêm dải thấp và cao (mục 10).
 - Mức muốn giữ lại không trừ khỏi dự báo.
 
 **Mức chi hôm nay**: F = B − P − R; L = làm tròn xuống (F + X) / D; còn chi = `max(0, min(F, L − X))`.
@@ -36,7 +36,7 @@ Hai màn này dùng chung `ForecastEngine` nên số có thể khác bản trư�
 
 1. Ngày trên biểu đồ và cảnh báo âm lùi một ngày, đúng ngày phát sinh. Trước đây khoản ngày 27 hiện ở nhãn 28.
 2. Chi đã ghi hôm nay không bị trừ thêm cả một ngày chi thường lệ.
-3. Nợ phải trả quá hạn và kỳ định kỳ chưa ghi được tính một lần vào hôm nay. Trước đây bị bỏ qua.
+3. Nợ phải trả quá hạn và kỳ chi định kỳ chưa ghi được tính một lần vào hôm nay. Trước đây bị bỏ qua. Khoản thu định kỳ quá hạn chỉ được nhắc, không cộng (mục 10).
 4. Hũ có kế hoạch góp tháng: tính thêm phần tháng này chưa góp, và không vượt số còn thiếu của mục tiêu.
 5. Ví và giả định theo "Mốc, ví và mức giữ lại". Mô phỏng mở từ Tổng quan nhận cùng mốc.
 6. Khi ẩn tiền, biểu đồ dự báo không vẽ nữa.
@@ -120,3 +120,52 @@ Trên mã cũ, dữ liệu BIDV của kế hoạch cho ra 800.000 ₫ ngày 25/1
 **Thử trên điện thoại:** tạo dữ liệu BIDV như trên và so ba nơi: thẻ cảnh báo, Sắp tới, Mức chi. Đổi Hôm nay / 7 / 14 / 30 ngày với một khoản USD chưa có tỷ giá, rồi thêm tỷ giá. Làm lại khi bật ẩn tiền. **Chưa chạy trên Galaxy A11 hay iPhone.**
 
 **Tắt hoặc quay lại:** tắt "Cảnh báo thiếu tiền" hoặc "Khoản sắp tới" trong cấu hình trang chủ; hoặc revert thay đổi này. Dữ liệu lưu không đổi. **Tệp sửa:** `app/lib/data/home_plan.dart`, `app/lib/features/home_plan.dart` và hai tệp test cùng tên.
+
+## 10. Sửa trước TestFlight: TQ-03 đến TQ-06, 24/12/2026
+
+Làm trên nền `cce86a8`. **Chưa thử trên điện thoại.** Không đổi máy chủ, dữ liệu đã lưu hay số phiên bản. Phần Nhập nhanh và giọng nói cùng đợt nằm ở `docs/quick-entry/HANDOVER.md` mục 10.
+
+| Mã | Nguyên nhân | Cách sửa |
+|---|---|---|
+| TQ-03 | Khoản định kỳ quá hạn bị coi là "cần xác nhận", nên biến mất khi tắt công tắc đó | Quá hạn và chưa xác nhận là hai trạng thái riêng. Khoản chi quá hạn luôn tính một lần vào hôm nay. Khoản thu quá hạn chưa nhận không được cộng |
+| TQ-04 | Tuổi lịch sử lấy theo giao dịch cũ nhất của cả sổ, nên ví mới bị bù nhiều ngày chi 0 | Dùng khoảng ngày mà mọi ví đã chọn đều có dữ liệu, tối đa 90 ngày |
+| TQ-05 | Khoản chi không quy đổi được bị bỏ qua, ngày đó thành ngày chi 0 | Còn khoản thiếu tỷ giá trong lịch sử thì không ước tính chi thường ngày. Số dư và khoản có lịch vẫn tính |
+| TQ-06 | Ghi nhận mã tiền thiếu tỷ giá trước khi lọc khoản | Lọc trước, quy đổi sau. Khoản bị loại không gây cảnh báo |
+
+### 10.1 Người dùng thấy gì khác
+
+- Khoản quá hạn ghi "chưa ghi". Khoản thu quá hạn ghi "chưa nhận, không tính vào dự báo".
+- Thiếu tỷ giá trong lịch sử: hiện "Chưa ước tính chi thường ngày do thiếu tỷ giá USD (1 khoản, 1 ngày)" và nút **Bổ sung tỷ giá**. Thêm tỷ giá là tính lại ngay.
+- **Chọn một ví chưa từng có giao dịch** thì phần chi thường ngày tắt cho cả nhóm ví và nêu tên ví đó. Bỏ ví đó khỏi "Mốc, ví và mức giữ lại" là có ước tính trở lại.
+- Chi tiết theo ví: ví có khoản thiếu tỷ giá thì nói rõ chưa biết đủ hay thiếu.
+- Thống kê và Mô phỏng dùng cùng bộ tính nên thay đổi theo.
+
+### 10.2 Kết quả kiểm tra (Flutter 3.50.1, Linux)
+
+"Trước" là mã `cce86a8` chạy cùng ngày trên bản sao riêng.
+
+| Kiểm tra | Mã cũ | Sau khi sửa |
+|---|---|---|
+| `home_plan_forecast_test` (mới, 27 ca) | 19 hỏng | 27 đạt |
+| Hai ca giao diện mới trong `home_plan_ui_test` | 2 hỏng | 2 đạt |
+| `home_plan_test` và `home_plan_ui_test` | Không chạy riêng | 73 đạt |
+| `flutter test` cả bộ, chia ba phần | 2.308 đạt, 6 bỏ qua, 0 hỏng | 2.372 đạt, 6 bỏ qua, 0 hỏng |
+
+Ví dụ của kế hoạch: ví 5.000.000 ₫, tiền nhà quá hạn 3.000.000 ₫. Dự báo là 2.000.000 ₫ dù bật hay tắt "cần xác nhận"; trả xong số dư còn 2.000.000 ₫ và không bị trừ lần nữa. TQ-01 và TQ-02 vẫn đạt trong bộ test.
+
+### 10.3 Thử trên điện thoại
+
+| Ca thử | Galaxy A11 | iPhone |
+|---|---|---|
+| BIDV thiếu 100.000 ₫ ngày 25/12 và 800.000 ₫ ngày 28/12, đúng ở ba nơi | Chưa chạy | Chưa chạy |
+| Tiền nhà quá hạn: bật, tắt "cần xác nhận" ra cùng một số; "Chạy ngay" xong không bị trừ lại | Chưa chạy | Chưa chạy |
+| Khoản thu quá hạn: có nhắc, không cộng | Chưa chạy | Chưa chạy |
+| Chi USD chưa có tỷ giá: có lời nhắc, bấm nút, thêm tỷ giá, ước tính hiện lại | Chưa chạy | Chưa chạy |
+| Ví cũ và ví mới 5 ngày: chọn riêng, chọn cả hai | Chưa chạy | Chưa chạy |
+| Bật ẩn tiền: các màn trên không lộ số | Chưa chạy | Chưa chạy |
+
+### 10.4 Quay lại
+
+Tắt khối tương ứng trong cấu hình trang chủ, hoặc revert riêng các tệp dưới đây. Không có dữ liệu nào phải chuyển đổi.
+
+**Tệp sửa:** `app/lib/data/report/report_planning.dart`, `data/home_plan.dart`, `data/logic.dart` (ngày có giao dịch đầu tiên của từng ví), `features/home_plan.dart`, `features/report/report_blocks.dart`, `features/report/report_pages.dart`, `app/test/home_plan_ui_test.dart`. **Tệp mới:** `app/test/home_plan_forecast_test.dart`.

@@ -116,7 +116,11 @@ class BalanceForecastRows extends StatelessWidget {
                 child: PlanChart(plan: p, historyDays: 14, height: compact ? 44 : 60, line: fg, faint: muted.withValues(alpha: 0.5)),
               ),
             ),
-          if (o.forecast && fc.dailyFlexible == null) Text('Chỉ tính khoản có lịch', style: small.copyWith(fontSize: 11.5)),
+          if (o.forecast && fc.dailyFlexible == null)
+            Text(
+              fc.flexibleIssue == FlexibleIssue.missingRate ? '${p.engine.flexibleNote(fc.history)} Chỉ tính khoản có lịch.' : 'Chỉ tính khoản có lịch',
+              style: small.copyWith(fontSize: 11.5),
+            ),
           if (p.customScope) Text('Trong ${p.accounts.length} ví đã chọn', style: small.copyWith(fontSize: 11.5)),
         ],
       );
@@ -332,7 +336,7 @@ class UpcomingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final (:items, :missing) = plan.dueWithin();
+    final (:items, :missing, waiting: _) = plan.dueWithin();
     final days = plan.config.upcomingDays;
     final small = TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant);
     // Ví thiếu là cảnh báo: chỉ nhắc khi khối cảnh báo đang bật và đang nói chuyện khác (âm tổng thì đã bao gồm)
@@ -414,7 +418,8 @@ class PlanItemTile extends StatelessWidget {
     final note = [
       if (i.overdue) 'Quá hạn từ ${Fmt.dateShort(i.dueDate!)}' else _dayLabel(plan, i.date),
       ?account,
-      if (i.needsConfirm) i.overdue ? 'chưa ghi' : 'cần xác nhận',
+      if (i.overdue && i.kind == ForecastItemKind.recurring) i.amount > 0 ? 'chưa nhận, không tính vào dự báo' : 'chưa ghi',
+      if (i.needsConfirm) 'cần xác nhận',
     ].join(' · ');
     return InkWell(
       onTap: onTap,
@@ -678,9 +683,14 @@ class _PlanForecastPageState extends ConsumerState<PlanForecastPage> {
                     'Chi linh hoạt ước tính',
                     fc.dailyFlexible == null ? 'Chưa tính' : _signed(p, flexible, hide),
                     note: fc.dailyFlexible == null
-                        ? 'Cần 30 ngày lịch sử, hiện có ${fc.historyDays}. Chỉ tính khoản có lịch.'
+                        ? '${p.engine.flexibleNote(fc.history)} Chỉ tính khoản có lịch.'
                         : '${_m(p, fc.dailyFlexible!, hide)} mỗi ngày; hôm nay đã chi ${_m(p, fc.spentToday, hide)}',
                   ),
+                  if (fc.flexibleIssue == FlexibleIssue.missingRate)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(onPressed: () => context.push('/currencies'), child: const Text('Bổ sung tỷ giá')),
+                    ),
                   const Divider(),
                   _Line('Dự kiến hết $until', _m(p, fc.endBalance, hide), bold: true),
                 ],
@@ -705,6 +715,7 @@ class _PlanForecastPageState extends ConsumerState<PlanForecastPage> {
                 'Mỗi mốc là số dư cuối ngày, theo tỷ giá hiện tại. Đây là ước tính, thu nhập chưa nhận có thể thay đổi.',
                 if (p.debtsWithoutDue > 0) '${p.debtsWithoutDue} khoản nợ phải trả chưa có hạn nên không nằm trong dự báo.',
                 if (!p.config.includeUnconfirmed) 'Đang bỏ qua các khoản cần xác nhận.',
+                if (fc.waiting.isNotEmpty) '${fc.waiting.length} khoản thu quá hạn chưa nhận nên không được cộng.',
               ].join(' '),
               style: small,
             ),
@@ -798,6 +809,8 @@ class PlanSpendPage extends StatelessWidget {
                   w.balance == null ? 'Thiếu tỷ giá' : _m(p, w.balance!, hide),
                   note: w.short
                       ? ['Có thể thiếu ${_shortText(p, w.first!, hide)}', if (w.deepens) 'Thiếu nhiều nhất ${_shortText(p, w.worst!, hide)}'].join('\n')
+                      : w.missing.isNotEmpty
+                      ? 'Có khoản dùng ${w.missing.join(', ')} chưa có tỷ giá nên chưa biết ví đủ hay thiếu'
                       : (w.outflow > 0
                             ? 'Đã gắn ${_m(p, w.outflow, hide)} phải trả đến ${Fmt.dateShort(p.horizon.until)}'
                             : 'Không có khoản phải trả nào gắn với ví này'),
@@ -866,7 +879,7 @@ class PlanUpcomingPage extends StatelessWidget {
   Widget build(BuildContext context) => _PlanScaffold(
     title: 'Khoản sắp tới',
     builder: (context, p, hide) {
-      final (:items, :missing) = p.dueWithin();
+      final (:items, :missing, :waiting) = p.dueWithin();
       final late = items.where((i) => i.overdue).toList();
       final byDay = <DateTime, List<ForecastItem>>{};
       for (final i in items.where((i) => !i.overdue)) {
@@ -890,7 +903,7 @@ class PlanUpcomingPage extends StatelessWidget {
               ),
           ],
         ),
-        if (items.isEmpty)
+        if (items.isEmpty && (waiting.isEmpty || missing.isNotEmpty))
           missing.isEmpty
               ? const EmptyState(
                   icon: Icons.event_available_rounded,
@@ -898,7 +911,10 @@ class PlanUpcomingPage extends StatelessWidget {
                   subtitle: 'Khoản định kỳ, công nợ đến hạn và góp hũ sẽ hiện ở đây.',
                 )
               : EmptyState(icon: Icons.currency_exchange_rounded, title: 'Chưa đủ dữ liệu', subtitle: _missingRate(missing, p.config.upcomingDays)),
-        if (late.isNotEmpty) ...[const SectionTitle('Quá hạn'), group(late)],
+        if (late.isNotEmpty || waiting.isNotEmpty) ...[
+          const SectionTitle('Quá hạn'),
+          group([...late, ...waiting]),
+        ],
         for (final e in byDay.entries) ...[SectionTitle(e.key == p.today ? 'Hôm nay' : Fmt.dayHeader(e.key)), group(e.value)],
         const SizedBox(height: 12),
         Text(

@@ -304,8 +304,7 @@ class _ScenarioPageState extends State<ScenarioPage> {
                           _apply();
                         },
                 ),
-                if (base.dailyFlexible == null)
-                  Text('Chưa đủ 30 ngày lịch sử để ước tính chi linh hoạt.', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                if (base.dailyFlexible == null) Text(fe.flexibleNote(base.history), style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Tính cả nợ phải thu đến hạn'),
@@ -327,7 +326,9 @@ class _ScenarioPageState extends State<ScenarioPage> {
                       dense: true,
                       value: !sc.excluded.contains(i.id),
                       title: Text(i.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${Fmt.dateShort(i.date)}${i.needsConfirm ? ' · cần xác nhận' : ''}'),
+                      subtitle: Text(
+                        '${Fmt.dateShort(i.date)}${i.overdue ? ' · quá hạn từ ${Fmt.dateShort(i.dueDate!)}' : ''}${i.needsConfirm ? ' · cần xác nhận' : ''}',
+                      ),
                       secondary: Text(
                         '${i.amount >= 0 ? '+' : '−'}${c.m(i.amount.abs())}',
                         style: TextStyle(fontWeight: FontWeight.w700, color: i.amount >= 0 ? AppColors.income : AppColors.expense),

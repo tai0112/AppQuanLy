@@ -122,7 +122,7 @@ void main() {
         GoRoute(path: '/plan/forecast', builder: (_, _) => const PlanForecastPage()),
         GoRoute(path: '/plan/spend', builder: (_, _) => const PlanSpendPage()),
         GoRoute(path: '/plan/upcoming', builder: (_, _) => const PlanUpcomingPage()),
-        for (final r in ['/recurring', '/accounts', '/debts/detail', '/jars/detail'])
+        for (final r in ['/recurring', '/accounts', '/debts/detail', '/jars/detail', '/currencies'])
           GoRoute(
             path: r,
             builder: (_, _) => Scaffold(body: Text('ROUTE $r')),
@@ -397,6 +397,64 @@ void main() {
     await settle(t);
     expect(texts().join('\n'), contains('Máy chủ'));
     expect(texts().join('\n'), isNot(contains('thiếu tỷ giá')));
+  });
+
+  testWidgets('Lịch sử thiếu tỷ giá (TQ-05): vẫn có dự báo từ khoản có lịch, nêu rõ phần chưa tính và mở được chỗ bổ sung', (t) async {
+    final a = seed();
+    store.put(E.currencies, {'code': 'USD', 'name': 'USD', 'symbol': r'$', 'decimals': 2});
+    store.put(E.transactions, {
+      'type': TxType.expense,
+      'amount': 3,
+      'currencyCode': 'USD',
+      'accountId': a,
+      'categoryName': 'Ăn uống',
+      'occurredAt': DateTime(2026, 12, 10, 12).toIso8601String(),
+    });
+    layout({'balance'}, card: four);
+    await show(t, app(const HomePage()));
+    expect(f0, findsOneWidget);
+    expect(texts().join('\n'), contains('Chỉ tính khoản có lịch'));
+    expect(texts().join('\n'), contains('USD'));
+    await shot(t, 'lich-su-thieu-ty-gia');
+
+    await t.pumpWidget(const SizedBox());
+    await show(t, app(const PlanForecastPage()));
+    expect(texts().join('\n'), contains('Chưa ước tính chi thường ngày do thiếu tỷ giá'));
+    expect(texts().join('\n'), isNot(contains('Cần 30 ngày')));
+    await shot(t, 'lich-su-thieu-ty-gia-chi-tiet');
+    await t.tap(find.text('Bổ sung tỷ giá'));
+    await settle(t);
+    expect(find.text('ROUTE /currencies'), findsOneWidget);
+
+    store.put(E.exchangeRates, {'fromCode': 'USD', 'toCode': 'VND', 'rate': 25000, 'effectiveDate': '2026-11-01'});
+    await settle(t); // vẽ xong thay đổi vừa ghi rồi mới gỡ khung
+    await t.pumpWidget(const SizedBox());
+    await show(t, app(const PlanForecastPage()));
+    expect(texts().join('\n'), isNot(contains('thiếu tỷ giá')));
+    expect(find.text('Bổ sung tỷ giá'), findsNothing);
+  });
+
+  testWidgets('Quá hạn (TQ-03): khoản chi ghi "chưa ghi" dù tắt khoản cần xác nhận; khoản thu nói rõ chưa cộng', (t) async {
+    final a = seed();
+    for (final (name, type) in [('Tiền mạng tháng trước', TxType.expense), ('Lương cũ', TxType.income)]) {
+      store.put(E.recurringRules, {
+        'name': name,
+        'rRule': 'FREQ=YEARLY',
+        'nextRunAt': DateTime(2026, 12, 20, 9).toIso8601String(),
+        'isActive': true,
+        'templateJson': jsonEncode({'type': type, 'amount': 300000, 'currencyCode': 'VND', 'accountId': a}),
+      });
+    }
+    PlanConfig.of(store).copyWith(includeUnconfirmed: false).save(store);
+    await show(t, app(const PlanUpcomingPage()));
+    expect(find.text('Quá hạn'), findsOneWidget);
+    String note(String name) => texts().firstWhere((s) => s.contains('Quá hạn từ') && s.contains(name));
+    expect(note('chưa ghi'), isNot(contains('cần xác nhận')));
+    expect(note('chưa nhận'), contains('không tính vào dự báo'));
+    await shot(t, 'qua-han');
+    await t.pumpWidget(const SizedBox());
+    await show(t, app(const PlanForecastPage()));
+    expect(texts().join('\n'), contains('1 khoản thu quá hạn chưa nhận nên không được cộng.'));
   });
 
   testWidgets('Tắt tất cả rồi mở lại từ Cài đặt', (t) async {

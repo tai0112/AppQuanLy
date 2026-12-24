@@ -168,6 +168,18 @@ class Finance {
     return list;
   });
 
+  /// Giao dịch đầu tiên của từng ví (ví trả hoặc ví nhận) theo ngày xảy ra — mốc bắt đầu có dữ liệu, không phải ngày tạo ví.
+  late final Map<String, DateTime> firstTxnAt = _m('firstTxnAt', [E.transactions], () {
+    final out = <String, DateTime>{};
+    for (final t in transactions) {
+      // mới → cũ: lần ghi sau cùng là giao dịch cũ nhất
+      for (final a in [t.accountId, t.toAccountId]) {
+        if (a != null) out[a] = at(t);
+      }
+    }
+    return out;
+  });
+
   /// Chỉ mục ảnh theo CẶP (loại chủ, id chủ) — dựng một lần mỗi khi bảng ảnh đổi, tra O(1) cho từng dòng.
   /// Cùng GUID ở loại khác (giao dịch / khoản nợ / lần thu trả) không bao giờ lẫn ảnh của nhau.
   late final Map<String, List<Attachment>> _photosByOwner = _m('photosByOwner', [E.attachments], () {

@@ -14,6 +14,9 @@ import 'report_engine.dart';
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 DateTime _addDays(DateTime d, int n) => DateTime(d.year, d.month, d.day + n);
+
+/// Số ngày dân sự từ [a] tới [b] (không lệch khi đổi giờ mùa hè).
+int _civilDays(DateTime a, DateTime b) => DateTime.utc(b.year, b.month, b.day).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
 double _clamp01(double x) => math.min(1, math.max(0, x));
 
 // ───────────────────────── FA03 / FA15 Dự báo & mô phỏng ─────────────────────────
@@ -42,10 +45,11 @@ class ForecastItem {
   final double amount;
   final String label;
 
-  /// Không chắc đã thực hiện hay chưa (không liên kết chắc chắn với sổ cái) → hiển thị "cần xác nhận".
+  /// Chưa rõ ví nào trả (nợ chưa gắn ví, kế hoạch góp hũ) → hiển thị "cần xác nhận" và theo công tắc của người dùng.
+  /// KHÔNG phải trạng thái quá hạn: khoản định kỳ đã có ví mà quá hạn vẫn là nghĩa vụ ([overdue]).
   final bool needsConfirm;
 
-  /// Hạn gốc khi khoản đã QUÁ HẠN mà vẫn chưa trả ([date] = hôm nay, chỉ tính một lần). null = chưa quá hạn.
+  /// Hạn gốc khi khoản đã QUÁ HẠN mà vẫn chưa ghi ([date] = hôm nay, chỉ tính một lần). null = chưa quá hạn.
   final DateTime? dueDate;
   bool get overdue => dueDate != null;
 
@@ -74,6 +78,39 @@ class ForecastAssumptions {
 
   /// Ví người dùng chọn để trả một khoản nợ / nạp một hũ (id nguồn → id ví). Chỉ là kế hoạch, không sửa khoản nợ hay hũ.
   final Map<String, String> payFrom;
+}
+
+/// Các khoản có lịch của một tập ví. [items] và [missing] luôn lấy từ CÙNG các khoản đủ điều kiện:
+/// khoản bị loại (ngoài phạm vi, đã ghi, đang tắt, đã góp đủ…) không góp mã tiền nào vào [missing].
+/// [waiting] = khoản định kỳ thu về đã quá hạn mà chưa nhận: chỉ để nhắc, không cộng vào số tiền nào.
+typedef ScheduledItems = ({List<ForecastItem> items, Set<String> missing, List<ForecastItem> waiting});
+
+/// Khoản chi linh hoạt trong cửa sổ lịch sử chưa quy đổi được (đã lọc ví, thời gian, loại chi).
+class HistoryGap {
+  const HistoryGap({required this.codes, required this.days, required this.count});
+  final Set<String> codes;
+
+  /// Các ngày có khoản chưa quy đổi được (nhiều khoản cùng ngày → một ngày).
+  final Set<DateTime> days;
+  final int count;
+}
+
+/// Lịch sử chi linh hoạt của một tập ví.
+class FlexibleHistory {
+  const FlexibleHistory({this.daily = const [], this.unstarted = const {}, this.gap});
+
+  /// Chi mỗi ngày trong khoảng quan sát chung (cũ → mới, gồm cả ngày thật sự không chi), không gồm hôm nay.
+  final List<double> daily;
+  int get days => daily.length;
+
+  /// Ví trong phạm vi chưa có giao dịch nào → chưa có khoảng quan sát chung.
+  final Set<String> unstarted;
+
+  /// Khác null = có khoản thiếu tỷ giá nên [daily] thấp hơn thực tế, không được dùng để ước tính.
+  final HistoryGap? gap;
+
+  static const minDays = 30, bandDays = 60, maxDays = 90;
+  bool get usable => days >= minDays && gap == null;
 }
 
 /// Số dư dự kiến lúc HẾT ngày [date] (điểm đầu = hết hôm nay, điểm cuối = hết ngày cuối của khoảng).
@@ -126,10 +163,11 @@ class Forecast {
     required this.items,
     required this.points,
     required this.dailyFlexible,
-    required this.historyDays,
+    required this.history,
     required this.missing,
     required this.assumptions,
     this.spentToday = 0,
+    this.waiting = const [],
   });
   final DateTime start;
 
@@ -141,11 +179,25 @@ class Forecast {
   final List<ForecastItem> items;
   final List<ForecastPoint> points;
 
-  /// Chi linh hoạt ước tính / ngày (trung vị); null = thiếu lịch sử (< 30 ngày) → chỉ có lịch đã biết.
-  final double? dailyFlexible;
-  final int historyDays;
+  /// Khoản thu định kỳ quá hạn chưa nhận: không nằm trong [items], không cộng vào đâu.
+  final List<ForecastItem> waiting;
 
-  /// Mã tiền thiếu tỷ giá (số dư / khoản dự kiến chưa quy đổi được) → dự báo không đầy đủ.
+  /// Chi linh hoạt ước tính / ngày (trung vị); null = chưa ước tính được ([flexibleIssue]) → chỉ có lịch đã biết.
+  final double? dailyFlexible;
+  final FlexibleHistory history;
+  int get historyDays => history.days;
+
+  /// Vì sao chưa ước tính chi linh hoạt; null = đã ước tính.
+  FlexibleIssue? get flexibleIssue => dailyFlexible != null
+      ? null
+      : history.unstarted.isNotEmpty
+      ? FlexibleIssue.unstarted
+      : history.days < FlexibleHistory.minDays
+      ? FlexibleIssue.short
+      : FlexibleIssue.missingRate;
+
+  /// Mã tiền thiếu tỷ giá của số dư, khoản dự kiến hoặc chi hôm nay → dự báo không đầy đủ. Thiếu tỷ giá trong LỊCH SỬ
+  /// không nằm ở đây ([history].gap): chỉ mất phần ước tính chi linh hoạt, số dư và khoản có lịch vẫn đúng.
   final Set<String> missing;
   final List<String> assumptions;
 
@@ -165,6 +217,8 @@ class Forecast {
   double get shortfall => points.isEmpty ? 0 : math.max(0, -points.map((p) => p.base).reduce(math.min));
 }
 
+enum FlexibleIssue { unstarted, short, missingRate }
+
 class ForecastEngine {
   ForecastEngine(this.f, {DateTime? asOf}) : asOf = asOf ?? DateTime.now();
   final Finance f;
@@ -181,15 +235,11 @@ class ForecastEngine {
 
   /// Các khoản đã có lịch ảnh hưởng tới tập ví [set] từ hôm nay tới TRƯỚC [end] (chưa sắp xếp).
   /// [linkedOnly] = chỉ khoản đã biết ví (dùng khi kiểm tra từng ví).
-  ({List<ForecastItem> items, Set<String> missing}) scheduled(
-    Set<String> set,
-    DateTime end, {
-    ForecastAssumptions assume = const ForecastAssumptions(),
-    bool linkedOnly = false,
-  }) {
+  /// Mỗi khoản được xét phạm vi, trạng thái, hạn, ví, giả định và số còn phải tính TRƯỚC, rồi mới quy đổi.
+  ScheduledItems scheduled(Set<String> set, DateTime end, {ForecastAssumptions assume = const ForecastAssumptions(), bool linkedOnly = false}) {
     final today = _day(asOf);
     final missing = <String>{};
-    final items = <ForecastItem>[];
+    final items = <ForecastItem>[], waiting = <ForecastItem>[];
 
     // Định kỳ: các lần chạy từ nextRunAt tới hết khoảng; lần đã thực hiện (giao dịch id tất định đã có) → bỏ, không tính hai lần
     for (final r in f.recurringRules.where((r) => r.isActive && r.rrule.isNotEmpty && r.amount > 0)) {
@@ -208,20 +258,21 @@ class ForecastEngine {
       while (due.isBefore(end) && guard++ < 400) {
         final realized = f.store.get(E.transactions, recurringTxnId(r.id, due)) != null;
         if (!realized) {
+          // Kỳ trước hôm nay chưa ghi: tiền phải ra vẫn là nghĩa vụ → tính một lần vào hôm nay, giữ hạn gốc.
+          // Tiền phải vào mà chưa nhận thì không được coi là có → chỉ nhắc.
+          final late = due.isBefore(today);
           final v = _toBase(r.amount, r.currencyCode);
+          final counted = !late || sign < 0;
           if (v == null) {
-            missing.add(r.currencyCode);
+            if (counted) missing.add(r.currencyCode);
           } else {
-            // Kỳ trước hôm nay chưa ghi (đang chờ tỷ giá…) vẫn còn nợ → tính một lần vào hôm nay, giữ hạn gốc
-            final late = due.isBefore(today);
-            items.add(
+            (counted ? items : waiting).add(
               ForecastItem(
                 'rec:${r.id}:${_day(due)}',
                 ForecastItemKind.recurring,
                 late ? today : _day(due),
                 sign * v,
                 r.name.isEmpty ? (r.note ?? 'Định kỳ') : r.name,
-                needsConfirm: late,
                 dueDate: late ? _day(due) : null,
                 sourceId: r.id,
                 accountId: fromIn ? r.accountId : r.toAccountId,
@@ -241,7 +292,7 @@ class ForecastEngine {
       final late = due.isBefore(today);
       if (d.isLend && (!assume.includeDebtCollect || late)) continue;
       final acc = assume.payFrom[d.id] ?? d.accountId;
-      if (acc == null ? linkedOnly : !set.contains(acc)) continue;
+      if (acc == null ? linkedOnly || !assume.includeUnconfirmed : !set.contains(acc)) continue;
       final rem = f.debtRemaining(d);
       if (rem <= 0) continue;
       final v = _toBase(rem, d.currencyCode);
@@ -271,23 +322,24 @@ class ForecastEngine {
       final m = j.plannedMonthly;
       if (m == null || m <= 0 || j.isClosed || j.completedAt != null) continue;
       final acc = assume.payFrom[j.id];
-      if (acc == null ? linkedOnly : !set.contains(acc)) continue;
+      if (acc == null ? linkedOnly || !assume.includeUnconfirmed : !set.contains(acc)) continue;
       var left = j.target > 0 ? j.target - f.jarSaved(j.id) : double.infinity;
       if (left <= 0) continue;
-      if (_toBase(m, j.currencyCode) == null) {
-        missing.add(j.currencyCode);
-        continue;
-      }
       void add(int k, DateTime date, double want) {
         final a = math.min(want, left);
         if (a <= 0) return;
         left -= a;
+        final v = _toBase(a, j.currencyCode);
+        if (v == null) {
+          missing.add(j.currencyCode);
+          return;
+        }
         items.add(
           ForecastItem(
             'jar:${j.id}:$k',
             ForecastItemKind.jarPlan,
             date,
-            -_toBase(a, j.currencyCode)!,
+            -v,
             'Nạp hũ theo kế hoạch: ${j.name}',
             needsConfirm: acc == null,
             sourceId: j.id,
@@ -303,13 +355,7 @@ class ForecastEngine {
         add(k, d, m);
       }
     }
-    return (
-      items: [
-        for (final i in items)
-          if (assume.includeUnconfirmed || !i.needsConfirm) i,
-      ],
-      missing: missing,
-    );
+    return (items: items, missing: missing, waiting: waiting);
   }
 
   /// Dự báo số dư cho tập ví trong [assume] từ hôm nay: [days] ngày (gồm hôm nay), hoặc tới HẾT ngày [until].
@@ -341,7 +387,7 @@ class ForecastEngine {
     missing.addAll(known.missing);
 
     // Chi linh hoạt: trung vị chi / ngày trong tối đa 90 ngày đầy đủ gần nhất (bỏ khoản từ định kỳ — đã tính ở trên)
-    final hist = _flexibleHistory(set, today);
+    final hist = flexibleHistory(set, today);
     final spent = flexibleSpent(set, today);
     missing.addAll(spent.missing);
     double? flex;
@@ -351,16 +397,21 @@ class ForecastEngine {
       'Ngoại tệ quy đổi theo tỷ giá hiện tại (giả định, không hạch toán).',
       'Mỗi mốc là số dư cuối ngày; chưa biết giờ nên không kết luận thứ tự thu, chi trong cùng một ngày.',
     ];
-    if (hist.days >= 30) {
+    if (hist.usable) {
       flex = medianOf(hist.daily);
-      assumptions.add('Chi linh hoạt ≈ ${f.money(flex)} / ngày (trung vị ${hist.days} ngày gần nhất, không gồm khoản định kỳ). Hôm nay chỉ trừ phần chưa chi.');
-      if (hist.days >= 60) {
+      assumptions.add(
+        'Chi linh hoạt ≈ ${f.money(flex)} / ngày (trung vị ${hist.days} ngày gần nhất các ví cùng có dữ liệu, không gồm khoản định kỳ). Hôm nay chỉ trừ phần chưa chi.',
+      );
+      if (hist.days >= FlexibleHistory.bandDays) {
         low = quantileOf(hist.daily, 0.25);
         high = quantileOf(hist.daily, 0.75);
         assumptions.add('Dải thấp / cao theo phân vị 25% / 75% chi hằng ngày — không phải khoảng tin cậy thống kê.');
       }
     } else {
-      assumptions.add('Chưa đủ 30 ngày lịch sử → chỉ tính các khoản đã có lịch, không ước tính chi linh hoạt.');
+      assumptions.add('${flexibleNote(hist)} Chỉ tính các khoản đã có lịch.');
+    }
+    if (known.waiting.isNotEmpty) {
+      assumptions.add('Khoản thu quá hạn chưa nhận không được cộng: ${{for (final i in known.waiting) i.label}.join(', ')}.');
     }
 
     // Kịch bản
@@ -407,7 +458,8 @@ class ForecastEngine {
       items: [...items, ...sItems],
       points: points,
       dailyFlexible: flex,
-      historyDays: hist.days,
+      history: hist,
+      waiting: known.waiting,
       missing: missing,
       assumptions: assumptions,
       spentToday: spent.amount,
@@ -426,22 +478,52 @@ class ForecastEngine {
     return (amount: sum, missing: missing);
   }
 
-  ({List<double> daily, int days}) _flexibleHistory(Set<String> set, DateTime today) {
-    final first = f.transactions.isEmpty ? null : f.at(f.transactions.last);
-    if (first == null) return (daily: const [], days: 0);
-    final span = today.difference(_day(first)).inDays;
-    final days = math.min(90, span);
-    if (days <= 0) return (daily: const [], days: 0);
-    final from = _addDays(today, -days);
+  /// Chi linh hoạt mỗi ngày trong khoảng quan sát CHUNG của tập ví: từ ngày mọi ví đều đã có giao dịch, tối đa 90 ngày trọn vẹn
+  /// trước [today]. Ngày trước khi một ví có dữ liệu không được coi là "chi 0"; ngày thật sự không chi trong khoảng vẫn được giữ.
+  FlexibleHistory flexibleHistory(Set<String> set, DateTime today) {
+    final started = f.firstTxnAt;
+    final unstarted = {
+      for (final id in set)
+        if (!started.containsKey(id)) id,
+    };
+    if (set.isEmpty || unstarted.isNotEmpty) return FlexibleHistory(unstarted: unstarted);
+    final first = set.map((id) => started[id]!).reduce((a, b) => a.isAfter(b) ? a : b);
+    final days = math.min(FlexibleHistory.maxDays, _civilDays(first, today));
+    if (days <= 0) return const FlexibleHistory();
     final by = <DateTime, double>{};
+    final codes = <String>{}, gapDays = <DateTime>{};
+    var gaps = 0;
+    final from = _addDays(today, -days);
     for (final t in f.inRange(from, today)) {
       if (t.type != TxType.expense || t.recurringRuleId != null || !set.contains(t.accountId)) continue;
-      final v = t.currencyCode == base ? t.amount : f.tryConvert(t.amount, t.currencyCode, base, f.at(t));
-      if (v == null) continue;
       final d = _day(f.at(t));
+      final v = t.currencyCode == base ? t.amount : f.tryConvert(t.amount, t.currencyCode, base, f.at(t));
+      if (v == null) {
+        gaps++;
+        codes.add(t.currencyCode);
+        gapDays.add(d);
+        continue;
+      }
       by[d] = (by[d] ?? 0) + v;
     }
-    return (daily: [for (var i = 0; i < days; i++) by[_addDays(from, i)] ?? 0], days: days);
+    return FlexibleHistory(
+      daily: [for (var i = 0; i < days; i++) by[_addDays(from, i)] ?? 0],
+      gap: gaps == 0 ? null : HistoryGap(codes: codes, days: gapDays, count: gaps),
+    );
+  }
+
+  /// Lý do chưa ước tính chi linh hoạt, dùng chung cho Tổng quan, Thống kê và Mô phỏng. Chỉ gọi khi [h] chưa dùng được.
+  String flexibleNote(FlexibleHistory h) {
+    if (h.unstarted.isNotEmpty) {
+      final names = [
+        for (final a in f.accounts)
+          if (h.unstarted.contains(a.id)) a.name,
+      ];
+      return 'Chưa ước tính chi thường ngày vì ví chưa có giao dịch nào: ${names.isEmpty ? 'chưa chọn ví' : names.join(', ')}.';
+    }
+    if (h.days < FlexibleHistory.minDays) return 'Cần ${FlexibleHistory.minDays} ngày lịch sử, hiện có ${h.days}.';
+    final g = h.gap!;
+    return 'Chưa ước tính chi thường ngày do thiếu tỷ giá ${(g.codes.toList()..sort()).join(', ')} (${g.count} khoản, ${g.days.length} ngày).';
   }
 
   /// Id giao dịch tất định mà runDueRecurringRules tạo cho một lần chạy — để biết lần đó đã thực hiện chưa.

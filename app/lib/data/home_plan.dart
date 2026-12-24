@@ -329,12 +329,15 @@ typedef WalletShort = ({DateTime date, double amount});
 
 /// Kiểm tra một ví có đủ tiền cho các khoản đã gắn với chính ví đó (không tính chi linh hoạt, không tự chuyển tiền).
 class WalletCheck {
-  const WalletCheck({required this.account, required this.balance, required this.outflow, this.first, this.worst});
+  const WalletCheck({required this.account, required this.balance, required this.outflow, this.first, this.worst, this.missing = const {}});
   final Account account;
 
   /// Số dư (tiền chính); null = thiếu tỷ giá.
   final double? balance;
   final double outflow;
+
+  /// Mã tiền của khoản gắn với ví này chưa quy đổi được → chưa kết luận được ví đủ hay thiếu.
+  final Set<String> missing;
 
   /// Lần đầu ví thiếu tiền trả khoản đã gắn, và lần thiếu nhiều nhất (cùng mức thì ngày sớm nhất). Số dư cuối ngày; null = không thiếu.
   /// Luôn hiện ngày và số tiền của CÙNG một cặp.
@@ -420,7 +423,9 @@ class HomePlan {
     final until = horizon.kinds.every((k) => k == PlanHorizon.d30 || k == PlanHorizon.d90)
         ? config.selected(f, today, PlanHorizon.period).until
         : horizon.until;
-    final known = until == horizon.until ? (items: forecast.items, missing: forecast.missing) : engine.scheduled(accounts, _add(until, 1), assume: assume);
+    final known = until == horizon.until
+        ? (items: forecast.items, missing: forecast.missing, waiting: forecast.waiting)
+        : engine.scheduled(accounts, _add(until, 1), assume: assume);
     final owed = known.items.where((i) => i.amount < 0).fold(0, (s, i) => s - _units(i.amount));
     final spent = engine.flexibleSpent(accounts, today);
     final caps = <BudgetCap>[];
@@ -459,7 +464,7 @@ class HomePlan {
 
   /// Khoản trong [days] ngày tới (1 = hôm nay; tới trước đầu ngày thứ [days] tính từ hôm nay), khoản quá hạn đứng trước.
   /// `missing` = mã tiền của các khoản trong CÙNG khung đó bị bỏ ra vì thiếu tỷ giá → danh sách chưa đầy đủ.
-  ({List<ForecastItem> items, Set<String> missing}) dueWithin([int? days]) {
+  ScheduledItems dueWithin([int? days]) {
     final due = engine.scheduled(accounts, _add(today, days ?? config.upcomingDays), assume: assume);
     due.items.sort((a, b) {
       if (a.overdue != b.overdue) return a.overdue ? -1 : 1;
@@ -487,10 +492,11 @@ class HomePlan {
 
   WalletCheck _wallet(Account a) {
     final bal = f.tryConvert(f.balance(a), a.currencyCode, f.baseCurrency);
-    final items = engine.scheduled({a.id}, _add(horizon.until, 1), assume: assume, linkedOnly: true).items..sort((x, y) => x.date.compareTo(y.date));
+    final (:items, :missing, waiting: _) = engine.scheduled({a.id}, _add(horizon.until, 1), assume: assume, linkedOnly: true);
+    items.sort((x, y) => x.date.compareTo(y.date));
     final out = items.where((i) => i.amount < 0).fold(0.0, (s, i) => s - i.amount);
     // Ví đang âm sẵn (thẻ tín dụng…) không phải "thiếu tiền trả" do lịch → không cảnh báo
-    if (bal == null || bal < 0 || out == 0) return WalletCheck(account: a, balance: bal, outflow: out);
+    if (bal == null || bal < 0 || out == 0 || missing.isNotEmpty) return WalletCheck(account: a, balance: bal, outflow: out, missing: missing);
     // Đã sắp theo ngày; thu và chi cùng ngày bù nhau vì chưa biết thứ tự trong ngày
     final byDay = <DateTime, int>{};
     for (final i in items) {

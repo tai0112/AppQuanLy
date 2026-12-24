@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/format.dart';
@@ -1267,6 +1268,14 @@ class ForecastChart extends StatelessWidget {
           ],
         ),
         if (!fc.complete) Text('Thiếu tỷ giá: ${fc.missing.join(', ')} — dự báo chưa đầy đủ', style: const TextStyle(fontSize: 11, color: AppColors.warning)),
+        if (fc.flexibleIssue == FlexibleIssue.missingRate)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => context.push('/currencies'),
+              child: Text('${ForecastEngine(c.f, asOf: c.e.asOf).flexibleNote(fc.history)} Bổ sung tỷ giá', style: const TextStyle(fontSize: 12)),
+            ),
+          ),
         if (neg != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -1373,7 +1382,7 @@ class ForecastChart extends StatelessWidget {
                   ),
                   Expanded(
                     child: Text(
-                      i.label + (i.needsConfirm ? ' · cần xác nhận' : ''),
+                      i.label + (i.overdue ? ' · quá hạn' : '') + (i.needsConfirm ? ' · cần xác nhận' : ''),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12),
