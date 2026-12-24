@@ -83,29 +83,46 @@ public class LiveShareService(
             if (friends.Any(f => !myFriends.Contains(f) || blocked.Contains(f))) throw AppException.Forbidden("Chỉ chia sẻ được với bạn bè hiện tại");
         }
 
-        // Một phiên đang chạy / người: bắt đầu phiên mới thay phiên cũ (người nhận cũ nhận LiveShareEnded).
-        // Trừ chính Id này: yêu cầu gửi lại chạy song song có thể vừa tạo xong phiên — không được dừng nó, để lưu trùng khoá rồi trả về phiên đó.
-        var running = await db.Set<LiveShare>().AsNoTracking().Where(s => s.UserId == me && s.Id != req.Id && s.StoppedAt == null).Select(s => s.Id).ToListAsync(ct);
-        foreach (var rid in running) await EndAsync(rid, LiveShareStopReason.Replaced, ct);
-
-        var share = new LiveShare
+        // Một phiên chưa dừng / người (MAP-01): bắt đầu phiên mới thay phiên cũ (người nhận cũ nhận LiveShareEnded) — nguyên tử ở CSDL, kể cả
+        // khi hai máy cùng chủ bắt đầu cùng lúc trên hai tiến trình API. Sự kiện / thông báo đẩy chỉ phát SAU commit.
+        LiveShare share;
+        List<ClosedShare> closed;
+        for (var attempt = 1; ; attempt++)
         {
-            Id = req.Id, UserId = me, Target = target, ConversationId = req.ConversationId, Precision = req.Precision, DurationMinutes = req.DurationMinutes,
-            Background = req.Background && o.BackgroundAllowed, ExpiresAt = now.AddMinutes(req.DurationMinutes),
-        };
-        db.Set<LiveShare>().Add(share);
-        foreach (var f in friends)
-            db.Set<LiveShareRecipient>().Add(new LiveShareRecipient { Id = Guid.CreateVersion7(), LiveShareId = share.Id, RecipientUserId = f });
-        try
-        {
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                var (created, same, done) = await ReplaceAsync(me, req, target, friends, o, now, ct);
+                if (same is not null)
+                {
+                    // Cùng mã đã có (yêu cầu gửi lại / chạy song song): trả đúng phiên đó nếu còn chạy; đã dừng → 409, không hồi sinh, không đụng phiên mới hơn.
+                    if (same.UserId == me && IsLive(same, now, o)) return (await BuildAsync([same], [me], now, ct))[(me, same.Id)];
+                    throw new AppException(ErrorCodes.Conflict, "Mã phiên chia sẻ đã được dùng", 409);
+                }
+                (share, closed) = (created!, done);
+                break;
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex, OpenSessionIndex))
+            {
+                // Tiến trình không lấy khoá (API bản cũ lúc deploy cuốn chiếu) vừa chen một phiên khác: transaction đã rollback (phiên cũ còn nguyên);
+                // làm lại trong khoá — phiên chen vào sẽ bị thay. Không nuốt lỗi khác.
+                db.ChangeTracker.Clear();
+                if (attempt >= 3) throw new AppException(ErrorCodes.Busy, "Có phiên chia sẻ khác vừa bắt đầu cùng lúc, vui lòng thử lại", 503);
+            }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex, PrimaryKey))
+            {
+                // Cùng mã vừa được tạo bởi đường ghi không lấy khoá → xử lý như yêu cầu gửi lại.
+                db.ChangeTracker.Clear();
+                var winner = await db.Set<LiveShare>().IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(s => s.Id == req.Id, ct);
+                if (winner is null) throw;
+                if (winner.UserId == me && IsLive(winner, now, o)) return (await BuildAsync([winner], [me], now, ct))[(me, winner.Id)];
+                throw new AppException(ErrorCodes.Conflict, "Mã phiên chia sẻ đã được dùng", 409);
+            }
         }
-        catch (DbUpdateException)
+
+        foreach (var c in closed)
         {
-            db.ChangeTracker.Clear();
-            var winner = await db.Set<LiveShare>().AsNoTracking().FirstOrDefaultAsync(s => s.Id == req.Id, ct);
-            if (winner is null || winner.UserId != me) throw;
-            return (await BuildAsync([winner], [me], now, ct))[(me, winner.Id)];
+            log?.LogInformation("Dừng chia sẻ vị trí {LiveShareId}: {Reason}", c.Id, c.Reason);
+            await SafeChatAsync(realtime, [.. c.Audience, me], "LiveShareEnded", new { id = c.Id, reason = c.Reason }, ct);
         }
 
         var audience = await AudienceAsync(share, requireOwnerMember: true, ct);
@@ -365,6 +382,94 @@ public class LiveShareService(
         }
     }
 
+    // ───────────────────────────── Thay phiên nguyên tử (MAP-01)
+
+    /// <summary>Unique filtered index: tối đa một phiên chưa dừng, chưa xoá / chủ (<c>DungLuc IS NULL AND NgayXoa IS NULL</c>).</summary>
+    public const string OpenSessionIndex = "UX_ChiaSeViTri_NguoiDungId_DangChay";
+    private const string PrimaryKey = "PK_ChiaSeViTri";
+
+    private sealed record ClosedShare(Guid Id, LiveShareStopReason Reason, List<Guid> Audience);
+
+    /// <summary>
+    /// Trong MỘT transaction, giữ khoá theo chủ (sp_getapplock — có hiệu lực giữa nhiều tiến trình API): kiểm lại mã, đóng mọi phiên chưa dừng
+    /// của chủ (quá hạn mà job chưa dọn → "hết hạn", còn lại → "thay phiên mới"), rồi tạo phiên + người nhận. Lỗi ở bất kỳ bước nào → rollback,
+    /// phiên cũ vẫn chạy. Trả về phiên vừa tạo, HOẶC phiên đã có cùng mã (không ghi gì), kèm danh sách phiên đã đóng để phát sự kiện sau commit.
+    /// </summary>
+    private async Task<(LiveShare? Created, LiveShare? Same, List<ClosedShare> Closed)> ReplaceAsync(
+        Guid me, StartLiveShareRequest req, LiveShareTarget target, List<Guid> friends, LiveShareOptions o, DateTimeOffset now, CancellationToken ct)
+    {
+        LiveShare? created = null, same = null;
+        List<ClosedShare> closed = [];
+
+        async Task Work()
+        {
+            (created, same, closed) = (null, null, []);
+            db.ChangeTracker.Clear();
+            await db.AcquireAppLockAsync($"live-share:{me:N}", ct);
+            same = await db.Set<LiveShare>().IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(s => s.Id == req.Id, ct);
+            if (same is not null) return;
+            var running = await db.Set<LiveShare>().Where(s => s.UserId == me && s.StoppedAt == null).ToListAsync(ct);
+            foreach (var r in running)
+            {
+                var reason = r.ExpiresAt <= now ? LiveShareStopReason.Expired : LiveShareStopReason.Replaced;
+                closed.Add(new ClosedShare(r.Id, reason, await AudienceAsync(r, requireOwnerMember: false, ct)));
+                MarkEnded(r, reason, now);
+            }
+            // Đóng TRƯỚC rồi mới thêm (lệnh riêng): index lọc theo DungLuc, EF không tự xếp UPDATE trước INSERT theo bộ lọc.
+            if (running.Count > 0) await db.SaveChangesAsync(ct);
+            var share = new LiveShare
+            {
+                Id = req.Id, UserId = me, Target = target, ConversationId = req.ConversationId, Precision = req.Precision, DurationMinutes = req.DurationMinutes,
+                Background = req.Background && o.BackgroundAllowed, ExpiresAt = now.AddMinutes(req.DurationMinutes),
+            };
+            db.Set<LiveShare>().Add(share);
+            foreach (var f in friends)
+                db.Set<LiveShareRecipient>().Add(new LiveShareRecipient { Id = Guid.CreateVersion7(), LiveShareId = share.Id, RecipientUserId = f });
+            await db.SaveChangesAsync(ct);
+            created = share;
+        }
+
+        try
+        {
+            if (!db.IsRelationalDatabase) await Work();
+            else
+                await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                    await Work();
+                    await tx.CommitAsync(ct);
+                });
+        }
+        catch
+        {
+            db.ChangeTracker.Clear(); // các thay đổi đã rollback — không để dòng "đã dừng" ảo trong bộ nhớ
+            throw;
+        }
+        return (created, same, closed);
+    }
+
+    /// <summary>Lỗi trùng khoá (SQL Server 2601 / 2627) của đúng ràng buộc [name]; mọi lỗi CSDL khác không khớp.</summary>
+    private static bool IsUniqueViolation(DbUpdateException ex, string name)
+    {
+        for (var e = ex.InnerException; e is not null; e = e.InnerException)
+            if (e is System.Data.Common.DbException dbe && dbe.GetType().GetProperty("Number")?.GetValue(dbe) is int n && (n == 2601 || n == 2627)
+                && dbe.Message.Contains(name, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    /// <summary>Đánh dấu kết thúc: xoá toạ độ, ghi lý do. Hết hạn → thời điểm dừng = hạn cuối (job / lần đọc tới trễ không kéo dài).</summary>
+    private static void MarkEnded(LiveShare s, LiveShareStopReason reason, DateTimeOffset now)
+    {
+        s.StoppedAt = reason == LiveShareStopReason.Expired && s.ExpiresAt < now ? s.ExpiresAt : now;
+        s.StopReason = reason;
+        s.Latitude = null;
+        s.Longitude = null;
+        s.AccuracyMeters = null;
+        s.PausedAt = null;
+        s.PauseReason = null;
+    }
+
     // ───────────────────────────── Lõi
 
     private static bool IsLive(LiveShare s, DateTimeOffset now, LiveShareOptions o) => o.Enabled && s.StoppedAt is null && s.DeletedAt is null && s.ExpiresAt > now;
@@ -395,13 +500,7 @@ public class LiveShareService(
         var s = await db.Set<LiveShare>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s is null || s.StoppedAt is not null) return;
         var audience = await AudienceAsync(s, requireOwnerMember: false, ct);
-        s.StoppedAt = reason == LiveShareStopReason.Expired && s.ExpiresAt < now ? s.ExpiresAt : now;
-        s.StopReason = reason;
-        s.Latitude = null;
-        s.Longitude = null;
-        s.AccuracyMeters = null;
-        s.PausedAt = null;
-        s.PauseReason = null;
+        MarkEnded(s, reason, now);
         await db.SaveChangesAsync(ct);
         log?.LogInformation("Dừng chia sẻ vị trí {LiveShareId}: {Reason}", id, reason);
         await SafeChatAsync(realtime, [.. audience, s.UserId], "LiveShareEnded", new { id, reason }, ct);

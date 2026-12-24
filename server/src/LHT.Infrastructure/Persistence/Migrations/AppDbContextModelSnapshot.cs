@@ -4644,6 +4644,10 @@ namespace LHT.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("UserId", "UpdatedAt");
 
+                    b.HasIndex(new[] { "UserId" }, "UX_ChiaSeViTri_NguoiDungId_DangChay")
+                        .IsUnique()
+                        .HasFilter("[DungLuc] IS NULL AND [NgayXoa] IS NULL");
+
                     b.ToTable("ChiaSeViTri", null, t =>
                         {
                             t.HasComment("Phiên chia sẻ vị trí trực tiếp có thời hạn (chỉ giữ điểm mới nhất, không lưu đường đi)");

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Data.SqlTypes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,6 +15,9 @@ using LHT.Domain.Entities;
 using LHT.Domain.Enums;
 using LHT.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -54,17 +59,17 @@ public sealed class MapV6LiveShareTests : IAsyncLifetime
     private readonly LiveLogRecorder _log = new();
     private readonly TestOptionsMonitor<LiveShareOptions> _opt = new(new LiveShareOptions());
 
-    private AppDbContext CreateDb() => new(new DbContextOptionsBuilder<AppDbContext>()
-        .UseSqlServer(TestDb.ConnStr(_dbName)).AddInterceptors(new AuditInterceptor(_clock)).Options);
+    private AppDbContext CreateDb(IInterceptor? extra = null) => new(new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlServer(TestDb.ConnStr(_dbName)).AddInterceptors(extra is null ? [new AuditInterceptor(_clock)] : [new AuditInterceptor(_clock), extra]).Options);
 
     private sealed record Svc(AppDbContext Db, LiveShareService Live, ChatService Chat, ModerationService Moderation, FriendService Friends) : IAsyncDisposable
     {
         public ValueTask DisposeAsync() => Db.DisposeAsync();
     }
 
-    private Svc Make()
+    private Svc Make(IInterceptor? extra = null)
     {
-        var db = CreateDb();
+        var db = CreateDb(extra);
         var lookup = new SocialLookup(db, _rt);
         var notif = new NotificationService(db, _rt, new V5SocialNoopPush(), lookup);
         var streaks = new PostStreakService(db, _rt, NullLogger<PostStreakService>.Instance);
@@ -647,8 +652,488 @@ public sealed class MapV6LiveShareTests : IAsyncLifetime
         Assert.True(o.IsNoBody("/api/v1/shared-places/conversations/x/pin"));
     }
 
+    // ───────────────────────────── MAP-01: hai máy cùng chủ bắt đầu cùng lúc (hai DbContext / hai kết nối độc lập)
+
+    /// <summary>Chạy [hook] ngay TRƯỚC lệnh INSERT vào ChiaSeViTri (một lần) — mô phỏng lỗi / tiến trình API khác chen vào giữa dừng và tạo.</summary>
+    private sealed class LiveInsertHook(Func<Task> hook) : DbCommandInterceptor
+    {
+        private int _fired;
+
+        private async Task RunAsync(DbCommand c)
+        {
+            if (c.CommandText.Contains("INSERT INTO [ChiaSeViTri]") && Interlocked.Exchange(ref _fired, 1) == 0) await hook();
+        }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
+        {
+            await RunAsync(command);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            await RunAsync(command);
+            return result;
+        }
+    }
+
+    private async Task<List<LiveShare>> RowsAsync(Guid owner)
+    {
+        await using var db = CreateDb();
+        return await db.Set<LiveShare>().IgnoreQueryFilters().AsNoTracking().Where(s => s.UserId == owner).ToListAsync();
+    }
+
+    private static bool Open(LiveShare s) => s.StoppedAt is null && s.DeletedAt is null;
+
+    /// <summary>Hai yêu cầu chạy thật song song, mỗi yêu cầu một DbContext / kết nối riêng (như hai tiến trình API).</summary>
+    private async Task<LiveShareDto[]> TwinStartsAsync(Guid owner, StartLiveShareRequest x, StartLiveShareRequest y)
+    {
+        using var go = new ManualResetEventSlim();
+        var tx = Task.Run(async () => { go.Wait(); return await StartAsync(owner, x); });
+        var ty = Task.Run(async () => { go.Wait(); return await StartAsync(owner, y); });
+        go.Set();
+        return await Task.WhenAll(tx, ty);
+    }
+
+    /// <summary>
+    /// MAP-01 · P1: cùng chủ, hai mã khác nhau, bắt đầu đồng thời — khi chưa có phiên và khi đã có phiên. Lặp nhiều lần: sau mỗi lần chỉ MỘT
+    /// phiên chưa dừng; phiên bị thay không nhận điểm, người nhận chỉ thấy phiên thắng, có LiveShareEnded cho phiên thua.
+    /// Trước khi sửa: cả hai cùng chạy (mỗi yêu cầu đọc "phiên đang chạy" trước khi bên kia ghi).
+    /// </summary>
+    [Fact]
+    public async Task M01_ConcurrentStart_SameOwner_DifferentIds_AtMostOneOpen()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var broken = new Dictionary<bool, int> { [false] = 0, [true] = 0 };
+        const int rounds = 30;
+        for (var i = 0; i < rounds; i++)
+        {
+            var withExisting = i % 2 == 1;
+            foreach (var r in (await RowsAsync(a)).Where(Open)) await Do(x => x.Live.StopAsync(a, r.Id, default));
+            Guid? prior = withExisting ? (await StartAsync(a, InRoom(g))).Id : null;
+            var mark = Mark;
+            var x = InRoom(g);
+            var y = InRoom(g, 15);
+            var both = await TwinStartsAsync(a, x, y);
+            Assert.Equal([x.Id, y.Id], both.Select(r => r.Id));
+
+            var rows = await RowsAsync(a);
+            var open = rows.Where(Open).ToList();
+            if (open.Count != 1)
+            {
+                broken[withExisting]++;
+                continue;
+            }
+            var winner = open[0].Id;
+            var loser = winner == x.Id ? y.Id : x.Id;
+            var lost = rows.Single(r => r.Id == loser);
+            Assert.Equal(LiveShareStopReason.Replaced, lost.StopReason);
+            Assert.Null(lost.Latitude);
+            if (prior is { } p) Assert.Equal(LiveShareStopReason.Replaced, rows.Single(r => r.Id == p).StopReason);
+
+            Assert.Equal(winner, (await As(s => s.Live.MineAsync(a, default))).Single().Id);
+            Assert.Equal(winner, (await As(s => s.Live.VisibleAsync(b, g, default))).Single().Id);
+            Assert.Equal(410, await StatusOf(() => PointAsync(a, loser, 1)));
+            Assert.True((await PointAsync(a, winner, 1)).Accepted);
+            var ev = Since(mark);
+            Assert.Contains(ev, e => e.User == b && e.Method == "LiveShareEnded" && EndedId(e.Payload) == loser);
+            Assert.DoesNotContain(ev, e => e.Method == "LiveShareEnded" && EndedId(e.Payload) == winner);
+            if (prior is { } p2) Assert.Contains(ev, e => e.User == b && e.Method == "LiveShareEnded" && EndedId(e.Payload) == p2);
+        }
+        Assert.True(broken[false] + broken[true] == 0,
+            $"còn hơn một phiên chưa dừng: {broken[false]}/{rounds / 2} lần khi chưa có phiên, {broken[true]}/{rounds / 2} lần khi đã có phiên");
+    }
+
+    /// <summary>
+    /// Gửi lại mã cũ sau khi đã bị thay (kể cả song song với một lần bắt đầu mới): 409 mỗi lần, KHÔNG hồi sinh phiên cũ, KHÔNG dừng phiên mới,
+    /// không phát sự kiện cho phiên cũ. Gửi lại mã đang chạy → đúng phiên đó, không gia hạn, không báo lại.
+    /// </summary>
+    [Fact]
+    public async Task M02_ResendOldIdAfterReplacement_NeverRevives_NeverStopsNewer()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var x = InRoom(g);
+        await StartAsync(a, x);
+        var y = InRoom(g, 15);
+        await StartAsync(a, y);
+        var stoppedAt = (await RowsAsync(a)).Single(r => r.Id == x.Id).StoppedAt;
+        Assert.NotNull(stoppedAt);
+        var mark = Mark;
+        _clock.Now = T0.AddMinutes(1);
+        for (var i = 0; i < 3; i++) Assert.Equal(409, await StatusOf(() => StartAsync(a, x)));
+        Assert.Equal(y.Id, (await As(s => s.Live.MineAsync(a, default))).Single().Id);
+        Assert.Empty(Since(mark));
+
+        for (var i = 0; i < 8; i++)
+        {
+            var z = InRoom(g, 60);
+            var pushes = _push.Sent.Count(p => p.User == b);
+            using var go = new ManualResetEventSlim();
+            var old = Task.Run(async () => { go.Wait(); return await StatusOf(() => StartAsync(a, x)); });
+            var fresh = Task.Run(async () => { go.Wait(); return await StartAsync(a, z); });
+            go.Set();
+            Assert.Equal(409, await old);
+            Assert.Equal(z.Id, (await fresh).Id);
+            var rows = await RowsAsync(a);
+            Assert.Equal(z.Id, rows.Single(Open).Id);
+            var rx = rows.Single(r => r.Id == x.Id);
+            Assert.Equal((stoppedAt, LiveShareStopReason.Replaced), (rx.StoppedAt, rx.StopReason));
+            Assert.Equal(pushes + 1, _push.Sent.Count(p => p.User == b));
+
+            // Gửi lại mã đang chạy: cùng phiên, cùng hạn, không báo thêm
+            var again = await StartAsync(a, z);
+            Assert.Equal((z.Id, rows.Single(Open).ExpiresAt), (again.Id, again.ExpiresAt));
+            Assert.Equal(pushes + 1, _push.Sent.Count(p => p.User == b));
+        }
+        Assert.DoesNotContain(_rt.Sent.Skip(mark), e => e.Method == "LiveShareUpdated" && e.Payload is LiveShareDto d && d.Id == x.Id);
+    }
+
+    /// <summary>Hai chủ độc lập bắt đầu đồng thời nhiều lần: mỗi người đúng một phiên, không ai bị thay bởi người kia.</summary>
+    [Fact]
+    public async Task M03_TwoIndependentOwners_Concurrent_DoNotReplaceEachOther()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        for (var i = 0; i < 10; i++)
+        {
+            using var go = new ManualResetEventSlim();
+            var ra = InRoom(g);
+            var rb = InRoom(g, 15);
+            var ta = Task.Run(async () => { go.Wait(); return await StartAsync(a, ra); });
+            var tb = Task.Run(async () => { go.Wait(); return await StartAsync(b, rb); });
+            go.Set();
+            await Task.WhenAll(ta, tb);
+            Assert.Equal(ra.Id, (await RowsAsync(a)).Single(Open).Id);
+            Assert.Equal(rb.Id, (await RowsAsync(b)).Single(Open).Id);
+            Assert.All((await RowsAsync(a)).Concat(await RowsAsync(b)).Where(r => !Open(r)), r => Assert.Equal(LiveShareStopReason.Replaced, r.StopReason));
+        }
+        Assert.Equal(10, (await RowsAsync(a)).Count);
+        Assert.Equal(10, (await RowsAsync(b)).Count);
+    }
+
+    /// <summary>
+    /// Lỗi giữa lúc dừng phiên cũ và tạo phiên mới: rollback trọn vẹn — phiên cũ còn chạy, còn điểm, vẫn nhận điểm; không có LiveShareEnded /
+    /// LiveShareUpdated / thông báo đẩy nào; lỗi không bị nuốt. Thử lại cùng mã → thay thế bình thường, sự kiện chỉ phát SAU commit.
+    /// </summary>
+    [Fact]
+    public async Task M04_FailureBetweenStopAndCreate_RollsBack_OldStillUsable_NoEvents()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var old = await StartAsync(a, InRoom(g));
+        Assert.True((await PointAsync(a, old.Id, 1)).Accepted);
+        var mark = Mark;
+        var pushes = _push.Sent.Count;
+        var req = InRoom(g, 15);
+        var boom = new InvalidOperationException("mô phỏng mất kết nối giữa dừng và tạo");
+        await using (var s = Make(new LiveInsertHook(() => throw boom)))
+            Assert.Same(boom, (await Assert.ThrowsAsync<DbUpdateException>(() => s.Live.StartAsync(a, req, default))).InnerException);
+
+        var rows = await RowsAsync(a);
+        Assert.DoesNotContain(rows, r => r.Id == req.Id);
+        var kept = rows.Single(Open);
+        Assert.Equal((old.Id, (LiveShareStopReason?)null), (kept.Id, kept.StopReason));
+        Assert.NotNull(kept.Latitude);
+        Assert.Empty(Since(mark));
+        Assert.Equal(pushes, _push.Sent.Count);
+        Assert.Equal(old.Id, (await As(s => s.Live.VisibleAsync(b, g, default))).Single().Id);
+        _clock.Now = T0.AddSeconds(20);
+        Assert.True((await PointAsync(a, old.Id, 2)).Accepted);
+
+        // Thử lại cùng mã: lúc lệnh INSERT chạy (trong transaction) chưa có sự kiện nào được phát
+        var early = new List<string>();
+        mark = Mark;
+        await using (var s = Make(new LiveInsertHook(() => { early.AddRange(Since(mark).Select(e => e.Method)); return Task.CompletedTask; })))
+            Assert.Equal(req.Id, (await s.Live.StartAsync(a, req, default)).Id);
+        Assert.Empty(early);
+        Assert.Contains(Since(mark), e => e.User == b && e.Method == "LiveShareEnded" && EndedId(e.Payload) == old.Id);
+        Assert.Contains(Since(mark), e => e.User == b && e.Method == "LiveShareUpdated" && ((LiveShareDto)e.Payload).Id == req.Id);
+        Assert.Equal(req.Id, (await RowsAsync(a)).Single(Open).Id);
+    }
+
+    /// <summary>Phiên đã quá hạn nhưng job chưa đánh dấu dừng: bắt đầu phiên mới đóng nó với lý do HẾT HẠN tại đúng hạn cuối (không phải "thay thế").</summary>
+    [Fact]
+    public async Task M05_ExpiredButNotStopped_ClosedAsExpired_OnStart()
+    {
+        var (a, _, _, _, g) = await TrioAsync();
+        var old = await StartAsync(a, InRoom(g, 15));
+        _clock.Now = T0.AddMinutes(20); // job hết hạn chưa chạy
+        var next = await StartAsync(a, InRoom(g));
+        var rows = await RowsAsync(a);
+        var o = rows.Single(r => r.Id == old.Id);
+        Assert.Equal((LiveShareStopReason.Expired, old.ExpiresAt), (o.StopReason!.Value, o.StoppedAt!.Value));
+        Assert.Equal(next.Id, rows.Single(Open).Id);
+    }
+
+    /// <summary>
+    /// Ràng buộc ở CSDL (unique filtered index): tiến trình API cũ (không lấy khoá) chen một phiên đang chạy vào đúng lúc giữa dừng và tạo → lệnh
+    /// INSERT bị từ chối vì trùng chủ; dịch vụ nhận đúng lỗi đó, làm lại trong khoá: phiên chen vào bị thay, chỉ còn một phiên.
+    /// </summary>
+    [Fact]
+    public async Task M06_UniqueIndexConflict_FromWriterWithoutLock_HandledByRetry()
+    {
+        var (a, b, _, _, g) = await TrioAsync();
+        var intruder = Guid.CreateVersion7();
+        var req = InRoom(g);
+        await using (var s = Make(new LiveInsertHook(async () =>
+        {
+            await using var other = CreateDb();
+            other.Set<LiveShare>().Add(new LiveShare { Id = intruder, UserId = a, Target = LiveShareTarget.Conversation, ConversationId = g, DurationMinutes = 60, ExpiresAt = T0.AddHours(1) });
+            await other.SaveChangesAsync();
+        })))
+            Assert.Equal(req.Id, (await s.Live.StartAsync(a, req, default)).Id);
+        var rows = await RowsAsync(a);
+        Assert.Equal(req.Id, rows.Single(Open).Id);
+        Assert.Equal(LiveShareStopReason.Replaced, rows.Single(r => r.Id == intruder).StopReason);
+        Assert.Contains(_rt.Sent, e => e.User == b && e.Method == "LiveShareEnded" && EndedId(e.Payload) == intruder);
+    }
+
+    /// <summary>CSDL thật từ chối hai phiên chưa dừng của cùng một chủ; phiên đã dừng / đã xoá mềm không tính.</summary>
+    [Fact]
+    public async Task M07_Database_RejectsSecondOpenSession_IgnoresStoppedAndDeleted()
+    {
+        var (a, _, _, _, g) = await TrioAsync();
+        LiveShare Row(DateTimeOffset? stopped = null, DateTimeOffset? deleted = null) => new()
+        {
+            Id = Guid.CreateVersion7(), UserId = a, Target = LiveShareTarget.Conversation, ConversationId = g, DurationMinutes = 60, ExpiresAt = T0.AddHours(1),
+            StoppedAt = stopped, StopReason = stopped is null ? null : LiveShareStopReason.Stopped, DeletedAt = deleted,
+        };
+        await using (var db = CreateDb())
+        {
+            db.Set<LiveShare>().AddRange(Row(), Row(stopped: T0), Row(stopped: T0), Row(deleted: T0));
+            await db.SaveChangesAsync();
+        }
+        await using (var db = CreateDb())
+        {
+            db.Set<LiveShare>().Add(Row());
+            var ex = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            Assert.Contains("UX_ChiaSeViTri_NguoiDungId_DangChay", ex.InnerException?.Message);
+        }
+    }
+
     private sealed class LiveFakeTokens : ITokenService
     {
         public (string Token, DateTimeOffset ExpiresAt) CreateAccessToken(User user) => ("t", DateTimeOffset.UtcNow.AddMinutes(5));
+    }
+}
+
+/// <summary>
+/// MAP-01 — migration <c>ChiaSeViTriMotPhien</c> trên SQL Server thật (CSDL thử riêng, dữ liệu giả): DB rỗng; DB có phiên trùng / đã xoá / quá hạn
+/// (giữ phiên hợp lệ tạo sau cùng theo giờ máy chủ, Id phân định khi bằng nhau, các phiên thừa đánh dấu dừng và giữ lịch sử); Down chỉ gỡ index,
+/// không hồi sinh phiên đã dừng.
+/// </summary>
+public sealed class MapV6LiveShareMigrationTests : IAsyncLifetime
+{
+    private const string Before = "20261224033741_ChiaSeViTri";
+    private const string Index = "UX_ChiaSeViTri_NguoiDungId_DangChay";
+    private readonly string _dbName = $"LHT_MapV6Mig_{Guid.NewGuid():N}";
+
+    // Không gắn AuditInterceptor: test tự đặt NgayTao (giờ máy chủ lúc tạo phiên).
+    private AppDbContext CreateDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(TestDb.ConnStr(_dbName)).Options);
+
+    public async Task InitializeAsync()
+    {
+        await using var db = CreateDb();
+        await db.GetService<IMigrator>().MigrateAsync(Before);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await using var db = CreateDb();
+        await db.Database.EnsureDeletedAsync();
+    }
+
+    private async Task UpAsync()
+    {
+        await using var db = CreateDb();
+        await db.Database.MigrateAsync();
+    }
+
+    private async Task DownAsync()
+    {
+        await using var db = CreateDb();
+        await db.GetService<IMigrator>().MigrateAsync(Before);
+    }
+
+    private async Task<(bool Unique, string? Filter)?> IndexAsync()
+    {
+        await using var db = CreateDb();
+        var conn = db.Database.GetDbConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT is_unique, filter_definition FROM sys.indexes WHERE name = @n AND object_id = OBJECT_ID(N'ChiaSeViTri')";
+        var p = cmd.CreateParameter();
+        p.ParameterName = "@n";
+        p.Value = Index;
+        cmd.Parameters.Add(p);
+        await using var r = await cmd.ExecuteReaderAsync();
+        if (!await r.ReadAsync()) return null;
+        return (r.GetBoolean(0), r.IsDBNull(1) ? null : r.GetString(1));
+    }
+
+    private async Task<Guid> UserAsync(string tag)
+    {
+        await using var db = CreateDb();
+        var id = Guid.CreateVersion7();
+        var name = $"{tag}{id.ToString("N")[^10..]}";
+        db.Users.Add(new User { Id = id, Email = $"{name}@mapv6mig.local", Username = name.ToLowerInvariant(), PasswordHash = "x", DisplayName = name });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private static LiveShare Row(Guid owner, DateTimeOffset created, DateTimeOffset expires, DateTimeOffset? stopped = null, DateTimeOffset? deleted = null, Guid? id = null) => new()
+    {
+        Id = id ?? Guid.CreateVersion7(), UserId = owner, Target = LiveShareTarget.Friends, DurationMinutes = 60, ExpiresAt = expires,
+        CreatedAt = created, UpdatedAt = created, StoppedAt = stopped, StopReason = stopped is null ? null : LiveShareStopReason.Stopped, DeletedAt = deleted,
+        Latitude = stopped is null ? 21.03 : null, Longitude = stopped is null ? 105.85 : null, PointAt = stopped is null ? created : null, PointSeq = stopped is null ? 1 : 0,
+    };
+
+    private async Task<Dictionary<Guid, LiveShare>> RowsAsync()
+    {
+        await using var db = CreateDb();
+        return await db.Set<LiveShare>().IgnoreQueryFilters().AsNoTracking().ToDictionaryAsync(x => x.Id);
+    }
+
+    [Fact]
+    public async Task M10_EmptyDb_Up_CreatesUniqueFilteredIndex_Down_RemovesIt_UpAgain()
+    {
+        await UpAsync();
+        Assert.Equal((true, "([DungLuc] IS NULL AND [NgayXoa] IS NULL)"), await IndexAsync());
+        await DownAsync();
+        Assert.Null(await IndexAsync());
+        await UpAsync();
+        Assert.NotNull(await IndexAsync());
+    }
+
+    [Fact]
+    public async Task M11_DuplicatesDeletedExpired_KeepNewestValid_StopRest_KeepHistory_DownDoesNotRevive()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var (o1, o2, o3, o4) = (await UserAsync("O1"), await UserAsync("O2"), await UserAsync("O3"), await UserAsync("O4"));
+        var r1 = Row(o1, now.AddMinutes(-30), now.AddMinutes(30));
+        var r2 = Row(o1, now.AddMinutes(-10), now.AddMinutes(50)); // hợp lệ, tạo sau cùng → giữ
+        var r3 = Row(o1, now.AddMinutes(-5), now.AddMinutes(-1)); // tạo sau hơn nhưng đã quá hạn → dừng "hết hạn"
+        var r4 = Row(o1, now.AddMinutes(-1), now.AddMinutes(59), deleted: now.AddMinutes(-1)); // đã xoá mềm → không đụng
+        var r5 = Row(o1, now.AddHours(-3), now.AddHours(-2), stopped: now.AddHours(-2.5)); // đã dừng → không đụng
+        var r6 = Row(o2, now.AddHours(-2), now.AddHours(-1)); // một phiên duy nhất, quá hạn → để job hết hạn xử lý
+        var r7 = Row(o3, now.AddMinutes(-40), now.AddMinutes(-25));
+        var r8 = Row(o3, now.AddMinutes(-20), now.AddMinutes(-5));
+        var same = now.AddMinutes(-3);
+        var (g1, g2) = (Guid.NewGuid(), Guid.NewGuid());
+        var r9 = Row(o4, same, now.AddMinutes(57), id: g1);
+        var r10 = Row(o4, same, now.AddMinutes(57), id: g2);
+        var keep4 = new SqlGuid(g1).CompareTo(new SqlGuid(g2)) > 0 ? g1 : g2; // ORDER BY Id DESC của SQL Server
+        await using (var db = CreateDb())
+        {
+            db.Set<LiveShare>().AddRange(r1, r2, r3, r4, r5, r6, r7, r8, r9, r10);
+            await db.SaveChangesAsync();
+        }
+
+        var before = DateTimeOffset.UtcNow.AddSeconds(-5);
+        await UpAsync();
+        var after = DateTimeOffset.UtcNow.AddSeconds(5);
+        Assert.NotNull(await IndexAsync());
+        var rows = await RowsAsync();
+        Assert.Equal(10, rows.Count); // giữ lịch sử, không xoá dòng nào
+
+        void Replaced(LiveShare r)
+        {
+            var x = rows[r.Id];
+            Assert.Equal(LiveShareStopReason.Replaced, x.StopReason);
+            Assert.InRange(x.StoppedAt!.Value, before, after);
+            Assert.Equal((null, null, null), (x.Latitude, x.Longitude, x.AccuracyMeters));
+        }
+
+        void Expired(LiveShare r)
+        {
+            var x = rows[r.Id];
+            Assert.Equal((LiveShareStopReason.Expired, r.ExpiresAt), (x.StopReason!.Value, x.StoppedAt!.Value));
+            Assert.Null(x.Latitude);
+        }
+
+        void Untouched(LiveShare r)
+        {
+            var x = rows[r.Id];
+            Assert.Equal((r.StoppedAt, r.StopReason, r.DeletedAt, r.Latitude), (x.StoppedAt, x.StopReason, x.DeletedAt, x.Latitude));
+        }
+
+        Replaced(r1);
+        Untouched(r2);
+        Expired(r3);
+        Untouched(r4);
+        Untouched(r5);
+        Untouched(r6);
+        Expired(r7);
+        Expired(r8);
+        Untouched(keep4 == g1 ? r9 : r10);
+        Replaced(keep4 == g1 ? r10 : r9);
+        int OpenOf(Guid o) => rows.Values.Count(x => x.UserId == o && x.StoppedAt == null && x.DeletedAt == null);
+        Assert.Equal([1, 1, 0, 1], new[] { o1, o2, o3, o4 }.Select(OpenOf));
+
+        // Ràng buộc đã có hiệu lực
+        await using (var db = CreateDb())
+        {
+            db.Set<LiveShare>().Add(Row(o2, now, now.AddMinutes(15)));
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+
+        // Down: chỉ gỡ index; phiên đã dừng vẫn dừng (không hồi sinh)
+        await DownAsync();
+        Assert.Null(await IndexAsync());
+        var down = await RowsAsync();
+        Assert.All(rows.Values, r => Assert.Equal((r.StoppedAt, r.StopReason, r.DeletedAt), (down[r.Id].StoppedAt, down[r.Id].StopReason, down[r.Id].DeletedAt)));
+    }
+
+    private static string Script(string name) => File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../../database", name)));
+
+    /// <summary>Chạy một tệp .sql (tách theo dòng GO) như sqlcmd; trả về số dòng của tập kết quả đầu tiên.</summary>
+    private async Task<int> RunScriptAsync(string name)
+    {
+        await using var db = CreateDb();
+        var conn = db.Database.GetDbConnection();
+        await conn.OpenAsync();
+        var first = -1;
+        foreach (var batch in System.Text.RegularExpressions.Regex.Split(Script(name), @"^\s*GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline))
+        {
+            if (string.IsNullOrWhiteSpace(batch)) continue;
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = batch;
+            await using var r = await cmd.ExecuteReaderAsync();
+            var n = 0;
+            while (await r.ReadAsync()) n++;
+            if (first < 0 && r.FieldCount > 0) first = n;
+        }
+        return first;
+    }
+
+    /// <summary>Tệp SQL cho DBA: kiểm tra trùng (chỉ đọc) thấy nhóm trùng; script cập nhật idempotent dọn + tạo index; script quay lui chỉ gỡ index.</summary>
+    [Fact]
+    public async Task M12_SqlFiles_Check_Update_Rollback()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var o = await UserAsync("S1");
+        var older = Row(o, now.AddMinutes(-20), now.AddMinutes(40));
+        var newer = Row(o, now.AddMinutes(-2), now.AddMinutes(58));
+        await using (var db = CreateDb())
+        {
+            db.Set<LiveShare>().AddRange(older, newer);
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(1, await RunScriptAsync("KiemTra_20261224_ChiaSeViTri_Trung.sql"));
+        Assert.Equal(2, (await RowsAsync()).Values.Count(x => x.StoppedAt == null)); // chỉ đọc
+
+        await RunScriptAsync("CapNhat_20261224_ChiaSeViTriMotPhien.sql");
+        await RunScriptAsync("CapNhat_20261224_ChiaSeViTriMotPhien.sql"); // chạy lại: không làm gì
+        Assert.NotNull(await IndexAsync());
+        var rows = await RowsAsync();
+        Assert.Equal((LiveShareStopReason?)LiveShareStopReason.Replaced, rows[older.Id].StopReason);
+        Assert.Null(rows[newer.Id].StoppedAt);
+        Assert.Equal(0, await RunScriptAsync("KiemTra_20261224_ChiaSeViTri_Trung.sql"));
+        await using (var db = CreateDb())
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+
+        await RunScriptAsync("QuayLui_20261224_ChiaSeViTriMotPhien.sql");
+        Assert.Null(await IndexAsync());
+        Assert.Equal((LiveShareStopReason?)LiveShareStopReason.Replaced, (await RowsAsync())[older.Id].StopReason);
+        await using (var db = CreateDb())
+            Assert.Single(await db.Database.GetPendingMigrationsAsync());
     }
 }
