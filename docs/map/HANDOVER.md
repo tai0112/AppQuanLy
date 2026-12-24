@@ -1,6 +1,6 @@
-# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3, Map V4, Map V5)
+# Bản đồ chi tiêu LinTin: bàn giao (P0–P3, Map V2a, Map V2b, Map V3, Map V4, Map V5, Map V6)
 
-V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** (mục 11) đã có trên `main` (db6665d); V3 **không đổi backend / CSDL**. **Map V4** (mục 12) đã có trên `main` (f4e3892); **Map V5** làm trên nhánh `feature/map-v5` (từ `main` f4e3892), chưa push, chưa merge — xem mục 13; V5 **có đổi backend + CSDL** (4 bảng mới, migration `20261224012431_ChiaSeDiaDiem`, chỉ thêm). V4 **có đổi backend + CSDL** (bảng mới `ChuyenDi`, migration `20261223130018_ChuyenDi`, chỉ thêm). V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
+V1 (P0–P3) làm trên nhánh `feature/spending-map` (từ 9493f72), đã gộp vào `main` ở 57f806b. **Map V2a** (mục 9) đã có trên `main` (48c61a0). **Map V2b** (mục 10) đã có trên `main` (e3d1a39). **Map V3** (mục 11) đã có trên `main` (db6665d); V3 **không đổi backend / CSDL**. **Map V4** (mục 12) đã có trên `main` (f4e3892); **Map V5** làm trên nhánh `feature/map-v5` (từ `main` f4e3892), chưa push, chưa merge — xem mục 13; V5 **có đổi backend + CSDL** (4 bảng mới, migration `20261224012431_ChiaSeDiaDiem`, chỉ thêm). **Map V6** (chia sẻ vị trí trực tiếp có thời hạn, tuỳ chọn chạy nền) làm trên nhánh `feature/map-v6` (từ `main` 6c30456), chưa push, chưa merge — xem mục 14; V6 **có đổi backend + CSDL** (2 bảng mới, migration `20261224033741_ChiaSeViTri`, chỉ thêm) và **thêm quyền nền tảng** (Android FGS location, iOS `UIBackgroundModes: location`). V4 **có đổi backend + CSDL** (bảng mới `ChuyenDi`, migration `20261223130018_ChuyenDi`, chỉ thêm). V2b **có đổi backend + CSDL** (bảng mới `NoiQuen`, migration `20261223111022_NoiQuen`, chỉ thêm) và đổi `RecurringRuleWorker`. Web Admin, NGINX, Codemagic, chứng chỉ, số build giữ nguyên.
 
 ## 1. Gói và phiên bản
 
@@ -431,3 +431,93 @@ Theo "Triển khai V5" của prompt và plan §6. Nhánh `feature/map-v5` (từ 
 Dán kèm `LinTin_Map_V2_V6_Plan.md` và prompt, rồi dùng đúng một lệnh (V2c như mục 10.9):
 
 - **V6:** "Triển khai V6 theo prompt và plan §7: chia sẻ vị trí foreground 15 phút / 1 giờ / 8 giờ, server thực thi hạn cuối và quyền nhận, hiện cập nhật / dừng / tạm dừng / mất mạng / thu hồi, không lưu đường đi, test hết hạn khi offline và sau reconnect; tách lớp Đi chợ, Lịch trình, Nhà trọ, Thời tiết, Widget theo dữ liệu thực có; không bật GPS nền. Tái dùng mô hình quyền / dọn RAM khi reconnect của V5 (mục 13)."
+
+## 14. Map V6 — Chia sẻ vị trí trực tiếp (15 phút / 1 giờ / 8 giờ), tuỳ chọn chạy nền, lớp tuỳ chọn
+
+Theo "Triển khai V6 có chạy nền" + plan §7. Nhánh `feature/map-v6` (từ `main` 6c30456), mọi commit "Cập nhật", chưa push / merge / deploy. Yêu cầu chạy nền của chủ dự án **thay** câu "không bật GPS nền trong V2–V6" của plan, nhưng chỉ trong phạm vi một phiên chia sẻ đã bật công tắc. Phiên bản app, số build, App ID / bundle ID, App Group, ký, Codemagic, CI giữ nguyên.
+
+### 14.1. Đã làm
+
+| Nhóm | File chính | Ghi chú |
+|---|---|---|
+| CSDL | `Entities/Social/LiveShare.cs`, `Enums/LiveShareEnums.cs`, `Configurations/LiveShareConfig.cs`, `DbNames.cs`, migration `20261224033741_ChiaSeViTri` | Bảng `ChiaSeViTri` (một phiên: người nhận là phòng chat **hoặc** danh sách bạn bè, độ chính xác, thời lượng, cờ chạy nền, hạn cuối UTC `HetHan`, **chỉ một điểm mới nhất** + số thứ tự điểm, tạm dừng, lý do dừng) và `NguoiNhanChiaSeViTri`. Không lưu đường đi. |
+| Dịch vụ + API | `Features/Social/LiveShareService.cs`, `Dtos/Chat/LiveShareDtos.cs`, `LHT.Api/Controllers/LiveSharesController.cs`, `Services/LiveShareWorker.cs` | `api/v1/live-shares`: `GET config`, `POST` (bắt đầu, idempotent theo `id`, thay phiên đang chạy), `PUT {id}/point`, `POST {id}/pause`, `POST {id}/stop` (idempotent, không giới hạn tần suất), `GET mine`, `GET visible?conversationId`, `GET {id}`. Giới hạn: `live.write` 10/phút, `live.point` 30/phút (3/giây, 4 KiB). Worker 30 giây: kết thúc phiên hết hạn, xoá phiên đã kết thúc > 7 ngày. |
+| Móc quyền | `ChatService` (rời / bị xoá / giải tán nhóm), `ModerationService.BlockAsync`, `FriendService.UnfriendAsync`, `AuthService.LogoutAsync`, `AccountService` (xoá mềm / purge) | Dừng hoặc bỏ người nhận ngay, xoá toạ độ khi kết thúc, gửi `LiveShareEnded`. |
+| Nhật ký | `ApiLogOptions.AlwaysNoBodyPaths` thêm `/api/v1/live-shares` và `/api/v1/shared-places` (vá thiếu sót V5) | Không ghi body (toạ độ) vào nhật ký API. |
+| App — dữ liệu | `app/lib/data/map/live_share.dart`, `providers.dart`, `data/session.dart` (`beforeSignOut`), `data/realtime.dart` | `LiveShareController` (người chia sẻ) + `LiveSharesStore` (người nhận, **chỉ RAM**). `buildLiveLocationSettings` tách riêng để test. |
+| App — giao diện | `app/lib/features/map/live_share_ui.dart`, `app.dart` (`LiveShareSenderShell`), `chat_room.dart` (`LiveShareRoomStrip`), `map/social_places_ui.dart` | Bảng bắt đầu, thanh "Đang chia sẻ" mọi màn, dải người nhận trong phòng chat, màn "Vị trí trực tiếp" (lớp bạn bè riêng). |
+| Nền tảng | `AndroidManifest.xml`, `ios/Runner/Info.plist`, `assets/legal/legal.json` | Xem 14.5. |
+| Lớp tuỳ chọn | `app/lib/data/map/extra_layers.dart`, `map/spend_map_page.dart` | Xem 14.7. |
+
+### 14.2. Cách mở
+
+- **Chia sẻ với phòng chat:** phòng chat → nút "Chia sẻ địa điểm" → "Chia sẻ vị trí trực tiếp" → (người nhận = phòng) chọn Chính xác / Gần đúng (~1 km), 15 phút / 1 giờ / 8 giờ, công tắc "Tiếp tục cập nhật khi thoát app" (tắt mặc định) → "Bắt đầu chia sẻ".
+- **Chia sẻ với bạn bè chọn riêng:** Bản đồ chi tiêu → ⋮ → "Bản đồ bạn bè" → ⋮ → "Chia sẻ vị trí trực tiếp với bạn bè…".
+- **Người chia sẻ:** thanh trên cùng mọi màn "Đang chia sẻ vị trí · còn X" + nút **Dừng**; khi Dừng lúc mất mạng: "Đã dừng lấy vị trí trên máy / Máy chủ chưa xác nhận dừng…" + "Thử lại".
+- **Người nhận:** dải đầu phòng chat ("A đang chia sẻ vị trí" + "Cập nhật lần cuối HH:mm" / "Tạm dừng …") → "Xem"; hoặc Bản đồ bạn bè → nút "Vị trí trực tiếp" (có số đếm). Không có GoRoute mới (mở bằng `Navigator.push`), không thêm menu cấp cao.
+
+### 14.3. Migration và thứ tự deploy
+
+- **Migration:** `20261224033741_ChiaSeViTri` — chỉ `CreateTable` 2 bảng + chỉ mục. Liền trước: `20261224012431_ChiaSeDiaDiem` (V5 — phải deploy V5 trước hoặc cùng lúc).
+- **Thứ tự:** (1) sao lưu CSDL; (2) deploy **API** (tự áp migration) → `GET /api/v1/live-shares/config` trả `enabled: true`; (3) phát hành app. Có thể deploy API với `LiveShare:Enabled=false` rồi bật sau khi app đã duyệt.
+- **App cũ gặp API mới:** không thấy gì (sự kiện `LiveShare*` bị bỏ qua; thông báo đẩy "đang chia sẻ vị trí trực tiếp với bạn" mở app nhưng không có màn xem). **App mới gặp API cũ:** bảng bắt đầu báo lỗi tải cấu hình, không lấy vị trí.
+
+### 14.4. Mô hình quyền / hạn cuối
+
+- Máy chủ giữ phiên, người nhận và **hạn cuối UTC**; mọi API (`point`, `visible`, `get`) và mọi lần đẩy realtime kiểm lại: phiên chưa dừng, `now < HetHan` (**kể cả khi worker dọn trễ**), công tắc bật, chủ phiên còn là thành viên phòng; người nhận còn là thành viên (phòng) hoặc còn là bạn bè và có dòng người nhận (bạn bè); không chặn hai chiều. Phòng 1-1 có chặn → không bắt đầu được.
+- `PUT point`: chỉ chủ phiên (người khác → 404); phiên kết thúc → **410 `LIVE_SHARE_ENDED`** (app dừng ngay); điểm cũ (`ageMs` > 120 giây) → `stale`, số thứ tự / thời điểm không mới hơn → `out_of_order` (cập nhật có điều kiện, chỉ giữ điểm mới nhất). Gần đúng: làm tròn 0,01° trên máy chủ, bỏ sai số.
+- Dừng ngay khi: bấm Dừng, hết hạn, thay phiên mới, rời / bị xoá khỏi nhóm / giải tán (phiên của phòng), chặn (cả hai chiều), huỷ kết bạn (phiên bạn bè), đăng xuất, xoá tài khoản, `LiveShare:Enabled=false`. Kết thúc → xoá toạ độ khỏi CSDL, gửi `LiveShareEnded`.
+- Kết nối lại: người nhận bỏ toàn bộ RAM và đọc lại `visible` (đã kiểm quyền) → người đã mất quyền không nhận lại. Người chia sẻ hỏi `GET mine`; phiên không còn → dừng.
+- **Không có toạ độ** trong thông báo đẩy (`type: liveShare`, `liveShareId`, `conversationId`), URL công khai, nhật ký, analytics (có test N01).
+- Mất mạng: app **không xếp hàng toạ độ**; bấm Dừng → ngừng lấy vị trí ngay, lưu `live.pendingStop.v1.<uid>` (Hive meta), gửi `stop` khi có mạng / kết nối lại / mở lại app. App bị tắt khi đang chia sẻ → lần mở sau **không** tự chạy lại mà gửi `stop`.
+
+### 14.5. Chạy nền theo nền tảng
+
+- **Mặc định tắt**, chọn từng phiên. Máy chủ có thể cấm (`LiveShare:BackgroundAllowed=false` → app gửi `background=false`). Web / desktop: công tắc bị khoá.
+- **Android:** geolocator `AndroidSettings.foregroundNotificationConfig` → foreground service **loại location** (service đã khai báo trong manifest của plugin `geolocator_android`), thông báo cố định "LinTin đang chia sẻ vị trí · Đến HH:mm · mở LinTin để dừng" (kênh "Chia sẻ vị trí trực tiếp"). Thêm `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_LOCATION`. **Không** xin `ACCESS_BACKGROUND_LOCATION`: service khởi động khi app đang mở nên quyền "khi dùng ứng dụng" là đủ (Android 10+). Không bật nền → thoát app = ngừng lấy vị trí + báo `pause` (người nhận thấy "Tạm dừng (đã thoát ứng dụng)").
+- **iOS:** `UIBackgroundModes` thêm `location`; `AppleSettings.allowBackgroundLocationUpdates` / `showBackgroundLocationIndicator` **chỉ bật trong phiên có công tắc** (ngoài ra đặt `false` rõ ràng vì mặc định plugin là `true`). Chỉ xin quyền "Khi dùng ứng dụng". Đã viết lại `NSLocationWhenInUseUsageDescription` và `NSLocationAlwaysAndWhenInUseUsageDescription` (câu cũ "không theo dõi vị trí chạy nền" không còn đúng).
+- **Pin:** lọc 50 m (gần đúng 500 m), tối thiểu 15 giây (gần đúng 60 giây), gần đúng dùng độ chính xác thấp; giữ nhịp 2 phút / lần khi đứng yên; chỉ gửi điểm mới nhất.
+- **Hạ cấp:** GPS tắt / mất quyền → báo `pause` (lý do), thanh trạng thái nói rõ, tự tiếp tục khi bật lại; hệ thống chặn service (lỗi luồng khi đang chạy nền) → hạ về chỉ cập nhật khi mở app ("Không chạy nền được…").
+- **Hết hạn:** đồng hồ máy (đã bù lệch theo `serverNow`) dừng luồng / service đúng hạn, độc lập với máy chủ.
+
+### 14.6. Kiểm thử V6
+
+| Ca | Test |
+|---|---|
+| Bắt đầu / kiểm tra / idempotent / người nhận / push; chỉ điểm mới nhất, stale, out-of-order, gần đúng; ranh giới 15/60/480 không cần worker; hết hạn khi offline → kết nối lại 410, worker báo + dọn; Dừng offline gửi muộn, không backlog; chặn + thu hồi 3 tài khoản; rời / bị xoá / đổi vai trò; bạn bè: huỷ kết bạn, chặn, phòng 1-1; đăng xuất / xoá tài khoản; kill switch, cờ nền, tạm dừng; không toạ độ trong push / log | `server/tests/LHT.Tests/MapV6LiveShareTests.cs` (13, đồng hồ giả) |
+| Thiết lập geolocator theo công tắc (Android / iOS / web), nhãn, trạng thái người nhận + lệch đồng hồ, GPS tắt / từ chối quyền, điểm cũ, hết hạn 15/60/480 (service dừng), mất mạng + Dừng + kết nối lại (không gửi bù), mở lại app, 410 / `LiveShareEnded` / kết nối lại, vòng đời app, hạ cấp nền, đăng xuất; kho người nhận; lớp tuỳ chọn | `app/test/map_v6_live_test.dart` (24) |
+| Bảng bắt đầu, thanh người chia sẻ, Dừng offline, GPS tắt, dải người nhận "Cập nhật lần cuối" / "Tạm dừng"; 320 dp + chữ 200% + nền tối + giảm chuyển động | `app/test/map_v6_ui_test.dart` (4), `map_v2a_ui_test.dart` (lớp Lịch trình), `map_v5_ui_test.dart` U06 (bảng chia sẻ có mục mới) |
+
+### 14.7. Lớp tuỳ chọn (plan §7): đã làm và còn thiếu
+
+- **Lịch trình (đã làm):** Bản đồ chi tiêu → nút Lớp → "Lịch trình sắp tới (có địa điểm)" (tắt mặc định): lịch **của mình** có toạ độ, chưa kết thúc, trong 30 ngày. Nguồn thật: điểm hẹn V5 → "Thêm vào lịch trình" nay lưu kèm toạ độ (đồng bộ qua cột `Latitude/Longitude` sẵn có của `Event`). Form lịch trình chưa có ô chọn toạ độ; đổi chữ địa điểm không đổi toạ độ cũ.
+- **Thời tiết (đã làm):** "Điểm thời tiết đã chọn" — tỉnh / thành chọn thủ công trong mục Thời tiết (toạ độ trung tâm hành chính công khai). Chế độ GPS không lưu toạ độ → không vẽ (không định vị thêm, không gọi mạng).
+- **Đi chợ (chưa):** `GroceryStore` không có toạ độ. **Nhà trọ (chưa):** `RentalProperty` không có toạ độ (khi có thì chỉ chủ nhà xem). **Widget (một phần sẵn có):** widget màn hình chính đã có thao tác nhanh + khối số tiền tôn trọng ẩn tiền; mẫu ghi nhanh theo nơi quen trên widget cần làm native (Android / iOS) — chưa làm.
+- Lớp bạn bè (ghim V5, vị trí trực tiếp) **không** trộn vào bản đồ chi tiêu.
+
+### 14.8. Hồ sơ cửa hàng (chủ dự án)
+
+1. **Google Play:** khai báo quyền foreground service loại **location** (Play Console → App content → Foreground service permissions): mô tả "chia sẻ vị trí trực tiếp do người dùng bắt đầu, có thời hạn, thông báo cố định" + **video demo** (bắt đầu phiên bật công tắc → thoát app → thông báo → Dừng). Cập nhật **Data safety**: vị trí chính xác + gần đúng, thu thập, chia sẻ với người dùng khác do người dùng chọn, không bắt buộc, mã hoá khi truyền, xoá được.
+2. **App Store:** Review notes cho background location: tài khoản demo + bước bật "Tiếp tục cập nhật khi thoát app", chỉ báo xanh, thời hạn tối đa 8 giờ, nút Dừng; kiểm câu Info.plist (14.5). App Privacy: Location (Precise + Coarse) — "App Functionality", liên kết danh tính, không tracking.
+3. **Chính sách quyền riêng tư:** `legal.json` mục 4 đã thêm đoạn chia sẻ vị trí trực tiếp / chạy nền (ngày cập nhật 24/12/2026); đồng bộ bản web nếu có.
+
+### 14.9. Thử trên máy thật (chưa làm được ở đây)
+
+- 2 máy (A chia sẻ, B nhận) + 1 tài khoản ngoài (C, không thuộc phòng / không là bạn): C không thấy gì qua API / realtime / push.
+- Android: bật nền → thoát app 10 phút, khoá màn hình; Doze (`adb shell dumpsys deviceidle force-idle`) và trình tiết kiệm pin (Samsung / Xiaomi); thông báo cố định biến mất khi Dừng / hết hạn; từ chối quyền thông báo (Android 13+) vẫn chạy.
+- iOS: bật nền → về Home, chỉ báo xanh; vuốt tắt app rồi mở lại → phiên cũ được gửi `stop`, không tự chạy lại; không bật nền → về Home → B thấy "Tạm dừng".
+- Tắt GPS giữa phiên → B thấy "Tạm dừng (GPS đang tắt)"; bật lại → tiếp tục. Chế độ máy bay → Dừng → bật mạng → phiên dừng trên máy chủ.
+
+### 14.10. Cần xác nhận trước khi phát hành V6
+
+1. iOS chưa build / chạy được ở đây (không có macOS): kiểm `UIBackgroundModes`, câu quyền, chỉ báo xanh.
+2. Thông báo FGS Android không tự cập nhật "còn X phút" (giới hạn plugin) → ghi giờ kết thúc "Đến HH:mm".
+3. Phạm vi người nhận phòng nhóm = thành viên hiện tại (trừ chặn); người vào nhóm sau khi bắt đầu cũng thấy — xác nhận.
+4. Người nhận có thể đã xem / chụp màn hình trước khi Dừng (ghi trong bảng bắt đầu).
+5. Thông báo đẩy khi bắt đầu chỉ có tên + thời lượng; chưa có màn mở thẳng từ thông báo (mở app).
+
+### 14.11. Quay lui V6
+
+- **Tắt nhanh không deploy app:** `LiveShare:Enabled=false` (dừng mọi phiên ở lần quét kế tiếp, API từ chối bắt đầu / gửi điểm — app dừng khi nhận 410) và/hoặc `LiveShare:BackgroundAllowed=false` (phiên mới chỉ chạy khi mở app). Cấu hình nóng (`IOptionsMonitor`).
+- **App:** revert các commit Flutter của `feature/map-v6` (gồm manifest / Info.plist / legal.json), build lại. Không có dữ liệu Hive cần dọn ngoài 2 khoá meta `live.*`.
+- **API / CSDL:** để nguyên 2 bảng được. Buộc gỡ: deploy API bản trước rồi `dotnet ef database update ChiaSeDiaDiem` (Down xoá `ChiaSeViTri`, `NguoiNhanChiaSeViTri`).
