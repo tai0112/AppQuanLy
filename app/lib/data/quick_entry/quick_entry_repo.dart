@@ -1,0 +1,94 @@
+import 'dart:convert';
+
+import '../local_store.dart';
+import 'entry_draft.dart';
+import 'quick_parser.dart';
+
+/// Lưu trên máy cho Nhập nhanh, tách riêng theo tài khoản ([owner] = id người dùng hoặc "guest"). Đăng xuất thì kho meta bị xoá sạch.
+/// Không ghi nhật ký nội dung; bản hỏng → coi như không có.
+class QuickEntryRepo {
+  const QuickEntryRepo(this.store, this.owner);
+  final LocalStore store;
+  final String owner;
+
+  static String ownerOf(String? userId) => userId ?? 'guest';
+
+  /// Công tắc chức năng (theo máy). Tắt: ẩn lối vào; giao dịch đã ghi và bản nháp vẫn giữ nguyên.
+  static bool enabled(LocalStore s) => s.meta('quickEntry') != 'off';
+  static void setEnabled(LocalStore s, bool v) => s.setMeta('quickEntry', v ? null : 'off');
+
+  String get _draftKey => 'quickEntry.draft.$owner';
+  String get _lastKey => 'quickEntry.last.$owner';
+  String get _rulesKey => 'quickEntry.rules.$owner';
+  String get _partsKey => 'quickEntry.parts.$owner';
+
+  EntryDraft? _read(String key) {
+    final raw = store.meta(key);
+    if (raw == null) return null;
+    try {
+      return EntryDraft.fromJson((jsonDecode(raw) as Map).cast<String, dynamic>());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  EntryDraft? draft() => _read(_draftKey);
+  void saveDraft(EntryDraft d) => store.setMeta(_draftKey, d.isEmpty ? null : jsonEncode(d.toJson()));
+  void clearDraft() => store.setMeta(_draftKey, null);
+
+  /// Số khoản còn dở của bản nháp (để nhắc ở Tổng quan).
+  int pendingCount() => draft()?.pending.length ?? 0;
+
+  /// Các dòng đã ghi của lượt gần nhất — để đối soát sau đồng bộ (và đưa lại vào nháp khoản bị máy chủ từ chối).
+  EntryDraft? last() => _read(_lastKey);
+  void saveLast(EntryDraft? d) => store.setMeta(_lastKey, d == null || d.lines.isEmpty ? null : jsonEncode(d.toJson()));
+
+  Map<String, String> rules() {
+    try {
+      return (jsonDecode(store.meta(_rulesKey) ?? '{}') as Map).cast<String, String>();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static const maxRules = 200;
+
+  /// Nhớ "cụm từ → danh mục" — chỉ gọi khi người dùng chủ động bật.
+  void remember(String note, String categoryId) {
+    final key = ruleKey(note);
+    if (key.isEmpty) return;
+    final all = rules()
+      ..remove(key)
+      ..[key] = categoryId;
+    while (all.length > maxRules) {
+      all.remove(all.keys.first);
+    }
+    store.setMeta(_rulesKey, jsonEncode(all));
+  }
+
+  void forget(String key) {
+    final all = rules()..remove(key);
+    store.setMeta(_rulesKey, all.isEmpty ? null : jsonEncode(all));
+  }
+
+  void forgetAll() => store.setMeta(_rulesKey, null);
+
+  /// Giờ đề xuất cho từng buổi (phút từ 0h).
+  Map<DayPart, int> partMinutes() {
+    final out = {for (final p in DayPart.values) p: p.defaultMinutes};
+    try {
+      final m = jsonDecode(store.meta(_partsKey) ?? '{}') as Map;
+      for (final p in DayPart.values) {
+        if (m[p.name] case final int v when v >= 0 && v < 1440) out[p] = v;
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  void setPartMinutes(DayPart p, int minutes) => store.setMeta(
+    _partsKey,
+    jsonEncode({
+      for (final e in ({...partMinutes(), p: minutes}).entries) e.key.name: e.value,
+    }),
+  );
+}

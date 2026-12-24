@@ -11,6 +11,7 @@ import '../data/local_store.dart';
 import '../data/logic.dart';
 import '../data/lunar.dart';
 import '../data/models.dart';
+import '../data/quick_entry/quick_entry_repo.dart';
 import '../data/session.dart';
 import '../providers.dart';
 import '../data/home_style.dart';
@@ -22,6 +23,7 @@ import 'important_dates.dart';
 import 'jars.dart';
 import 'market.dart';
 import 'net_worth.dart';
+import 'quick_entry.dart';
 import 'rental.dart';
 import 'registry.dart';
 import 'schedule.dart';
@@ -119,6 +121,8 @@ class HomePage extends ConsumerWidget {
           ),
         ],
       ],
+      // Nhập nhiều khoản bằng một câu (tắt được ở đây hoặc trong Cài đặt → Tài chính)
+      'entry': <Widget>[if (session.can(Perm.giaoDich) && QuickEntryRepo.enabled(store)) const QuickEntryHomeCard()],
       'utilities': <Widget>[
         SectionTitle(
           'Tiện ích',

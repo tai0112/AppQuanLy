@@ -16,6 +16,7 @@ import '../data/sync.dart';
 import '../data/calendar_look.dart';
 import '../data/holidays.dart';
 import '../data/recent_photo.dart';
+import '../data/quick_entry/quick_entry_repo.dart';
 import '../data/post_location.dart' show PostLocationPrefs;
 import '../data/time_config.dart';
 import '../data/tx_entry.dart';

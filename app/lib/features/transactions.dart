@@ -33,6 +33,7 @@ import '../data/session.dart';
 import '../data/savings_goals.dart';
 import '../data/tx_entry.dart';
 import '../data/tx_save_trace.dart';
+import '../data/tx_write.dart';
 import '../providers.dart';
 import 'camera_capture.dart';
 import 'common.dart';
@@ -2448,7 +2449,8 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   bool _ocrWriting = false;
   String _lastAmountText = '';
   int _dateEdits = 0;
-  late bool _dateUser = widget.preset['date'] is DateTime || widget.id != null; // ngày chọn từ lịch / ngày của giao dịch cũ = dữ liệu chủ động
+  late bool _dateUser =
+      widget.preset['date'] is DateTime || widget.preset['at'] is DateTime || widget.id != null; // ngày chọn từ lịch / ngày của giao dịch cũ = dữ liệu chủ động
   bool _saving = false;
   bool _allowExit = false;
   bool _exitConfirming = false;
@@ -2584,6 +2586,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       if (_requiredCurrency != null && !_accountAllowed(account)) account = f.accounts.where(_accountAllowed).firstOrNull;
       eventId = widget.preset['eventId'] as String?;
       if (widget.preset['date'] is DateTime) at = atDay(widget.preset['date'] as DateTime);
+      if (widget.preset['at'] is DateTime) at = widget.preset['at'] as DateTime; // Nhập nhanh: giữ đúng giờ đã duyệt
       if (widget.preset['amount'] != null) amount.text = amountText(widget.preset['amount'] as num);
       if (widget.preset['note'] != null) note.text = widget.preset['note'] as String;
       if (widget.preset['location'] != null) location.text = widget.preset['location'] as String;
@@ -2600,6 +2603,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       if (widget.preset['accountId'] is String) {
         final a = f.account(widget.preset['accountId'] as String);
         if (_accountAllowed(a)) account = a;
+      }
+      if (widget.preset['toAccountId'] is String) {
+        final a = f.account(widget.preset['toAccountId'] as String);
+        if (_accountAllowed(a)) toAccount = a;
       }
       if (widget.preset['requireAmountCurrency'] case final String cur when account?.currencyCode != cur) {
         final alt = f.accounts.where((a) => _accountAllowed(a) && a.currencyCode == cur).firstOrNull;
@@ -2651,7 +2658,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   }
 
   /// Chỉ tự gắn vị trí hiện tại cho giao dịch MỚI có ngày hôm nay (không cho khoản nhập lùi ngày / giao dịch cũ đang sửa).
-  bool get _autoLocAllowed => widget.id == null && DateUtils.isSameDay(at, DateTime.now());
+  bool get _autoLocAllowed => widget.id == null && widget.preset['noAutoLocation'] != true && DateUtils.isSameDay(at, DateTime.now());
 
   void _dropAutoLocation() {
     ++_locationGeneration;
@@ -2890,18 +2897,6 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     }
   }
 
-  /// Ghi giao dịch. Lỗi giữa chừng → trả bản ghi về như trước khi bấm Lưu rồi báo lỗi lên trên.
-  Map<String, dynamic> _writeTxn(LocalStore store, String id, Map<String, dynamic> data, TxSaveTrace trace) {
-    final before = store.getAny(E.transactions, id);
-    final dirty = store.isDirty(E.transactions, id);
-    try {
-      return store.put(E.transactions, {...data, 'id': id}, notify: false);
-    } catch (_) {
-      _afterWrite(trace, 'rollback', () => store.restoreLocal(E.transactions, id, before, dirty: dirty));
-      rethrow;
-    }
-  }
-
   void _commit(LocalStore store, TxSaveTrace trace) {
     if (_afterWrite(trace, 'commit', store.commit)) trace.mark(TxSaveStage.committed);
   }
@@ -2963,22 +2958,22 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
       }
       account = fresh;
     }
-    if (account == null) {
-      showToast(context, 'Chọn tài khoản', error: true);
-      return;
-    }
-    if (type != TxType.transfer && category == null) {
-      showToast(context, 'Chọn danh mục', error: true);
-      return;
-    }
-    if (type == TxType.transfer && (toAccount == null || toAccount!.id == account!.id)) {
-      showToast(context, 'Chọn tài khoản nhận khác tài khoản nguồn', error: true);
-      return;
-    }
-    // NV01: chuyển khác tiền tệ phải có số tiền nhận hợp lệ (nhập tay hoặc tỷ giá tới ngày giao dịch) — thiếu thì giữ nháp.
-    final transfer = type == TxType.transfer
-        ? f.transferToAmount(amount: value, from: account!.currencyCode, to: toAccount!.currencyCode, manualText: toAmount.text, at: at)
-        : const TransferToAmount.none();
+    // Kiểm tra + dựng bản ghi dùng chung với Nhập nhanh (data/tx_write.dart).
+    final input = TxnInput(
+      type: type,
+      amount: value,
+      account: account,
+      toAccount: toAccount,
+      toAmountText: toAmount.text,
+      category: category,
+      at: at,
+      note: note.text,
+      location: location.text,
+      latitude: latitude,
+      longitude: longitude,
+      eventId: eventId,
+    );
+    final transfer = checkTxn(f, input);
     if (!transfer.ok) {
       showToast(context, transfer.error!, error: true);
       return;
@@ -3054,24 +3049,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     // Map V3: bản trước khi ghi (null = khoản mới) → nhắc ngân sách vùng chỉ khi CHÍNH lần lưu này vượt ngưỡng.
     final prevRec = store.get(E.transactions, id);
     final before = prevRec == null ? null : Map<String, dynamic>.from(prevRec);
-    final saved = _writeTxn(store, id, {
-      'type': type,
-      'amount': value,
-      'currencyCode': account!.currencyCode,
-      'accountId': account!.id,
-      'accountName': account!.name,
-      'toAccountId': type == TxType.transfer ? toAccount!.id : null,
-      'toAccountName': type == TxType.transfer ? toAccount?.name : null,
-      'toAmount': transfer.value,
-      'categoryId': type == TxType.transfer ? null : category!.id,
-      'categoryName': type == TxType.transfer ? null : category?.name,
-      'occurredAt': toIso8601WithOffset(at),
-      'note': note.text.trim().isEmpty ? null : note.text.trim(),
-      'location': location.text.trim().isEmpty ? null : location.text.trim(),
-      'latitude': location.text.trim().isEmpty ? null : latitude,
-      'longitude': location.text.trim().isEmpty ? null : longitude,
-      'eventId': eventId,
-    }, trace);
+    final saved = writeTxn(
+      store,
+      id,
+      txnRecord(input, toAmount: transfer.value),
+      onRollbackError: (e, st) => trace.error(e, st, during: 'rollback'),
+    );
     trace.mark(TxSaveStage.written);
 
     // Ảnh đính kèm

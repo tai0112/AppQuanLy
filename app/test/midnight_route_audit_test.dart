@@ -135,6 +135,7 @@ final _cases = <(String path, String location, Map<String, dynamic>? Function() 
   ('/login', '/login', () => null, ''),
   ('/register', '/register', () => null, ''),
   ('/transactions', '/transactions', () => null, ''),
+  ('/tx/quick', '/tx/quick', () => null, 'nhập nhanh, chưa có bản nháp'),
   ('/tx/edit', '/tx/edit', () => {'id': _txId}, 'sửa giao dịch có sẵn'),
   ('/stats', '/stats', () => null, ''),
   ('/accounts', '/accounts', () => null, ''),

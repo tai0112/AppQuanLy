@@ -4,6 +4,7 @@
 // Không mở menu cấp cao mới: vào từ bản đồ chi tiêu (ghim, nhấn giữ, menu ⋮) và form giao dịch.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/format.dart';
 import '../../core/icons.dart';
@@ -15,6 +16,7 @@ import '../../data/logic.dart';
 import '../../data/map/favorite_places.dart';
 import '../../data/map/place_suggest.dart';
 import '../../data/models.dart';
+import '../../data/quick_entry/quick_entry_repo.dart';
 import '../../providers.dart';
 import '../transactions.dart';
 
@@ -195,6 +197,13 @@ class PlaceQuickPanel extends ConsumerWidget {
         Wrap(
           spacing: 4,
           children: [
+            if (QuickEntryRepo.enabled(ref.read(storeProvider)))
+              TextButton.icon(
+                key: const ValueKey('place-quick-entry'),
+                onPressed: () => GoRouter.of(context).push('/tx/quick', extra: {'place': (name: place.name, lat: place.lat, lng: place.lng)}),
+                icon: const Icon(Icons.bolt_rounded, size: 18),
+                label: const Text('Nhập nhiều khoản'),
+              ),
             if (last != null && place.templates.length < FavoritePlace.maxTemplates)
               TextButton.icon(
                 onPressed: () {
