@@ -294,6 +294,20 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
           onTap: () => context.push('/categories'),
         ),
         _S(
+          id: 'quick-entry',
+          icon: Icons.bolt_rounded,
+          color: const Color(0xFF3E63DD),
+          title: 'Nhập nhanh bằng câu',
+          subtitle: 'Gõ một câu, duyệt rồi lưu nhiều khoản. Tắt: ẩn lối vào, dữ liệu giữ nguyên',
+          keywords: 'nhap nhanh nhieu giao dich mot cau tieng viet',
+          switchValue: QuickEntryRepo.enabled(store),
+          onSwitch: (v) {
+            QuickEntryRepo.setEnabled(store, v);
+            store.notifyRemoteApplied(); // Tổng quan đang mở phía sau dựng lại, không đánh dấu cần đồng bộ
+            refresh();
+          },
+        ),
+        _S(
           id: 'tx-location',
           icon: Icons.location_on_outlined,
           color: const Color(0xFF168C78),

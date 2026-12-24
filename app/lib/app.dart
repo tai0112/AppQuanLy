@@ -48,6 +48,8 @@ import 'features/banner_settings.dart';
 import 'features/shell.dart';
 import 'features/social.dart';
 import 'features/stats.dart';
+import 'data/quick_entry/entry_draft.dart' show DraftPlace;
+import 'features/quick_entry.dart';
 import 'features/transactions.dart';
 import 'features/weather.dart';
 import 'features/widget_settings.dart';
@@ -128,6 +130,10 @@ final router = GoRouter(
     GoRoute(
       path: '/tx/edit',
       pageBuilder: (c, s) => _page(s, TransactionEditPage(id: _extra(s)['id'] as String?, type: _extra(s)['type'] as int? ?? 1, preset: _extra(s))),
+    ),
+    GoRoute(
+      path: '/tx/quick',
+      pageBuilder: (c, s) => _page(s, QuickEntryPage(place: _extra(s)['place'] as DraftPlace?)),
     ),
     GoRoute(
       path: '/stats',

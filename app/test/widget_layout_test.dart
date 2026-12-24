@@ -202,6 +202,16 @@ void main() {
       handle.dispose();
     });
 
+    /// Tự nạp ảnh nền: không dựa vào ca chạy trước đã nạp hộ (chạy riêng / chia phần sẽ thiếu ảnh).
+    Future<void> loadArt(WidgetTester t) async {
+      await t.runAsync(() async {
+        for (final e in find.byType(Image).evaluate().toList()) {
+          await precacheImage((e.widget as Image).image, e);
+        }
+      });
+      await t.pumpAndSettle();
+    }
+
     // Golden các ca rủi ro: cỡ vừa đủ ba số + 4 nút, cỡ lớn 8 nút + số dài.
     testWidgets('golden: Tổng hợp vừa (số dư + thu/chi + 4 nút) và lớn (8 nút, số dài)', (t) async {
       var p = WidgetProfile.fresh(id: 'g').materialized();
@@ -213,6 +223,7 @@ void main() {
           ),
         ),
       );
+      await loadArt(t);
       await expectLater(find.byType(WidgetPreviewCard), matchesGoldenFile('goldens/widget_overview_medium_all.png'));
       final big = profileFor(WidgetKind.overview, WidgetThemeId.nightCat, WidgetSize.large, 'all-on-8');
       await t.pumpWidget(
@@ -222,6 +233,7 @@ void main() {
           ),
         ),
       );
+      await loadArt(t);
       await expectLater(find.byType(WidgetPreviewCard), matchesGoldenFile('goldens/widget_overview_large_8.png'));
     });
   });

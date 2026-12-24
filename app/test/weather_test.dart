@@ -573,7 +573,7 @@ void main() {
       t.view.physicalSize = const Size(320 * 3, 900 * 3);
       t.view.devicePixelRatio = 3;
       addTearDown(t.view.reset);
-      await t.pumpWidget(app(const SingleChildScrollView(child: WeatherHomeBlock()), width: 320, scale: 2));
+      await t.pumpWidget(app(const Material(child: SingleChildScrollView(child: WeatherHomeBlock())), width: 320, scale: 2));
       await settle(t);
       expect(find.byKey(const ValueKey('weatherHomeSetup')), findsOneWidget);
       expect(api.weatherBodies, isEmpty);

@@ -48,6 +48,9 @@ void main() {
         ),
       );
 
+  /// Nhãn âm lịch trong ô ngày (chữ 8.5). Không tìm theo chữ đơn thuần: "16" âm trùng chữ của ngày 16 dương.
+  Finder lunarText(String label) => find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == label && _fontSize(w.text) == 8.5);
+
   test('setMeta does not notify LocalStore listeners, while lunarPrefsProvider reacts and persists across restart', () async {
     var storeNotified = 0;
     store.addListener(() => storeNotified++);
@@ -99,22 +102,22 @@ void main() {
     expect(chip, findsOneWidget);
 
     // Initially off -> lunar label not shown on calendar cells.
-    expect(find.text(todayLunar, findRichText: true), findsNothing);
+    expect(lunarText(todayLunar), findsNothing);
 
     final financeVerBefore = store.versionKey(financeTables);
     // Toggle ON -> OFF -> ON consecutively and verify immediate cell cache invalidation.
     await tester.ensureVisible(chip);
     await tester.tap(chip);
     await tester.pumpAndSettle();
-    expect(find.text(todayLunar, findRichText: true), findsWidgets);
+    expect(lunarText(todayLunar), findsWidgets);
 
     await tester.tap(chip);
     await tester.pumpAndSettle();
-    expect(find.text(todayLunar, findRichText: true), findsNothing);
+    expect(lunarText(todayLunar), findsNothing);
 
     await tester.tap(chip);
     await tester.pumpAndSettle();
-    expect(find.text(todayLunar, findRichText: true), findsWidgets);
+    expect(lunarText(todayLunar), findsWidgets);
 
     // No finance table change or sync triggered.
     expect(store.versionKey(financeTables), financeVerBefore);
@@ -144,7 +147,7 @@ void main() {
 
     final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
     final todayLunar = LunarCalendar.shortLabel(today);
-    expect(find.text(todayLunar, findRichText: true), findsNothing);
+    expect(lunarText(todayLunar), findsNothing);
 
     final txSwitch = find.widgetWithText(SwitchListTile, 'Hiện trên Lịch giao dịch');
     final settingsScroll = find.descendant(of: find.byType(TimeSettingsPage), matching: find.byType(Scrollable)).first;
@@ -154,10 +157,22 @@ void main() {
     await tester.tap(txSwitch);
     await tester.pumpAndSettle();
 
-    expect(find.text(todayLunar, findRichText: true), findsWidgets);
+    expect(lunarText(todayLunar), findsWidgets);
 
     await tester.tap(txSwitch);
     await tester.pumpAndSettle();
-    expect(find.text(todayLunar, findRichText: true), findsNothing);
+    expect(lunarText(todayLunar), findsNothing);
   });
+}
+
+/// Cỡ chữ thật của đoạn đầu tiên có chữ.
+double? _fontSize(InlineSpan span, [double? inherited]) {
+  if (span is! TextSpan) return null;
+  final size = span.style?.fontSize ?? inherited;
+  if (span.text != null) return size;
+  for (final c in span.children ?? const <InlineSpan>[]) {
+    final r = _fontSize(c, size);
+    if (r != null) return r;
+  }
+  return null;
 }

@@ -378,7 +378,8 @@ void main() {
         ProviderScope(
           child: MaterialApp(
             theme: buildTheme(Brightness.light, AppColors.seeds.first),
-            home: ChatRoomPage(conversation: conv(id)),
+            // Khoá theo phòng: app mở phòng bằng router.push nên mỗi phòng là một màn mới, không tái dùng trạng thái
+            home: ChatRoomPage(key: ValueKey(id), conversation: conv(id)),
           ),
         ),
       );

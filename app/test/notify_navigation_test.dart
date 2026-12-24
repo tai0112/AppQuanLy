@@ -111,7 +111,7 @@ void main() {
       expect(chatNoticeFor({'conversationId': 'c1', 'id': 'm1', 'senderId': 'u2'}, me: 'me', activeConversation: null, shown: shown), isNull);
       expect(
         chatNoticeFor({'conversationId': 'c2', 'id': 'm9', 'senderId': 'u2', 'type': 2}, me: 'me', activeConversation: 'c1', shown: shown)!.body,
-        '📷 Hình ảnh',
+        'Đã gửi một ảnh', // cùng câu với push của máy chủ (ChatPushDispatcher)
       );
     });
 
