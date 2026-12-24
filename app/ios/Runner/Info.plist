@@ -58,9 +58,9 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>LinTin chỉ thêm ảnh vào Thư viện ảnh khi bạn bấm "Tải ảnh" trong tin nhắn hoặc bài viết. Ứng dụng không đọc hay thay đổi ảnh khác trong thư viện.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình hoặc ghim địa điểm giao dịch trên bản đồ khi bạn bấm “Vị trí hiện tại”, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền. Xem bản đồ chi tiêu và đặt ghim bằng tay không cần quyền vị trí; bạn có thể bỏ địa điểm của từng giao dịch hoặc chọn địa điểm thủ công cho thời tiết.</string>
+	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình hoặc ghim địa điểm giao dịch trên bản đồ khi bạn bấm “Vị trí hiện tại”, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Khi bạn chủ động bật “Chia sẻ vị trí trực tiếp” (15 phút, 1 giờ hoặc 8 giờ) cho nhóm chat hoặc bạn bè đã chọn, vị trí được gửi cho đúng những người đó đến khi bạn dừng hoặc hết giờ; chỉ khi bạn bật thêm “Tiếp tục cập nhật khi thoát app” cho phiên đó, LinTin mới tiếp tục cập nhật lúc ứng dụng chạy nền và iPhone hiển thị biểu tượng vị trí. Ngoài phiên chia sẻ, LinTin không theo dõi vị trí chạy nền. Xem bản đồ chi tiêu và đặt ghim bằng tay không cần quyền vị trí.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Khi bạn mở LinTin, ứng dụng dùng vị trí để ghi địa điểm giao dịch mới (ví dụ: khoản chi ăn trưa ở quán nào), đặt địa điểm lịch trình hoặc ghim địa điểm giao dịch trên bản đồ khi bạn bấm “Vị trí hiện tại”, và xem dự báo thời tiết gần bạn nếu bạn chọn dùng vị trí hiện tại trong mục Thời tiết. Chỉ dùng khi bạn đang mở ứng dụng, không theo dõi vị trí chạy nền. Xem bản đồ chi tiêu và đặt ghim bằng tay không cần quyền vị trí; bạn có thể bỏ địa điểm của từng giao dịch hoặc chọn địa điểm thủ công cho thời tiết.</string>
+	<string>LinTin chỉ dùng vị trí khi chạy nền trong một phiên “Chia sẻ vị trí trực tiếp” mà bạn đã bật “Tiếp tục cập nhật khi thoát app”: vị trí được gửi cho nhóm chat hoặc bạn bè bạn đã chọn đến khi bạn dừng hoặc hết giờ (tối đa 8 giờ), và iPhone hiển thị biểu tượng vị trí trong suốt thời gian đó. Ngoài ra, LinTin dùng vị trí khi bạn đang mở ứng dụng để ghi địa điểm giao dịch, lịch trình và xem thời tiết gần bạn. Ngoài phiên chia sẻ, LinTin không theo dõi vị trí chạy nền.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -88,6 +88,7 @@
 	<string>LaunchScreen</string>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>location</string>
 		<string>remote-notification</string>
 	</array>
 	<key>UIMainStoryboardFile</key>
