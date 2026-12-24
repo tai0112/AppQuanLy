@@ -38,7 +38,7 @@ Toàn bộ ví dụ của kế hoạch nằm trong `app/test/quick_entry_parser_
 ## 4. Giới hạn
 
 - Tối đa 1.000 ký tự và 20 khoản mỗi lượt. Vượt thì báo và khoá nút Lưu, không cắt bớt.
-- Chưa hiểu số viết bằng chữ ("năm mươi nghìn"); để sang 1B.
+- Câu gõ chưa hiểu số viết bằng chữ ("năm mươi nghìn"). Chỉ đoạn nói (1B, mục 8) hiểu cách đọc số.
 - Vay, trả, cho mượn không tự ghi vào Công nợ: dòng đó yêu cầu xác nhận loại và có nút mở Công nợ.
 - Mỗi tài khoản một bản nháp, không đồng bộ giữa các máy. Nháp của khách không chuyển sang tài khoản sau khi đăng nhập.
 - Lưu nháp từ nơi quen rồi quay về Tổng quan: số khoản nhắc trên thẻ có thể chưa cập nhật cho tới khi mở thẻ hoặc mở lại app.
@@ -167,3 +167,107 @@ Revert commit của nhánh này hoặc phát hành lại bản trước. Dữ li
 - Ngoài Nhập nhanh, `applyRemote` và các màn khác vẫn ghi mà không chờ kết quả Hive, giữ nguyên như cũ. Riêng đồng bộ vẫn tiến cursor sau flush, mà flush không chứng minh lần put trước đã thành công.
 - Bản ghi chưa xác nhận vẫn có thể được đồng bộ đẩy lên trước khi biết kết quả ghi đĩa. Nhờ cùng ID nên máy chủ không tạo bản sao.
 - Dấu xoá chỉ có cho lượt gần nhất, vì biên nhận cũ bị lượt mới thay.
+
+## 8. Đợt 1B: nhập bằng giọng nói, 24/12/2026
+
+Nhánh `feature/quick-entry-1b`, tách từ `main` 39b17c7. Chưa push, chưa merge, chưa deploy. Chỉ sửa app Flutter: không đổi máy chủ, cấu trúc giao dịch, số phiên bản, chữ ký hay cấu hình phát hành.
+
+**Chưa thử nhận diện giọng nói thật trên máy nào.** Máy làm việc không có thiết bị, giả lập hay macOS. Mọi kết quả ở 8.8 dùng dịch vụ nhận diện giả.
+
+### 8.1 Bật, tắt
+
+Cài đặt → Giao dịch, lưu riêng theo tài khoản (khách tách riêng):
+
+| Mục | Mặc định | Tác dụng |
+|---|---|---|
+| Nhập bằng giọng nói | Bật | Tắt thì ẩn mọi nút micro; đang nghe thì hủy |
+| Nút micro trong Nhập nhanh | Bật | Nút micro ngay dưới ô gõ; nhãn đọc màn hình "Nói để nhập" / "Nói thêm" |
+| Nút micro ở Tổng quan | **Tắt** | Micro trên thẻ Nhập nhanh, bấm là mở màn duyệt và nghe một lượt |
+
+Ba mục này không hiện khi Nhập nhanh đang tắt, tài khoản không có quyền giao dịch, hoặc app chạy trên web / máy tính. Các lựa chọn nằm trên máy và bị xoá khi đăng xuất, nên đăng nhập lại thì về mặc định.
+
+### 8.2 Luồng dùng
+
+1. Bấm micro. Lần đầu có bảng giải thích, bấm "Tiếp tục" rồi hệ điều hành mới xin quyền.
+2. Nói, ví dụ: "Sáng ăn phở ba mươi lăm nghìn, trưa ăn cơm năm mươi nghìn, chiều đổ xăng một trăm nghìn". Chữ tạm hiện ngay trên màn nhưng chưa vào nháp.
+3. Bấm **Dừng** để lấy kết quả, hoặc **Hủy** để bỏ. Dừng không lưu gì.
+4. Duyệt ba dòng (tổng 185.000 ₫): sửa, bỏ chọn, "Nói thêm", hoặc "Bỏ đoạn vừa nói".
+5. Bấm **Lưu**. Đây là bước duy nhất ghi sổ, dùng chung đường lưu của 1A.
+
+- "Nói thêm" là một đoạn riêng: không thay câu gõ, giữ dòng đã sửa và ID cũ. Khoản giống hệt khoản đã có trong nháp thì có cảnh báo.
+- Chỉ nghe được một phần, hoặc nháp đổi trong lúc nghe: app hỏi trước khi dùng đoạn đó. Chưa trả lời thì chưa lưu được.
+- Số mơ hồ ("ba lăm", "trả 50 được thối 15") bị chặn ở dòng đó tới khi người dùng xác nhận.
+- App không tự nghe khi mở màn hay quay lại app. Chuyển nền, khoá màn hình hoặc mở trang khác thì hủy lượt nói.
+
+### 8.3 Riêng tư
+
+- LinTin không tạo tệp âm thanh và không gửi âm thanh hay chữ tới máy chủ LinTin. Chữ được phân tích trên máy.
+- Việc chuyển lời thành chữ do dịch vụ của hệ điều hành làm (Google hoặc hãng máy trên Android, Apple trên iOS) và **có thể qua mạng**. App không hứa dùng được khi mất mạng.
+- LinTin không ghi log hay báo lỗi có nội dung nói. **Ngoại lệ do plugin trên iOS:** speech_to_text ghi JSON kết quả bằng `os_log` mức debug, dạng công khai. Mức này mặc định không lưu lại, chỉ thấy khi nối máy Mac và bật xem log debug. Muốn bỏ hẳn phải giữ một bản plugin đã sửa; chủ dự án quyết định.
+
+### 8.4 Plugin và quyền
+
+- `speech_to_text` **7.5.0**. Kéo theo `speech_to_text_platform_interface` 2.5.0 (cũng dùng trong test) và `speech_to_text_windows` 1.0.1.
+- **Android:** `RECORD_AUDIO` (trước đây đã có trong manifest gộp do thư viện máy ảnh, nay khai báo rõ) và truy vấn `android.speech.RecognitionService`. Không có quyền Bluetooth.
+- **iOS:** viết lại `NSMicrophoneUsageDescription`, thêm `NSSpeechRecognitionUsageDescription`.
+- `legal.json` mục 1, 3, 5 đã nói về micro và dịch vụ nhận diện. Trang `privacy.html` dùng chung tệp này.
+
+### 8.5 Tệp
+
+- **Mới:** `app/lib/data/quick_entry/{spoken_amount,voice_input,speech_engine_device}.dart`, `app/lib/features/quick_entry_voice.dart`, `app/test/quick_entry_voice_test.dart`, `quick_entry_voice_{parser,ui}_test.dart`, `app/test/support/fake_speech.dart`.
+- **Sửa:** `quick_parser`, `entry_draft`, `quick_entry_repo`, `quick_entry_controller` trong `data/quick_entry/`; `features/quick_entry.dart`; `features/settings.dart` (một import) và `settings_groups.dart` (thêm ba mục; trang nhóm dựng đủ mục khi cần cuộn tới một mục từ ô tìm kiếm); `app.dart` (một dòng); `AndroidManifest.xml`, `Info.plist`, `legal.json`, `pubspec.yaml`, `pubspec.lock`.
+- Không đụng `home.dart`, `home_settings.dart`, `registry.dart`, `providers.dart`, `balance_card.dart`.
+
+### 8.6 Giới hạn
+
+- Cần dịch vụ nhận diện có tiếng Việt. App không tự chuyển sang tiếng Anh; thiếu thì báo và vẫn gõ được.
+- Mỗi lượt tối đa 60 giây, ngừng nói khoảng 5 giây thì tự kết thúc. Android có thể ngắt sớm hơn và phát tiếng bíp.
+- **Android 10 trở xuống (Galaxy A11):** theo mã plugin, bấm Dừng sẽ đóng bộ nhận diện ngay, nên nhiều khả năng chỉ còn chữ tạm và phải bấm "Dùng đoạn này".
+- **Android đang để tiếng Việt:** plugin không gửi mã ngôn ngữ khi trùng với ngôn ngữ máy. Nếu giọng nói của Google được đặt sang tiếng khác, chữ có thể ra sai tiếng.
+- **iOS:** nếu app bị tắt giữa hai hộp thoại xin quyền, lần sau app có thể báo chưa có quyền micro. Bật lại trong Cài đặt của máy.
+
+### 8.7 Quay lại
+
+- **Về gõ chữ:** tắt "Nhập bằng giọng nói". Ô gõ hoạt động như 1A.
+- **Rollback:** revert các commit của nhánh. Giao dịch đã lưu không bị ảnh hưởng; bản cũ đọc được nháp mới và bỏ qua các trường thêm (`segment`, `repeatOk`).
+
+### 8.8 Kết quả kiểm tra (Flutter 3.50.1, Linux)
+
+| Lệnh | Kết quả |
+|---|---|
+| `flutter analyze` | 83 mục, bằng bản gốc 39b17c7 |
+| `flutter test test/quick_entry_*_test.dart` | 255 đạt, 0 hỏng |
+| `flutter test` cả bộ (chia 2 phần) | 2.168 đạt, 6 bỏ qua, 2 hỏng |
+| `flutter test test/debt_photos_test.dart` chạy riêng | 10 đạt, 0 hỏng |
+| `git diff --check` | Đạt |
+| `flutter build apk --debug` | Đạt. Manifest gộp có `RECORD_AUDIO` và truy vấn RecognitionService, không có quyền Bluetooth. Đã xoá APK. |
+
+Hai ca hỏng trong lượt chạy cả bộ đều là "ví dụ 10 triệu" của `debt_photos_test`, đã biết là chập chờn khi máy tải nặng.
+
+Giao diện giọng nói đã thử bằng test ở 320 dp, chữ ×2, sáng và tối.
+
+### 8.9 Chủ dự án cần làm trước khi phát hành
+
+- [ ] Chạy bảng 8.10 trên máy thật. Build iOS cũng chưa thử.
+- [ ] **App Store, App Privacy:** quyết định có khai "Audio Data" không. LinTin không nhận âm thanh, nhưng Apple xử lý để nhận diện. Nếu khai thì sửa cả `PrivacyInfo.xcprivacy`, tệp này hiện chưa đổi.
+- [ ] **Google Play, Data safety:** xem lại mục âm thanh và lý do dùng `RECORD_AUDIO`.
+- [ ] **Chính sách quyền riêng tư:** đọc lại nội dung mới trong `legal.json`, đổi ngày `updated`, rồi đưa trang web lên cùng lúc với app.
+- [ ] Ghi chú cho người duyệt: micro chỉ bật khi bấm nút nói trong Nhập nhanh.
+- [ ] Quyết định về log debug của plugin trên iOS (8.3).
+
+### 8.10 Thử trên máy thật
+
+| Ca thử | Galaxy A11 | iPhone |
+|---|---|---|
+| Có mạng: câu mẫu ra 3 khoản, tổng 185.000 ₫ | Chưa chạy | Chưa chạy |
+| Chế độ máy bay: báo lỗi hoặc vẫn nhận được, gõ vẫn dùng được | Chưa chạy | Chưa chạy |
+| Từ chối quyền, rồi cấp lại trong Cài đặt | Chưa chạy | Chưa chạy |
+| Hủy giữa chừng: nháp không đổi | Chưa chạy | Chưa chạy |
+| Nói thêm sau khi sửa một dòng | Chưa chạy | Chưa chạy |
+| Chuyển nền lúc đang nghe: hủy, không tự nghe lại | Chưa chạy | Chưa chạy |
+| Chạm đúp Lưu: không nhân đôi | Chưa chạy | Chưa chạy |
+| Phòng ồn | Chưa chạy | Chưa chạy |
+| Có cuộc gọi đến lúc đang nghe | Chưa chạy | Chưa chạy |
+| Khoá màn hình lúc đang nghe | Chưa chạy | Chưa chạy |
+| Giọng nói Google đặt sang tiếng khác tiếng Việt | Chưa chạy | Không áp dụng |
+| Bấm Dừng ngay sau khi nói: có bản cuối hay chỉ "Dùng đoạn này" | Chưa chạy | Chưa chạy |

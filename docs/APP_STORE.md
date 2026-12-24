@@ -47,6 +47,7 @@ Cách xoá tài khoản hoạt động:
      | Precise Location (địa điểm giao dịch / lịch trình, đồng bộ cùng dữ liệu) | Có | Có | Không | App Functionality |
      | Coarse Location (thời tiết: tọa độ làm tròn gửi qua máy chủ tới Open-Meteo, nhà cung cấp có thể giữ log đến 90 ngày) | Có | Không | Không | App Functionality |
 
+   - **Giọng nói (Nhập nhanh 1B):** LinTin không nhận hay lưu âm thanh, nhưng dịch vụ nhận diện của Apple có thể xử lý âm thanh qua mạng. Quyết định có khai "Audio Data" không trước khi nộp; xem `docs/quick-entry/HANDOVER.md` mục 8.9.
    - **Age Rating:** trả lời đúng. App có nội dung do người dùng tạo và có nhắn tin.
 5. **Ghi chú cho người duyệt (App Review Information):**
    - Tạo một tài khoản demo riêng có sẵn dữ liệu (đừng dùng tài khoản cá nhân), rồi ghi tên đăng nhập và mật khẩu vào đây.
