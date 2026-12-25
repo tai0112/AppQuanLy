@@ -429,7 +429,7 @@ Bản vá, nguồn gốc và cách kiểm tra nằm trong `app/third_party/speec
 
 1. Commit và push, rồi chạy **ios-validate** đúng SHA đó. Workflow này tạo IPA, không tải lên.
 2. Trong log, kiểm tra `speech_to_text` lấy từ `third_party`, bước ký và bước kiểm tra widget đều qua.
-3. Trước **ios-release**, kiểm tra `IOS_BUILD_NUMBER`. Không đặt thì workflow lấy số sau dấu + trong `pubspec.yaml`, hiện là 30 (bản 1.1.5). Số này phải cao hơn số đã tải lên App Store Connect. Workflow này **gửi thẳng lên TestFlight**.
+3. Trước **ios-release**, kiểm tra `IOS_BUILD_NUMBER`. Không đặt thì workflow lấy số sau dấu + trong `pubspec.yaml`, hiện là 31 (bản 1.1.5). Số này phải cao hơn số đã tải lên App Store Connect. Workflow này **gửi thẳng lên TestFlight**.
 
 ### 10.7 Thử trên máy thật
 
