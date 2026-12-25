@@ -107,7 +107,7 @@ function Inner({ scope, period: m, onPeriod, onOpen, ownerLabel, title, subtitle
           Chưa có tỷ giá cho {missing.join(", ")} — các khoản này được cộng theo số gốc giống ứng dụng.
         </p>
       ) : null}
-      <div className="v4-grid">
+      <div className="v4-grid fill">
         <CashFlowPanel scope={scope} m={m} cur={cur} hidden={hidden} trends={trends} onOpen={onOpen} />
         {summary.isError ? (
           <ErrorState error={summary.error} onRetry={() => summary.refetch()} />

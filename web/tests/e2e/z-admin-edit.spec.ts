@@ -24,7 +24,7 @@ test("admin sửa giao dịch của A có lý do + xác nhận; chỉ A thay đ�
   await expect(review).toContainText(a.displayName);
   await page.screenshot({ path: "test-results/screenshots/06-admin-sua-xac-nhan.png", fullPage: true, animations: "disabled" });
   await review.getByRole("button", { name: "Xác nhận lưu" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // A thấy chi giảm 20.000; B không đổi
   const req = await playwright.request.newContext({ baseURL: base });
@@ -107,7 +107,7 @@ test("plan: admin thêm 120.000 chi cho A → sửa 100.000 → xoá mềm; tổ
   await expect(review).toContainText("120.000");
   await page.screenshot({ path: "test-results/screenshots/40-admin-them-xac-nhan.png", fullPage: true, animations: "disabled" });
   await review.getByRole("button", { name: "Xác nhận lưu" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByTestId("txn-row").filter({ hasText: note })).toContainText("120.000");
   expect(Number((await periodSum(aa)).expense) - Number(a0.expense)).toBe(120000);
 
@@ -119,7 +119,7 @@ test("plan: admin thêm 120.000 chi cho A → sửa 100.000 → xoá mềm; tổ
   await edit.getByLabel(/Lý do sửa/).fill("Người dùng báo sai số tiền");
   await edit.getByRole("button", { name: "Xem lại" }).click();
   await page.getByRole("dialog", { name: "Xác nhận sửa dữ liệu người dùng" }).getByRole("button", { name: "Xác nhận lưu" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByTestId("txn-row").filter({ hasText: note })).toContainText("100.000");
   expect(Number((await periodSum(aa)).expense) - Number(a0.expense)).toBe(100000);
 

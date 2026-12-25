@@ -7,7 +7,7 @@ import { useSession } from "@/components/providers";
 import { Card, ErrorState, Skeleton } from "@/components/ui/states";
 import { bff } from "@/lib/bff";
 import { adminNav, hasAny } from "@/lib/perms";
-import { NAV_ICONS, type NavIconName } from "@/components/shell/icons";
+import { Icon, NAV_ICONS, type NavIconName } from "@/components/shell/icons";
 
 function NavIcon({ name, className }: { name: NavIconName; className?: string }) {
   const I = NAV_ICONS[name];
@@ -52,11 +52,14 @@ export default function AdminHome() {
           )}
         </div>
       )}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {links.map((l) => (
-          <Link key={l.href} href={l.href} className="surface anim-in rounded-2xl p-5 transition-transform hover:-translate-y-0.5">
-            <NavIcon name={l.icon} className="size-7 text-brand-600 dark:text-brand-100" />
-            <p className="mt-2 font-semibold">{l.label}</p>
+          <Link key={l.href} href={l.href} className="surface lift anim-in flex items-center gap-3.5 rounded-[21px] p-5">
+            <span className="badge-icon !size-11 text-brand-600">
+              <NavIcon name={l.icon} className="size-[22px]" />
+            </span>
+            <span className="min-w-0 flex-1 font-semibold">{l.label}</span>
+            <Icon name="right" size={16} className="shrink-0 text-muted" />
           </Link>
         ))}
       </div>

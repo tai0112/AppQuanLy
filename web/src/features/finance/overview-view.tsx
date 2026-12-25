@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { ErrorState, LoadingBlock, Skeleton } from "@/components/ui/states";
 import { Icon } from "@/components/shell/icons";
 import { MaskToggle, useMask } from "@/components/shell/shell";
@@ -13,7 +13,7 @@ import { FinanceHeader, PeriodSelect } from "./finance-header";
 import { TransactionForm } from "./transaction-form";
 import { TransactionDetail } from "./transaction-detail";
 import { useRestoreScroll } from "./back-nav";
-import { accountIcon, Breakable, ACCOUNT_TYPE_LABEL, categoryIcon, IconBadge, LinkButton, MASK, money, Panel, SERIES } from "./visual";
+import { accountIcon, ACCOUNT_TYPE_LABEL, categoryIcon, IconBadge, LinkButton, MASK, money, Panel, RollingNumber, SERIES } from "./visual";
 import { canCreateIn, type AccountBalance, type ExpenseSlice, type FinanceScope, type Lookups, type Txn } from "./types";
 
 export interface OverviewProps {
@@ -47,35 +47,63 @@ export function OverviewView(props: OverviewProps) {
   return <Inner {...props} showBalances={props.showBalances ?? true} lookups={lookups.data} />;
 }
 
-/** Tranh núi hoàng hôn, mặt trời, chim (hàm art() của mẫu) — SVG nội bộ, id gradient riêng từng lần dùng. */
+/** Tranh núi hoàng hôn, mặt trời, sao, chim — SVG nội bộ, id gradient riêng từng lần dùng. Giữ tỷ lệ (mặt trời luôn tròn). */
 export function SunsetArt() {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const sky = `sky-${uid}`;
   const fog = `fog-${uid}`;
+  const sun = `sun-${uid}`;
+  const glow = `glow-${uid}`;
   return (
-    <svg className="v4-art" viewBox="0 0 440 180" preserveAspectRatio="none" aria-hidden focusable="false">
+    <svg className="v4-art" viewBox="0 0 440 180" preserveAspectRatio="xMaxYMid slice" aria-hidden focusable="false">
       <defs>
         <linearGradient id={sky} x2="1" y2=".4">
           <stop stopColor="#26204c" />
-          <stop offset=".7" stopColor="var(--hero)" />
-          <stop offset="1" stopColor="#eb99a5" />
+          <stop offset=".62" stopColor="var(--hero)" />
+          <stop offset="1" stopColor="#f0a0a4" />
         </linearGradient>
         <linearGradient id={fog}>
-          <stop stopColor="#211944" stopOpacity=".68" />
+          <stop stopColor="#211944" stopOpacity=".72" />
           <stop offset=".8" stopColor="#392050" stopOpacity="0" />
         </linearGradient>
+        <linearGradient id={sun} x2="0" y2="1">
+          <stop stopColor="#fff0cf" />
+          <stop offset="1" stopColor="#ffc593" />
+        </linearGradient>
+        <radialGradient id={glow}>
+          <stop stopColor="#ffdca8" stopOpacity=".75" />
+          <stop offset=".45" stopColor="#ffb89a" stopOpacity=".28" />
+          <stop offset="1" stopColor="#ffb89a" stopOpacity="0" />
+        </radialGradient>
       </defs>
       <path fill={`url(#${sky})`} d="M0 0H440V180H0Z" />
-      <circle cx="370" cy="66" r="30" fill="#ffdbb3" />
-      <path fill="#ffc2aa" opacity=".52" d="M200 137Q282 96 306 102T381 72L440 53V180H200Z" />
-      <path fill="#733b8a" opacity=".58" d="M30 158Q170 152 244 122T320 110T440 70V180H0Z" />
-      <path fill="#372867" opacity=".68" d="M0 150Q166 124 239 140T378 114L440 99V180H0Z" />
-      <path fill="#221e48" opacity=".72" d="M0 138Q90 119 195 157T440 119V180H0Z" />
+      <g fill="#fff3dc">
+        {STARS.map(([x, y, r], i) => (
+          <path key={i} className="twinkle" style={{ "--i": i } as CSSProperties} transform={`translate(${x} ${y}) scale(${r})`} d="M0-8Q1-1 7 0Q1 1 0 8Q-1 1-7 0Q-1-1 0-8" />
+        ))}
+      </g>
+      <g className="sunrise">
+        <circle cx="370" cy="66" r="86" fill={`url(#${glow})`} />
+        <circle cx="370" cy="66" r="29" fill={`url(#${sun})`} />
+      </g>
+      <path fill="#ffc2aa" opacity=".5" d="M200 137Q282 96 306 102T381 78L440 60V180H200Z" />
+      <path fill="#8a4695" opacity=".55" d="M30 158Q170 152 244 122T320 110T440 74V180H0Z" />
+      <path fill="#432e7a" opacity=".7" d="M0 150Q166 124 239 140T378 114L440 99V180H0Z" />
+      <path fill="#221e48" opacity=".78" d="M0 138Q90 119 195 157T440 122V180H0Z" />
       <path fill={`url(#${fog})`} d="M0 0H440V180H0Z" />
-      <path d="M297 43q4-2 7 2 3-5 8-5m5-10q3-2 5 1 1-3 6-4" stroke="white" strokeWidth="1.6" fill="none" />
+      <path className="birds" d="M297 43q4-2 7 2 3-5 8-5m5-10q3-2 5 1 1-3 6-4" stroke="white" strokeWidth="1.6" strokeLinecap="round" fill="none" />
     </svg>
   );
 }
+
+/** Vị trí sao [x, y, cỡ] — nằm ngoài vùng chữ. */
+const STARS: readonly (readonly [number, number, number])[] = [
+  [258, 28, 0.7],
+  [284, 82, 0.42],
+  [336, 20, 0.5],
+  [418, 24, 0.75],
+  [272, 112, 0.34],
+];
 
 const ddmm = (iso: string) => {
   const d = new Date(iso);
@@ -204,7 +232,11 @@ function Inner({
                 <MaskToggle className="v4-fold !ml-0 text-white" testId="toggle-hide-amounts-hero" />
               </div>
               <button type="button" className="mt-1 mb-[15px] min-w-0 text-left" onClick={goAccounts} aria-label="Xem các nguồn tiền">
-                {s === undefined ? <Skeleton className="h-10 w-52 bg-white/20" /> : <strong data-testid="total-balance">{money(s.totalBalance ?? null, cur, hidden)}</strong>}
+                {s === undefined ? <Skeleton className="h-10 w-52 bg-white/20" /> : (
+                  <strong data-testid="total-balance">
+                    <RollingNumber text={money(s.totalBalance ?? null, cur, hidden)} />
+                  </strong>
+                )}
               </button>
               <div>
                 <button type="button" className="v4-hero-link" onClick={goAccounts}>
@@ -295,7 +327,7 @@ function Metric({ label, icon, color, value, hint, onClick, testId }: { label: s
         <Skeleton className="h-7 w-28" />
       ) : (
         <b className="money v4-wrap-money !text-left">
-          <Breakable text={value} />
+          <RollingNumber text={value} />
         </b>
       )}
       <small>{hint}</small>

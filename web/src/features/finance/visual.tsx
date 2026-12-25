@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Icon, type V4IconName } from "@/components/shell/icons";
 import { formatMoney, type CurrencyInfo } from "@/lib/format";
 
@@ -81,6 +81,38 @@ export function Breakable({ text }: { text: string }) {
       {parts.map((p, i) => (
         <span key={i}>
           {p}
+          {i < parts.length - 1 && <wbr />}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Số lớn của thẻ tổng quan: từng chữ số trượt vào khi hiện lần đầu; đổi số thì chỉ chữ số thay đổi chạy lại (khoá theo vị trí từ phải + ký tự).
+ * Chỉ dùng CSS transform; chữ trong DOM luôn là số thật (trình đọc màn hình, sao chép, kiểm thử không gặp số trung gian).
+ * Vẫn xuống dòng đúng chỗ tách nhóm nghìn như {@link Breakable}.
+ */
+export function RollingNumber({ text }: { text: string }) {
+  const parts = text.split(/(?<=[.,])/);
+  const total = text.length;
+  const starts = parts.map((_, i) => parts.slice(0, i).reduce((n, p) => n + p.length, 0));
+  return (
+    <>
+      {parts.map((p, i) => (
+        <span key={parts.length - i}>
+          <span className="whitespace-nowrap">
+            {[...p].map((ch, j) => {
+              const at = starts[i]! + j;
+              return /\s/.test(ch) ? (
+                ch
+              ) : (
+                <span key={`${total - at}${ch}`} className="roll" style={{ "--i": at } as CSSProperties}>
+                  {ch}
+                </span>
+              );
+            })}
+          </span>
           {i < parts.length - 1 && <wbr />}
         </span>
       ))}

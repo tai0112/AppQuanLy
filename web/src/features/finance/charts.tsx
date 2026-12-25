@@ -60,10 +60,10 @@ export function CashFlowChart({
           <small>{hidden ? "" : Number(((i * top) / 4).toFixed(2)).toLocaleString("vi-VN")}</small>
         </div>
       ))}
-      {points.map((p) => {
+      {points.map((p, i) => {
         const full = `${monthOf(p.key)}/${p.key.slice(0, 4)}`;
         return (
-          <div key={p.key} className="v4-pair">
+          <div key={p.key} className="v4-pair" data-active={p.key === activeKey || undefined} style={{ "--i": i } as CSSProperties}>
             <button type="button" className="v4-pair-label" data-active={p.key === activeKey || undefined} onClick={() => onSelect(p.key)} aria-label={`Mở mọi khoản thu và chi kỳ ${full}`}>
               {label(p.key)}
             </button>
@@ -230,8 +230,8 @@ export function HBarList({ items, hidden = false, empty = "Chưa có số liệu
   if (!items.length) return <div className="v4-empty">{empty}</div>;
   const max = Math.max(1, ...items.map((x) => Math.abs(x.value)));
   return (
-    <div className="mt-2.5" role="list">
-      {items.map((x) => {
+    <div className="v4-bars" role="list">
+      {items.map((x, i) => {
         const width = hidden ? 40 : x.percent !== undefined ? Math.max(0, Math.min(100, x.percent)) : (Math.abs(x.value) / max) * 100;
         const body = (
           <>
@@ -246,7 +246,7 @@ export function HBarList({ items, hidden = false, empty = "Chưa có số liệu
           </>
         );
         return (
-          <div role="listitem" key={x.key}>
+          <div role="listitem" key={x.key} style={{ "--i": i } as CSSProperties}>
             {x.onSelect ? (
               <button type="button" className="v4-barrow hov" onClick={x.onSelect} aria-label={x.ariaLabel} data-testid={x.testId}>
                 {body}

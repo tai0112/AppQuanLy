@@ -68,7 +68,7 @@ export function Badge({ children, tone = "neutral" }: { children: ReactNode; ton
 }
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={`surface anim-in rounded-2xl p-4 sm:p-5 ${className}`}>{children}</section>;
+  return <section className={`surface card-shadow anim-in rounded-[21px] p-4 sm:p-5 ${className}`}>{children}</section>;
 }
 
 export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {

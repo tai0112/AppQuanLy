@@ -14,11 +14,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   // Chỉ chấp nhận đường dẫn nội bộ (chống chuyển hướng mở)
   const next = sp.next && /^\/(app|admin)(\/[\w\-/]*)?$/.test(sp.next) ? sp.next : "/";
   return (
-    <main className="grid min-h-dvh place-items-center bg-[radial-gradient(ellipse_at_top_left,var(--brand-100),transparent_65%)] p-4 sm:p-8">
-      <div className="surface anim-in grid w-full max-w-md overflow-hidden rounded-[28px] shadow-[0_24px_80px_-32px_rgba(32,28,56,0.32)] lg:max-w-[1000px] lg:grid-cols-[46%_54%]">
-        <aside className="relative isolate hidden min-h-[596px] overflow-hidden bg-[var(--p-nav)] p-11 text-white lg:block">
+    <main className="grid min-h-dvh place-items-center login-sky p-4 sm:p-8">
+      <div className="surface anim-in grid w-full max-w-md overflow-hidden rounded-[28px] shadow-[0_32px_90px_-34px_rgba(32,28,56,0.45)] lg:max-w-[1000px] lg:grid-cols-[46%_54%]">
+        <aside className="login-art relative isolate h-[204px] overflow-hidden bg-[var(--p-nav)] p-6 text-white lg:h-auto lg:min-h-[596px] lg:p-11">
           <div className="flex items-center gap-3 text-2xl font-bold tracking-tight"><Logo />LinTin</div>
-          <div className="relative z-10 mt-16 text-[40px] leading-[1.18] font-semibold tracking-tight">
+          <div className="relative z-10 mt-4 text-xl leading-snug font-semibold tracking-tight lg:mt-16 lg:text-[40px] lg:leading-[1.18]">
             Từng khoản nhỏ,<br />
             <span className="text-[#ffdaae]">mục tiêu lớn.</span>
           </div>

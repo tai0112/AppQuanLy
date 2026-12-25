@@ -5,7 +5,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useState } from "react";
 import { Icon } from "@/components/shell/icons";
-import { Logo } from "@/components/shell/logo";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { ThemeTrigger } from "@/components/theme/theme-picker";
@@ -37,12 +36,11 @@ export function LoginForm({ next, expired }: { next: string; expired: boolean })
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="relative flex flex-col justify-center gap-5 px-6 py-8 sm:px-10 sm:py-12 lg:px-16 lg:py-20" noValidate>
-      <div className="mb-4 flex items-center justify-between lg:absolute lg:top-6 lg:right-6 lg:mb-0">
-        <div className="flex items-center gap-2 text-xl font-bold lg:hidden"><Logo />LinTin</div>
+      <div className="absolute top-6 right-6">
         <ThemeTrigger compact />
       </div>
       <div className="mb-2">
-        <h1 className="text-3xl font-bold tracking-tight">Đăng nhập LinTin</h1>
+        <h1 className="pr-14 text-[26px] leading-tight font-bold tracking-tight lg:pr-0 lg:text-3xl">Đăng nhập LinTin</h1>
         <p className="mt-2 text-sm text-muted">Dùng cùng tài khoản với ứng dụng trên điện thoại.</p>
       </div>
       {error && (
@@ -72,7 +70,7 @@ export function LoginForm({ next, expired }: { next: string; expired: boolean })
           </div>
         )}
       </Field>
-      <Button type="submit" busy={formState.isSubmitting} className="mt-2 min-h-13 shadow-lg shadow-brand-500/20">
+      <Button type="submit" busy={formState.isSubmitting} className="mt-2 min-h-13 font-semibold">
         {formState.isSubmitting ? "Đang đăng nhập…" : "Đăng nhập"}
         {!formState.isSubmitting && <Icon name="right" size={17} />}
       </Button>
