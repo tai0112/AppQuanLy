@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,10 +18,13 @@ import '../data/quick_entry/entry_draft.dart';
 import '../data/quick_entry/quick_entry_controller.dart';
 import '../data/quick_entry/quick_entry_repo.dart';
 import '../data/quick_entry/quick_parser.dart';
+import '../data/quick_entry/quick_prefs.dart';
 import '../data/quick_entry/voice_input.dart';
 import '../providers.dart';
 import 'common.dart';
 import 'map/map_form_hints.dart';
+import 'quick_entry_open.dart';
+import 'quick_entry_review.dart';
 import 'quick_entry_voice.dart';
 import 'registry.dart' show HomeLayout;
 import 'transactions.dart' show TransactionEditPage, txColor;
@@ -40,7 +44,7 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
   String? _owner;
 
   Future<void> _open({bool voice = false}) async {
-    await context.push('/tx/quick', extra: voice ? {'voice': true} : null);
+    await openQuickEntry(context, QuickFrom.home, mode: voice ? QuickEntryMode.listen : QuickEntryMode.normal);
     if (mounted) setState(() => _pending = quickEntryRepoOf(ref).pendingCount());
   }
 
@@ -49,7 +53,12 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
     final session = ref.watch(sessionProvider);
     final engine = ref.watch(speechEngineProvider);
     // Lối tắt micro (mặc định ẩn): bấm mới mở màn duyệt và nghe.
-    final mic = ref.watch(storeProvider.select((s) => voiceEnabled(s, session, engine) && QuickEntryRepo(s, QuickEntryRepo.ownerOf(session.userId)).voiceHome));
+    final (mic, hold) = ref.watch(
+      storeProvider.select((s) {
+        final p = QuickPrefs.of(s, session.userId);
+        return (voiceEnabled(s, session, engine) && p.voiceHome, p.holdToTalk);
+      }),
+    );
     final owner = QuickEntryRepo.ownerOf(session.userId);
     if (owner != _owner) {
       _owner = owner;
@@ -81,11 +90,15 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
             ),
           ),
           if (mic)
-            IconButton.filledTonal(
-              key: const ValueKey('home-quick-mic'),
-              tooltip: 'Nói để nhập khoản thu chi',
-              onPressed: () => _open(voice: true),
-              icon: const Icon(Icons.mic_rounded),
+            HoldToTalk(
+              from: QuickFrom.home,
+              hold: hold,
+              child: IconButton.filledTonal(
+                key: const ValueKey('home-quick-mic'),
+                tooltip: 'Nói để nhập khoản thu chi',
+                onPressed: () => _open(voice: true),
+                icon: const Icon(Icons.mic_rounded),
+              ),
             )
           else
             Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
@@ -98,13 +111,32 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
 /// Nhập nhiều giao dịch bằng một câu tiếng Việt → duyệt từng dòng → lưu một lần. Câu chữ phân tích trên máy, không gửi đi đâu.
 /// Nói thay cho gõ: hệ điều hành chuyển lời thành chữ (có thể qua mạng), phần còn lại dùng chung đường duyệt và lưu.
 class QuickEntryPage extends ConsumerStatefulWidget {
-  const QuickEntryPage({super.key, this.place, this.voice = false});
+  const QuickEntryPage({super.key, this.place, this.mode = QuickEntryMode.normal, this.day, this.target, this.compact = false});
 
   /// Địa điểm người dùng chủ động chọn (mở từ nơi quen). Không bao giờ là GPS tự lấy.
   final DraftPlace? place;
 
-  /// Mở từ nút micro ở Tổng quan: nghe ngay một lượt. Mọi cách mở khác không tự nghe.
-  final bool voice;
+  /// Chỉ [QuickEntryMode.listen] (người dùng vừa bấm micro trong app) nghe ngay một lượt. Mọi cách mở khác không tự nghe.
+  final QuickEntryMode mode;
+
+  /// Ngày đang chọn ở lịch: khoản không nhắc ngày thì vào ngày này.
+  final DateTime? day;
+
+  /// Lượt giữ để nói vừa thả: màn nhận tiếp kết quả và phần giữ nháp của lượt đó.
+  final DraftVoiceTarget? target;
+
+  /// Nằm trong bảng gọn (kéo lên để mở rộng) thay vì toàn màn hình.
+  final bool compact;
+
+  static final _open = <_QuickEntryPageState>[];
+
+  /// Widget được bấm khi màn này đang ở trên cùng: đổi cách nhập ngay tại chỗ, không chồng thêm màn. false = cần mở màn mới.
+  static bool deliver(QuickEntryMode mode) {
+    final top = _open.lastOrNull;
+    if (top == null || !top.mounted || top._closing || ModalRoute.of(top.context)?.isCurrent != true) return false;
+    top._enter(mode);
+    return true;
+  }
 
   @override
   ConsumerState<QuickEntryPage> createState() => _QuickEntryPageState();
@@ -116,29 +148,75 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   final _keys = <String, GlobalKey>{};
+  final _scroll = ScrollController();
+  late final QuickDraftHub _hub;
   Timer? _debounce;
-  bool _closing = false, _disposing = false;
+  bool _closing = false, _refreshing = false;
   late final VoiceInput _voice = ref.read(voiceInputProvider);
   late final DraftVoiceTarget _voiceTarget;
+
+  /// Bảng nói với nút micro lớn, chưa nghe / lời báo giọng nói đang tắt.
+  bool _ready = false, _offNotice = false;
+  late DateTime? _day = widget.day;
+
+  /// Dòng đang sửa số tiền tại chỗ.
+  String? _amountOf;
+
+  /// Lời báo vừa bỏ dòng, tự ẩn sau 5 giây kể từ lần bỏ gần nhất; lịch sử hoàn tác vẫn còn ở thanh trên.
+  String? _undoText;
+  Timer? _undoTimer;
 
   @override
   void initState() {
     super.initState();
-    c = QuickEntryController(
-      store: _store,
-      userId: () => services.session.userId,
-      finance: () => mounted && !_disposing ? ref.read(financeProvider) : Finance(_store),
-      place: widget.place,
-    );
+    _hub = ref.read(quickDraftHubProvider); // đọc ngay: lúc gỡ màn không được đọc provider nữa
+    c = widget.target?.controller ?? _hub.attach(place: widget.place, day: widget.day);
     _text.text = c.draft.text;
     c.addListener(_refresh);
-    _voiceTarget = DraftVoiceTarget(c, allowed: () => !_closing && !_disposing && _voiceOn, flush: _flush);
+    _voiceTarget = (widget.target ?? DraftVoiceTarget(c, allowed: () => false))
+      ..allowed = (() => mounted && !_closing && _voiceOn)
+      ..flush = _flush
+      ..day = () => _day;
     _voice.addListener(_refresh);
     _text.addListener(_onText);
     _focus.addListener(() {
       if (!_focus.hasFocus) _flush();
+      if (mounted && c.lines.isNotEmpty) setState(() {}); // ô câu thu lại / mở ra
     });
-    if (widget.voice) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _speak() : null);
+    QuickEntryPage._open.add(this);
+    _ready = widget.mode == QuickEntryMode.voiceReady && _voiceOn;
+    _offNotice = widget.mode == QuickEntryMode.voiceOff || (widget.mode == QuickEntryMode.voiceReady && !_ready);
+    if (widget.mode == QuickEntryMode.listen) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _speak() : null);
+  }
+
+  /// Bàn phím tự bật lúc mở: "Gõ nhanh" luôn bật; mở thường chỉ bật khi nháp trống và người dùng chưa tắt.
+  late final bool _autofocus = switch (widget.mode) {
+    QuickEntryMode.text || QuickEntryMode.voiceOff => true,
+    QuickEntryMode.normal => widget.target == null && c.draft.isEmpty && quickPrefsOf(_store).autoKeyboard,
+    QuickEntryMode.voiceReady => !_ready,
+    QuickEntryMode.listen => false,
+  };
+
+  /// Widget được bấm lúc màn đang mở. Nháp giữ nguyên; không bao giờ tự bật micro.
+  void _enter(QuickEntryMode mode) {
+    if (mode == QuickEntryMode.normal || mode == QuickEntryMode.listen || _voicePending) return;
+    if (mode == QuickEntryMode.voiceReady && _voiceOn) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      _voice.dismiss();
+      setState(() => _ready = true);
+      _toTop();
+      return;
+    }
+    setState(() {
+      _ready = false;
+      _offNotice = mode != QuickEntryMode.text;
+    });
+    _toTop();
+    _focus.requestFocus();
+  }
+
+  void _toTop() {
+    if (_scroll.hasClients) unawaited(_scroll.animateTo(0, duration: Motion.d(context, const Duration(milliseconds: 360)), curve: Curves.easeOutCubic));
   }
 
   @override
@@ -153,25 +231,41 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
 
   @override
   void dispose() {
-    // Rời màn giữa lúc đang gõ: phân tích nốt để bản nháp giữ đúng câu cuối.
+    QuickEntryPage._open.remove(this);
     _debounce?.cancel();
-    _disposing = true;
+    _undoTimer?.cancel();
     _voice.removeListener(_refresh);
     unawaited(_voice.release(_voiceTarget));
     c.removeListener(_refresh);
-    if (!c.saving && !_closing && _text.text != c.draft.text) c.setText(_text.text);
-    c.dispose();
+    // Rời màn giữa lúc đang gõ: phân tích nốt để bản nháp giữ đúng câu cuối.
+    _hub.detach(c, flush: () => !c.saving && !_closing && _text.text != c.draft.text ? c.setText(_text.text) : null);
     _text.dispose();
     _focus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // Màn khác dùng chung nháp có thể báo lúc đang dựng khung hình (mở, đóng màn): đợi hết khung đó.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      if (_refreshing) return;
+      _refreshing = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _refreshing = false;
+        _refresh();
+      });
+      return;
+    }
+    // Câu của nháp đổi ở màn khác: theo, trừ khi đang gõ ở đây.
+    if (!_closing && !_focus.hasFocus && _debounce?.isActive != true && _text.text != c.draft.text) _text.text = c.draft.text;
+    if (_voice.isFor(_voiceTarget)) _ready = _offNotice = false;
+    setState(() {});
   }
 
   void _onText() {
     if (_text.text == c.draft.text) return;
+    if (_ready || _offNotice) setState(() => _ready = _offNotice = false);
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), _flush);
   }
@@ -206,7 +300,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
       if (!await showVoiceIntro(context) || !mounted) return;
       c.repo.markVoiceIntroSeen();
     }
-    unawaited(Haptic.selectionClick());
+    if (quickPrefsOf(_store).haptics) unawaited(Haptic.selectionClick());
+    _toTop();
     await _voice.start(_voiceTarget);
   }
 
@@ -244,7 +339,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
       return;
     }
     final notes = _budgetNotes(r.saved);
-    if (r.saved.isNotEmpty) unawaited(Haptic.lightImpact());
+    if (r.saved.isNotEmpty && quickPrefsOf(_store).haptics) unawaited(Haptic.lightImpact());
     final done = c.lines.where((l) => l.status == DraftStatus.saved).length;
     if (c.draft.pending.isEmpty) {
       showToast(context, ['Đã lưu $done khoản trên máy', ...notes].join('\n'), error: notes.any((n) => n.startsWith('Đã vượt')));
@@ -355,27 +450,63 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   }
 
   void _remove(DraftLine l) {
-    final i = c.lines.indexOf(l);
-    c.removeLine(l);
-    _offerUndo('Đã bỏ một dòng', l, i);
+    if (c.saving || l.status.locked) return;
+    final name = c.nameOf(l);
+    c.takeOut(l);
+    _removed('Đã bỏ $name');
   }
 
-  /// Hết chỗ để hoàn tác thì nói rõ và vẫn giữ nút, để bỏ bớt một dòng khác rồi hoàn tác lại được.
-  void _offerUndo(String text, DraftLine l, int index) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        content: Text(text),
-        action: SnackBarAction(
-          label: 'Hoàn tác',
-          onPressed: () {
-            if (!mounted) return;
-            if (c.restoreLine(l, index) case final why?) _offerUndo(why, l, index);
-          },
-        ),
-      ),
+  /// Bỏ các dòng của một lượt nói. Dòng đã sửa tay được giữ; còn lại toàn dòng đã sửa thì hỏi rồi mới bỏ.
+  Future<void> _removeSegment(String segment) async {
+    var r = c.removeSpoken(segment);
+    if (r.removed == 0 && r.kept > 0) {
+      final ok = await confirm(
+        context,
+        'Bỏ cả khoản đã sửa?',
+        message: '${r.kept} khoản còn lại của lượt nói này bạn đã sửa tay. Bỏ rồi vẫn hoàn tác được.',
+        ok: 'Bỏ ${r.kept} khoản',
+        danger: true,
+      );
+      if (!ok || !mounted) return;
+      r = c.removeSpoken(segment, edited: true);
+    }
+    if (r.removed == 0) return;
+    _removed('Đã bỏ ${r.removed} khoản của lượt nói${r.kept > 0 ? ', giữ ${r.kept} khoản đã sửa' : ''}');
+  }
+
+  Future<void> _removeAll() async {
+    final n = c.lines.where((l) => !l.status.locked).length;
+    if (n == 0) return;
+    final ok = await confirm(
+      context,
+      'Bỏ hết $n khoản?',
+      message: 'Các khoản chưa lưu sẽ rời khỏi nháp. Vẫn hoàn tác được khi chưa đóng LinTin.',
+      ok: 'Bỏ hết',
+      danger: true,
     );
+    if (!ok) return;
+    if (!mounted) return;
+    c.takeOutAll();
+    _removed('Đã bỏ $n khoản');
+  }
+
+  void _removed(String text) {
+    _amountOf = null;
+    if (quickPrefsOf(_store).haptics) unawaited(Haptic.selectionClick());
+    _showUndo(text);
+  }
+
+  void _showUndo(String? text) {
+    _undoTimer?.cancel();
+    setState(() => _undoText = text);
+    if (text != null) _undoTimer = Timer(const Duration(seconds: 5), () => mounted ? setState(() => _undoText = null) : null);
+  }
+
+  /// Hoàn tác lần bỏ gần nhất; bấm tiếp thì lùi thêm một lần. Hết chỗ thì nói rõ thiếu bao nhiêu và vẫn giữ để thử lại.
+  void _undo() {
+    if (c.undo() case final why?) return _showUndo(why);
+    _showUndo(c.lastRemoval == null ? null : 'Còn hoàn tác được: ${c.lastRemoval!.label}');
+  }
 
   Future<void> _split(DraftLine l) async {
     if (l.amount == null) return;
@@ -385,7 +516,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
       isScrollControlled: true,
       showDragHandle: true,
       sheetAnimationStyle: kSheetAnim,
-      builder: (_) => _SplitSheet(total: f.money(l.amount!, l.currency), currency: l.currency),
+      builder: (_) => _SplitSheet(total: HomeLayout.of(_store).hideMoney ? moneyMask : f.money(l.amount!, l.currency), currency: l.currency),
     );
     if (part == null || !mounted) return;
     final full = c.refuse(c.lines.length + 1);
@@ -427,6 +558,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     unawaited(_voice.release(_voiceTarget));
     c.discard();
     _text.clear();
+    _showUndo(null);
   }
 
   // ------------------------------------------------------------------ Giao diện
@@ -455,7 +587,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
         body: const EmptyState(
           icon: Icons.bolt_rounded,
           title: 'Nhập nhanh đang tắt',
-          subtitle: 'Bật lại trong Cài đặt → Tài chính. Giao dịch đã lưu không bị ảnh hưởng.',
+          subtitle: 'Bật lại trong Cài đặt → Giao dịch. Giao dịch đã lưu không bị ảnh hưởng.',
         ),
       );
     }
@@ -465,218 +597,462 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     };
     final gone = c.lines.any((l) => l.status == DraftStatus.saved) ? (c.repo.last()?.deletedIds ?? const <String>{}) : const <String>{};
     final hasLines = c.lines.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Nhập nhanh'),
-        actions: [
-          if (hasLines)
-            IconButton(tooltip: 'Áp một ví cho các khoản đang chọn', onPressed: _applyAccount, icon: const Icon(Icons.account_balance_wallet_outlined)),
-          PopupMenuButton<String>(
-            tooltip: 'Thêm',
-            onSelected: (v) => switch (v) {
-              'rules' => _showRules(),
-              'parts' => _showParts(),
-              _ => _discard(),
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'rules', child: Text('Cách phân loại đã nhớ')),
-              const PopupMenuItem(value: 'parts', child: Text('Giờ đề xuất theo buổi')),
-              if (!c.draft.isEmpty) const PopupMenuItem(value: 'discard', child: Text('Huỷ bản nháp')),
-            ],
-          ),
+    final hide = HomeLayout.of(_store).hideMoney;
+    final prefs = ref.watch(storeProvider.select(quickPrefsOf));
+    final canSpeak = !c.saving && !_closing && !(_voicePending && _voice.undecided);
+    final ready = _ready && voiceOn && !_voice.busy;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // Bảng gọn đã có khoản: danh sách là chính, phần nhập thu lại (Nói thêm nằm ở thanh dưới).
+    final lean = widget.compact && hasLines && voiceOn && micShown && !_focus.hasFocus;
+    if (widget.compact && hasLines) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) QuickSheetFrame.of(this.context)?.makeRoom();
+      });
+    }
+    const title = Text('Nhập nhanh');
+    final actions = <Widget>[
+      if (c.undoCount > 0 && _undoText == null)
+        IconButton(
+          key: const ValueKey('quick-undo'),
+          tooltip: 'Hoàn tác dòng đã bỏ (${c.undoCount})',
+          onPressed: c.saving ? null : _undo,
+          icon: const Icon(Icons.undo_rounded),
+        ),
+      if (hasLines) IconButton(tooltip: 'Áp một ví cho các khoản đang chọn', onPressed: _applyAccount, icon: const Icon(Icons.account_balance_wallet_outlined)),
+      PopupMenuButton<String>(
+        tooltip: 'Thêm',
+        onSelected: (v) => switch (v) {
+          'rules' => _showRules(),
+          'parts' => _showParts(),
+          'clear' => _removeAll(),
+          _ => _discard(),
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'rules', child: Text('Cách phân loại đã nhớ')),
+          const PopupMenuItem(value: 'parts', child: Text('Giờ đề xuất theo buổi')),
+          if (c.lines.where((l) => !l.status.locked).length > 1) const PopupMenuItem(value: 'clear', child: Text('Bỏ hết các khoản')),
+          if (!c.draft.isEmpty) const PopupMenuItem(value: 'discard', child: Text('Huỷ bản nháp')),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        children: [
-          AppCard(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  key: const ValueKey('quick-text'),
-                  controller: _text,
-                  focusNode: _focus,
-                  autofocus: c.draft.isEmpty && !widget.voice,
-                  enabled: !c.saving,
-                  minLines: 2,
-                  maxLines: 6,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    hintText: 'Sáng nay ăn phở 45k, cà phê 30k, đổ xăng 100k bằng BIDV',
-                    hintMaxLines: 3,
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(vertical: 10),
-                  ),
-                ),
-                if (c.error != null)
-                  Text(
-                    c.error!,
-                    key: const ValueKey('quick-error'),
-                    style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
-                  )
-                else
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          voiceOn ? 'Câu chữ phân tích trên máy, lời nói có thể qua mạng.' : 'Phân tích ngay trên máy, câu gõ không gửi đi đâu.',
-                          key: const ValueKey('quick-privacy'),
-                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+    ];
+    return Scaffold(
+      appBar: widget.compact ? QuickSheetBar(title: title, actions: actions) : AppBar(title: title, actions: actions) as PreferredSizeWidget,
+      // Nút Lưu nằm trong thân màn: bàn phím mở thì cả thân co lại, nút vẫn ngay trên bàn phím.
+      body: LayoutBuilder(
+        builder: (context, area) => Column(
+          children: [
+            Expanded(
+              child: ListView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                children: [
+                  AppCard(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (ready)
+                          VoiceReadyPanel(
+                            pending: c.draft.pending.length,
+                            onSpeak: _speak,
+                            onType: () {
+                              setState(() => _ready = false);
+                              _focus.requestFocus();
+                            },
+                          ),
+                        if (_offNotice)
+                          Padding(
+                            key: const ValueKey('voice-off'),
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              'Giọng nói đang tắt trong Cài đặt → Giao dịch. Bạn vẫn gõ được như thường.',
+                              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        TextField(
+                          key: const ValueKey('quick-text'),
+                          controller: _text,
+                          focusNode: _focus,
+                          autofocus: _autofocus,
+                          enabled: !c.saving,
+                          minLines: ready || (hasLines && _text.text.isEmpty) ? 1 : 2,
+                          maxLines: hasLines && !_focus.hasFocus ? 2 : 6, // xem lại: nhường chỗ cho danh sách
+                          scrollPhysics: _focus.hasFocus ? null : const NeverScrollableScrollPhysics(), // vuốt trên ô câu vẫn cuộn danh sách
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            hintText: hasLines
+                                ? 'Gõ thêm, vd “trà đá 5k”'
+                                : ready
+                                ? 'Hoặc gõ ở đây'
+                                : 'Sáng nay ăn phở 45k, cà phê 30k, đổ xăng 100k bằng BIDV',
+                            hintMaxLines: 3,
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
                         ),
-                      ),
-                      if (voiceOn && micShown && !_voice.busy)
-                        IconButton.filledTonal(
-                          key: const ValueKey('quick-mic'),
-                          tooltip: hasLines ? 'Nói thêm' : 'Nói để nhập',
-                          onPressed: c.saving || _closing || (_voicePending && _voice.undecided) ? null : _speak,
-                          icon: const Icon(Icons.mic_rounded),
+                        if (c.error != null)
+                          Text(
+                            c.error!,
+                            key: const ValueKey('quick-error'),
+                            style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+                          )
+                        else if (!lean)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  voiceOn ? 'Câu chữ phân tích trên máy, lời nói có thể qua mạng.' : 'Phân tích ngay trên máy, câu gõ không gửi đi đâu.',
+                                  key: const ValueKey('quick-privacy'),
+                                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                                ),
+                              ),
+                              if (voiceOn && micShown && !_voice.busy && !ready)
+                                IconButton.filledTonal(
+                                  key: const ValueKey('quick-mic'),
+                                  tooltip: hasLines ? 'Nói thêm' : 'Nói để nhập',
+                                  onPressed: canSpeak ? _speak : null,
+                                  icon: const Icon(Icons.mic_rounded),
+                                ),
+                            ],
+                          ),
+                        if (c.droppedCount > 0)
+                          Row(
+                            key: const ValueKey('quick-dropped'),
+                            children: [
+                              Expanded(
+                                child: Text('Đã bỏ ${c.droppedCount} đoạn trong câu này', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+                              ),
+                              TextButton(
+                                onPressed: c.saving
+                                    ? null
+                                    : () {
+                                        _flush();
+                                        c.bringBackDropped();
+                                        _showUndo(null);
+                                      },
+                                child: const Text('Lấy lại'),
+                              ),
+                            ],
+                          ),
+                        AnimatedSize(
+                          duration: Motion.d(context, const Duration(milliseconds: 280)),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: voiceShown
+                              ? VoicePanel(voice: _voice, onRetry: _speak, onUndo: _removeSegment, lean: lean && prefs.groupSegments)
+                              : const SizedBox(width: double.infinity),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
-                AnimatedSize(
-                  duration: Motion.d(context, const Duration(milliseconds: 280)),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: voiceShown ? VoicePanel(voice: _voice, onRetry: _speak, onUndo: c.removeSpoken) : const SizedBox(width: double.infinity),
-                ),
-              ],
+                  if (c.draft.place case final p?) _contextChip(Icons.place_rounded, p.name, 'Bỏ địa điểm', () => c.setPlace(null)),
+                  if (_day case final d? when dateOnly(d) != dateOnly(DateTime.now()))
+                    _contextChip(Icons.event_rounded, 'Vào ngày ${Fmt.date(d)} nếu câu không nhắc ngày', 'Dùng ngày hôm nay', () {
+                      setState(() => _day = null);
+                      c.setDay(null);
+                    }),
+                  for (final h in c.openHints)
+                    _HintCard(key: ValueKey('hint-${h.need.name}-${h.lineIds.first}'), hint: h, f: f, hideMoney: hide, onAnswer: c.answerHint),
+                  AnimatedSize(
+                    duration: Motion.d(context, const Duration(milliseconds: 280)),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: _lines(f, issues, gone, hide: hide, prefs: prefs),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: c.saving || c.lines.length >= quickMaxLines
+                          ? null
+                          : () {
+                              _flush();
+                              final l = c.addLine(day: _day);
+                              l == null ? showToast(context, c.refuse(c.lines.length + 1) ?? 'Chưa thêm được, thử lại', error: true) : _editLine(l);
+                            },
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Thêm dòng'),
+                    ),
+                  ),
+                  if (!hasLines) const _LastBatchCard(),
+                  if (!hasLines) _RecoverButton(c: c),
+                ],
+              ),
             ),
-          ),
-          if (c.draft.place case final p?)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: InputChip(
-                  avatar: const Icon(Icons.place_rounded, size: 18),
-                  label: Text(p.name, overflow: TextOverflow.ellipsis),
-                  deleteButtonTooltipMessage: 'Bỏ địa điểm',
-                  onDeleted: () => c.setPlace(null),
+            SafeArea(
+              top: false,
+              minimum: EdgeInsets.fromLTRB(16, hasLines || _undoText != null ? 8 : 0, 16, keyboard ? 8 : 12),
+              // Chữ rất to trên màn thấp: phần này không lấn hết màn, cuộn được và nút Lưu luôn ở đáy.
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: area.maxHeight * 0.62),
+                child: SingleChildScrollView(
+                  reverse: true,
+                  child: AnimatedSize(
+                    duration: Motion.d(context, const Duration(milliseconds: 280)),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.bottomCenter,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_undoText case final text? when c.undoCount > 0) UndoBar(text: text, onUndo: _undo),
+                        if (hasLines)
+                          _bottom(
+                            f,
+                            issues,
+                            hide: hide,
+                            keyboard: keyboard,
+                            speak: voiceOn && micShown,
+                            canSpeak: canSpeak && !_voice.busy,
+                            hold: prefs.holdToTalk,
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          for (final h in c.openHints)
-            _HintCard(
-              key: ValueKey('hint-${h.need.name}-${h.lineIds.first}'),
-              hint: h,
-              f: f,
-              hideMoney: HomeLayout.of(_store).hideMoney,
-              onAnswer: c.answerHint,
-            ),
-          AnimatedSize(
-            duration: Motion.d(context, const Duration(milliseconds: 280)),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final l in c.lines)
-                  Padding(
-                    key: ValueKey(l.id),
-                    padding: const EdgeInsets.only(top: 10),
-                    child: _LineCard(
-                      key: _keyOf(l),
-                      line: l,
-                      f: f,
-                      problems: issues[l.id] ?? const {},
-                      duplicate: c.duplicateOf(l, f: f),
-                      repeats: c.repeatsOf(l),
-                      syncState: l.status == DraftStatus.saved
-                          ? txnSyncState(_store, l.id, loggedIn: ref.read(sessionProvider).isLoggedIn, deleted: gone)
-                          : null,
-                      c: c,
-                      onOpen: () => _editLine(l),
-                      onAccount: () => _pickAccountFor(l),
-                      onToAccount: () => _pickAccountFor(l, to: true),
-                      onCategory: () => _pickCategoryFor(l),
-                      onDate: () => _pickDateFor(l),
-                      onViewDuplicate: (t) => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => TransactionEditPage(id: t.id, type: t.type),
-                        ),
-                      ),
-                    ),
-                  ).fx().fadeIn(duration: 320.ms).slideY(begin: 0.12, end: 0, duration: 360.ms, curve: Curves.easeOutCubic),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: c.saving || c.lines.length >= quickMaxLines
-                  ? null
-                  : () {
-                      _flush();
-                      final l = c.addLine();
-                      l == null ? showToast(context, c.refuse(c.lines.length + 1) ?? 'Chưa thêm được, thử lại', error: true) : _editLine(l);
-                    },
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Thêm dòng'),
-            ),
-          ),
-          if (!hasLines) const _LastBatchCard(),
-          if (!hasLines) _RecoverButton(c: c),
-        ],
+          ],
+        ),
       ),
-      bottomNavigationBar: hasLines ? KeyboardAvoidBottomBar(minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: _bottom(f, issues)) : null,
     );
   }
 
-  Widget _bottom(Finance f, Map<String, Map<DraftNeed, String>> issues) {
+  Widget _contextChip(IconData icon, String text, String remove, VoidCallback onDeleted) => Align(
+    alignment: Alignment.centerLeft,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: InputChip(
+        avatar: Icon(icon, size: 18),
+        label: Text(text, overflow: TextOverflow.ellipsis),
+        deleteButtonTooltipMessage: remove,
+        onDeleted: onDeleted,
+      ),
+    ),
+  );
+
+  List<Widget> _lines(Finance f, Map<String, Map<DraftNeed, String>> issues, Set<String> gone, {required bool hide, required QuickPrefs prefs}) {
+    final seen = <String>{};
+    final out = <Widget>[];
+    for (final l in c.lines) {
+      if (prefs.groupSegments && l.segment.isNotEmpty && seen.add(l.segment)) {
+        final own = c.lines.where((x) => x.segment == l.segment);
+        out.add(
+          Padding(
+            key: ValueKey('segment-${l.segment}'),
+            padding: const EdgeInsets.only(top: 12),
+            child: SegmentHeader(
+              index: seen.length,
+              count: own.length,
+              onRemove: c.saving || own.every((x) => x.status.locked) ? null : () => _removeSegment(l.segment),
+            ),
+          ),
+        );
+      }
+      final card = _LineCard(
+        key: _keyOf(l),
+        line: l,
+        f: f,
+        hide: hide,
+        problems: issues[l.id] ?? const {},
+        duplicate: c.duplicateOf(l, f: f),
+        repeats: c.repeatsOf(l),
+        syncState: l.status == DraftStatus.saved ? txnSyncState(_store, l.id, loggedIn: ref.read(sessionProvider).isLoggedIn, deleted: gone) : null,
+        c: c,
+        editing: _amountOf == l.id && !l.status.locked && !c.saving,
+        onAmount: () => setState(() => _amountOf = l.id),
+        onAmountDone: () {
+          if (_amountOf == l.id) setState(() => _amountOf = null);
+        },
+        onRemove: () => _remove(l),
+        onOpen: () => _editLine(l),
+        onAccount: () => _pickAccountFor(l),
+        onToAccount: () => _pickAccountFor(l, to: true),
+        onCategory: () => _pickCategoryFor(l),
+        onDate: () => _pickDateFor(l),
+        onViewDuplicate: (t) => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => TransactionEditPage(id: t.id, type: t.type),
+          ),
+        ),
+      );
+      final free = !l.status.locked && !c.saving;
+      out.add(
+        // Khoá ở lớp ngoài cùng: bỏ hay trả một dòng không làm các dòng khác chạy lại hiệu ứng.
+        KeyedSubtree(
+          key: ValueKey(l.id),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: prefs.swipeRemove
+                ? Dismissible(
+                    key: ValueKey('swipe-${l.id}'),
+                    direction: free ? DismissDirection.endToStart : DismissDirection.none,
+                    onDismissed: (_) => _remove(l),
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      decoration: BoxDecoration(color: Theme.of(context).colorScheme.errorContainer, borderRadius: BorderRadius.circular(16)),
+                      child: Icon(Icons.close_rounded, color: Theme.of(context).colorScheme.onErrorContainer),
+                    ),
+                    child: card,
+                  )
+                : card,
+          ).fx().fadeIn(duration: 320.ms).slideY(begin: 0.12, end: 0, duration: 360.ms, curve: Curves.easeOutCubic),
+        ),
+      );
+    }
+    return out;
+  }
+
+  Widget _bottom(
+    Finance f,
+    Map<String, Map<DraftNeed, String>> issues, {
+    required bool hide,
+    required bool keyboard,
+    required bool speak,
+    required bool canSpeak,
+    required bool hold,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final sel = c.selected.toList();
-    final ok = sel.where((l) => issues[l.id]!.isEmpty).length;
-    final sums = <(int, String), double>{};
-    for (final l in sel) {
-      if (l.amount != null) sums[(l.type, l.currency)] = (sums[(l.type, l.currency)] ?? 0) + l.amount!;
+    final valid = [
+      for (final l in sel)
+        if (issues[l.id]!.isEmpty) l,
+    ];
+    final ok = valid.length;
+    Map<(int, String), double> sumOf(List<DraftLine> list) {
+      final out = <(int, String), double>{};
+      for (final l in list) {
+        if (l.amount != null) out[(l.type, l.currency)] = (out[(l.type, l.currency)] ?? 0) + l.amount!;
+      }
+      return out;
     }
+
+    final sums = sumOf(sel);
     final keys = sums.keys.toList()..sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
     final left = c.draft.pending.length;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          key: const ValueKey('quick-summary'),
-          spacing: 14,
-          runSpacing: 2,
+    // Tổng trên nút Lưu là của đúng các khoản sẽ ghi. Lẫn thu, chi, chuyển ví hay tiền tệ thì cộng chung là sai: chỉ hiện ở dòng tóm tắt.
+    final writes = sumOf(valid);
+    final total = !hide && writes.length == 1 && writes.keys.single.$1 != TxType.transfer ? f.money(writes.values.single, writes.keys.single.$2) : null;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final wide = box.maxWidth >= 340 && scale <= 1.2;
+        final big = scale > 1.4; // chữ lớn: micro lên hàng tóm tắt để nút Lưu có trọn bề ngang
+        final more = speak
+            ? Padding(
+                padding: EdgeInsets.only(right: big ? 0 : 8, left: big ? 8 : 0),
+                child: HoldToTalk(
+                  from: QuickFrom.fab,
+                  hold: hold && canSpeak || _held,
+                  begin: _holdHere,
+                  child: Semantics(
+                    button: true,
+                    label: 'Nói thêm khoản',
+                    excludeSemantics: true,
+                    child: OutlinedButton(
+                      key: const ValueKey('quick-more'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(FormTokens.ctaHeight, FormTokens.ctaHeight),
+                        padding: EdgeInsets.symmetric(horizontal: wide ? 14 : 0),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(FormTokens.radius)),
+                      ),
+                      onPressed: canSpeak ? _speak : null,
+                      child: wide
+                          ? const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.mic_rounded, size: 20), SizedBox(width: 6), Text('Nói thêm')])
+                          : const Icon(Icons.mic_rounded),
+                    ),
+                  ),
+                ),
+              )
+            : null;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Chọn ${sel.length}/$left', style: TextStyle(color: scheme.onSurfaceVariant)),
-            for (final k in keys)
-              Text(
-                '${const {1: 'Chi', 2: 'Thu', 3: 'Chuyển'}[k.$1]} ${f.money(sums[k]!, k.$2)}',
-                style: TextStyle(fontWeight: FontWeight.w800, color: txColor(k.$1)),
+            // Bàn phím mở: chỉ giữ nút, nhường chỗ cho danh sách
+            if (!keyboard || big && more != null) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: keyboard
+                        ? const SizedBox.shrink()
+                        : ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.24),
+                            child: SingleChildScrollView(
+                              child: Wrap(
+                                key: const ValueKey('quick-summary'),
+                                spacing: 14,
+                                runSpacing: 2,
+                                children: [
+                                  Text('Chọn ${sel.length}/$left', style: TextStyle(color: scheme.onSurfaceVariant)),
+                                  for (final k in keys)
+                                    Text(
+                                      '${const {1: 'Chi', 2: 'Thu', 3: 'Chuyển'}[k.$1]} ${hide ? moneyMask : f.money(sums[k]!, k.$2)}',
+                                      semanticsLabel: hide ? '${const {1: 'Chi', 2: 'Thu', 3: 'Chuyển'}[k.$1]}, số tiền đang ẩn' : null,
+                                      style: TextStyle(fontWeight: FontWeight.w800, color: txColor(k.$1)),
+                                    ),
+                                  if (ok < sel.length)
+                                    Text(
+                                      '${sel.length - ok} khoản cần xem lại',
+                                      style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                  if (big) ?more,
+                ],
               ),
-            if (ok < sel.length)
-              Text(
-                '${sel.length - ok} khoản cần xem lại',
-                style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
-              ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                if (!big) ?more,
+                Expanded(
+                  child: FormSaveButton(
+                    key: const ValueKey('quick-save'),
+                    label: sel.isEmpty
+                        ? 'Chọn khoản để lưu'
+                        : ok == 0
+                        ? 'Xem khoản cần sửa'
+                        : ok == sel.length
+                        ? 'Lưu $ok khoản'
+                        : 'Lưu $ok/${sel.length} khoản',
+                    detail: big ? null : total,
+                    icon: ok == 0 ? null : Icons.check_rounded,
+                    onPressed: sel.isEmpty || c.error != null || _closing ? null : _save,
+                  ),
+                ),
+              ],
+            ),
           ],
-        ),
-        const SizedBox(height: 8),
-        FormSaveButton(
-          key: const ValueKey('quick-save'),
-          label: sel.isEmpty
-              ? 'Chọn khoản để lưu'
-              : ok == 0
-              ? 'Xem khoản cần sửa'
-              : ok == sel.length
-              ? 'Lưu $ok khoản'
-              : 'Lưu $ok/${sel.length} khoản',
-          icon: ok == 0 ? null : Icons.check_rounded,
-          onPressed: sel.isEmpty || c.error != null || _closing ? null : _save,
-        ),
-      ],
+        );
+      },
     );
+  }
+
+  bool _held = false;
+
+  /// Giữ nút "Nói thêm" ngay trong màn: thả là dừng, kéo trái là hủy.
+  HoldAction? _holdHere() {
+    if (!c.repo.voiceIntroSeen) {
+      setState(() => _ready = true); // lần đầu dùng cách chạm để nói, chạm để dừng
+      _toTop();
+      return null;
+    }
+    _held = true;
+    unawaited(_speak());
+    return _PageHold(this);
   }
 
   // ------------------------------------------------------------------ Tuỳ chỉnh
@@ -753,6 +1129,23 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   static String _hm(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
 }
 
+class _PageHold implements HoldAction {
+  const _PageHold(this.page);
+  final _QuickEntryPageState page;
+
+  @override
+  void release() {
+    page._held = false;
+    if (page.mounted) unawaited(page._voice.stop()); // chưa kịp mở micro thì đây là hủy
+  }
+
+  @override
+  void cancel() {
+    page._held = false;
+    if (page.mounted) unawaited(page._voice.cancel());
+  }
+}
+
 /// Nhãn phân biệt các ví trùng tên: kèm số dư; đang ẩn số tiền thì kèm thứ tự trong danh sách ví.
 String _walletLabel(Finance f, String id, {required bool hide}) {
   final a = f.account(id);
@@ -826,6 +1219,11 @@ class _LineCard extends StatelessWidget {
     required this.repeats,
     required this.syncState,
     required this.c,
+    required this.hide,
+    required this.editing,
+    required this.onAmount,
+    required this.onAmountDone,
+    required this.onRemove,
     required this.onOpen,
     required this.onAccount,
     required this.onToAccount,
@@ -842,7 +1240,8 @@ class _LineCard extends StatelessWidget {
   final List<DraftLine> repeats;
   final TxnSyncState? syncState;
   final QuickEntryController c;
-  final VoidCallback onOpen, onAccount, onToAccount, onCategory, onDate;
+  final bool hide, editing;
+  final VoidCallback onAmount, onAmountDone, onRemove, onOpen, onAccount, onToAccount, onCategory, onDate;
   final ValueChanged<Txn> onViewDuplicate;
 
   @override
@@ -859,7 +1258,7 @@ class _LineCard extends StatelessWidget {
       duration: Motion.d(context, const Duration(milliseconds: 240)),
       opacity: locked ? 0.72 : (l.selected ? 1 : 0.55),
       child: AppCard(
-        padding: const EdgeInsets.fromLTRB(4, 6, 14, 12),
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -888,27 +1287,16 @@ class _LineCard extends StatelessWidget {
                     onTap: c.saving || waiting ? null : onOpen,
                     borderRadius: BorderRadius.circular(10),
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
+                      constraints: const BoxConstraints(minHeight: 48),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: SizedBox(
                           width: double.infinity,
-                          child: Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 10,
-                            children: [
-                              Text(
-                                title,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              Text(
-                                amount,
-                                style: TextStyle(fontWeight: FontWeight.w800, color: l.amount == null ? scheme.error : txColor(l.type)),
-                              ),
-                            ],
+                          child: Text(
+                            title,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
                       ),
@@ -917,7 +1305,18 @@ class _LineCard extends StatelessWidget {
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      LineAmount(
+                        line: l,
+                        text: amount,
+                        color: l.amount == null ? scheme.error : txColor(l.type),
+                        hidden: hide,
+                        editing: editing,
+                        onEdit: locked || c.saving ? null : onAmount,
+                        onChanged: (v) => c.setAmount(l, v),
+                        onDone: onAmountDone,
+                      ),
                       chip(DraftNeed.account, Icons.account_balance_wallet_outlined, acc?.name ?? 'Chọn ví', onAccount),
                       if (l.type == TxType.transfer)
                         chip(DraftNeed.toAccount, Icons.arrow_forward_rounded, to?.name ?? 'Chọn ví nhận', onToAccount)
@@ -950,6 +1349,16 @@ class _LineCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (locked)
+              const SizedBox(width: 10)
+            else
+              IconButton(
+                key: ValueKey('remove-${l.id}'),
+                tooltip: 'Bỏ $title khỏi nháp',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: c.saving ? null : onRemove,
+                icon: Icon(Icons.close_rounded, size: 20, color: scheme.onSurfaceVariant),
+              ),
           ],
         ),
       ),
@@ -987,7 +1396,7 @@ class _LineCard extends StatelessWidget {
     final l = line;
     final answers = <(String, VoidCallback)>[
       ...switch (need) {
-        DraftNeed.amount => [for (final v in l.amountChoices.take(4)) (f.money(v, l.currency), () => c.setAmount(l, v))],
+        DraftNeed.amount => hide ? [('Nhập số tiền', onAmount)] : [for (final v in l.amountChoices.take(4)) (f.money(v, l.currency), () => c.setAmount(l, v))],
         DraftNeed.account => [for (final id in l.accountChoices) (_accountLabel(id), () => c.setAccount(l, id))],
         DraftNeed.toAccount => [for (final id in l.toAccountChoices) (_accountLabel(id), () => c.setToAccount(l, id))],
         DraftNeed.type => [
@@ -1036,7 +1445,7 @@ class _LineCard extends StatelessWidget {
       'repeat-${line.id}',
       'Giống “${note.isEmpty ? 'một khoản' : note}”${more > 0 ? ' và $more khoản khác' : ''} đã có trong bản nháp này, cùng số tiền, ví và ngày.',
       [
-        TextButton(onPressed: () => c.removeLine(line), child: const Text('Bỏ dòng này')),
+        TextButton(onPressed: onRemove, child: const Text('Bỏ dòng này')),
         TextButton(onPressed: () => c.keepRepeat(line), child: Text(more > 0 ? 'Giữ tất cả' : 'Giữ cả hai')),
       ],
     );

@@ -50,8 +50,12 @@ class QuickContext {
     this.baseCurrency = 'VND',
     this.rules = const {},
     this.partMinutes = const {},
+    this.defaultDay,
   });
   final DateTime now;
+
+  /// Ngày cho khoản không nhắc ngày (ngày đang chọn ở lịch). null = hôm nay.
+  final DateTime? defaultDay;
 
   /// Chỉ ví đang dùng (không gồm ví đã lưu trữ).
   final List<QuickAccount> accounts;
@@ -898,7 +902,7 @@ class _Parser {
           if (_free(a, b) && _strictWord(a, b, p.label)) {
             _mark(a, b, _K.date);
             curPart = p;
-            curDay ??= today;
+            curDay ??= c.defaultDay ?? today;
           }
         }
       }
@@ -980,7 +984,7 @@ class _Parser {
   static bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
   void _setDate(DraftLine line, DateTime? day, DayPart? part, int? minutes) {
-    final d = day ?? today;
+    final d = day ?? c.defaultDay ?? today;
     if (minutes != null) {
       line.at = DateTime(d.year, d.month, d.day, minutes ~/ 60, minutes % 60);
       line.timeApprox = false;

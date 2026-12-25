@@ -36,6 +36,8 @@ internal object WidgetActionCodes {
     "income" to WidgetRoute("tx/add", mapOf("type" to "2"), "Thêm thu"),
     "camera" to WidgetRoute("tx/camera", mapOf(), "Chụp đơn"),
     "scan" to WidgetRoute("tx/scan", mapOf(), "Từ ảnh"),
+    "quickVoice" to WidgetRoute("tx/quick-voice", mapOf(), "Nói để nhập"),
+    "quickText" to WidgetRoute("tx/quick-text", mapOf(), "Gõ nhanh"),
     "transactions" to WidgetRoute("tx/list", mapOf(), "Giao dịch"),
     "stats" to WidgetRoute("stats", mapOf(), "Thống kê"),
     "accounts" to WidgetRoute("accounts", mapOf(), "Số dư"),

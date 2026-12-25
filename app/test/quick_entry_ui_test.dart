@@ -11,7 +11,6 @@ import 'package:hive_ce/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:lht_money/app.dart' show router;
 import 'package:lht_money/core/theme.dart';
-import 'package:lht_money/core/ui.dart';
 import 'package:lht_money/data/local_store.dart';
 import 'package:lht_money/data/logic.dart';
 import 'package:lht_money/data/models.dart';
@@ -170,14 +169,15 @@ void main() {
     });
   }
 
-  testWidgets('bàn phím mở thì nút Lưu ẩn, đóng thì hiện lại', (t) async {
+  // Quick Entry 2.0 đổi hành vi theo yêu cầu: nút Lưu của Nhập nhanh ở ngay trên bàn phím (các form khác vẫn ẩn nút khi gõ).
+  testWidgets('bàn phím mở thì nút Lưu vẫn bấm được, nằm trọn phía trên bàn phím', (t) async {
     await open(t);
     await type(t, 'phở 45k');
-    double shown() => t.widgetList<KeyboardHideable>(find.ancestor(of: saveBtn, matching: find.byType(KeyboardHideable))).isEmpty ? -1 : t.getRect(saveBtn).top;
-    expect(saveBtn.hitTestable(), findsOneWidget, reason: '${shown()}');
+    expect(saveBtn.hitTestable(), findsOneWidget);
     t.view.viewInsets = const FakeViewPadding(bottom: 280);
     await settle(t);
-    expect(saveBtn.hitTestable(), findsNothing);
+    expect(saveBtn.hitTestable(), findsOneWidget);
+    expect(t.getRect(saveBtn).bottom, lessThanOrEqualTo(640 - 280));
     t.view.viewInsets = FakeViewPadding.zero;
     await settle(t);
     expect(saveBtn.hitTestable(), findsOneWidget);

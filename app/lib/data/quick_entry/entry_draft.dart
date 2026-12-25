@@ -207,6 +207,37 @@ class BatchHint {
 /// Địa điểm người dùng chủ động mang vào (mở từ nơi quen) — không bao giờ là GPS tự lấy.
 typedef DraftPlace = ({String name, double? lat, double? lng});
 
+/// Đoạn câu gõ mà người dùng đã bỏ: ID dòng cũ và khoá đoạn ([DraftLine.sourceKey]).
+typedef DroppedText = ({String id, String key});
+
+/// Phần chữ của một đoạn, bỏ số tiền: "cà phê 25k" và "cà phê 30k" là cùng một đoạn đang được sửa số.
+String segmentWords(String sourceKey) => sourceKey.replaceAll(RegExp(r'[\d.,]+\w*'), '').trim();
+
+/// Bỏ khỏi [parsed] các đoạn đã bị người dùng bỏ dòng. Mỗi dấu chỉ bỏ MỘT đoạn (gõ thêm "cà phê 25k" lần nữa là khoản mới).
+/// Trả các dòng còn lại và những dấu vẫn còn khớp với câu.
+(List<DraftLine>, List<DroppedText>) skipDropped(List<DraftLine> parsed, List<DroppedText> dropped) {
+  if (dropped.isEmpty) return (parsed, dropped);
+  final left = [...parsed];
+  final keep = <DroppedText>[];
+  final loose = <DroppedText>[];
+  for (final d in dropped) {
+    final i = left.indexWhere((l) => l.sourceKey == d.key);
+    if (i < 0) {
+      loose.add(d);
+      continue;
+    }
+    left.removeAt(i);
+    keep.add(d);
+  }
+  for (final d in loose) {
+    final w = segmentWords(d.key);
+    final i = w.isEmpty ? -1 : left.indexWhere((l) => segmentWords(l.sourceKey) == w);
+    if (i < 0) continue; // đoạn không còn trong câu
+    keep.add((id: d.id, key: left.removeAt(i).sourceKey));
+  }
+  return (left, keep);
+}
+
 /// Một đợt nhập.
 class EntryDraft {
   EntryDraft({
@@ -219,9 +250,12 @@ class EntryDraft {
     List<BatchHint>? hints,
     this.place,
     Set<String>? deletedIds,
+    List<DroppedText>? dropped,
+    this.day,
   }) : lines = lines ?? [],
        hints = hints ?? [],
-       deletedIds = deletedIds ?? {};
+       deletedIds = deletedIds ?? {},
+       dropped = dropped ?? [];
 
   final String batchId;
   final EntrySource source;
@@ -239,6 +273,13 @@ class EntryDraft {
   /// Chỉ dùng trong biên nhận: ID các khoản người dùng đã xoá (dấu xoá tối thiểu), giữ cả khi kho đã bỏ bản ghi xoá mềm.
   Set<String> deletedIds;
 
+  /// Các đoạn của [text] mà người dùng đã bỏ dòng: phân tích lại câu (sửa chỗ khác, nói thêm, mở lại) không được dựng lại chúng.
+  /// Đoạn không còn trong câu thì dấu cũng hết.
+  List<DroppedText> dropped;
+
+  /// Ngày đang chọn ở lịch lúc bắt đầu gõ: khoản không nhắc ngày thì vào ngày này. null = hôm nay.
+  DateTime? day;
+
   bool get isEmpty => text.trim().isEmpty && lines.isEmpty;
   Iterable<DraftLine> get pending => lines.where((l) => !l.status.done);
 
@@ -253,6 +294,11 @@ class EntryDraft {
     'hints': [for (final h in hints) h.toJson()],
     'place': place == null ? null : {'name': place!.name, 'lat': place!.lat, 'lng': place!.lng},
     if (deletedIds.isNotEmpty) 'deleted': deletedIds.toList(),
+    if (dropped.isNotEmpty)
+      'dropped': [
+        for (final d in dropped) {'id': d.id, 'key': d.key},
+      ],
+    if (day != null) 'day': day!.toIso8601String(),
   };
 
   static EntryDraft fromJson(Map<String, dynamic> m) => EntryDraft(
@@ -268,6 +314,11 @@ class EntryDraft {
       _ => null,
     },
     deletedIds: {for (final id in m['deleted'] as List? ?? const []) ?(id is String ? id : null)},
+    dropped: [
+      for (final d in m['dropped'] as List? ?? const [])
+        if (d case {'id': final String id, 'key': final String key}) (id: id, key: key),
+    ],
+    day: m['day'] is String ? DateTime.tryParse(m['day'] as String) : null,
   );
 }
 
@@ -288,7 +339,7 @@ List<DraftLine> mergeParsed(List<DraftLine> old, List<DraftLine> parsed) {
     }
   }
 
-  String words(DraftLine l) => l.sourceKey.replaceAll(RegExp(r'[\d.,]+\w*'), '').trim();
+  String words(DraftLine l) => segmentWords(l.sourceKey);
   pair((n, o) => n.sourceKey == o.sourceKey);
   pair((n, o) => words(n).isNotEmpty && words(n) == words(o));
   // Cùng số dòng: đang gõ dở / sửa chữ trong một khoản → khớp theo vị trí.

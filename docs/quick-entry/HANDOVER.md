@@ -42,7 +42,7 @@ Toàn bộ ví dụ của kế hoạch nằm trong `app/test/quick_entry_parser_
 - Vay, trả, cho mượn không tự ghi vào Công nợ: dòng đó yêu cầu xác nhận loại và có nút mở Công nợ.
 - Mỗi tài khoản một bản nháp, không đồng bộ giữa các máy. Nháp của khách không chuyển sang tài khoản sau khi đăng nhập.
 - Lưu nháp từ nơi quen rồi quay về Tổng quan: số khoản nhắc trên thẻ có thể chưa cập nhật cho tới khi mở thẻ hoặc mở lại app.
-- Widget màn hình chính chưa có nút Nhập nhanh: phải sửa cả Swift và Kotlin, máy làm việc không kiểm tra được iOS.
+- Nút Nhập nhanh trên widget: có từ mục 11.
 
 ## 5. Tệp
 
@@ -452,3 +452,56 @@ Bản vá, nguồn gốc và cách kiểm tra nằm trong `app/third_party/speec
 - Bản cũ đọc được nháp mới, bỏ qua trường `textWaiting`.
 
 **Tệp sửa:** `app/lib/data/quick_entry/{quick_entry_controller,entry_draft,speech_engine_device}.dart`, `app/lib/features/quick_entry.dart`, `app/lib/main.dart`, `app/third_party/speech_to_text/` (Kotlin, Swift, `speech_to_text.dart`, `build.gradle`, bản vá). **Tệp mới:** `third_party/speech_to_text/lib/session_method_channel.dart`, `ListenSessionTest.kt`, `app/tool/speech_native_check/`, `app/test/quick_entry_limit_test.dart`, `quick_entry_voice_stack_test.dart`, `support/fake_speech_native.dart`.
+
+## 11. Quick Entry 2.0 và widget, 25/12/2026
+
+Dựa trên `8edf0d3`. Không đổi máy chủ, CSDL, quyền, App Group, bundle ID, số phiên bản hay gói phụ thuộc. Hướng dẫn cho người dùng: [HUONG_DAN_NOI_VA_WIDGET.md](HUONG_DAN_NOI_VA_WIDGET.md). Phần kỹ thuật của widget: [WIDGET_IOS.md](../WIDGET_IOS.md) mục 6. Ảnh dựng từ test với dữ liệu giả: [anh-2.0](anh-2.0/).
+
+### 11.1 Thay đổi
+
+| Đợt | Người dùng có thêm |
+|---|---|
+| A · Widget | Hai thao tác "Nói để nhập" và "Gõ nhanh", mẫu "Nhập nhanh", thao tác cho màn hình khóa, "Thao tác chính" riêng từng widget trên iOS 17+ |
+| B · Duyệt | Bảng trượt; × và vuốt trái để bỏ dòng; sửa số tiền tại chỗ; Bỏ lượt; hoàn tác nhiều bước |
+| C · Lối vào | Micro ở nút +, Tổng quan, danh sách, lịch, form; giữ để nói; màn cài đặt có xem trước, Hủy, Mặc định |
+| D · Hồi quy | Test mới cho cả ba đợt, xem 11.3 |
+
+Sau nâng cấp, nút + vẫn mở form và các nút micro mới đều tắt.
+
+### 11.2 Quy tắc cần giữ khi sửa tiếp
+
+- **Micro chỉ mở sau một thao tác trong app.** Đường từ widget dừng ở chế độ `voiceReady`.
+- **Một nháp, một controller.** Mọi màn lấy controller từ `quickDraftHubProvider`. Tự tạo controller thứ hai thì hai màn ghi đè nháp của nhau.
+- **Dòng đã bỏ không quay lại.** Đoạn chữ của dòng đó nằm trong `EntryDraft.dropped`, nên phân tích lại câu không dựng lại dòng. "Lấy lại" xóa dấu này.
+- **Form và nháp loại trừ nhau.** Khi nói nhiều khoản trong form, một khoản vào form, hoặc cả câu vào nháp.
+- **Giữ để nói dùng lớp phủ, không mở route.** Mở route trong lúc ngón tay còn giữ thì Flutter hủy cử chỉ, nên màn duyệt chỉ mở sau khi thả.
+- Thêm thao tác widget phải sửa cả Dart, Swift và Kotlin; `widget_actions_test` so khớp Dart với Swift.
+
+### 11.3 Kết quả kiểm tra (Flutter 3.50.1, Linux)
+
+| Việc | Kết quả |
+|---|---|
+| `flutter test` cả bộ, ba phần song song | 2.450 đạt, 6 bỏ qua, 0 hỏng |
+| Trong đó test mới | 76 ca: lõi 23, giao diện 39, cấu hình widget 6, mở từ widget qua router thật 7, trình chỉnh 1 |
+| `flutter analyze` | Không có lỗi; 83 mục cảnh báo và gợi ý |
+| Kotlin Android (`compileReleaseKotlin`, `processReleaseResources`) | Biên dịch được |
+| Swift | Chỉ kiểm tra cú pháp bằng Swift 6.1.2 trên Linux |
+| `flutter build web --release` | Dựng được |
+| `git diff --check` | Sạch |
+
+Ba tệp test cũ có sửa:
+
+- `quick_entry_ui_test`: ca "bàn phím mở thì nút Lưu ẩn" đổi thành "vẫn bấm được, nằm trên bàn phím", vì yêu cầu 2.0 đổi hành vi này.
+- `widget_v3_more_test`: thêm một `pump()` sau lệnh cuộn, vì trình chỉnh dài hơn. Điều kiện kiểm giữ nguyên.
+- `midnight_route_audit_test`: thêm ca cho route `/settings/quick-entry`.
+
+### 11.4 Chưa kiểm chứng
+
+- **Widget iPhone chưa được dựng lần nào.** Máy này không có macOS. Tệp Swift chỉ qua kiểm tra cú pháp; `ios-validate` là lần biên dịch thật đầu tiên. Test Dart không chứng minh widget chạy đúng.
+- Chưa có micro thật, iPhone hay Galaxy A11: độ trễ khi giữ để nói, cử chỉ vuốt lên ở nút +, VoiceOver, TalkBack.
+- Khi chỉ tắt một trong hai công tắc nói của widget, xem giới hạn ở WIDGET_IOS mục 6.
+
+### 11.5 Tắt hoặc quay lại
+
+- Người dùng: Cài đặt → Giao dịch → Tùy chỉnh Nhập nhanh và giọng nói → Mặc định → Lưu, hoặc tắt "Nhập bằng giọng nói".
+- Bản cũ đọc được nháp mới và bỏ qua hai trường `dropped`, `day`. Widget cũ bỏ qua khóa `lockAction`. ID thao tác lạ bị bộ lọc cấu hình loại ra.

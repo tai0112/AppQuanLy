@@ -48,7 +48,7 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
   }
 
   Future<void> _newFromTemplate() async {
-    final kind = await showModalBottomSheet<WidgetKind>(
+    final pick = await showModalBottomSheet<Object>(
       context: context,
       showDragHandle: true,
       sheetAnimationStyle: kSheetAnim,
@@ -59,6 +59,12 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text('Tạo từ mẫu', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+            ListTile(
+              key: const Key('ws-new-voice'),
+              title: const Text('Nhập nhanh'),
+              subtitle: const Text('Nói để nhập, Gõ nhanh, Chụp đơn, Thêm chi · có cả màn hình khóa'),
+              onTap: () => Navigator.pop(c, 'voice'),
             ),
             for (final k in WidgetKind.values)
               ListTile(
@@ -71,8 +77,9 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
         ),
       ),
     );
-    if (kind == null || !mounted) return;
-    await _editProfile(WidgetProfile.fresh(id: newId(), name: kind.title, kind: kind), isNew: true);
+    if (pick == null || !mounted) return;
+    final profile = pick is WidgetKind ? WidgetProfile.fresh(id: newId(), name: pick.title, kind: pick) : WidgetTemplate.quickEntryProfile(newId());
+    await _editProfile(profile, isNew: true);
   }
 
   Future<void> _rename(List<WidgetProfile> profiles, WidgetProfile p) async {
@@ -228,7 +235,9 @@ class _WidgetSettingsPageState extends ConsumerState<WidgetSettingsPage> {
                 const Text('Cách thêm & đổi widget trên màn hình chính', style: TextStyle(fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
                 Text(
-                  '• iPhone (iOS 17+): Giữ màn hình chính → + → tìm LinTin → chọn cỡ. Sau khi thêm, giữ widget → Sửa tiện ích để chọn cấu hình riêng.\n'
+                  '• iPhone (iOS 17+): Giữ màn hình chính → + → tìm LinTin → chọn cỡ. Sau khi thêm, giữ widget → Sửa tiện ích để chọn Cấu hình và Thao tác chính riêng cho từng widget.\n'
+                  '• Màn hình khóa iPhone: Giữ màn hình khóa → Tùy chỉnh → chạm vùng widget → LinTin. Thao tác chọn ở mục Màn hình khóa của cấu hình.\n'
+                  '• Nút Nói để nhập mở LinTin với nút micro lớn, chạm thêm một lần để nói. iPhone không cho widget tự nghe.\n'
                   '• iPhone (iOS 15.5–16): Widget dùng cấu hình "Mặc định" ở trên.\n'
                   '• Android: Giữ màn hình chính → Tiện ích → LinTin → chọn cấu hình khi đặt widget (hoặc nhấn giữ/sửa widget để đổi lại).',
                   style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant, height: 1.45),

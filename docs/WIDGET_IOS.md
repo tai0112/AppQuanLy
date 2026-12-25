@@ -48,3 +48,23 @@ Flutter ghi vào `group.vn.lht.money` qua `HomeWidget.saveWidgetData`:
 1. Cài bản TestFlight, đăng nhập và cấp quyền Thông báo.
 2. Thêm widget **LinTin** lên màn hình chính (Small & Medium), đối chiếu thu/chi tháng, số ngày yêu và lịch hôm nay với trong app; tạo giao dịch thử, bật ẩn tiền, chạm widget mở app, đăng xuất và kiểm tra widget tự làm mới.
 3. Gửi thử push từ Firebase Console tới FCM token thiết bị, sau đó dùng tài khoản thứ hai nhắn tin thật khi app đang mở, chạy nền và đã tắt hẳn (cold start) để xác nhận chỉ hiện 1 thông báo, chạm mở đúng phòng chat và không nhận tin sau khi đăng xuất.
+
+## 6. Nói để nhập và Gõ nhanh (Quick Entry 2.0)
+
+Hướng dẫn cho người dùng: [HUONG_DAN_NOI_VA_WIDGET.md](quick-entry/HUONG_DAN_NOI_VA_WIDGET.md).
+
+| Mục | Giá trị |
+|---|---|
+| ID thao tác | `quickVoice`, `quickText`, khai báo trong `widget_actions.dart` và `WidgetActionCode` (Swift). Test so khớp hai bên. |
+| URI | `lhtmoney://tx/quick-voice?homeWidget`, `lhtmoney://tx/quick-text?homeWidget`. Chỉ mang tên thao tác. |
+| Màn hình khóa | Khóa cấu hình `lockAction`. Thiếu khóa này thì widget giữ hành vi cũ. |
+| Từng widget (iOS 17+) | Tham số "Thao tác chính" trong `SelectWidgetConfigIntent`, mặc định "Theo cấu hình" |
+| iOS 15.5 và 16 | `StaticConfiguration`, dùng cấu hình mặc định đặt trong app |
+
+**Thứ tự ưu tiên:** quyền và công tắc hiện tại → lựa chọn riêng của widget → cấu hình đã lưu → mặc định an toàn.
+
+**URL không bao giờ tự mở micro.** App khác cũng gọi được `lhtmoney://`, nên app chỉ mở bảng nói và chờ một lần chạm. Extension không dùng micro và không xin thêm quyền.
+
+**Giới hạn:** URL không cho biết lần chạm đến từ màn hình chính hay màn hình khóa. Khi chỉ tắt một trong hai công tắc, nút nói bên đó bị gỡ khỏi widget ở lần làm mới kế tiếp; widget chưa kịp làm mới vẫn mở được bảng nói, nhưng không nghe. Tắt công tắc giọng nói chung thì mọi lối đều bị chặn ngay trong app.
+
+**Kiểm trên iPhone:** cả hai widget A và B ở mục 8 của hướng dẫn; ba kiểu màn hình khóa; app đã tắt hẳn, chạy nền, đang khóa app; đang có nháp; nâng cấp từ bản có widget cũ.

@@ -79,8 +79,11 @@ Future<bool> showVoiceIntro(BuildContext context) async =>
 
 /// Khung trạng thái của lượt nói: đang nghe, lỗi, đoạn chờ quyết định, đoạn vừa thêm.
 class VoicePanel extends StatelessWidget {
-  const VoicePanel({super.key, required this.voice, required this.onRetry, required this.onUndo});
+  const VoicePanel({super.key, required this.voice, required this.onRetry, required this.onUndo, this.lean = false});
   final VoiceInput voice;
+
+  /// Nói thêm và Bỏ lượt đã có sẵn trên màn: đoạn vừa thêm chỉ còn một hàng, nhường chỗ cho danh sách.
+  final bool lean;
   final VoidCallback onRetry;
 
   /// Bỏ các dòng của lượt nói (mã lượt).
@@ -93,6 +96,7 @@ class VoicePanel extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final v = voice;
     final issue = v.issue, offer = v.offer, added = v.added;
+    if (lean && added != null && issue == null && offer == null && !v.busy) return _addedRow(context, added.count, added.text);
     return Container(
       key: const ValueKey('voice-panel'),
       margin: const EdgeInsets.only(top: 10),
@@ -116,7 +120,7 @@ class VoicePanel extends StatelessWidget {
             }),
             _quote(offer.text),
           ],
-          if (added != null) ...[_head(context, Icons.check_circle_rounded, 'Đã thêm ${added.count} khoản vào nháp, chưa lưu'), _quote(added.text)],
+          if (added != null) ...[_head(context, Icons.check_circle_rounded, 'Đã thêm ${added.count} khoản vào nháp, chưa lưu'), _quote(added.text, lines: 2)],
           if (!v.busy)
             Wrap(
               spacing: 4,
@@ -152,6 +156,47 @@ class VoicePanel extends StatelessWidget {
                 TextButton(key: const ValueKey('voice-dismiss'), onPressed: v.dismiss, child: Text(offer != null ? 'Bỏ qua' : 'Đóng')),
               ],
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _addedRow(BuildContext context, int count, String text) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('voice-panel'),
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.only(left: 12),
+      decoration: BoxDecoration(color: scheme.primaryContainer.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('Đã thêm $count khoản, chưa lưu', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                  ),
+                  Text(
+                    '“$text”',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            key: const ValueKey('voice-dismiss'),
+            tooltip: 'Ẩn lời vừa nói',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: voice.dismiss,
+            icon: const Icon(Icons.expand_less_rounded),
+          ),
         ],
       ),
     );
@@ -218,9 +263,9 @@ class VoicePanel extends StatelessWidget {
     ],
   );
 
-  static Widget _quote(String text) => Padding(
+  static Widget _quote(String text, {int lines = 6}) => Padding(
     padding: const EdgeInsets.only(top: 6, bottom: 2),
-    child: Text('“$text”', maxLines: 6, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.4)),
+    child: Text('“$text”', maxLines: lines, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.4)),
   );
 }
 

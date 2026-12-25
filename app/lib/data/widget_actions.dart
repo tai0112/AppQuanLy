@@ -87,12 +87,18 @@ class WidgetActions {
   /// Marker plugin home_widget (iOS lọc URL theo tên query này).
   static const marker = 'homeWidget';
 
+  /// Màn Nhập nhanh. Nháp tự lưu theo tài khoản nên mở chồng lên màn khác không làm mất gì: không tính là form nhập ([isEntryForm]).
+  static const quickRoute = '/tx/quick';
+
   static const all = <WidgetAction>[
     // Tài chính
     WidgetAction('expense', 'Thêm chi', 'Thêm khoản chi', 'tx/add', query: {'type': '1'}, group: WidgetActionGroup.finance, featureId: 'transactions'),
     WidgetAction('income', 'Thêm thu', 'Thêm khoản thu', 'tx/add', query: {'type': '2'}, group: WidgetActionGroup.finance, featureId: 'transactions'),
     WidgetAction('camera', 'Chụp đơn', 'Chụp hoá đơn bằng máy ảnh', 'tx/camera', group: WidgetActionGroup.finance, featureId: 'transactions'),
     WidgetAction('scan', 'Từ ảnh', 'Quét hoá đơn từ ảnh trong máy', 'tx/scan', group: WidgetActionGroup.finance, featureId: 'transactions'),
+    // Nhập nhanh: "Nói để nhập" chỉ mở bảng nói (URL không đủ tin cậy để tự bật micro), người dùng chạm micro trong app mới nghe.
+    WidgetAction('quickVoice', 'Nói để nhập', 'Mở bảng nói để nhập thu chi', 'tx/quick-voice', group: WidgetActionGroup.finance, featureId: 'transactions'),
+    WidgetAction('quickText', 'Gõ nhanh', 'Mở ô gõ nhanh nhiều khoản thu chi', 'tx/quick-text', group: WidgetActionGroup.finance, featureId: 'transactions'),
     WidgetAction('transactions', 'Giao dịch', 'Mở danh sách giao dịch', 'tx/list', group: WidgetActionGroup.finance, featureId: 'transactions'),
     WidgetAction('stats', 'Thống kê', 'Mở thống kê tháng', 'stats', group: WidgetActionGroup.finance, featureId: 'stats'),
     WidgetAction('accounts', 'Số dư', 'Mở tài khoản và số dư', 'accounts', group: WidgetActionGroup.finance, featureId: 'accounts'),
@@ -153,6 +159,9 @@ class WidgetActions {
     for (final a in all)
       if (a.featureId != null && !allowed(a.featureId!)) a.id,
   };
+
+  /// Thao tác chọn được cho widget màn hình khoá (một đích, không hiện số tiền hay nội dung nháp).
+  static const lockIds = ['quickVoice', 'quickText', 'expense', 'income', 'camera', 'scan', 'event'];
 
   /// Lọc danh sách ID đã lưu: bỏ ID lạ / trùng / không phải nút, giữ thứ tự; rỗng → [fallback].
   static List<String> sanitizeIds(Iterable<Object?>? ids, {List<String> fallback = legacyQuickIds, int? max}) {
@@ -231,6 +240,9 @@ class WidgetActions {
       'camera' => (route: '/tx/edit', extra: {...src, 'type': TxType.expense, 'camera': true}),
       // scan: biểu mẫu + trình chọn ảnh đúng một lần, không mở máy ảnh
       'scan' => (route: '/tx/edit', extra: {...src, 'type': TxType.expense, 'noCamera': true, 'scan': true}),
+      // Nhập nhanh: chỉ truyền thao tác. Cách mở thật do công tắc giọng nói lúc mở quyết định (widget_launch.dart).
+      'quickVoice' => (route: quickRoute, extra: {...src, 'mode': 'voiceReady'}),
+      'quickText' => (route: quickRoute, extra: {...src, 'mode': 'text'}),
       'transactions' => (route: '/transactions', extra: null),
       'stats' => (route: '/stats', extra: null),
       'accounts' => (route: '/accounts', extra: null),

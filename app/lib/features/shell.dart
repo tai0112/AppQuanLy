@@ -24,6 +24,7 @@ import 'home.dart';
 import 'jars.dart';
 import 'love.dart';
 import 'nav_bar.dart';
+import 'quick_entry_open.dart';
 import 'recurring.dart';
 import 'registry.dart';
 import 'schedule.dart';
@@ -129,30 +130,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         child: KeyedSubtree(key: ValueKey(current.id), child: _pages[current.id]!),
       ),
       floatingActionButton: canAdd && (current.id == 'home' || current.id == 'transactions')
-          // Kiểu ghi rõ, không để suy luận thành `Never` (xem OpenCard)
-          ? OpenContainer<Object?>(
-              transitionDuration: const Duration(milliseconds: 520),
-              transitionType: ContainerTransitionType.fadeThrough,
-              closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              closedColor: Theme.of(context).colorScheme.primary,
-              middleColor: Theme.of(context).colorScheme.primary,
-              openColor: AppStyleTokens.solidOf(context),
-              closedElevation: 4,
-              openElevation: 0,
-              openBuilder: (c, _) =>
-                  TransactionEditPage(type: 1, preset: {if (current.id == 'transactions' && txAddDate.value != null) 'date': txAddDate.value!}),
-              // animations 3.x dùng Material của gói material_ui → InkWell cần một Material của Flutter ngay trên nó
-              closedBuilder: (c, open) => Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  onTap: () {
-                    Haptic.mediumImpact();
-                    open();
-                  },
-                  child: SizedBox(width: 60, height: 60, child: Icon(Icons.add_rounded, size: 30, color: Theme.of(context).colorScheme.onPrimary)),
-                ),
-              ),
-            )
+          ? QuickAddFab(day: () => current.id == 'transactions' ? txAddDate.value : null, mic: current.id == 'transactions')
           : null,
       extendBody: false, // không cho nội dung tràn dưới thanh điều hướng → nút + của các trang không bị che
       // Thanh điều hướng nổi, bo tròn, nền mờ kính

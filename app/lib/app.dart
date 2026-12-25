@@ -50,7 +50,11 @@ import 'features/shell.dart';
 import 'features/social.dart';
 import 'features/stats.dart';
 import 'data/quick_entry/entry_draft.dart' show DraftPlace;
+import 'data/quick_entry/quick_prefs.dart';
+import 'data/quick_entry/voice_input.dart' show DraftVoiceTarget;
 import 'features/quick_entry.dart';
+import 'features/quick_entry_review.dart' show QuickSheetPage;
+import 'features/quick_entry_settings.dart';
 import 'features/transactions.dart';
 import 'features/weather.dart';
 import 'features/widget_settings.dart';
@@ -134,7 +138,18 @@ final router = GoRouter(
     ),
     GoRoute(
       path: '/tx/quick',
-      pageBuilder: (c, s) => _page(s, QuickEntryPage(place: _extra(s)['place'] as DraftPlace?, voice: _extra(s)['voice'] == true)),
+      pageBuilder: (c, s) {
+        final x = _extra(s);
+        final compact = x['compact'] == true;
+        final page = QuickEntryPage(
+          place: x['place'] as DraftPlace?,
+          mode: QuickEntryMode.values.asNameMap()[x['mode']] ?? (x['voice'] == true ? QuickEntryMode.listen : QuickEntryMode.normal),
+          day: x['day'] as DateTime?,
+          target: x['target'] as DraftVoiceTarget?,
+          compact: compact,
+        );
+        return compact ? QuickSheetPage(key: s.pageKey, child: page) : _page(s, page);
+      },
     ),
     GoRoute(
       path: '/stats',
@@ -197,6 +212,7 @@ final router = GoRouter(
     GoRoute(path: '/cycle', pageBuilder: (c, s) => _page(s, const CyclePage())),
     GoRoute(path: '/reminders', pageBuilder: (c, s) => _page(s, const RemindersPage())),
     GoRoute(path: '/weather', pageBuilder: (c, s) => _page(s, const WeatherPage())),
+    GoRoute(path: '/settings/quick-entry', pageBuilder: (c, s) => _page(s, const QuickEntrySettingsPage())),
     GoRoute(path: '/settings/widgets', pageBuilder: (c, s) => _page(s, const WidgetSettingsPage())),
     GoRoute(path: '/grocery', pageBuilder: (c, s) => _page(s, const GroceryPage())),
     GoRoute(

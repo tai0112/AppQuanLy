@@ -36,10 +36,12 @@ class WidgetTemplate {
     WidgetTemplate('calendar', 'Ưu tiên lịch', 'Ẩn số tiền, giữ nút', (c, s) => c.copyWith(showMoneyBlock: false, showBalance: false, showQuickActions: true)),
     WidgetTemplate(
       'quick',
-      'Nhập nhanh',
+      'Thu chi nhanh',
       'Chi · Thu · Chụp · Từ ảnh',
       (c, s) => c.copyWith(showQuickActions: true, quickActionIds: const ['expense', 'income', 'camera', 'scan']),
     ),
+    // Nhỏ: cả thẻ là nút nói. Vừa: bốn nút lấp khung. Lớn: hàng nút lên trên, nội dung cũ giữ phía dưới.
+    WidgetTemplate('voice', 'Nhập nhanh', 'Nói · Gõ nhanh · Chụp · Thêm chi', (c, s) => quickEntrySize(c, s)),
     WidgetTemplate(
       'daily',
       'Hằng ngày',
@@ -47,6 +49,31 @@ class WidgetTemplate {
       (c, s) => c.copyWith(showQuickActions: true, quickActionIds: const ['expense', 'camera', 'event', 'grocery']),
     ),
   ];
+
+  static WidgetSizeConfig quickEntrySize(WidgetSizeConfig c, WidgetSize s) => switch (s) {
+    WidgetSize.small => c.copyWith(kind: () => WidgetKind.quickActions, defaultAction: () => 'quickVoice', showMoneyBlock: false),
+    WidgetSize.medium => c.copyWith(
+      kind: () => WidgetKind.quickActions,
+      showQuickActions: true,
+      quickActionIds: quickEntryIds,
+      showMoneyBlock: false,
+      showBalance: false,
+    ),
+    WidgetSize.large =>
+      c
+          .copyWith(kind: () => c.kind == WidgetKind.quickActions ? WidgetKind.overview : c.kind, showQuickActions: true, quickActionIds: quickEntryIds)
+          .withQuickPlacement(QuickPlacement.above),
+  };
+  static const quickEntryIds = ['quickVoice', 'quickText', 'camera', 'expense'];
+
+  /// Cấu hình mới "Nhập nhanh" đủ ba cỡ và màn hình khóa.
+  static WidgetProfile quickEntryProfile(String id) {
+    var p = WidgetProfile.fresh(id: id, name: 'Nhập nhanh').withKind(WidgetSize.large, WidgetKind.overview);
+    for (final s in WidgetSize.values) {
+      p = p.withSize(s, quickEntrySize(p.sizeConfig(s), s).copyWith(templateId: () => 'voice'));
+    }
+    return p.copyWith(kind: p.kindFor(WidgetSize.medium), lockAction: () => 'quickVoice');
+  }
 
   static String _metric(WidgetSize s) => s == WidgetSize.small ? MoneyMetric.expense : MoneyMetric.both;
 }
@@ -81,7 +108,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   String? highlight;
   late final _name = TextEditingController(text: widget.initial.name);
   final _keys = {
-    for (final k in ['layout', 'money', 'quick', 'tap', 'look', 'content']) k: GlobalKey(),
+    for (final k in ['layout', 'money', 'quick', 'tap', 'look', 'content', 'lock']) k: GlobalKey(),
   };
 
   bool get dirty => widget.isNew || _name.text.trim() != _saved.name || !_same(draft, _saved);
@@ -130,7 +157,11 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
 
   void setStyle(WidgetStyle st) => updateSize(cfg.copyWith(style: st));
 
-  void applyTemplate(WidgetTemplate t) => updateSize(t.apply(cfg, size).copyWith(templateId: () => t.id));
+  /// `kind` chung của cấu hình luôn là loại của cỡ vừa (xem [WidgetProfile.withKind]).
+  void applyTemplate(WidgetTemplate t) {
+    final c = t.apply(cfg, size).copyWith(templateId: () => t.id);
+    update(draft.withSize(size, c).copyWith(kind: size == WidgetSize.medium ? c.kind : null));
+  }
 
   /// Đổi nút thứ [i]: chọn một nút đã có → hoán đổi vị trí (không trùng).
   void setButton(int i, String id) {
@@ -260,6 +291,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
       showWeatherOnOverview: true,
       showLoveOnOverview: true,
       showLunar: () => null,
+      lockAction: () => null,
     ),
   );
 
@@ -470,6 +502,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
                     _section('tap', 'Khi chạm', _tapSection()),
                     _section('content', 'Nội dung', _contentSection()),
                     _section('look', 'Giao diện', _lookSection()),
+                    _section('lock', 'Màn hình khóa (iPhone)', _lockSection()),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -581,6 +614,85 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
     ),
   ];
 
+  /// Màn hình khóa dùng chung cho ba kiểu tròn, chữ nhật, một dòng; không theo cỡ. Chỉ có biểu tượng và nhãn, không có số tiền hay nháp.
+  List<Widget> _lockSection() {
+    final scheme = Theme.of(context).colorScheme;
+    final a = draft.lockAction == null ? null : WidgetActions.byId(draft.lockAction!);
+    final icon = a == null ? Icons.account_balance_wallet_rounded : widgetButtonIcon(a.id, null);
+    final shape = BoxDecoration(color: scheme.inverseSurface, borderRadius: BorderRadius.circular(16));
+    final ink = scheme.onInverseSurface;
+    return [
+      Text(
+        'Bấm widget ở màn hình khóa sẽ mở thao tác này. Trên iPhone, từng widget còn đổi riêng được trong Sửa tiện ích → Thao tác chính.',
+        style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          ChoiceChip(
+            key: const Key('we-lock-none'),
+            label: const Text('Thông tin tóm tắt'),
+            selected: a == null,
+            onSelected: (_) => update(draft.copyWith(lockAction: () => null)),
+          ),
+          for (final id in WidgetActions.lockIds)
+            ChoiceChip(
+              key: Key('we-lock-$id'),
+              label: Text(WidgetActions.byId(id)!.label),
+              selected: draft.lockAction == id,
+              onSelected: (_) => update(draft.copyWith(lockAction: () => id)),
+            ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      ExcludeSemantics(
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(color: scheme.inverseSurface, shape: BoxShape.circle),
+              child: Icon(icon, color: ink),
+            ),
+            Container(
+              height: 56,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: shape,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, color: ink),
+                  const SizedBox(width: 8),
+                  Text(
+                    a?.label ?? 'LinTin',
+                    style: TextStyle(color: ink, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: shape,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, color: ink, size: 15),
+                  const SizedBox(width: 5),
+                  Text(a?.label ?? 'LinTin', style: TextStyle(color: ink, fontSize: 13)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
   List<Widget> _moneySection() {
     final c = cfg;
     if (size == WidgetSize.small) {
@@ -652,20 +764,19 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
   }
 
   // Đóng bảng trả null. Chọn mặc định trả bản ghi (null,).
-  Future<(String?,)?> _showActions(String title, String? current, {String? fallback}) =>
-      showModalBottomSheet<(String?,)>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        builder: (context) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: FractionallySizedBox(
-            heightFactor: 0.88,
-            widthFactor: 1,
-            child: _ActionPicker(title: title, current: current, disabled: disabledActions, fallback: fallback),
-          ),
-        ),
-      );
+  Future<(String?,)?> _showActions(String title, String? current, {String? fallback}) => showModalBottomSheet<(String?,)>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (context) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: FractionallySizedBox(
+        heightFactor: 0.88,
+        widthFactor: 1,
+        child: _ActionPicker(title: title, current: current, disabled: disabledActions, fallback: fallback),
+      ),
+    ),
+  );
 
   /// Chọn biểu tượng cho nút [id] từ bộ tuyển chọn (khớp SF Symbol trên iPhone). "Mặc định" = biểu tượng của thao tác.
   Future<void> editButtonIcon(String id) async {
@@ -865,10 +976,7 @@ class WidgetEditorPageState extends ConsumerState<WidgetEditorPage> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         tileColor: Theme.of(context).colorScheme.surfaceContainerHigh,
         title: Text(label, style: Theme.of(context).textTheme.bodyMedium),
-        subtitle: Text(
-          unavailable ? '$name\nChức năng đang tắt — widget dùng đích mặc định' : name,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        subtitle: Text(unavailable ? '$name\nChức năng đang tắt — widget dùng đích mặc định' : name, style: Theme.of(context).textTheme.titleMedium),
         trailing: const Icon(Icons.expand_more_rounded),
         onTap: () async {
           final result = await _showActions(label, value, fallback: fallback.action.label);
@@ -1269,7 +1377,8 @@ class _ActionPickerState extends State<_ActionPicker> {
     final items = [
       for (final a in options)
         if ((widget.fallback == null || !widget.disabled.contains(a.id) || a.id == widget.current) &&
-            Fmt.fold('${a.label} ${a.a11y} ${a.group.label}').contains(needle)) a,
+            Fmt.fold('${a.label} ${a.a11y} ${a.group.label}').contains(needle))
+          a,
     ];
     final showDefault = widget.fallback != null && Fmt.fold('Mặc định · ${widget.fallback}').contains(needle);
     return SafeArea(
@@ -1299,8 +1408,7 @@ class _ActionPickerState extends State<_ActionPicker> {
               trailing: widget.current == null ? const Icon(Icons.check_rounded) : null,
               onTap: () => Navigator.pop<(String?,)>(context, (null,)),
             ),
-          if (items.isEmpty && !showDefault)
-            const Padding(padding: EdgeInsets.all(16), child: Text('Không có thao tác phù hợp')),
+          if (items.isEmpty && !showDefault) const Padding(padding: EdgeInsets.all(16), child: Text('Không có thao tác phù hợp')),
           for (final g in WidgetActionGroup.values)
             if (items.any((a) => a.group == g)) ...[
               Padding(

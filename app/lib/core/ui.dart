@@ -1024,8 +1024,11 @@ class FormSheetHeader extends StatelessWidget {
 /// Nút lưu chuẩn của form: cao 52, bo 16, chữ đậm. [onPressed] có thể async — trong lúc chạy nút bị khoá
 /// (chống bấm liên tục tạo bản ghi trùng) và hiện vòng xoay nhỏ; lỗi → mở khoá để thử lại (SE27).
 class FormSaveButton extends StatefulWidget {
-  const FormSaveButton({super.key, required this.label, required this.onPressed, this.icon, this.danger = false, this.tonal = false});
+  const FormSaveButton({super.key, required this.label, required this.onPressed, this.icon, this.danger = false, this.tonal = false, this.detail});
   final String label;
+
+  /// Phần phụ sau nhãn (vd tổng tiền), nằm dưới nhãn.
+  final String? detail;
   final FutureOr<void> Function()? onPressed;
   final IconData? icon;
   final bool danger;
@@ -1073,14 +1076,24 @@ class _FormSaveButtonState extends State<FormSaveButton> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.icon != null) ...[Icon(widget.icon, size: 20), const SizedBox(width: 8)],
-                Flexible(child: Text(widget.label, textAlign: TextAlign.center)),
+                Flexible(
+                  child: widget.detail == null
+                      ? Text(widget.label, textAlign: TextAlign.center)
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(widget.label, textAlign: TextAlign.center, style: const TextStyle(height: 1.2)),
+                            Text(widget.detail!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, height: 1.2)),
+                          ],
+                        ),
+                ),
               ],
             ),
     );
     final onPressed = widget.onPressed == null || _busy ? null : _run;
     return Semantics(
       button: true,
-      label: widget.label,
+      label: widget.detail == null ? widget.label : '${widget.label}, ${widget.detail}',
       excludeSemantics: true,
       child: widget.tonal
           ? FilledButton.tonal(style: style, onPressed: onPressed, child: child)

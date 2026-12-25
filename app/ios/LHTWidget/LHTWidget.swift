@@ -43,7 +43,7 @@ enum LHTLink {
 
 /// ID ổn định của thao tác widget — trùng ID trong Dart (lưu cấu hình). Chỉ thêm mới, không đổi ID đã phát hành.
 enum WidgetActionCode: String, CaseIterable {
-    case expense, income, camera, scan, transactions, stats, accounts, budgets, jars, jarDetail, jarDeposit, debts, rental
+    case expense, income, camera, scan, quickVoice, quickText, transactions, stats, accounts, budgets, jars, jarDetail, jarDeposit, debts, rental
     case event, schedule, important, love, weather, grocery, reminders
     case chat, notifications, feed, compose, home
 
@@ -65,6 +65,8 @@ enum WidgetActionCode: String, CaseIterable {
         case .income: return ("tx/add", ["type": "2"])
         case .camera: return ("tx/camera", [:])
         case .scan: return ("tx/scan", [:])
+        case .quickVoice: return ("tx/quick-voice", [:])
+        case .quickText: return ("tx/quick-text", [:])
         case .transactions: return ("tx/list", [:])
         case .stats: return ("stats", [:])
         case .accounts: return ("accounts", [:])
@@ -96,6 +98,8 @@ enum WidgetActionCode: String, CaseIterable {
         case .income: return "Thêm thu"
         case .camera: return "Chụp đơn"
         case .scan: return "Từ ảnh"
+        case .quickVoice: return "Nói để nhập"
+        case .quickText: return "Gõ nhanh"
         case .transactions: return "Giao dịch"
         case .stats: return "Thống kê"
         case .accounts: return "Số dư"
@@ -127,6 +131,8 @@ enum WidgetActionCode: String, CaseIterable {
         case .income: return "Thêm khoản thu"
         case .camera: return "Chụp hoá đơn bằng máy ảnh"
         case .scan: return "Quét hoá đơn từ ảnh trong máy"
+        case .quickVoice: return "Mở bảng nói để nhập thu chi"
+        case .quickText: return "Mở ô gõ nhanh nhiều khoản thu chi"
         case .transactions: return "Mở danh sách giao dịch"
         case .stats: return "Mở thống kê tháng"
         case .accounts: return "Mở tài khoản và số dư"
@@ -160,6 +166,8 @@ enum WidgetActionCode: String, CaseIterable {
         case .income: return "plus.circle.fill"
         case .camera: return "camera.fill"
         case .scan: return "doc.text.viewfinder"
+        case .quickVoice: return "mic.fill"
+        case .quickText: return "keyboard"
         case .transactions: return "list.bullet.rectangle"
         case .stats: return "chart.pie.fill"
         case .accounts: return "creditcard.fill"
@@ -576,6 +584,8 @@ struct WidgetProfileData {
     var showLunar: Bool? = nil
     /// "small" | "medium" | "large" → cấu hình đã lưu. Thiếu cỡ → legacy.
     var sizes: [String: WidgetSizeConfigData] = [:]
+    /// Thao tác của widget màn hình khoá (iOS 16+). nil = giao diện số liệu tháng như trước.
+    var lockAction: String? = nil
 
     static let fallback = WidgetProfileData(
         id: "default", name: "Tổng hợp", kind: .overview,
@@ -665,6 +675,11 @@ struct LHTEntry: TimelineEntry {
     var periodsRoot: [String: Any]? = nil
     /// Thao tác của chức năng tắt / không có quyền (`disabledActions`) — bỏ nút, vùng chạm về đích mặc định.
     var disabledActions: Set<String> = []
+    /// Như trên nhưng cho màn hình khoá (`lockDisabledActions`; thiếu = theo disabledActions).
+    var lockDisabledActions: Set<String> = []
+    /// "Thao tác chính" chọn riêng cho widget này trong Sửa tiện ích (iOS 17+). nil = theo cấu hình. Chỉ đổi đích chung của widget;
+    /// các nút khác giữ đúng thao tác của chúng.
+    var primaryOverride: WidgetActionCode? = nil
 }
 
 // MARK: - Data Reader
@@ -715,7 +730,8 @@ private struct WidgetReader {
             showWeatherOnOverview: (m["showWeatherOnOverview"] as? Bool) ?? true,
             showLoveOnOverview: (m["showLoveOnOverview"] as? Bool) ?? true,
             showLunar: m["showLunar"] as? Bool,
-            sizes: sizes
+            sizes: sizes,
+            lockAction: m["lockAction"] as? String
         )
     }
 
@@ -902,7 +918,8 @@ private struct WidgetReader {
             monthNet: moneyMasked ? "••••••" : (monthRolled ? "" : ((fin?["monthNet"] as? String) ?? "")),
             monthNetShort: moneyMasked ? "••••••" : (monthRolled ? "" : ((fin?["monthNetShort"] as? String) ?? "")),
             periodsRoot: json?["periods"] as? [String: Any],
-            disabledActions: Set((json?["disabledActions"] as? [String]) ?? [])
+            disabledActions: Set((json?["disabledActions"] as? [String]) ?? []),
+            lockDisabledActions: Set((json?["lockDisabledActions"] as? [String]) ?? (json?["disabledActions"] as? [String]) ?? [])
         )
     }
 }
@@ -998,6 +1015,17 @@ private struct WidgetBackgroundCompat: ViewModifier {
     }
 }
 
+/// iOS 17 đòi mọi widget khai báo nền, kể cả màn hình khoá (hệ thống tự bỏ nền ở đó).
+private struct LockBackgroundCompat: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content.containerBackground(for: .widget) { Color.clear }
+        } else {
+            content
+        }
+    }
+}
+
 /// Cỡ chữ của cỡ widget: chữ dùng kiểu hệ thống (.caption…) theo dynamicTypeSize (iOS 15+); chữ cỡ cố định nhân `fs`.
 /// "Vừa" (1.0) không đụng tới — giữ Dynamic Type của người dùng như trước.
 private struct FontScaleCompat: ViewModifier {
@@ -1024,8 +1052,9 @@ struct LHTWidgetView: View {
         let p = ThemePalette.of(entry.profile.resolvedTheme(colorScheme)).withAccent(cfg.style.accent)
         if #available(iOS 16.0, *), family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline {
             lockScreenView(p)
+                .modifier(LockBackgroundCompat())
         } else {
-            mainView(p)
+            homeContent(p)
                 .padding(cfg.style.extraPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .foregroundStyle(p.fg)
@@ -1035,9 +1064,81 @@ struct LHTWidgetView: View {
         }
     }
 
+    /// Widget đang ở màn hình khoá.
+    private var onLockScreen: Bool {
+        if #available(iOS 16.0, *) {
+            return family == .accessoryCircular || family == .accessoryRectangular || family == .accessoryInline
+        }
+        return false
+    }
+
+    /// "Thao tác chính" chọn riêng cho widget này, nếu chức năng còn dùng được. Tắt / không có quyền → về cấu hình đã lưu.
+    private var chosenPrimary: WidgetActionCode? {
+        guard let a = entry.primaryOverride, enabled(a) else { return nil }
+        return a
+    }
+
+    /// Thao tác [a] đã có nút riêng trên widget cỡ vừa / lớn.
+    private func hasButton(_ a: WidgetActionCode) -> Bool {
+        if kind == .quickActions && cfg.showQuickActions && buttons.isEmpty { return [.income, .expense, .scan, .event].contains(a) }
+        return buttons.contains(a)
+    }
+
+    /// Nội dung màn hình chính. Có "Thao tác chính" riêng: cỡ nhỏ thành một thẻ biểu tượng lớn; cỡ vừa / lớn thêm một nút ghi rõ thao tác
+    /// (trừ khi thao tác đó đã có nút), phần còn lại giữ nguyên.
+    @ViewBuilder
+    private func homeContent(_ p: ThemePalette) -> some View {
+        if family == .systemSmall && chosenPrimary != nil {
+            quickActionsView(p)
+        } else if let a = chosenPrimary, !hasButton(a) {
+            if family == .systemLarge {
+                VStack(spacing: 8) {
+                    primaryButton(a, p: p, tall: false)
+                    mainView(p).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    mainView(p).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    primaryButton(a, p: p, tall: true)
+                }
+            }
+        } else {
+            mainView(p)
+        }
+    }
+
+    /// Nút "Thao tác chính" ở cỡ vừa (cột đứng bên phải) và cỡ lớn (thanh ngang trên cùng).
+    private func primaryButton(_ a: WidgetActionCode, p: ThemePalette, tall: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Link(destination: actionURL(a)) {
+            Group {
+                if tall {
+                    VStack(spacing: 6) {
+                        Image(systemName: a.symbol).font(.title2).foregroundStyle(p.accent)
+                        Text(a.label).font(.caption2).bold().multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+                    }
+                    .frame(width: 58)
+                    .frame(maxHeight: .infinity)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: a.symbol).font(.subheadline).foregroundStyle(p.accent)
+                        Text(a.label).font(.caption).bold().lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                }
+            }
+            .padding(.horizontal, 4)
+            .background(shape.fill(p.cardTint))
+            .overlay(shape.strokeBorder(p.fg.opacity(0.14), lineWidth: 0.6))
+        }
+        .accessibilityLabel(a.a11y)
+    }
+
     /// Đích chung của cả widget (cỡ nhỏ: mọi phần chỉ về đích này; vừa/lớn: phần không có Link riêng).
     /// defaultAction của cỡ (nếu có) thay đích mặc định theo loại.
     private var primaryURL: URL {
+        if let a = chosenPrimary { return actionURL(a) }
         if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d), enabled(a) { return actionURL(a) }
         // Chức năng của loại bị tắt / không có quyền → Tổng quan (không mở màn trống).
         if !enabled(kindPrimary) { return WidgetActionCode.home.url() }
@@ -1062,12 +1163,15 @@ struct LHTWidgetView: View {
 
     /// Thao tác của đích chung (cỡ nhỏ hiện biểu tượng + nhãn từ CÙNG ID với URL).
     private var primaryAction: WidgetActionCode {
+        if let a = chosenPrimary { return a }
         if let d = cfg.defaultAction, let a = WidgetActionCode(rawValue: d), enabled(a) { return a }
         return enabled(kindPrimary) ? kindPrimary : .home
     }
 
     /// Thao tác đúng ID được phép chạy (chức năng bật & có quyền) — khớp `disabledActions` của resolveWidgetLayout.
-    private func enabled(_ a: WidgetActionCode) -> Bool { !entry.disabledActions.contains(a.rawValue) }
+    private func enabled(_ a: WidgetActionCode) -> Bool {
+        !(onLockScreen ? entry.lockDisabledActions : entry.disabledActions).contains(a.rawValue)
+    }
 
     /// Đích mặc định theo loại (chưa xét defaultAction) — khớp widgetKindPrimary.
     private var kindPrimary: WidgetActionCode {
@@ -1531,9 +1635,51 @@ struct LHTWidgetView: View {
         }
     }
 
+    /// Thao tác của widget màn hình khoá: lựa chọn riêng của widget → cấu hình đã lưu → nil (số liệu tháng như trước).
+    private var lockAction: WidgetActionCode? {
+        if let a = chosenPrimary { return a }
+        guard let d = entry.profile.lockAction, let a = WidgetActionCode(rawValue: d), a.isButton, enabled(a) else { return nil }
+        return a
+    }
+
     @available(iOS 16.0, *)
     @ViewBuilder
     private func lockScreenView(_ p: ThemePalette) -> some View {
+        if let a = lockAction {
+            lockActionView(a)
+                .widgetURL(actionURL(a))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(a.a11y)
+        } else {
+            lockSummaryView(p)
+        }
+    }
+
+    /// Màn hình khoá dạng thao tác: chỉ biểu tượng và nhãn, không có số tiền, ghi chú hay lời đã nói.
+    @available(iOS 16.0, *)
+    @ViewBuilder
+    private func lockActionView(_ a: WidgetActionCode) -> some View {
+        switch family {
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: a.symbol).font(.title2)
+            }
+        case .accessoryInline:
+            Label(a.label, systemImage: a.symbol)
+        default:
+            HStack(spacing: 8) {
+                Image(systemName: a.symbol).font(.title2)
+                Text(a.label).font(.headline).lineLimit(2).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    @ViewBuilder
+    private func lockSummaryView(_ p: ThemePalette) -> some View {
         switch family {
         case .accessoryCircular:
             VStack(spacing: 1) {
@@ -2446,6 +2592,28 @@ struct WidgetProfileQuery: EntityQuery {
     }
 }
 
+/// Lựa chọn "Thao tác chính" trong Sửa tiện ích. Trừ `byConfig`, giá trị trùng ID của WidgetActionCode và nhãn trùng nhãn nút
+/// (test/widget_actions_test.dart so khớp).
+@available(iOS 17.0, *)
+enum WidgetPrimaryChoice: String, AppEnum {
+    case byConfig, quickVoice, quickText, expense, income, camera, scan, event
+
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Thao tác chính")
+    static var caseDisplayRepresentations: [WidgetPrimaryChoice: DisplayRepresentation] = [
+        .byConfig: "Theo cấu hình",
+        .quickVoice: "Nói để nhập",
+        .quickText: "Gõ nhanh",
+        .expense: "Thêm chi",
+        .income: "Thêm thu",
+        .camera: "Chụp đơn",
+        .scan: "Từ ảnh",
+        .event: "Thêm lịch"
+    ]
+
+    /// nil = theo cấu hình.
+    var action: WidgetActionCode? { WidgetActionCode(rawValue: rawValue) }
+}
+
 @available(iOS 17.0, *)
 struct SelectWidgetConfigIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Chọn cấu hình Widget"
@@ -2453,6 +2621,10 @@ struct SelectWidgetConfigIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Cấu hình")
     var profile: WidgetProfileEntity?
+
+    /// Chỉ đổi đích chạm chính của widget đang sửa. Widget đã đặt từ trước nhận giá trị mặc định "Theo cấu hình".
+    @Parameter(title: "Thao tác chính", description: "Cỡ nhỏ và màn hình khoá: cả widget. Cỡ vừa, lớn: phần nền và một nút riêng, các nút khác giữ nguyên.", default: .byConfig)
+    var primary: WidgetPrimaryChoice
 }
 
 @available(iOS 17.0, *)
@@ -2462,7 +2634,14 @@ struct LHTIntentProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: SelectWidgetConfigIntent, in context: Context) async -> LHTEntry {
-        WidgetReader.read(profileId: configuration.profile?.id, at: Date())
+        applied(configuration, WidgetReader.read(profileId: configuration.profile?.id, at: Date()))
+    }
+
+    /// Gắn "Thao tác chính" của ĐÚNG widget này vào entry (không ghi vào App Group nên widget khác không đổi).
+    private func applied(_ configuration: SelectWidgetConfigIntent, _ entry: LHTEntry) -> LHTEntry {
+        var e = entry
+        e.primaryOverride = configuration.primary.action
+        return e
     }
 
     func timeline(for configuration: SelectWidgetConfigIntent, in context: Context) async -> Timeline<LHTEntry> {
@@ -2470,7 +2649,8 @@ struct LHTIntentProvider: AppIntentTimelineProvider {
         let cal = Calendar.current
         let nextMidnight = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86400))
         let refreshAt = min(nextMidnight, now.addingTimeInterval(1800))
-        return Timeline(entries: WidgetReader.timeline(profileId: configuration.profile?.id, now: now), policy: .after(refreshAt))
+        let entries = WidgetReader.timeline(profileId: configuration.profile?.id, now: now).map { applied(configuration, $0) }
+        return Timeline(entries: entries, policy: .after(refreshAt))
     }
 }
 #endif

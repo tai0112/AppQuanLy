@@ -6,10 +6,13 @@ import 'package:home_widget/home_widget.dart';
 import '../app.dart';
 import '../core/open_drafts.dart';
 import '../core/ui.dart' show confirm;
+import '../features/quick_entry.dart' show QuickEntryPage;
+import '../features/quick_entry_open.dart' show QuickFrom, quickExtra;
 import '../features/registry.dart' show featureById;
 import '../providers.dart';
 import 'local_store.dart';
 import 'notify_intent.dart';
+import 'quick_entry/quick_prefs.dart';
 import 'widget_actions.dart';
 
 export 'widget_actions.dart';
@@ -48,6 +51,20 @@ Future<bool> _openWidgetTarget(WidgetIntent intent, WidgetTarget target) async {
   if (a.needsJar) {
     final id = intent.jarId;
     if (id == null || services.store.get(E.savingsJars, id) == null) target = (route: '/jars', extra: null); // hũ đã xoá → danh sách
+  }
+  if (target.route == WidgetActions.quickRoute) {
+    // Nhập nhanh nằm trên form đang nhập dở: form không mất gì nên không cần hỏi. URL chỉ mở bảng nói, không tự bật micro.
+    final mode = QuickWidgetGate.of(services.store, session).modeFor(a.id) ?? QuickEntryMode.text;
+    if (!QuickEntryPage.deliver(mode)) {
+      router.push(
+        target.route,
+        extra: {
+          ...?target.extra,
+          ...quickExtra(services.store, QuickFrom.widget, mode: mode),
+        },
+      );
+    }
+    return true;
   }
   return navigateWidgetTarget(
     router,

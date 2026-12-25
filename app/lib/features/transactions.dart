@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
 
-import 'package:animations/animations.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +33,7 @@ import '../data/savings_goals.dart';
 import '../data/tx_entry.dart';
 import '../data/tx_save_trace.dart';
 import '../data/tx_write.dart';
+import '../data/quick_entry/entry_draft.dart' show DraftLine;
 import '../providers.dart';
 import 'camera_capture.dart';
 import 'common.dart';
@@ -43,6 +43,9 @@ import 'jars.dart' show JarLinkedTxnPage;
 import 'map/favorite_places_ui.dart';
 import 'map/location_picker.dart';
 import 'map/map_form_hints.dart';
+import 'quick_entry_form.dart';
+import 'quick_entry_open.dart';
+import 'quick_entry_voice.dart' show voiceInputProvider;
 import 'recent_photo_card.dart';
 import 'registry.dart' show HomeLayout;
 import 'txn_conflicts.dart';
@@ -441,35 +444,7 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
     final canAdd = ref.watch(sessionProvider).can(Perm.giaoDich);
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      floatingActionButton: widget.showFab && canAdd
-          // Kiểu ghi rõ: để Dart tự suy luận thì route thành `Never` → đóng form kèm kết quả sẽ ném TypeError (xem OpenCard).
-          ? OpenContainer<Object?>(
-              transitionDuration: const Duration(milliseconds: 520),
-              transitionType: ContainerTransitionType.fadeThrough,
-              closedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              closedColor: Theme.of(context).colorScheme.primary,
-              middleColor: Theme.of(context).colorScheme.primary,
-              openColor: Theme.of(context).scaffoldBackgroundColor,
-              closedElevation: 4,
-              openElevation: 0,
-              openBuilder: (_, _) => TransactionEditPage(type: 1, preset: {if (txAddDate.value != null) 'date': txAddDate.value!}),
-              closedBuilder: (_, open) => SizedBox(
-                width: 56,
-                height: 56,
-                // animations 3.x dùng Material của gói material_ui → InkWell cần một Material của Flutter ngay trên nó
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: () {
-                      Haptic.mediumImpact();
-                      open();
-                    },
-                    child: Icon(Icons.add_rounded, color: Theme.of(context).colorScheme.onPrimary, size: 28),
-                  ),
-                ),
-              ),
-            )
-          : null,
+      floatingActionButton: widget.showFab && canAdd ? QuickAddFab(day: () => txAddDate.value, mic: true, size: 56, radius: 16) : null,
       appBar: AppBar(
         title: const Text('Giao dịch'),
         actions: [
@@ -1466,6 +1441,10 @@ class _TransactionsPageState extends ConsumerState<TransactionsPage> {
           const SizedBox(height: 12),
           Row(
             children: [
+              if (txMicShown(ref)) ...[
+                QuickMicButton(key: const ValueKey('cal-mic'), from: QuickFrom.transactions, day: () => selectedDay),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: _QuickTxBtn(label: 'Khoản chi', icon: Icons.north_east_rounded, color: AppColors.expense, onTap: () => openNew(TxType.expense)),
               ),
@@ -2368,6 +2347,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   @override
   void dispose() {
     OpenDrafts.remove(this);
+    _formVoice?.dispose();
     _closePending?.finish('closed_by_user');
     _amountFocus.removeListener(_syncKeyboardCalc);
     amount.removeListener(_onAmountChanged);
@@ -2630,6 +2610,129 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     _lastAmountText = amount.text;
     amount.addListener(_onAmountChanged);
     OpenDrafts.add(this, () => !_allowExit && _draft() != _initialDraft); // thao tác widget tới khi đang mở form → biết có nháp không
+  }
+
+  /// Ví do người dùng tự chọn (khác ví mặc định điền sẵn).
+  late bool _accountUser = widget.id != null || widget.preset['accountId'] is String;
+
+  /// Chỉ tạo khi người dùng bật micro trong form.
+  FormVoice? _formVoice;
+  FormVoice _voiceOf() => _formVoice ??= FormVoice(
+    store: ref.read(storeProvider),
+    voice: ref.read(voiceInputProvider),
+    saved: widget.id != null,
+    day: () => _dateUser ? dateOnly(at) : null,
+    onLine: _fillFromVoice,
+  );
+
+  /// Đưa một khoản nói vào form: trường trống / còn mặc định thì điền, trường người dùng (hoặc ảnh quét) đã có giá trị khác thì hỏi.
+  /// Ảnh, địa điểm, lịch lặp, sự kiện không bị đụng tới.
+  Future<void> _fillFromVoice(BuildContext context, DraftLine l, DateTime now) async {
+    final f = ref.read(financeProvider);
+    if (l.amount == null && l.amountChoices.isNotEmpty) {
+      l.amount = await askSpokenAmount(context, l, f);
+      if (!context.mounted || !mounted) return;
+    }
+    final s = SpokenFields.of(l, now);
+    final before = (type, amount.text, category, _expandedParentId, account, toAccount, toAmount.text, at, note.text);
+    final flags = (_typeUser, _amountUser, _accountUser, _dateUser);
+    String typeName(int t) => const {1: 'Chi', 2: 'Thu', 3: 'Chuyển tiền'}[t]!;
+    final list = <FormChange>[];
+    void add(String label, String from, String to, VoidCallback apply, {required bool clash}) => list.add(FormChange(label, from, to, apply, clash: clash));
+
+    final t = s.type ?? type;
+    if (t != type) add('Loại', typeName(type), typeName(t), () => _setType(t), clash: _typeUser || category != null);
+    final said = f.account(s.accountId);
+    if (said != null && _accountAllowed(said) && said.id != account?.id) {
+      add(
+        'Tài khoản',
+        account?.name ?? 'Chưa chọn',
+        said.name,
+        () => _changeAccounts(from: said, clearTo: toAccount?.id == said.id),
+        clash: _accountUser && account != null,
+      );
+    }
+    if (f.account(s.toAccountId) case final to? when t == TxType.transfer && _accountAllowed(to) && to.id != toAccount?.id) {
+      add('Tới tài khoản', toAccount?.name ?? 'Chưa chọn', to.name, () => _changeAccounts(to: to), clash: toAccount != null);
+    }
+    if (s.amount case final v? when v != parseAmount(amount.text)) {
+      final cur = (said != null && _accountAllowed(said) ? said : account)?.currencyCode ?? f.baseCurrency;
+      if (cur == s.currency) {
+        final old = parseAmount(amount.text);
+        add('Số tiền', f.money(old, account?.currencyCode), f.money(v, cur), () {
+          _calcLeft = null;
+          _calcOp = null;
+          _typed = false;
+          _setAmount(v);
+        }, clash: amount.text.trim().isNotEmpty || _calcOp != null);
+      } else {
+        showToast(context, 'Lời nói là ${s.currency}, tài khoản đang dùng $cur: số tiền chưa được điền', error: true);
+      }
+    }
+    if (f.category(s.categoryId) case final c? when t != TxType.transfer && c.type == t && c.id != category?.id) {
+      add('Danh mục', category?.name ?? 'Chưa chọn', c.name, () {
+        category = c;
+        _expandedParentId = c.parentId ?? (f.categories.any((x) => x.parentId == c.id) ? c.id : null);
+      }, clash: category != null && category!.type == t);
+    }
+    if (s.at case final d? when d != at) add('Thời gian', formDate(at), formDate(d), () => _userSetDate(d), clash: _dateUser);
+    if (s.note.isNotEmpty && s.note != note.text.trim()) add('Ghi chú', note.text.trim(), s.note, () => note.text = s.note, clash: note.text.trim().isNotEmpty);
+
+    if (list.isEmpty) {
+      showToast(context, 'Lời nói giống những gì form đang có');
+      return;
+    }
+    final clashes = [
+      for (final c in list)
+        if (c.clash) c,
+    ];
+    final agreed = clashes.isEmpty ? const <FormChange>[] : (await askFormClashes(context, clashes) ?? const <FormChange>[]);
+    if (!context.mounted || !mounted) return;
+    // Giữ loại cũ thì danh mục, ví nhận của loại mới cũng không điền. Thứ tự: loại trước danh mục, ví trước số tiền.
+    final sameType = t == type || list.any((c) => c.label == 'Loại' && (!c.clash || agreed.contains(c)));
+    final run = [
+      for (final c in list)
+        if ((!c.clash || agreed.contains(c)) && (sameType || (c.label != 'Danh mục' && c.label != 'Tới tài khoản'))) c,
+    ];
+    if (run.isEmpty) return;
+    setState(() {
+      for (final c in run) {
+        c.apply();
+      }
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          persist: false,
+          duration: const Duration(seconds: 5),
+          content: Text('Đã điền: ${run.map((c) => c.label.toLowerCase()).join(', ')}. Chưa lưu.'),
+          action: SnackBarAction(
+            label: 'Hoàn tác',
+            onPressed: () {
+              if (!mounted || _saving) return;
+              setState(() {
+                final (ty, am, ca, ex, ac, to, ta, d, no) = before;
+                type = ty;
+                amount.text = am;
+                category = ca;
+                _expandedParentId = ex;
+                account = ac;
+                toAccount = to;
+                toAmount.text = ta;
+                at = d;
+                note.text = no;
+                final (a, b, c, e) = flags;
+                _typeUser = a;
+                _amountUser = b;
+                _accountUser = c;
+                _dateUser = e;
+              });
+            },
+          ),
+        ),
+      );
   }
 
   void _onAmountChanged() {
@@ -3795,6 +3898,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     // Chỉ theo dõi các bảng màn này hiển thị (danh mục, tài khoản, tiền tệ, cài đặt). KHÔNG theo dõi bảng giao dịch:
     // lúc bấm Lưu, màn đang đóng không phải dựng lại / quét lại hàng nghìn giao dịch.
     ref.watchTables(const [E.appSettings, E.currencies, E.accounts, E.categories]);
+    final voiceForm = ref.watch(storeProvider.select((s) => quickPrefsOf(s).voiceForm));
     final linkedRec = ref.read(storeProvider).get(E.transactions, widget.id);
     if (linkedRec != null && isJarLinked(ref.read(storeProvider), Txn(linkedRec))) return JarLinkedTxnPage(txn: Txn(linkedRec));
     final f = ref.read(financeProvider);
@@ -4038,6 +4142,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                           symbol,
                           style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 24, fontWeight: FontWeight.w700),
                         ),
+                        if (voiceForm) FormMicButton(voice: _voiceOf()),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -4133,6 +4238,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                   ],
                 ),
               ),
+              if (voiceForm) FormVoicePanel(voice: _voiceOf()),
               const SizedBox(height: 12),
               if (_dirHint != null || _scanNotice != null) ...[
                 _ScanHints(
@@ -4645,7 +4751,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                 label: type == TxType.transfer ? 'Từ tài khoản' : (type == TxType.income ? 'Nhận vào' : 'Trả bằng'),
                 currency: _requiredCurrency,
                 selected: account?.id,
-                onChanged: (a) => setState(() => _changeAccounts(from: a, clearTo: toAccount?.id == a.id)),
+                onChanged: (a) => setState(() {
+                  _accountUser = true;
+                  _changeAccounts(from: a, clearTo: toAccount?.id == a.id);
+                }),
               ),
               AnimatedSize(
                 duration: const Duration(milliseconds: 300),

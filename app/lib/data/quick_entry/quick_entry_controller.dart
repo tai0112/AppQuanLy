@@ -83,8 +83,9 @@ TxnSyncState txnSyncState(LocalStore store, String id, {required bool loggedIn, 
   return rec['revision'] != null ? TxnSyncState.synced : TxnSyncState.sent;
 }
 
-QuickContext quickContextOf(Finance f, QuickEntryRepo repo, DateTime now) => QuickContext(
+QuickContext quickContextOf(Finance f, QuickEntryRepo repo, DateTime now, {DateTime? day}) => QuickContext(
   now: now,
+  defaultDay: day == null || dateOnly(day) == dateOnly(now) ? null : dateOnly(day),
   accounts: [
     for (final a in f.accounts)
       if (!a.isArchived) QuickAccount(a.id, a.name, a.currencyCode, isCash: a.type == AccType.cash),
@@ -99,20 +100,41 @@ QuickContext quickContextOf(Finance f, QuickEntryRepo repo, DateTime now) => Qui
   partMinutes: repo.partMinutes(),
 );
 
+/// Một lần bỏ dòng (một dòng, hoặc cả lượt nói) để hoàn tác: giữ nguyên đối tượng dòng nên ID, lựa chọn, cảnh báo, trường đã sửa và
+/// lượt nói đều còn. Chỉ nằm trong bộ nhớ của phiên.
+class DraftRemoval {
+  const DraftRemoval._(this.label, this.items, this.hints);
+
+  /// Tên ngắn để báo ("Cà phê", "3 khoản"). Không có số tiền.
+  final String label;
+  final List<({DraftLine line, int index, bool typed})> items;
+  final List<BatchHint> hints;
+}
+
+/// Kết quả "Bỏ lượt": số dòng đã bỏ và số dòng được giữ (đã sửa tay).
+typedef SegmentRemoval = ({int removed, int kept});
+
 /// Bản nháp đang duyệt: phân tích, sửa, lưu. Dùng chung cho mọi nguồn nhập (văn bản, giọng nói, sau này ảnh).
 ///
 /// Chống ghi trùng: id dòng = id giao dịch và bản nháp phải nằm trên đĩa TRƯỚC khi ghi; dòng đã có trong kho thì chỉ đánh dấu xong.
 /// Kho không ghi nguyên tử cả lô → lưu tiến độ sau từng dòng. Mỗi dòng có ba kết quả: đã lưu (đã xác nhận ghi đĩa), đang xác nhận
 /// (quá 2 giây, vẫn theo dõi thao tác cũ), chưa lưu được. Nháp chỉ được dọn khi mọi dòng và biên nhận đã xác nhận.
 class QuickEntryController extends ChangeNotifier {
-  QuickEntryController({required this.store, required String? Function() userId, Finance Function()? finance, DateTime Function()? now, DraftPlace? place})
-    : _userId = userId,
-      _finance = finance ?? (() => Finance(store)),
-      _now = now ?? DateTime.now,
-      _epoch = store.epoch,
-      repo = QuickEntryRepo(store, QuickEntryRepo.ownerOf(userId())) {
+  QuickEntryController({
+    required this.store,
+    required String? Function() userId,
+    Finance Function()? finance,
+    DateTime Function()? now,
+    DraftPlace? place,
+    DateTime? day,
+  }) : _userId = userId,
+       _finance = finance ?? (() => Finance(store)),
+       _now = now ?? DateTime.now,
+       _epoch = store.epoch,
+       repo = QuickEntryRepo(store, QuickEntryRepo.ownerOf(userId())) {
     draft = repo.draft() ?? _fresh();
     if (place != null) draft.place = place;
+    if (draft.text.trim().isEmpty) draft.day = day;
     _reconcile();
     // Mở lại khi câu gõ còn chưa vào được các dòng: thử lại, vẫn vướng thì vẫn báo và chưa cho lưu bản phân tích cũ.
     if (draft.textWaiting) _parseText();
@@ -221,12 +243,13 @@ class QuickEntryController extends ChangeNotifier {
   /// Đưa câu đang gõ vào các dòng. Câu có lỗi hoặc làm nháp quá giới hạn → giữ nguyên câu và mọi dòng đang có, báo [error] (chặn Lưu,
   /// vì các dòng đang có là của câu trước đó).
   void _parseText() {
-    final r = parseQuickEntry(draft.text, quickContextOf(finance, repo, _now()), newId: newId);
-    final before = {for (final l in r.lines) l: l.id};
-    final merged = r.error == null ? mergeParsed(lines, r.lines) : const <DraftLine>[];
+    final r = parseQuickEntry(draft.text, quickContextOf(finance, repo, _now(), day: draft.day), newId: newId);
+    final (parsed, dropped) = skipDropped(r.lines, draft.dropped);
+    final before = {for (final l in parsed) l: l.id};
+    final merged = r.error == null ? mergeParsed(lines, parsed) : const <DraftLine>[];
     error = r.error;
     if (error == null && refuse(merged.length) != null) {
-      final typed = r.lines.length, free = math.max(0, quickMaxLines - (merged.length - typed));
+      final typed = parsed.length, free = math.max(0, quickMaxLines - (merged.length - typed));
       error = 'Câu này có $typed khoản mà nháp chỉ còn $free chỗ (tối đa $quickMaxLines). Rút ngắn câu hoặc bỏ bớt dòng, các dòng đang có chưa đổi.';
     }
     draft.textWaiting = error != null;
@@ -235,12 +258,13 @@ class QuickEntryController extends ChangeNotifier {
     final ids = {for (final e in before.entries) e.value: e.key.id};
     draft
       ..lines = merged
+      ..dropped = dropped
       ..hints = [
         ...draft.hints.where(_spokenHint),
         for (final h in r.hints)
           BatchHint.fromJson({
             ...h.toJson(),
-            'lineIds': [for (final id in h.lineIds) ids[id]!],
+            'lineIds': [for (final id in h.lineIds) ?ids[id]],
           }),
       ];
   }
@@ -255,10 +279,11 @@ class QuickEntryController extends ChangeNotifier {
 
   /// Nối một đoạn giọng nói ĐÃ được chấp nhận vào nháp thành các dòng mới (nguồn [EntrySource.voice]). Chỉ vào nháp, không ghi sổ.
   /// Dòng đang có, kể cả dòng đã sửa, giữ nguyên ID, nguồn và nội dung: câu cũ không được phân tích lại.
-  VoiceAddResult addSpoken(String transcript) {
+  /// [day]: ngày đang chọn ở lịch, dùng cho khoản mà câu nói không nhắc ngày.
+  VoiceAddResult addSpoken(String transcript, {DateTime? day}) {
     if (_saving) return const VoiceAddResult.refused('Đang lưu — thử lại sau khi lưu xong');
     if (!sessionValid) return const VoiceAddResult.refused('Tài khoản đã đổi');
-    final r = parseSpokenEntry(transcript, quickContextOf(finance, repo, _now()), newId: newId);
+    final r = parseSpokenEntry(transcript, quickContextOf(finance, repo, _now(), day: day), newId: newId);
     if (r.error != null) return VoiceAddResult.refused(r.error!);
     if (r.lines.isEmpty) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc gõ');
     if (refuse(lines.length + r.lines.length) case final why?) return VoiceAddResult.refused(why);
@@ -273,12 +298,128 @@ class QuickEntryController extends ChangeNotifier {
     return VoiceAddResult.added(r.lines.length, segment);
   }
 
-  /// Bỏ các dòng của lượt nói [segment] còn chưa ghi (nút "Bỏ đoạn vừa nói"). Dòng đã sửa tay hoặc đã ghi thì giữ.
-  void removeSpoken(String segment) {
-    if (_saving || segment.isEmpty) return;
-    lines.removeWhere((l) => l.segment == segment && !l.status.locked && l.edited.isEmpty);
+  /// Bỏ các dòng của lượt nói [segment] còn chưa ghi ("Bỏ lượt", "Bỏ đoạn vừa nói"): một bước hoàn tác. Dòng đã ghi luôn được giữ; dòng đã
+  /// sửa tay được giữ và đếm trong kết quả, trừ khi [edited] = true (người dùng đã xác nhận bỏ cả chúng).
+  SegmentRemoval removeSpoken(String segment, {bool edited = false}) {
+    if (_saving || segment.isEmpty) return (removed: 0, kept: 0);
+    final own = lines.where((l) => l.segment == segment && !l.status.locked).toList();
+    final gone = [
+      for (final l in own)
+        if (edited || l.edited.isEmpty) l,
+    ];
+    _takeOut(gone);
+    return (removed: gone.length, kept: own.length - gone.length);
+  }
+
+  /// Bỏ một dòng nháp (nút ×, vuốt trái). Có thể [undo].
+  void takeOut(DraftLine l) => _takeOut([l]);
+
+  /// Bỏ mọi dòng chưa ghi: một bước hoàn tác. Màn gọi phải hỏi trước.
+  void takeOutAll() => _takeOut([
+    for (final l in lines)
+      if (!l.status.locked) l,
+  ]);
+
+  final _history = <DraftRemoval>[];
+
+  /// Các lần bỏ dòng còn hoàn tác được, mới nhất ở cuối.
+  int get undoCount => _history.length;
+  DraftRemoval? get lastRemoval => _history.lastOrNull;
+
+  /// Mở lại cùng bản nháp trong phiên: giữ các lần bỏ dòng để vẫn hoàn tác được.
+  void keepHistoryOf(QuickEntryController old) {
+    if (old._epoch != _epoch || old.repo.owner != repo.owner || old.draft.batchId != draft.batchId) return;
+    _history.addAll(old._history);
+  }
+
+  void _takeOut(List<DraftLine> gone) {
+    if (_saving || !sessionValid) return;
+    gone = gone.where((l) => !l.status.locked && lines.contains(l)).toList();
+    if (gone.isEmpty) return;
+    final ids = {for (final l in gone) l.id};
+    _history.add(
+      DraftRemoval._(
+        gone.length == 1 ? nameOf(gone.single) : '${gone.length} khoản',
+        [for (final l in gone) (line: l, index: lines.indexOf(l), typed: l.source == EntrySource.text)],
+        [
+          for (final h in draft.hints)
+            if (h.lineIds.any(ids.contains)) h,
+        ],
+      ),
+    );
+    for (final l in gone) {
+      _drop(l);
+    }
     _roomFreed();
     _changed();
+  }
+
+  /// Hoàn tác lần bỏ dòng gần nhất: trả đúng dòng (ID, vị trí, lựa chọn, cảnh báo, số tiền). Cả lượt là một lần, không trả một phần:
+  /// thiếu chỗ thì trả lý do và vẫn giữ để thử lại.
+  String? undo() {
+    if (_saving || !sessionValid || _history.isEmpty) return null;
+    final r = _history.last;
+    final back = [
+      for (final x in r.items)
+        if (!lines.any((l) => l.id == x.line.id)) x,
+    ];
+    if (refuse(lines.length + back.length) != null) {
+      final short = back.length - room;
+      return 'Cần ${back.length} chỗ để lấy lại ${r.label}, nháp tối đa $quickMaxLines khoản và còn $room chỗ. Bỏ bớt $short dòng rồi hoàn tác lại.';
+    }
+    _history.removeLast();
+    for (final x in back) {
+      // Đoạn câu của dòng này không còn (người dùng đã xoá khỏi câu): giữ như dòng tự thêm, để lần phân tích sau không bỏ mất.
+      final gone = x.typed && !draft.dropped.any((d) => d.id == x.line.id);
+      draft.dropped.removeWhere((d) => d.id == x.line.id);
+      final l = gone ? DraftLine.fromJson({...x.line.toJson(), 'source': EntrySource.manual.name}) : x.line;
+      lines.insert(x.index.clamp(0, lines.length), l);
+    }
+    for (final h in r.hints) {
+      if (!draft.hints.contains(h)) draft.hints.add(h);
+    }
+    _changed();
+    return null;
+  }
+
+  /// Tên ngắn của một dòng: ghi chú, danh mục, hoặc loại.
+  String nameOf(DraftLine l) =>
+      l.note.isNotEmpty ? l.note : finance.category(l.categoryId)?.name ?? const {1: 'khoản chi', 2: 'khoản thu', 3: 'khoản chuyển ví'}[l.type]!;
+
+  /// Số đoạn trong câu gõ đang bị bỏ qua vì người dùng đã bỏ dòng.
+  int get droppedCount => draft.dropped.length;
+
+  /// Dựng lại các đoạn đã bỏ từ câu đang gõ.
+  void bringBackDropped() {
+    if (_saving || !sessionValid || draft.dropped.isEmpty) return;
+    final ids = {for (final d in draft.dropped) d.id};
+    draft.dropped = [];
+    _history.removeWhere((r) => r.items.every((x) => ids.contains(x.line.id)));
+    _parseText();
+    _changed();
+  }
+
+  /// Bỏ [l] khỏi nháp; dòng sinh từ câu gõ để lại dấu cho lần phân tích sau.
+  void _drop(DraftLine l) {
+    if (!lines.remove(l)) return;
+    if (l.source == EntrySource.text && l.sourceKey.isNotEmpty) draft.dropped.add((id: l.id, key: l.sourceKey));
+  }
+
+  /// Ngày đang chọn ở lịch cho phần câu gõ. Đổi thì phân tích lại; trường người dùng đã sửa không đổi.
+  void setDay(DateTime? day) {
+    if (_saving || !sessionValid || draft.day == day) return;
+    draft.day = day;
+    if (draft.text.trim().isNotEmpty) _parseText();
+    _changed();
+  }
+
+  /// Lượt này đã lưu xong hết mà còn màn khác dùng chung nháp: chuyển sang nháp mới.
+  void renew() {
+    if (_saving || lines.isEmpty || draft.pending.isNotEmpty || draft.textWaiting) return;
+    draft = _fresh();
+    _history.clear();
+    error = null;
+    _changed(persist: false);
   }
 
   /// Câu hỏi phạm vi còn hiệu lực (còn dòng chờ xác nhận trường đó).
@@ -430,20 +571,26 @@ class QuickEntryController extends ChangeNotifier {
     return skipped;
   }
 
-  /// Thêm một dòng trống. null = không thêm được (đang lưu, đổi phiên, hết chỗ: xem [refuse]).
-  DraftLine? addLine() {
+  /// Thêm một dòng trống, vào ngày [day] nếu có. null = không thêm được (đang lưu, đổi phiên, hết chỗ: xem [refuse]).
+  DraftLine? addLine({DateTime? day}) {
     if (_saving || !sessionValid || refuse(lines.length + 1) != null) return null;
     final f = finance;
     final acc = f.defaultAccount();
-    final l = DraftLine(id: newId(), source: EntrySource.manual, at: _now(), accountId: acc?.id, currency: acc?.currencyCode ?? f.baseCurrency);
+    final l = DraftLine(id: newId(), source: EntrySource.manual, at: _on(day), accountId: acc?.id, currency: acc?.currencyCode ?? f.baseCurrency);
     lines.add(l);
     _changed();
     return l;
   }
 
+  DateTime _on(DateTime? day) {
+    final now = _now();
+    return day == null ? now : DateTime(day.year, day.month, day.day, now.hour, now.minute);
+  }
+
+  /// Bỏ một dòng, không vào lịch sử hoàn tác (giao diện dùng [takeOut]).
   void removeLine(DraftLine l) {
     if (_saving || l.status.locked) return;
-    lines.remove(l);
+    _drop(l);
     _roomFreed();
     _changed();
   }
@@ -452,6 +599,7 @@ class QuickEntryController extends ChangeNotifier {
   String? restoreLine(DraftLine l, int index) {
     if (_saving || !sessionValid || lines.any((x) => x.id == l.id)) return null;
     if (refuse(lines.length + 1) case final why?) return why;
+    draft.dropped.removeWhere((d) => d.id == l.id);
     lines.insert(index.clamp(0, lines.length), l);
     _changed();
     return null;
@@ -491,6 +639,7 @@ class QuickEntryController extends ChangeNotifier {
     if (_saving) return;
     _receipt();
     draft = _fresh();
+    _history.clear();
     error = null;
     if (sessionValid) repo.clearDraft();
     _changed(persist: false);

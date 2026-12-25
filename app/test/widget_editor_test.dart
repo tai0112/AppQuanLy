@@ -1,5 +1,6 @@
 // Trình chỉnh sửa widget (mục 5): bản nháp, preview cập nhật ngay, cấu hình riêng từng cỡ, Thử chạm không điều hướng,
 // hoàn tác, huỷ không ghi kho, chỉ ghi khi Lưu.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -96,7 +97,11 @@ void main() {
       final target = find.byKey(Key(key));
       if (target.evaluate().isEmpty) {
         final list = find.byKey(const Key('we-list'));
-        await t.scrollUntilVisible(target, 200, scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first);
+        await t.scrollUntilVisible(
+          target,
+          200,
+          scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first,
+        );
       }
       await t.ensureVisible(target);
       await settle(t);
@@ -254,6 +259,47 @@ void main() {
     expect(find.byType(WidgetEditorPage), findsNothing);
     expect(results.single, isNull);
     expect(store.meta('widgetProfilesV1'), before);
+    await flushIo(t);
+  });
+
+  testWidgets('mẫu Nhập nhanh: đủ nút ba cỡ; màn hình khóa đổi được, huỷ không ghi, Lưu mới ghi; cấu hình có sẵn không đổi', (t) async {
+    final old = WidgetProfile.fresh(id: 'old', name: 'Cũ');
+    await t.runAsync(() async => WidgetConfigStore.save(store, [old]));
+    final before = store.meta('widgetProfilesV1');
+    final kept = jsonEncode(WidgetConfigStore.load(store).single.toJson());
+    final mine = WidgetTemplate.quickEntryProfile('q');
+
+    Future<void> pick(String key) async {
+      final f = find.byKey(Key(key));
+      await t.scrollUntilVisible(
+        f,
+        300,
+        scrollable: find.descendant(of: find.byKey(const Key('we-list')), matching: find.byType(Scrollable)).first,
+      );
+      await t.tap(f);
+      await settle(t);
+    }
+
+    await open(t, mine, isNew: true);
+    expect(previewButtons(t), ['quickVoice', 'quickText', 'camera', 'expense']);
+    expect(st(t).draft.sizeConfig(WidgetSize.small).defaultAction, 'quickVoice');
+    expect(st(t).draft.sizeConfig(WidgetSize.large).quickActionIds.take(2), ['quickVoice', 'quickText']);
+    await pick('we-lock-quickText');
+    expect(st(t).draft.lockAction, 'quickText');
+    await t.tap(find.byKey(const Key('we-close')));
+    await settle(t);
+    await t.tap(find.widgetWithText(FilledButton, 'Bỏ thay đổi'));
+    await settle(t);
+    expect(store.meta('widgetProfilesV1'), before);
+
+    await t.tap(find.text('open'));
+    await settle(t);
+    await pick('we-lock-quickText');
+    await t.runAsync(() => st(t).save()); // Lưu (ghi Hive thật ngoài vùng thời gian giả)
+    await settle(t);
+    final saved = WidgetConfigStore.load(store);
+    expect(saved.firstWhere((p) => p.id == 'q').lockAction, 'quickText');
+    expect(jsonEncode(saved.firstWhere((p) => p.id == 'old').toJson()), kept);
     await flushIo(t);
   });
 

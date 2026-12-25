@@ -16,6 +16,7 @@ import 'net_worth_snapshotter.dart';
 import 'notify_intent.dart';
 import 'notify_prefs.dart';
 import 'post_streak.dart';
+import 'quick_entry/quick_prefs.dart';
 import 'reminder_coordinator.dart';
 import 'time_config.dart';
 import 'weather.dart';
@@ -161,6 +162,7 @@ class WidgetRuntimeCache {
 ///       moneyPeriod? month|week|today|year (thiếu = month; kỳ khác đọc `periods.<kỳ>`),
 ///       sectionOrder? [date|weather|love|agenda|money|quick] thứ tự nhóm Tổng hợp vừa/lớn (thiếu = mặc định theo quickPlacement)
 ///     } }  — thiếu `sizes` / thiếu cỡ = cấu hình cũ (WidgetSizeConfig.legacy), giữ nguyên giao diện & đích cũ.
+///   lockDisabledActions[] như disabledActions[] nhưng cho widget màn hình khoá (iOS; thiếu = dùng disabledActions)
 ///   disabledActions[] ID thao tác có chức năng tắt / không có quyền → bỏ nút, vùng chạm gán nó về đích mặc định (thiếu = không có)
 ///   periods { week|today|year: { label, from, until (yyyy-MM-dd, until không gồm), expense, income, expenseShort, incomeShort,
 ///     net, netShort } } — ngày hiện tại ngoài [from, until) hoặc thiếu kỳ → "Chưa đồng bộ" (không suy ra 0)
@@ -321,7 +323,10 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
     for (final period in [MoneyPeriod.week, MoneyPeriod.today, MoneyPeriod.year])
       period: widgetPeriodTotals(f, tc, period, clock).toJson(day, hide: globalHideMoney),
   };
-  final disabledActions = WidgetActions.disabledIds((fid) => featureById(fid)?.allowed(s.session) ?? true).toList()..sort();
+  final denied = WidgetActions.disabledIds((fid) => featureById(fid)?.allowed(s.session) ?? true);
+  final quickGate = QuickWidgetGate.of(s.store, s.session);
+  final disabledActions = {...denied, ...quickGate.homeOff}.toList()..sort();
+  final lockDisabledActions = {...denied, ...quickGate.lockOff}.toList()..sort();
 
   final payloadV2 = {
     'v': 2,
@@ -366,6 +371,7 @@ Map<String, Object> buildHomeWidgetPayload(Services s, {DateTime? now, WeatherFo
     'jars': jars,
     'periods': periods,
     'disabledActions': disabledActions,
+    'lockDisabledActions': lockDisabledActions,
     // Bảng ngày âm 45 ngày (widget tự đổi ngày lúc nửa đêm khi app không mở) + cài đặt Lịch âm để profile kế thừa.
     'lunar': widgetLunarPayload(today, LunarPrefs.of(s.store)),
   };

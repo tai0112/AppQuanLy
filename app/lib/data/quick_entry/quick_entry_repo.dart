@@ -38,6 +38,9 @@ class QuickEntryRepo {
   bool get voiceIntroSeen => store.meta(_voiceIntroKey) == 'seen';
   void markVoiceIntroSeen() => store.setMeta(_voiceIntroKey, 'seen');
 
+  /// Các tuỳ chỉnh của Quick Entry 2.0 (xem QuickPrefs).
+  String get prefsKey => 'quickEntry.prefs.$owner';
+
   String get _draftKey => 'quickEntry.draft.$owner';
   String get _lastKey => 'quickEntry.last.$owner';
   String get _rulesKey => 'quickEntry.rules.$owner';

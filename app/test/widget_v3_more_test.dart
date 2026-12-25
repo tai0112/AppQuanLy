@@ -477,6 +477,7 @@ void main() {
       // Khách chưa đăng nhập: Tin nhắn không có quyền → mục tìm kiếm mờ, chạm không chọn
       // Từ de7e3bc: chạm chính dòng nút mở bảng chọn rộng có ô tìm (bỏ nút kính lúp riêng)
       await t.ensureVisible(find.byKey(const Key('we-btn-1'), skipOffstage: false));
+      await t.pump(); // vị trí cuộn mới chỉ có hiệu lực sau một khung hình
       // Đưa dòng nút ra giữa vùng cuộn (mép trên bị preview ghim che)
       await Scrollable.ensureVisible(t.element(find.byKey(const Key('we-btn-1'))), alignment: 0.5);
       await t.pumpAndSettle();

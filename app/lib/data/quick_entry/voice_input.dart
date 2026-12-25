@@ -386,10 +386,13 @@ class _Events implements SpeechEvents {
 /// Bản nháp của một [QuickEntryController] làm nơi nhận. [flush] đưa câu đang gõ dở vào nháp trước khi so nội dung, nên phần người dùng
 /// vừa gõ không bị bỏ qua hay ghi đè.
 class DraftVoiceTarget implements VoiceTarget {
-  DraftVoiceTarget(this.controller, {required this.allowed, this.flush});
+  DraftVoiceTarget(this.controller, {required this.allowed, this.flush, this.day});
   final QuickEntryController controller;
-  final bool Function() allowed;
-  final void Function()? flush;
+  bool Function() allowed;
+  void Function()? flush;
+
+  /// Ngày đang chọn ở màn này (cho khoản không nhắc ngày).
+  DateTime? Function()? day;
 
   @override
   bool get alive => controller.sessionValid && allowed();
@@ -404,5 +407,5 @@ class DraftVoiceTarget implements VoiceTarget {
   }
 
   @override
-  VoiceAddResult add(String text) => controller.addSpoken(text);
+  VoiceAddResult add(String text) => controller.addSpoken(text, day: day?.call());
 }

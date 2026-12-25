@@ -52,6 +52,8 @@ internal object WidgetIconRes {
     "income" to R.drawable.lht_wa_income,
     "camera" to R.drawable.lht_wa_camera,
     "scan" to R.drawable.lht_wa_scan,
+    "quickVoice" to R.drawable.lht_wa_quick_voice,
+    "quickText" to R.drawable.lht_wa_quick_text,
     "transactions" to R.drawable.lht_wa_transactions,
     "stats" to R.drawable.lht_wa_stats,
     "accounts" to R.drawable.lht_wa_accounts,

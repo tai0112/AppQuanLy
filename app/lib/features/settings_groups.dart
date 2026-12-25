@@ -356,6 +356,16 @@ List<_SettingGroup> _settingGroups(BuildContext context, WidgetRef ref, VoidCall
             },
           ),
         ],
+        if (QuickEntryRepo.enabled(store) && session.can(Perm.giaoDich))
+          _S(
+            id: 'quick-more',
+            icon: Icons.tune_rounded,
+            color: const Color(0xFF3E63DD),
+            title: 'Tùy chỉnh Nhập nhanh và giọng nói',
+            subtitle: 'Nút +, micro ở Giao dịch, form, widget, giữ để nói',
+            keywords: 'nhap nhanh giong noi micro mic nut cong giu de noi widget vuot bo dong rung ban phim uu tien',
+            onTap: () => context.push('/settings/quick-entry').then((_) => refresh()),
+          ),
         _S(
           id: 'tx-location',
           icon: Icons.location_on_outlined,

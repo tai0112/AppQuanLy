@@ -247,6 +247,25 @@ class _Body extends StatelessWidget {
   // ───────── Cỡ nhỏ: một chỉ số + một đích chung ─────────
   Widget _small() {
     final metric = layout.balance ?? layout.cards.firstOrNull;
+    // Thao tác nhanh cỡ nhỏ: iPhone vẽ một biểu tượng lớn, cả thẻ là nút (khớp quickActionsView của Swift).
+    if (layout.kind == WidgetKind.quickActions && metric == null) {
+      final tap = layout.background;
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(widgetButtonIcon(tap.actionId, layout.config.buttonIcon(tap.actionId)), size: 44, color: pal.accent),
+            const SizedBox(height: 6),
+            Text(
+              tap.action.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -992,6 +1011,8 @@ IconData widgetActionIcon(String id) => switch (id) {
   'income' => Icons.add_circle_rounded,
   'camera' => Icons.photo_camera_rounded,
   'scan' => Icons.document_scanner_rounded,
+  'quickVoice' => Icons.mic_rounded,
+  'quickText' => Icons.keyboard_rounded,
   'transactions' => Icons.receipt_long_rounded,
   'stats' => Icons.pie_chart_rounded,
   'accounts' => Icons.credit_card_rounded,

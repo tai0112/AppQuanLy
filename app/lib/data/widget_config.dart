@@ -751,6 +751,7 @@ class WidgetProfile {
     this.lovePhotoPath,
     this.showLunar,
     this.sizes = const {},
+    this.lockAction,
   }) : theme = theme ?? WidgetThemeId.midnight;
 
   static const schemaVersion = 3;
@@ -775,6 +776,9 @@ class WidgetProfile {
 
   /// Cấu hình riêng từng cỡ đã lưu. Cỡ vắng mặt → [WidgetSizeConfig.legacy].
   final Map<WidgetSize, WidgetSizeConfig> sizes;
+
+  /// Widget màn hình khoá (iPhone, iOS 16+): thao tác thay cho số liệu tháng. null = giao diện cũ.
+  final String? lockAction;
 
   /// Cấu hình hiệu lực của một cỡ.
   WidgetSizeConfig sizeConfig(WidgetSize size) => sizes[size] ?? WidgetSizeConfig.legacy(kind, size, quickAction: quickAction);
@@ -822,6 +826,7 @@ class WidgetProfile {
     String? Function()? lovePhotoPath,
     bool? Function()? showLunar,
     Map<WidgetSize, WidgetSizeConfig>? sizes,
+    String? Function()? lockAction,
   }) => WidgetProfile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -839,6 +844,7 @@ class WidgetProfile {
     lovePhotoPath: lovePhotoPath != null ? lovePhotoPath() : this.lovePhotoPath,
     showLunar: showLunar != null ? showLunar() : this.showLunar,
     sizes: sizes ?? this.sizes,
+    lockAction: lockAction != null ? lockAction() : this.lockAction,
   );
 
   Map<String, dynamic> toJson() => {
@@ -857,6 +863,7 @@ class WidgetProfile {
     'showLoveOnOverview': showLoveOnOverview,
     if (lovePhotoPath != null) 'lovePhotoPath': lovePhotoPath,
     if (showLunar != null) 'showLunar': showLunar,
+    if (lockAction != null) 'lockAction': lockAction,
     if (sizes.isNotEmpty) ...{
       'schemaVersion': schemaVersion,
       'sizes': {for (final e in sizes.entries) e.key.id: e.value.toJson()},
@@ -898,6 +905,7 @@ class WidgetProfile {
       lovePhotoPath: j['lovePhotoPath'] as String?,
       showLunar: j['showLunar'] is bool ? j['showLunar'] as bool : null,
       sizes: sizes,
+      lockAction: WidgetActions.lockIds.contains(j['lockAction']) ? j['lockAction'] as String : null,
     );
   }
 }
