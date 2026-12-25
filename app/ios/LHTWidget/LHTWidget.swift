@@ -1086,25 +1086,24 @@ struct LHTWidgetView: View {
 
     /// Nội dung màn hình chính. Có "Thao tác chính" riêng: cỡ nhỏ thành một thẻ biểu tượng lớn; cỡ vừa / lớn thêm một nút ghi rõ thao tác
     /// (trừ khi thao tác đó đã có nút), phần còn lại giữ nguyên.
-    @ViewBuilder
-    private func homeContent(_ p: ThemePalette) -> some View {
-        if family == .systemSmall && chosenPrimary != nil {
-            quickActionsView(p)
-        } else if let a = chosenPrimary, !hasButton(a) {
-            if family == .systemLarge {
-                VStack(spacing: 8) {
-                    primaryButton(a, p: p, tall: false)
-                    mainView(p).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    mainView(p).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    primaryButton(a, p: p, tall: true)
-                }
-            }
-        } else {
-            mainView(p)
+    ///
+    /// Trả về AnyView có chủ đích, và mainView chỉ gọi một lần: kiểu của mainView đã gồm mọi loại widget. Lồng nó nhiều lần
+    /// trong một @ViewBuilder làm kiểu của `body` phình quá mức, Xcode báo "defines the opaque type in terms of itself" và dừng bản dựng.
+    private func homeContent(_ p: ThemePalette) -> AnyView {
+        if family == .systemSmall && chosenPrimary != nil { return AnyView(quickActionsView(p)) }
+        let main = AnyView(mainView(p))
+        guard let a = chosenPrimary, !hasButton(a) else { return main }
+        let rest = main.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        if family == .systemLarge {
+            return AnyView(VStack(spacing: 8) {
+                primaryButton(a, p: p, tall: false)
+                rest
+            })
         }
+        return AnyView(HStack(spacing: 8) {
+            rest
+            primaryButton(a, p: p, tall: true)
+        })
     }
 
     /// Nút "Thao tác chính" ở cỡ vừa (cột đứng bên phải) và cỡ lớn (thanh ngang trên cùng).

@@ -497,7 +497,7 @@ Ba tệp test cũ có sửa:
 
 ### 11.4 Chưa kiểm chứng
 
-- **Widget iPhone chưa được dựng lần nào.** Máy này không có macOS. Tệp Swift chỉ qua kiểm tra cú pháp; `ios-validate` là lần biên dịch thật đầu tiên. Test Dart không chứng minh widget chạy đúng.
+- **Widget iPhone chưa dựng thành công trên Xcode.** Lần dựng `ios-release` đầu tiên của 1.1.5+30 dừng ở `LHTWidget.swift`: "Function opaque return type … defines the opaque type in terms of itself". Không có vòng gọi thật: `homeContent` lồng `mainView` ba lần trong một `@ViewBuilder`, kiểu của `body` phình quá mức trình biên dịch chịu được. Đã sửa: `homeContent` trả về `AnyView` và chỉ gọi `mainView` một lần. Swift 6.4.4 trên Linux với bản giả của thư viện Apple: bản trước dừng với "Possible non-terminating type substitution detected", bản sửa biên dịch được (`-Onone` và `-O -wmo`). Phần AppIntents không nằm trong phép thử này. Vẫn cần Xcode xác nhận; test Dart không chứng minh widget chạy đúng.
 - Chưa có micro thật, iPhone hay Galaxy A11: độ trễ khi giữ để nói, cử chỉ vuốt lên ở nút +, VoiceOver, TalkBack.
 - Khi chỉ tắt một trong hai công tắc nói của widget, xem giới hạn ở WIDGET_IOS mục 6.
 
