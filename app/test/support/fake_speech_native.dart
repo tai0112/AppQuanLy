@@ -67,7 +67,7 @@ class FakeSpeechNative {
     return was;
   }
 
-  void _send(NativeRun run, String method, String data) => unawaited(
+  void _send(NativeRun run, String method, Object data) => unawaited(
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
       _channel.name,
       const StandardMethodCodec().encodeMethodCall(MethodCall(method, run.token == null ? data : {'session': run.token, 'data': data})),
@@ -84,6 +84,7 @@ class NativeRun {
   bool mic = false;
 
   void status(String s) => _native._send(this, 'notifyStatus', s);
+  void level(double raw) => _native._send(this, 'soundLevelChange', raw);
   void error(String code) => _native._send(this, 'notifyError', jsonEncode({'errorMsg': code, 'permanent': true}));
   void words(String text, {bool last = false}) => _native._send(
     this,

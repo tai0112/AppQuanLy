@@ -16,15 +16,15 @@ enum QuickSheetMode {
 
 /// Tuỳ chỉnh Nhập nhanh và giọng nói của MỘT chủ (tài khoản hoặc khách). Bất biến: màn cài đặt sửa trên bản nháp, bấm Lưu mới ghi.
 ///
-/// Mặc định = giao diện trước Quick Entry 2.0: cập nhật ứng dụng không tự thêm nút micro, không đổi nút +. Hai công tắc widget mặc định
-/// bật vì widget chỉ có nút nói khi người dùng tự đặt nút đó.
+/// Micro ở Tổng quan, Giao dịch và form mặc định hiện; nút + mặc định như cũ. Hiện nút không có nghĩa là nghe: luôn cần một lần chạm.
+/// Hai công tắc widget mặc định bật vì widget chỉ có nút nói khi người dùng tự đặt nút đó.
 class QuickPrefs {
   const QuickPrefs({
     this.voice = true,
     this.voiceButton = true,
-    this.voiceHome = false,
-    this.voiceTx = false,
-    this.voiceForm = false,
+    this.voiceHome = true,
+    this.voiceTx = true,
+    this.voiceForm = true,
     this.voiceWidgetHome = true,
     this.voiceWidgetLock = true,
     this.fabQuick = false,
@@ -36,6 +36,11 @@ class QuickPrefs {
     this.swipeRemove = true,
     this.groupSegments = true,
     this.sheet = QuickSheetMode.auto,
+    this.autoStop = true,
+    this.silenceMs = 1500,
+    this.preview = true,
+    this.loop = false,
+    this.commands = true,
   });
 
   /// Công tắc tổng của giọng nói: tắt thì mọi lối nói đều tắt, kể cả widget chưa kịp làm mới.
@@ -58,6 +63,15 @@ class QuickPrefs {
   final bool swipeRemove, groupSegments;
   final QuickSheetMode sheet;
 
+  /// Tự dừng khi ngừng nói đủ [silenceMs]. Tắt: chỉ còn nút Dừng và cơ chế kết thúc của máy.
+  final bool autoStop;
+  final int silenceMs;
+  static const silences = {1000: 'Nhanh · 1 giây', 1500: 'Vừa · 1,5 giây', 2500: 'Chậm · 2,5 giây'};
+  Duration? get silence => autoStop ? Duration(milliseconds: silenceMs) : null;
+
+  /// Hiện khoản tạm tính ngay lúc nói / nghe nhiều câu liền trong Nhập nhanh / hiểu lệnh sửa nháp bằng lời.
+  final bool preview, loop, commands;
+
   /// Các công tắc lưu chung một khoá; ba công tắc của đợt 1B giữ khoá cũ.
   Map<String, bool> get _flags => {
     'voiceTx': voiceTx,
@@ -72,15 +86,19 @@ class QuickPrefs {
     'autoKeyboard': autoKeyboard,
     'swipeRemove': swipeRemove,
     'groupSegments': groupSegments,
+    'autoStop': autoStop,
+    'preview': preview,
+    'loop': loop,
+    'commands': commands,
   };
 
+  /// Hai nút micro mà bản cũ mặc định ẩn. Luôn ghi rõ giá trị để phân biệt "đã tắt" với "chưa chọn".
+  static const _explicit = {'voiceTx', 'voiceForm'};
+
   static QuickPrefs load(QuickEntryRepo r) {
-    var m = const <String, dynamic>{};
-    try {
-      m = (jsonDecode(r.store.meta(r.prefsKey) ?? '{}') as Map).cast<String, dynamic>();
-    } catch (_) {} // bản hỏng → mặc định
+    final m = r.prefsJson(), old = r.oldPrefs;
     const d = QuickPrefs();
-    bool on(String k) => m[k] is bool ? m[k] as bool : d._flags[k]!;
+    bool on(String k) => m[k] is bool ? m[k] as bool : d._flags[k]! && !(old && _explicit.contains(k));
     return QuickPrefs(
       voice: r.voice,
       voiceButton: r.voiceButton,
@@ -98,6 +116,11 @@ class QuickPrefs {
       swipeRemove: on('swipeRemove'),
       groupSegments: on('groupSegments'),
       sheet: QuickSheetMode.values.asNameMap()[m['sheet']] ?? d.sheet,
+      autoStop: on('autoStop'),
+      silenceMs: silences.containsKey(m['silenceMs']) ? m['silenceMs'] as int : d.silenceMs,
+      preview: on('preview'),
+      loop: on('loop'),
+      commands: on('commands'),
     );
   }
 
@@ -106,16 +129,27 @@ class QuickPrefs {
   void save(QuickEntryRepo r) {
     const d = QuickPrefs();
     final m = <String, dynamic>{
+      'v': 2,
       for (final e in _flags.entries)
-        if (e.value != d._flags[e.key]) e.key: e.value,
+        if (_explicit.contains(e.key) || e.value != d._flags[e.key]) e.key: e.value,
       if (sheet != d.sheet) 'sheet': sheet.name,
+      if (silenceMs != d.silenceMs) 'silenceMs': silenceMs,
     };
     r
       ..voice = voice
       ..voiceButton = voiceButton
       ..voiceHome = voiceHome;
-    r.store.setMeta(r.prefsKey, m.isEmpty ? null : jsonEncode(m));
+    r.store.setMeta(r.prefsKey, jsonEncode(m));
   }
+
+  /// Đổi nhanh "Nói liên tục" ngay trong Nhập nhanh, không chốt hộ các lựa chọn khác.
+  static void setLoop(QuickEntryRepo r, bool on) {
+    final m = r.prefsJson();
+    r.store.setMeta(r.prefsKey, jsonEncode({if (m.isEmpty) 'v': 2, ...m, 'loop': on}));
+  }
+
+  /// Hiện micro ở cả ba nơi nhập giao dịch (người dùng bấm Bật ở lời gợi ý).
+  QuickPrefs get withMics => copyWith(voiceHome: true, voiceTx: true, voiceForm: true);
 
   /// "Ưu tiên nhập nhanh": đổi cả chạm và giữ của nút + trong một lần.
   QuickPrefs preferQuick(bool on) => copyWith(fabQuick: on, fabHold: on);
@@ -138,6 +172,11 @@ class QuickPrefs {
     bool? swipeRemove,
     bool? groupSegments,
     QuickSheetMode? sheet,
+    bool? autoStop,
+    int? silenceMs,
+    bool? preview,
+    bool? loop,
+    bool? commands,
   }) => QuickPrefs(
     voice: voice ?? this.voice,
     voiceButton: voiceButton ?? this.voiceButton,
@@ -155,9 +194,14 @@ class QuickPrefs {
     swipeRemove: swipeRemove ?? this.swipeRemove,
     groupSegments: groupSegments ?? this.groupSegments,
     sheet: sheet ?? this.sheet,
+    autoStop: autoStop ?? this.autoStop,
+    silenceMs: silenceMs ?? this.silenceMs,
+    preview: preview ?? this.preview,
+    loop: loop ?? this.loop,
+    commands: commands ?? this.commands,
   );
 
-  Object get _sig => (voice, voiceButton, voiceHome, _flags.values.join(), sheet);
+  Object get _sig => (voice, voiceButton, voiceHome, _flags.values.join(), sheet, silenceMs);
   @override
   bool operator ==(Object other) => other is QuickPrefs && other._sig == _sig;
   @override

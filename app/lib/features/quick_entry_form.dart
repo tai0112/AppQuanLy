@@ -15,13 +15,13 @@ import '../data/quick_entry/entry_draft.dart';
 import '../data/quick_entry/quick_entry_controller.dart';
 import '../data/quick_entry/quick_entry_repo.dart';
 import '../data/quick_entry/quick_parser.dart';
+import '../data/quick_entry/spoken_turn.dart';
 import '../data/quick_entry/voice_input.dart';
 import '../providers.dart';
 import 'quick_entry_open.dart';
-import 'quick_entry_review.dart' show moneyMask;
+import 'quick_entry_preview.dart';
 import 'quick_entry_voice.dart';
 import 'registry.dart' show HomeLayout;
-import 'transactions.dart' show txColor;
 
 /// Những gì MỘT khoản nói ra thật sự nhắc tới. Trường không nhắc thì null: form không bị ghi giá trị mặc định của bộ phân tích.
 class SpokenFields {
@@ -47,22 +47,7 @@ class SpokenFields {
 }
 
 /// Phân tích một câu nói cho form giao dịch.
-QuickParse spokenForForm(String text, Finance f, QuickEntryRepo repo, DateTime now) {
-  final c = quickContextOf(f, repo, now);
-  return parseSpokenEntry(
-    text,
-    QuickContext(
-      now: c.now,
-      accounts: c.accounts,
-      categories: c.categories,
-      defaultAccountId: null,
-      baseCurrency: c.baseCurrency,
-      rules: c.rules,
-      partMinutes: c.partMinutes,
-    ),
-    newId: newId,
-  );
-}
+QuickParse spokenForForm(String text, Finance f, QuickEntryRepo repo, DateTime now) => parseSpokenEntry(text, quickContextOf(f, repo, now).bare, newId: newId);
 
 /// Một trường form nhận từ lời nói. [clash]: người dùng đã nhập giá trị khác, phải hỏi trước khi thay.
 class FormChange {
@@ -73,7 +58,7 @@ class FormChange {
 }
 
 /// Cầu nối giữa form giao dịch và lượt nói. Form giữ dữ liệu, lớp này lo nghe, phân tích và hỏi.
-class FormVoice implements VoiceTarget {
+class FormVoice implements VoiceTarget, VoicePreviewing {
   FormVoice({required this.store, required this.voice, required this.saved, required this.day, required this.onLine})
     : repo = _repo(store),
       _epoch = store.epoch;
@@ -110,18 +95,44 @@ class FormVoice implements VoiceTarget {
   @override
   int get revision => 0;
 
+  /// Phần tạm tính nằm riêng ở đây: các ô của form chỉ đổi khi có kết quả cuối, nên Hủy là form còn nguyên.
+  SpokenTurn? _turn;
+  QuickContext? _bare;
   @override
-  VoiceAddResult add(String text) {
-    final now = DateTime.now();
-    final r = spokenForForm(text, Finance(store), repo, now);
-    if (r.error != null) return VoiceAddResult.refused(r.error!);
-    if (r.lines.isEmpty) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc nhập tay');
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_take(text, r.lines, now)));
-    WidgetsBinding.instance.scheduleFrame();
-    return VoiceAddResult.added(r.lines.length, '');
+  SpokenTurn? get turn => _turn;
+  @override
+  void beginTurn() {
+    _turn = SpokenTurn();
+    _bare = null;
   }
 
-  Future<void> speak(BuildContext context) async {
+  @override
+  void hear(String text) {
+    final c = _bare ??= quickContextOf(Finance(store), repo, DateTime.now()).bare;
+    final r = parseSpokenEntry(text, c, newId: newId);
+    if (r.error == null) _turn?.update(r.lines);
+  }
+
+  @override
+  VoiceAddResult add(String text) {
+    // Cùng mốc giờ với phần tạm tính, để "không nhắc ngày" vẫn nhận ra được ở dòng người dùng đã sửa.
+    final now = _bare?.now ?? DateTime.now();
+    final r = spokenForForm(text, Finance(store), repo, now);
+    if (r.error != null) return VoiceAddResult.refused(r.error!);
+    final t = _turn ?? SpokenTurn();
+    if (r.lines.isEmpty && t.lines.isEmpty) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc nhập tay');
+    t.update(r.lines, last: true);
+    _turn = null;
+    if (t.lines.isEmpty) return const VoiceAddResult.added(0, ''); // đã xoá hết trong lúc nghe
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_take(text, t, now)));
+    WidgetsBinding.instance.scheduleFrame();
+    return VoiceAddResult.added(t.lines.length, '');
+  }
+
+  /// Đang nghe hoặc còn đoạn chưa quyết định: chưa lưu form, để không ghi thiếu phần vừa nói.
+  bool get pending => voice.isFor(this) && (voice.busy || voice.offer != null);
+
+  Future<void> speak(BuildContext context, {bool hold = false}) async {
     if (voice.busy || !alive) return;
     if (voice.undecided) {
       showToast(context, 'Chọn dùng hoặc bỏ đoạn vừa nói trước khi nói tiếp', error: true);
@@ -133,21 +144,21 @@ class FormVoice implements VoiceTarget {
       repo.markVoiceIntroSeen();
     }
     if (quickPrefsOf(store).haptics) unawaited(Haptic.selectionClick());
-    await voice.start(this);
+    await voice.start(this, hold: hold);
   }
 
-  Future<void> _take(String text, List<DraftLine> lines, DateTime now) async {
+  Future<void> _take(String text, SpokenTurn turn, DateTime now) async {
     if (voice.isFor(this)) voice.dismiss();
     final context = _context;
     if (context == null || !context.mounted) return;
-    if (lines.length == 1) return onLine(context, lines.single, now);
+    if (turn.lines.length == 1) return onLine(context, turn.lines.single, now);
     final waiting = repo.pendingCount();
     final pick = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       sheetAnimationStyle: kSheetAnim,
-      builder: (_) => _ManySheet(store: store, lines: lines, waiting: waiting, saved: saved),
+      builder: (_) => _ManySheet(store: store, turn: turn, waiting: waiting, saved: saved),
     );
     if (pick == null || !context.mounted) return;
     // Hai đường loại trừ nhau: một khoản vào form, HOẶC cả câu sang nháp. Không bao giờ vừa vào form vừa vào nháp.
@@ -155,7 +166,7 @@ class FormVoice implements VoiceTarget {
     final hub = ProviderScope.containerOf(context, listen: false).read(quickDraftHubProvider);
     final c = hub.attach();
     try {
-      final r = c.addSpoken(text, day: day());
+      final r = c.addSpoken(text, day: day(), turn: turn);
       if (r.error != null) {
         showToast(context, r.error!, error: true);
         return;
@@ -188,7 +199,7 @@ class FormMicButton extends ConsumerWidget {
         hold: hold,
         begin: () {
           if (!voice.repo.voiceIntroSeen || voice.voice.busy) return null; // lần đầu: chạm để nói, chạm để dừng
-          unawaited(voice.speak(context));
+          unawaited(voice.speak(context, hold: true));
           return _FormHold(voice.voice);
         },
         child: IconButton(
@@ -243,18 +254,26 @@ class _FormVoicePanelState extends State<FormVoicePanel> {
         curve: Curves.easeOutCubic,
         alignment: Alignment.topCenter,
         child: v.isFor(widget.voice) && v.added == null
-            ? VoicePanel(voice: v, onRetry: () => widget.voice.speak(context), onUndo: (_) {})
+            ? VoicePanel(
+                voice: v,
+                onRetry: () => widget.voice.speak(context),
+                onUndo: (_) {},
+                preview: switch (widget.voice.turn) {
+                  final t? => SpokenPreview(key: ObjectKey(t), turn: t, f: Finance(widget.voice.store), hide: HomeLayout.of(widget.voice.store).hideMoney),
+                  null => null,
+                },
+              )
             : const SizedBox(width: double.infinity),
       );
     },
   );
 }
 
-/// Câu có nhiều khoản: chọn MỘT khoản cho form, hoặc chuyển cả câu sang nháp.
+/// Câu có nhiều khoản: chọn MỘT khoản cho form, hoặc chuyển cả câu sang nháp. Bỏ bớt, sửa số tiền ngay tại đây.
 class _ManySheet extends StatelessWidget {
-  const _ManySheet({required this.store, required this.lines, required this.waiting, required this.saved});
+  const _ManySheet({required this.store, required this.turn, required this.waiting, required this.saved});
   final LocalStore store;
-  final List<DraftLine> lines;
+  final SpokenTurn turn;
   final int waiting;
   final bool saved;
 
@@ -263,56 +282,47 @@ class _ManySheet extends StatelessWidget {
     final f = Finance(store);
     final hide = HomeLayout.of(store).hideMoney;
     final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FormSheetHeader(title: 'Nghe được ${lines.length} khoản', icon: Icons.graphic_eq_rounded),
-            Text(
-              saved
-                  ? 'Bạn đang sửa một giao dịch đã lưu nên chỉ chọn được một khoản.'
-                  : 'Chọn một khoản để điền vào form, hoặc chuyển cả câu sang nháp Nhập nhanh.',
-              style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
-            ),
-            const SizedBox(height: 8),
-            for (final (i, l) in lines.indexed)
-              ListTile(
-                key: ValueKey('many-$i'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(l.note.isEmpty ? 'Khoản ${i + 1}' : l.note, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                  l.amount == null
-                      ? 'Chưa rõ số tiền'
-                      : hide
-                      ? moneyMask
-                      : f.money(l.amount!, l.currency),
-                  style: TextStyle(fontWeight: FontWeight.w700, color: txColor(l.type)),
+    return ListenableBuilder(
+      listenable: turn,
+      builder: (context, _) {
+        final n = turn.lines.length;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FormSheetHeader(title: 'Nghe được $n khoản', icon: Icons.graphic_eq_rounded),
+                Text(
+                  saved
+                      ? 'Bạn đang sửa một giao dịch đã lưu nên chỉ chọn được một khoản.'
+                      : 'Chọn một khoản để điền vào form, hoặc chuyển cả câu sang nháp Nhập nhanh.',
+                  style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
                 ),
-                trailing: const Text('Điền vào form'),
-                onTap: () => Navigator.pop<Object>(context, l),
-              ),
-            if (!saved) ...[
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                key: const ValueKey('many-draft'),
-                onPressed: () => Navigator.pop<Object>(context, true),
-                icon: const Icon(Icons.playlist_add_check_rounded),
-                label: Text(waiting > 0 ? 'Nối vào nháp đang có $waiting khoản' : 'Chuyển cả ${lines.length} khoản sang nháp'),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Form này vẫn giữ nguyên bên dưới, chưa lưu.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-              ),
-            ],
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Quay lại')),
-          ],
-        ),
-      ),
+                const SizedBox(height: 8),
+                SpokenPreview(turn: turn, f: f, hide: hide, tentative: false, onPick: (l) => Navigator.pop<Object>(context, l)),
+                if (!saved && n > 0) ...[
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    key: const ValueKey('many-draft'),
+                    onPressed: () => Navigator.pop<Object>(context, true),
+                    icon: const Icon(Icons.playlist_add_check_rounded),
+                    label: Text(waiting > 0 ? 'Nối vào nháp đang có $waiting khoản' : 'Chuyển cả $n khoản sang nháp'),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Form này vẫn giữ nguyên bên dưới, chưa lưu.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Quay lại')),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -1,5 +1,6 @@
 // Quick Entry 2.0, phần lõi: bỏ dòng, bỏ lượt, hoàn tác đúng ID, dấu bỏ trong câu gõ, ngày đang chọn, cài đặt, quyền của nút widget.
 // Kho Hive riêng từng test, dữ liệu giả, không mạng.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -228,12 +229,15 @@ void main() {
   });
 
   group('cài đặt', () {
-    test('mặc định giữ giao diện cũ: không tự thêm nút micro, nút + không đổi', () {
+    test('Voice 3.0: tài khoản mới có micro ở cả ba nơi, nút + không đổi, không hỏi gợi ý', () {
       final p = QuickPrefs.of(store, 'u1');
       expect(p, const QuickPrefs());
-      expect([p.voiceHome, p.voiceTx, p.voiceForm, p.fabQuick, p.fabHold, p.fabSwipe, p.holdToTalk], everyElement(isFalse));
+      expect([p.voiceHome, p.voiceTx, p.voiceForm], everyElement(isTrue));
+      expect([p.fabQuick, p.fabHold, p.fabSwipe, p.holdToTalk, p.loop], everyElement(isFalse));
+      expect((p.autoStop, p.silence, p.preview, p.commands), (true, const Duration(milliseconds: 1500), true, true));
+      expect(QuickEntryRepo(store, 'u1').micHint, isFalse);
     });
-    test('lưu, đọc lại; tài khoản khác và khách tách riêng; về mặc định thì xóa khóa', () {
+    test('lưu, đọc lại; tài khoản khác và khách tách riêng; về mặc định vẫn ghi rõ micro đang bật', () {
       final repo = QuickEntryRepo(store, 'u1');
       final p = const QuickPrefs().preferQuick(true).copyWith(voiceForm: true, swipeRemove: false, sheet: QuickSheetMode.full, voice: false);
       p.save(repo);
@@ -241,13 +245,15 @@ void main() {
       expect(QuickPrefs.of(store, 'u2'), const QuickPrefs());
       expect(QuickPrefs.of(store, null), const QuickPrefs());
       const QuickPrefs().save(repo);
-      expect(store.meta(repo.prefsKey), isNull);
+      expect(QuickPrefs.of(store, 'u1'), const QuickPrefs());
+      expect(jsonDecode(store.meta(repo.prefsKey)!), {'v': 2, 'voiceTx': true, 'voiceForm': true});
     });
     test('dữ liệu hỏng thì về mặc định', () {
       store.setMeta(QuickEntryRepo(store, 'u1').prefsKey, '{"fabQuick":"x","sheet":7');
       expect(QuickPrefs.of(store, 'u1'), const QuickPrefs());
       store.setMeta(QuickEntryRepo(store, 'u1').prefsKey, '{"fabQuick":"x","sheet":7}');
-      expect(QuickPrefs.of(store, 'u1'), const QuickPrefs());
+      // Đọc được nhưng là bản cũ không ghi micro: giữ như bản cũ đang hiện, xem voice3_core_test.
+      expect(QuickPrefs.of(store, 'u1'), const QuickPrefs(voiceHome: false, voiceTx: false, voiceForm: false));
     });
   });
 

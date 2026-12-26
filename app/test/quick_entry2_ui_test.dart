@@ -84,6 +84,7 @@ void main() {
       ..voiceHome = false
       ..markVoiceIntroSeen();
     unawaited(box.read(voiceInputProvider).reset());
+    box.invalidate(quickDraftHubProvider); // ca trước có thể kết thúc khi màn nháp còn mở
     mic
       ..runs.clear()
       ..starts = 0
@@ -549,10 +550,14 @@ void main() {
       expect(find.byType(QuickEntryPage), findsOneWidget);
     });
 
-    testWidgets('micro ở Giao dịch: chỉ hiện khi bật, một chạm là nghe', (t) async {
+    testWidgets('micro ở Giao dịch: mặc định hiện, tắt là ẩn, một chạm là nghe', (t) async {
       await open(t, path: null, start: host(mic: true));
+      expect(k('tx-quick-mic'), findsOneWidget);
+      prefs(const QuickPrefs(voiceTx: false));
+      store.notifyRemoteApplied();
+      await settle(t);
       expect(k('tx-quick-mic'), findsNothing);
-      prefs(const QuickPrefs(voiceTx: true));
+      prefs(const QuickPrefs());
       store.notifyRemoteApplied();
       await settle(t);
       await tap(t, k('tx-quick-mic'));
@@ -570,9 +575,19 @@ void main() {
       return r;
     }
 
-    testWidgets('mặc định không có micro trong form', (t) async {
-      await open(t, path: '/tx/edit', extra: {'type': 1});
+    testWidgets('mặc định có micro trong form, đủ 48 điểm và có nhãn; đã tắt thì không có', (t) async {
+      final r = await open(t, path: '/tx/edit', extra: {'type': 1});
+      expect(k('form-mic'), findsOneWidget);
+      expect(t.getSize(k('form-mic')).shortestSide, greaterThanOrEqualTo(48));
+      expect(find.byTooltip('Nói để điền giao dịch'), findsOneWidget);
+      expect(mic.starts, 0);
+      r.pop();
+      await settle(t);
+      prefs(const QuickPrefs(voiceForm: false));
+      unawaited(r.push('/tx/edit', extra: {'type': 1}));
+      await settle(t);
       expect(k('form-mic'), findsNothing);
+      expect(k('mic-hint'), findsNothing);
     });
 
     testWidgets('chỉ nói số tiền: điền 35.000, không đụng ghi chú; chưa lưu; hoàn tác được', (t) async {
@@ -674,6 +689,189 @@ void main() {
       await heard(t, 'ăn phở ba mươi lăm nghìn, cà phê hai mươi lăm nghìn');
       expect(k('many-draft'), findsNothing);
       expect(k('many-0'), findsOneWidget);
+    });
+  });
+
+  group('Voice 3.0', () {
+    const three = 'Ăn phở 35 nghìn, cà phê 25 nghìn, đổ xăng 100 nghìn';
+    String amount(WidgetTester t) => t.widget<TextField>(find.byType(TextField).first).controller!.text;
+    Finder binOf(String note) => find.byTooltip('Bỏ $note');
+    Finder total(String s) => find.descendant(of: k('spoken-totals'), matching: find.textContaining(s));
+
+    Future<void> form(WidgetTester t, {Size size = const Size(390, 844), double scale = 1}) async {
+      await open(t, path: '/tx/edit', extra: {'type': 1}, size: size, scale: scale);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await settle(t);
+    }
+
+    Future<void> partial(WidgetTester t, String s) async {
+      mic.last.onPartial(s);
+      await settle(t);
+    }
+
+    testWidgets('A. mở form, chạm một lần, thấy tạm tính khi đang nói, xong thì điền 35.000, chưa lưu', (t) async {
+      await form(t);
+      await tap(t, k('form-mic'));
+      await partial(t, 'ăn phở ba mươi lăm nghìn');
+      expect(find.text('Tạm tính'), findsOneWidget);
+      expect(find.descendant(of: k('spoken-preview'), matching: find.textContaining('35.000')), findsOneWidget);
+      expect(amount(t), '', reason: 'bản tạm không ghi vào ô của form');
+      await heard(t, 'ăn phở ba mươi lăm nghìn');
+      expect(amount(t), '35.000');
+      expect(k('spoken-preview'), findsNothing);
+      expect(txns(), isEmpty);
+    });
+
+    testWidgets('D–G. form: ba khoản 160.000, xóa khi đang nói 135.000, bản cuối trễ không kéo về, hoàn tác 160.000', (t) async {
+      await form(t);
+      await tap(t, k('form-mic'));
+      await partial(t, three);
+      expect(total('160.000'), findsOneWidget);
+      await tap(t, binOf('Cà phê'));
+      expect(total('135.000'), findsOneWidget);
+      await partial(t, '$three nhé');
+      expect(total('135.000'), findsOneWidget);
+      await heard(t, three);
+      expect(find.text('Nghe được 2 khoản'), findsOneWidget);
+      expect(total('135.000'), findsOneWidget);
+      await tap(t, k('many-draft'));
+      expect([for (final l in draft().lines) l.amount], [35000, 100000]);
+      expect(txns(), isEmpty);
+    });
+
+    testWidgets('hoàn tác 5 giây khi đang nghe; hết 5 giây thì nút biến mất', (t) async {
+      await form(t);
+      await tap(t, k('form-mic'));
+      await partial(t, three);
+      await tap(t, binOf('Cà phê'));
+      await tap(t, find.descendant(of: k('spoken-undo'), matching: find.text('Hoàn tác')));
+      expect(total('160.000'), findsOneWidget);
+      await t.ensureVisible(binOf('Cà phê'));
+      await settle(t);
+      await t.drag(find.descendant(of: k('spoken-preview'), matching: find.text('Cà phê')), const Offset(-360, 0));
+      await settle(t);
+      expect(total('135.000'), findsOneWidget);
+      await t.pump(const Duration(seconds: 6));
+      await settle(t);
+      expect(k('spoken-undo'), findsNothing);
+      await heard(t, three);
+    });
+
+    testWidgets('Hủy khi đang nói: form giữ nguyên', (t) async {
+      await form(t);
+      await t.enterText(find.byType(TextField).first, '12000');
+      await settle(t);
+      await tap(t, k('form-mic'));
+      await partial(t, three);
+      await voice().cancel();
+      await settle(t);
+      expect((amount(t), repo().draft()), ('12.000', null));
+      expect(k('spoken-preview'), findsNothing);
+    });
+
+    testWidgets('máy không trả bản cuối: Dùng đoạn này / Nói lại', (t) async {
+      await form(t);
+      await tap(t, k('form-mic'));
+      await partial(t, 'ăn phở ba mươi lăm nghìn');
+      unawaited(voice().stop());
+      await t.pump(const Duration(seconds: 4));
+      await settle(t);
+      expect(amount(t), '');
+      await tap(t, k('voice-again'));
+      expect(mic.starts, 2);
+      await partial(t, 'ăn phở ba mươi lăm nghìn');
+      unawaited(voice().stop());
+      await t.pump(const Duration(seconds: 4));
+      await settle(t);
+      await tap(t, find.text('Dùng đoạn này'));
+      expect(amount(t), '35.000');
+    });
+
+    testWidgets('màn Nhập nhanh: xóa khi đang nói, bản cuối vào đúng hai dòng', (t) async {
+      await open(t);
+      await tap(t, micBtn);
+      await partial(t, three);
+      expect(total('160.000'), findsOneWidget);
+      await tap(t, binOf('Cà phê'));
+      await heard(t, three);
+      expect([for (final l in draft().lines) l.amount], [35000, 100000]);
+    });
+
+    testWidgets('màn Nhập nhanh: lệnh nói sửa nháp, hoàn tác', (t) async {
+      await open(t);
+      await type(t, 'phở 35k, cà phê 25k');
+      await tap(t, micBtn);
+      await heard(t, 'xóa khoản cà phê');
+      expect(draft().lines.length, 1);
+      expect(find.textContaining('Đã bỏ Cà phê'), findsWidgets);
+      await tap(t, k('voice-done-undo'));
+      expect(draft().lines.length, 2);
+    });
+
+    testWidgets('nói liên tục: nhãn riêng, Kết thúc là dừng', (t) async {
+      prefs(const QuickPrefs(loop: true));
+      await open(t);
+      await tap(t, micBtn);
+      expect(find.text('Đang nghe liên tục…'), findsOneWidget);
+      await heard(t, 'ăn phở ba mươi nghìn');
+      expect(mic.starts, 2);
+      await tap(t, find.text('Kết thúc'));
+      expect(mic.stops, 1);
+      await heard(t, 'cà phê hai mươi nghìn');
+      expect((mic.starts, draft().lines.length), (2, 2));
+    });
+
+    testWidgets('gợi ý micro cho người nâng cấp: Để sau thì thôi hẳn, Bật thì hiện ngay', (t) async {
+      void upgraded() => store
+        ..setMeta(repo().prefsKey, '{"swipeRemove":false}')
+        ..setMeta('quickEntry.micHint.${repo().owner}', null);
+      upgraded();
+      addTearDown(() {
+        store.setMeta('quickEntry.micHint.${repo().owner}', null);
+      });
+      await form(t);
+      expect((k('form-mic').evaluate().length, k('mic-hint').evaluate().length), (0, 1));
+      await tap(t, k('mic-hint-later'));
+      expect((k('form-mic').evaluate().length, k('mic-hint').evaluate().length), (0, 0));
+      upgraded();
+      store.notifyRemoteApplied();
+      await settle(t);
+      await tap(t, k('mic-hint-yes'));
+      expect((k('form-mic').evaluate().length, k('mic-hint').evaluate().length), (1, 0));
+      expect(QuickPrefs.load(repo()).swipeRemove, isFalse);
+      expect(mic.starts, 0);
+    });
+
+    for (final (size, scale) in [(const Size(320, 568), 1.0), (const Size(320, 568), 2.0), (const Size(390, 844), 2.0)]) {
+      testWidgets('màn ${size.width.toInt()} chữ ×$scale, số dài: không tràn, micro vẫn bấm được', (t) async {
+        await form(t, size: size, scale: scale);
+        await t.enterText(find.byType(TextField).first, '123456789012');
+        await settle(t);
+        expect(t.getSize(k('form-mic')), const Size.square(48));
+        await tap(t, k('form-mic'));
+        await partial(t, 'Ăn phở 35 nghìn, lương 125 triệu 456 nghìn, đổ xăng 100 nghìn');
+        expect(k('spoken-totals'), findsOneWidget);
+        expect(t.takeException(), isNull);
+        await heard(t, 'Ăn phở 35 nghìn, lương 125 triệu 456 nghìn, đổ xăng 100 nghìn');
+        expect(t.takeException(), isNull);
+      });
+    }
+
+    testWidgets('cài đặt: chọn nhịp tự dừng, tắt là mất chọn nhịp; Lưu thì có hiệu lực ngay', (t) async {
+      await open(t, path: '/settings/quick-entry');
+      Future<void> reach(Finder f) async {
+        await t.scrollUntilVisible(f, 200, scrollable: find.byType(Scrollable).first);
+        await settle(t);
+      }
+
+      await reach(k('qs-auto-stop'));
+      await tap(t, k('qs-auto-stop'));
+      expect(k('qs-silence-2500'), findsNothing);
+      await tap(t, k('qs-auto-stop'));
+      await reach(k('qs-silence-2500'));
+      await tap(t, k('qs-silence-2500'));
+      await tap(t, k('qs-save'));
+      expect(QuickPrefs.of(store, null).silence, const Duration(milliseconds: 2500));
     });
   });
 

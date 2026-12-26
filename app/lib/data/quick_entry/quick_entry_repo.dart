@@ -17,7 +17,7 @@ class QuickEntryRepo {
   static bool enabled(LocalStore s) => s.meta('quickEntry') != 'off';
   static void setEnabled(LocalStore s, bool v) => s.setMeta('quickEntry', v ? null : 'off');
 
-  // Giọng nói (1B): theo tài khoản, khách tách riêng. Mặc định: bật, có nút trong màn Nhập nhanh, KHÔNG có lối tắt ở Tổng quan.
+  // Giọng nói (1B): theo tài khoản, khách tách riêng. Mặc định: bật, có nút trong màn Nhập nhanh và trên thẻ ở Tổng quan.
   String get _voiceKey => 'quickEntry.voice.$owner';
   String get _voiceButtonKey => 'quickEntry.voiceButton.$owner';
   String get _voiceHomeKey => 'quickEntry.voiceHome.$owner';
@@ -30,9 +30,34 @@ class QuickEntryRepo {
   bool get voiceButton => store.meta(_voiceButtonKey) != 'off';
   set voiceButton(bool v) => store.setMeta(_voiceButtonKey, v ? null : 'off');
 
-  /// Nút micro trên thẻ Nhập nhanh ở Tổng quan.
-  bool get voiceHome => store.meta(_voiceHomeKey) == 'on';
-  set voiceHome(bool v) => store.setMeta(_voiceHomeKey, v ? 'on' : null);
+  /// Nút micro trên thẻ Nhập nhanh ở Tổng quan. Chưa chọn thì hiện, trừ khi bản cũ đã lưu cài đặt lúc nút còn mặc định ẩn
+  /// ([oldPrefs]): không biết người dùng có ý tắt hay không nên giữ như họ đang thấy.
+  bool get voiceHome => switch (store.meta(_voiceHomeKey)) {
+    'on' => true,
+    'off' => false,
+    _ => !oldPrefs,
+  };
+  set voiceHome(bool v) => store.setMeta(_voiceHomeKey, v ? 'on' : 'off');
+
+  /// Cài đặt Quick Entry 2.0 đã lưu trên máy (trống = chưa lưu lần nào, hoặc bản hỏng).
+  Map<String, dynamic> prefsJson() {
+    try {
+      return (jsonDecode(store.meta(prefsKey) ?? '{}') as Map).cast<String, dynamic>();
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Cài đặt do bản trước Voice 3.0 ghi: chỉ ghi giá trị khác mặc định, nên "không có khoá" lẫn giữa chưa chọn và đã tắt.
+  bool get oldPrefs => switch (prefsJson()) {
+    final m => m.isNotEmpty && m['v'] == null,
+  };
+
+  String get _micHintKey => 'quickEntry.micHint.$owner';
+
+  /// Gợi ý "Hiện micro khi nhập giao dịch": chỉ khi không rõ người dùng đã tắt micro trong form hay chưa, và chỉ hỏi một lần.
+  bool get micHint => oldPrefs && prefsJson()['voiceForm'] == null && store.meta(_micHintKey) == null;
+  void markMicHintSeen() => store.setMeta(_micHintKey, 'seen');
 
   /// Đã xem giải thích về micro và dịch vụ nhận diện của hệ điều hành.
   bool get voiceIntroSeen => store.meta(_voiceIntroKey) == 'seen';

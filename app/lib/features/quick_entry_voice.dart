@@ -9,6 +9,7 @@ import '../core/theme.dart' show kSheetAnim;
 import '../core/ui.dart';
 import '../data/local_store.dart';
 import '../data/quick_entry/quick_entry_repo.dart';
+import '../data/quick_entry/quick_prefs.dart';
 import '../data/quick_entry/speech_engine_device.dart';
 import '../data/quick_entry/voice_input.dart';
 import '../data/session.dart';
@@ -19,10 +20,16 @@ final speechEngineProvider = Provider<SpeechEngine>((_) => DeviceSpeechEngine())
 
 /// Một lượt nghe cho cả app: Tổng quan và màn Nhập nhanh dùng chung.
 final voiceInputProvider = Provider<VoiceInput>((ref) {
-  final voice = VoiceInput(ref.watch(speechEngineProvider));
-  final life = AppLifecycleListener(onStateChange: voice.onLifecycle);
   final session = ref.read(sessionProvider);
   final store = ref.read(storeProvider);
+  final voice = VoiceInput(
+    ref.watch(speechEngineProvider),
+    setup: () {
+      final p = QuickPrefs.of(store, session.userId);
+      return (silence: p.silence, preview: p.preview);
+    },
+  );
+  final life = AppLifecycleListener(onStateChange: voice.onLifecycle);
   var user = session.userId;
   // Nghe trực tiếp phiên và kho: đổi tài khoản, mất quyền, tắt tính năng đều hủy, kể cả khi màn đang bị che.
   void changed() {
@@ -79,8 +86,11 @@ Future<bool> showVoiceIntro(BuildContext context) async =>
 
 /// Khung trạng thái của lượt nói: đang nghe, lỗi, đoạn chờ quyết định, đoạn vừa thêm.
 class VoicePanel extends StatelessWidget {
-  const VoicePanel({super.key, required this.voice, required this.onRetry, required this.onUndo, this.lean = false});
+  const VoicePanel({super.key, required this.voice, required this.onRetry, required this.onUndo, this.lean = false, this.preview});
   final VoiceInput voice;
+
+  /// Các khoản tạm tính, hiện khi đang nghe hoặc còn đoạn chờ quyết định.
+  final Widget? preview;
 
   /// Nói thêm và Bỏ lượt đã có sẵn trên màn: đoạn vừa thêm chỉ còn một hàng, nhường chỗ cho danh sách.
   final bool lean;
@@ -95,8 +105,8 @@ class VoicePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final v = voice;
-    final issue = v.issue, offer = v.offer, added = v.added;
-    if (lean && added != null && issue == null && offer == null && !v.busy) return _addedRow(context, added.count, added.text);
+    final issue = v.issue, offer = v.offer, added = v.added, done = v.done;
+    if (lean && added != null && added.unsure == 0 && issue == null && offer == null && !v.busy) return _addedRow(context, added.count, added.text);
     return Container(
       key: const ValueKey('voice-panel'),
       margin: const EdgeInsets.only(top: 10),
@@ -117,15 +127,29 @@ class VoicePanel extends StatelessWidget {
               VoiceOfferWhy.partialOnly => 'Mới nghe được một phần — kiểm tra rồi chọn',
               VoiceOfferWhy.draftChanged => 'Bản nháp đã đổi trong lúc nghe — nối thêm đoạn này?',
               VoiceOfferWhy.refused => offer.message ?? 'Không nối được đoạn này',
+              VoiceOfferWhy.ask => offer.message ?? 'Chọn khoản cần sửa',
             }),
             _quote(offer.text),
+            if (offer.why != VoiceOfferWhy.ask) ?preview,
+            for (final (i, o) in offer.choices.indexed)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: FilledButton.tonal(key: ValueKey('voice-choice-$i'), onPressed: () => v.choose(o), child: Text(o.label)),
+              ),
           ],
           if (added != null) ...[_head(context, Icons.check_circle_rounded, 'Đã thêm ${added.count} khoản vào nháp, chưa lưu'), _quote(added.text, lines: 2)],
+          if (added != null && added.unsure > 0)
+            Text(
+              '${added.unsure} khoản nghe khác với dòng bạn đã sửa nên chưa được chọn. Kiểm tra rồi chọn hoặc bỏ.',
+              key: const ValueKey('voice-unsure'),
+              style: TextStyle(fontSize: 13, color: scheme.error),
+            ),
+          if (done != null) _head(context, Icons.check_circle_rounded, '${done.message}. Chưa lưu.'),
           if (!v.busy)
             Wrap(
               spacing: 4,
               children: [
-                if (offer != null)
+                if (offer != null && offer.why != VoiceOfferWhy.ask)
                   FilledButton(
                     key: const ValueKey('voice-use'),
                     style: FilledButton.styleFrom(minimumSize: _small),
@@ -137,9 +161,29 @@ class VoicePanel extends StatelessWidget {
                     child: Text(switch (offer.why) {
                       VoiceOfferWhy.partialOnly => 'Dùng đoạn này',
                       VoiceOfferWhy.draftChanged => 'Nối thêm',
-                      VoiceOfferWhy.refused => 'Thử nối lại',
+                      _ => 'Thử nối lại',
                     }),
                   ),
+                if (offer != null)
+                  TextButton(
+                    key: const ValueKey('voice-edit'),
+                    onPressed: () async {
+                      final text = await _editHeard(context, offer.text);
+                      if (text != null && identical(v.offer, offer)) v.useOffer(text: text);
+                    },
+                    child: const Text('Sửa chữ'),
+                  ),
+                if (offer?.why == VoiceOfferWhy.partialOnly)
+                  TextButton(
+                    key: const ValueKey('voice-again'),
+                    onPressed: () {
+                      v.dismiss();
+                      onRetry();
+                    },
+                    child: const Text('Nói lại'),
+                  ),
+                if (done?.undo != null) TextButton(key: const ValueKey('voice-done-undo'), onPressed: v.undoDone, child: const Text('Hoàn tác')),
+                if (done != null) TextButton(key: const ValueKey('voice-more'), onPressed: onRetry, child: const Text('Nói thêm')),
                 if (issue == VoiceIssue.permission) const TextButton(onPressed: Geolocator.openAppSettings, child: Text('Mở Cài đặt')),
                 // Còn đoạn chờ quyết định: nói lại sẽ làm mất đoạn đó → chỉ có dùng hoặc bỏ
                 if (issue != null && offer == null) TextButton(key: const ValueKey('voice-retry'), onPressed: onRetry, child: const Text('Thử lại')),
@@ -214,8 +258,9 @@ class VoicePanel extends StatelessWidget {
             child: Semantics(
               liveRegion: true,
               child: Text(switch (voice.phase) {
-                VoicePhase.listening => 'Đang nghe…',
+                VoicePhase.listening => voice.looping ? 'Đang nghe liên tục…' : 'Đang nghe…',
                 VoicePhase.finishing => 'Đã dừng, chờ kết quả…',
+                VoicePhase.starting when voice.looping && voice.added != null => 'Đã ghi vào nháp, nghe tiếp…',
                 _ => 'Đang mở micro…',
               }, style: const TextStyle(fontWeight: FontWeight.w700)),
             ),
@@ -228,6 +273,7 @@ class VoicePanel extends StatelessWidget {
         key: const ValueKey('voice-partial'),
         style: TextStyle(height: 1.4, color: voice.partial.isEmpty ? scheme.onSurfaceVariant : null),
       ),
+      ?preview,
       const SizedBox(height: 8),
       Wrap(
         spacing: 8,
@@ -238,7 +284,7 @@ class VoicePanel extends StatelessWidget {
               style: FilledButton.styleFrom(minimumSize: _small),
               onPressed: voice.stop,
               icon: const Icon(Icons.stop_rounded),
-              label: const Text('Dừng'),
+              label: Text(voice.looping ? 'Kết thúc' : 'Dừng'),
             ),
           TextButton(key: const ValueKey('voice-cancel'), onPressed: voice.cancel, child: const Text('Hủy')),
         ],
@@ -266,6 +312,55 @@ class VoicePanel extends StatelessWidget {
   static Widget _quote(String text, {int lines = 6}) => Padding(
     padding: const EdgeInsets.only(top: 6, bottom: 2),
     child: Text('“$text”', maxLines: lines, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.4)),
+  );
+}
+
+/// Sửa câu vừa nghe trước khi dùng. null = không dùng.
+Future<String?> _editHeard(BuildContext context, String text) => showModalBottomSheet<String>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  sheetAnimationStyle: kSheetAnim,
+  builder: (_) => _HeardEditor(text: text),
+);
+
+class _HeardEditor extends StatefulWidget {
+  const _HeardEditor({required this.text});
+  final String text;
+
+  @override
+  State<_HeardEditor> createState() => _HeardEditorState();
+}
+
+class _HeardEditorState extends State<_HeardEditor> {
+  late final _text = TextEditingController(text: widget.text);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _done() {
+    final t = _text.text.trim();
+    if (t.isNotEmpty) Navigator.pop(context, t);
+  }
+
+  @override
+  Widget build(BuildContext context) => FormSheetBody(
+    action: FormSaveButton(key: const ValueKey('heard-use'), label: 'Dùng câu này', onPressed: _done),
+    children: [
+      const FormSheetHeader(title: 'Sửa câu vừa nghe', icon: Icons.edit_rounded),
+      TextField(
+        key: const ValueKey('heard-text'),
+        controller: _text,
+        minLines: 2,
+        maxLines: 6,
+        textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _done(),
+      ),
+    ],
   );
 }
 

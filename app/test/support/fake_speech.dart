@@ -48,6 +48,9 @@ class RecordingEvents implements SpeechEvents {
   @override
   void onFinal(String text) => log.add('final $text');
   @override
+  void onLevel(double level) => levels.add(level);
+  final levels = <double>[];
+  @override
   void onEnded() => log.add('ended');
   @override
   void onError(VoiceIssue issue) => log.add('error ${issue.name}');

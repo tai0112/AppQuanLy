@@ -65,6 +65,7 @@ class DeviceSpeechEngine implements SpeechEngine {
     try {
       await _plugin.listen(
         onResult: (r) => _onResult(run, r),
+        onSoundLevelChange: (v) => identical(_run, run) ? run.events.onLevel(levelOf(v)) : null,
         listenOptions: SpeechListenOptions(
           localeId: locale, // luôn chỉ định tiếng Việt: không để máy tự dùng tiếng khác
           listenMode: ListenMode.dictation,
@@ -168,6 +169,14 @@ class DeviceSpeechEngine implements SpeechEngine {
     final issue = issueOf(e.errorMsg) ?? VoiceIssue.failed; // app không hủy mà máy tự hủy lượt này: vẫn phải báo
     if (run.listening) return run.events.onError(issue);
     if (!run.ready.isCompleted) run.ready.complete(issue); // chưa mở được micro: [start] báo lý do
+  }
+
+  /// Mức âm thanh của plugin về thang 0…1. iOS: công suất dB (khoảng -60 khi yên, -20 khi nói gần; -∞ khi chưa có tiếng).
+  /// Android: rmsdB của SpeechRecognizer, khoảng -2 đến 10.
+  @visibleForTesting
+  static double levelOf(double raw) {
+    if (!raw.isFinite) return 0;
+    return (defaultTargetPlatform == TargetPlatform.iOS ? (raw + 60) / 60 : (raw + 2) / 12).clamp(0.0, 1.0);
   }
 
   /// Mã lỗi của plugin (Android và iOS) → lý do hiện cho người dùng. null = lượt bị hủy, không có lý do riêng.

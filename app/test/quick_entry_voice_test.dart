@@ -708,19 +708,19 @@ void main() {
     });
   });
 
-  test('cài đặt theo tài khoản, khách tách riêng; mặc định bật, có nút trong màn, không có lối tắt Tổng quan', () {
+  test('cài đặt theo tài khoản, khách tách riêng; mặc định bật, có nút trong màn và ở Tổng quan', () {
     final a = QuickEntryRepo(store, 'u1'), b = QuickEntryRepo(store, 'u2'), guest = QuickEntryRepo(store, QuickEntryRepo.ownerOf(null));
     for (final r in [a, b, guest]) {
-      expect((r.voice, r.voiceButton, r.voiceHome, r.voiceIntroSeen), (true, true, false, false));
+      expect((r.voice, r.voiceButton, r.voiceHome, r.voiceIntroSeen), (true, true, true, false));
     }
     a
       ..voice = false
       ..voiceButton = false
-      ..voiceHome = true
+      ..voiceHome = false
       ..markVoiceIntroSeen();
-    expect((a.voice, a.voiceButton, a.voiceHome, a.voiceIntroSeen), (false, false, true, true));
+    expect((a.voice, a.voiceButton, a.voiceHome, a.voiceIntroSeen), (false, false, false, true));
     for (final r in [b, guest]) {
-      expect((r.voice, r.voiceButton, r.voiceHome, r.voiceIntroSeen), (true, true, false, false));
+      expect((r.voice, r.voiceButton, r.voiceHome, r.voiceIntroSeen), (true, true, true, false));
     }
   });
 
@@ -841,6 +841,24 @@ void main() {
         ..words('ăn phở ba mươi nghìn', last: true)
         ..words('ăn phở ba mươi nghìn', last: true);
       expect(ev.log.where((x) => x.startsWith('final')), ['final ăn phở ba mươi nghìn']);
+      await close(t);
+    });
+
+    testWidgets('mức âm thanh qua kênh thật tới đúng lượt, về thang 0…1', (t) async {
+      final n = FakeSpeechNative();
+      addTearDown(n.dispose);
+      engine.start(ev);
+      await t.pump(const Duration(seconds: 1)); // chưa tới hạn 5 giây im lặng của plugin
+      for (final raw in [-2.0, 4.0, 10.0]) {
+        n.runs[0].level(raw);
+      }
+      expect(ev.levels, [0, 0.5, 1]);
+      engine.cancel();
+      final next = RecordingEvents();
+      engine.start(next);
+      await t.pump(const Duration(seconds: 1));
+      n.runs[0].level(10);
+      expect((ev.levels.length, next.levels.length), (3, 0));
       await close(t);
     });
 

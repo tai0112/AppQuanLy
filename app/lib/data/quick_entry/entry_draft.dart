@@ -361,38 +361,50 @@ List<DraftLine> mergeParsed(List<DraftLine> old, List<DraftLine> parsed) {
       ..selected = o.selected
       ..status = o.status
       ..duplicateOk = o.duplicateOk && n.amount == o.amount;
-    for (final f in o.edited) {
-      switch (f) {
-        case DraftField.type:
-          n.type = o.type;
-        case DraftField.amount:
-          n
-            ..amount = o.amount
-            ..currency = o.currency
-            ..amountChoices = [];
-        case DraftField.date:
-          n
-            ..at = o.at
-            ..timeApprox = o.timeApprox;
-        case DraftField.account:
-          n
-            ..accountId = o.accountId
-            ..accountChoices = [];
-        case DraftField.toAccount:
-          n
-            ..toAccountId = o.toAccountId
-            ..toAccountChoices = [];
-        case DraftField.category:
-          n.categoryId = o.categoryId;
-        case DraftField.note:
-          n.note = o.note;
-      }
-      n.markEdited(f);
-    }
-    // Loại do người dùng chọn: danh mục đoán theo loại khác không còn đúng.
-    if (o.edited.contains(DraftField.type) && !o.edited.contains(DraftField.category)) n.categoryId = o.categoryId;
+    _keepEdits(n, o);
     out.add(n);
   }
   out.addAll(old.where((o) => !used.contains(o) && (o.status.locked || o.edited.isNotEmpty || o.source != EntrySource.text)));
   return out;
+}
+
+/// [n] là bản phân tích mới của đúng dòng [o]: giữ ID, lựa chọn và mọi trường người dùng đã sửa.
+void carryEdits(DraftLine n, DraftLine o) {
+  n
+    ..id = o.id
+    ..selected = o.selected;
+  _keepEdits(n, o);
+}
+
+void _keepEdits(DraftLine n, DraftLine o) {
+  for (final f in o.edited) {
+    switch (f) {
+      case DraftField.type:
+        n.type = o.type;
+      case DraftField.amount:
+        n
+          ..amount = o.amount
+          ..currency = o.currency
+          ..amountChoices = [];
+      case DraftField.date:
+        n
+          ..at = o.at
+          ..timeApprox = o.timeApprox;
+      case DraftField.account:
+        n
+          ..accountId = o.accountId
+          ..accountChoices = [];
+      case DraftField.toAccount:
+        n
+          ..toAccountId = o.toAccountId
+          ..toAccountChoices = [];
+      case DraftField.category:
+        n.categoryId = o.categoryId;
+      case DraftField.note:
+        n.note = o.note;
+    }
+    n.markEdited(f);
+  }
+  // Loại do người dùng chọn: danh mục đoán theo loại khác không còn đúng.
+  if (o.edited.contains(DraftField.type) && !o.edited.contains(DraftField.category)) n.categoryId = o.categoryId;
 }

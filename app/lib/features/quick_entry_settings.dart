@@ -159,6 +159,45 @@ class _QuickEntrySettingsPageState extends ConsumerState<QuickEntrySettingsPage>
                   p.voiceForm,
                   on(voice, (v) => p.copyWith(voiceForm: v)),
                 ),
+                _switch(
+                  'auto-stop',
+                  'Tự dừng khi ngừng nói',
+                  'Khi chạm để nói. Nếu hay bị cắt câu, chọn Chậm hoặc tắt; nút Dừng luôn có',
+                  p.autoStop,
+                  on(voice, (v) => p.copyWith(autoStop: v)),
+                ),
+                if (p.autoStop)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final e in QuickPrefs.silences.entries)
+                          ChoiceChip(
+                            key: ValueKey('qs-silence-${e.key}'),
+                            label: Text(e.value),
+                            selected: p.silenceMs == e.key,
+                            onSelected: voice ? (_) => _set(p.copyWith(silenceMs: e.key)) : null,
+                          ),
+                      ],
+                    ),
+                  ),
+                _switch('preview', 'Xem trước khi đang nói', 'Hiện khoản tạm tính ngay trong lúc nghe', p.preview, on(voice, (v) => p.copyWith(preview: v))),
+                _switch(
+                  'loop',
+                  'Nói liên tục trong Nhập nhanh',
+                  'Xong một câu thì nghe câu tiếp, tối đa 60 giây. Dừng khi bấm Kết thúc hoặc không ai nói',
+                  p.loop,
+                  on(voice, (v) => p.copyWith(loop: v)),
+                ),
+                _switch(
+                  'commands',
+                  'Sửa nháp bằng lời',
+                  'Ví dụ “xóa khoản cà phê”, “sửa tiền phở thành 40 nghìn”. Chỉ sửa nháp, không đụng khoản đã lưu',
+                  p.commands,
+                  on(voice, (v) => p.copyWith(commands: v)),
+                ),
                 _switch('hold', 'Giữ nút micro để nói', 'Chạm để nói vẫn dùng được', p.holdToTalk, on(voice, (v) => p.copyWith(holdToTalk: v))),
               ]),
             _group('Widget', [
@@ -220,7 +259,13 @@ class _QuickEntrySettingsPageState extends ConsumerState<QuickEntrySettingsPage>
                 p.autoKeyboard,
                 (v) => _set(p.copyWith(autoKeyboard: v)),
               ),
-              _switch('swipe', 'Vuốt trái để bỏ dòng', 'Nút × luôn có. Bỏ nhầm thì bấm Hoàn tác', p.swipeRemove, (v) => _set(p.copyWith(swipeRemove: v))),
+              _switch(
+                'swipe',
+                'Vuốt trái để bỏ dòng',
+                'Nút thùng rác luôn có. Bỏ nhầm thì bấm Hoàn tác',
+                p.swipeRemove,
+                (v) => _set(p.copyWith(swipeRemove: v)),
+              ),
               _switch('group', 'Nhóm theo lượt nói', 'Bỏ cả lượt nói trong một lần bấm', p.groupSegments, (v) => _set(p.copyWith(groupSegments: v))),
               _switch('haptics', 'Rung khi thao tác', 'Bắt đầu nói, bỏ dòng, lưu xong', p.haptics, (v) => _set(p.copyWith(haptics: v))),
             ]),

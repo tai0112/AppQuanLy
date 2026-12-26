@@ -24,6 +24,7 @@ import '../providers.dart';
 import 'common.dart';
 import 'map/map_form_hints.dart';
 import 'quick_entry_open.dart';
+import 'quick_entry_preview.dart';
 import 'quick_entry_review.dart';
 import 'quick_entry_voice.dart';
 import 'registry.dart' show HomeLayout;
@@ -52,7 +53,7 @@ class _QuickEntryHomeCardState extends ConsumerState<QuickEntryHomeCard> {
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
     final engine = ref.watch(speechEngineProvider);
-    // Lối tắt micro (mặc định ẩn): bấm mới mở màn duyệt và nghe.
+    // Lối tắt micro: bấm mới mở màn duyệt và nghe.
     final (mic, hold) = ref.watch(
       storeProvider.select((s) {
         final p = QuickPrefs.of(s, session.userId);
@@ -176,7 +177,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     _voiceTarget = (widget.target ?? DraftVoiceTarget(c, allowed: () => false))
       ..allowed = (() => mounted && !_closing && _voiceOn)
       ..flush = _flush
-      ..day = () => _day;
+      ..day = (() => _day)
+      ..commands = () => quickPrefsOf(_store).commands;
     _voice.addListener(_refresh);
     _text.addListener(_onText);
     _focus.addListener(() {
@@ -283,7 +285,8 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
   bool get _voicePending => _voice.isFor(_voiceTarget) && (_voice.busy || _voice.offer != null);
 
   /// Bắt đầu một lượt nói. Lần đầu giải thích trước khi hệ điều hành xin quyền.
-  Future<void> _speak() async {
+  /// [hold]: đang giữ nút, thả tay mới dừng.
+  Future<void> _speak({bool hold = false}) async {
     if (_voice.busy || c.saving || _closing || !_voiceOn || !c.sessionValid) return;
     if (_voice.undecided) {
       showToast(
@@ -302,7 +305,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     }
     if (quickPrefsOf(_store).haptics) unawaited(Haptic.selectionClick());
     _toTop();
-    await _voice.start(_voiceTarget);
+    await _voice.start(_voiceTarget, hold: hold, loop: !hold && quickPrefsOf(_store).loop);
   }
 
   // ------------------------------------------------------------------ Lưu
@@ -474,6 +477,13 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
     _removed('Đã bỏ ${r.removed} khoản của lượt nói${r.kept > 0 ? ', giữ ${r.kept} khoản đã sửa' : ''}');
   }
 
+  void _toggleLoop() {
+    final on = !quickPrefsOf(_store).loop;
+    QuickPrefs.setLoop(c.repo, on);
+    _store.notifyRemoteApplied();
+    showToast(context, on ? 'Nói liên tục: xong một câu thì nghe câu tiếp, tới khi bấm Kết thúc' : 'Đã tắt nói liên tục');
+  }
+
   Future<void> _removeAll() async {
     final n = c.lines.where((l) => !l.status.locked).length;
     if (n == 0) return;
@@ -625,9 +635,11 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
           'rules' => _showRules(),
           'parts' => _showParts(),
           'clear' => _removeAll(),
+          'loop' => _toggleLoop(),
           _ => _discard(),
         },
         itemBuilder: (_) => [
+          if (voiceOn) CheckedPopupMenuItem(value: 'loop', checked: prefs.loop, child: const Text('Nói liên tục')),
           const PopupMenuItem(value: 'rules', child: Text('Cách phân loại đã nhớ')),
           const PopupMenuItem(value: 'parts', child: Text('Giờ đề xuất theo buổi')),
           if (c.lines.where((l) => !l.status.locked).length > 1) const PopupMenuItem(value: 'clear', child: Text('Bỏ hết các khoản')),
@@ -744,7 +756,16 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                           curve: Curves.easeOutCubic,
                           alignment: Alignment.topCenter,
                           child: voiceShown
-                              ? VoicePanel(voice: _voice, onRetry: _speak, onUndo: _removeSegment, lean: lean && prefs.groupSegments)
+                              ? VoicePanel(
+                                  voice: _voice,
+                                  onRetry: _speak,
+                                  onUndo: _removeSegment,
+                                  lean: lean && prefs.groupSegments,
+                                  preview: switch (_voiceTarget.turn) {
+                                    final t? => SpokenPreview(key: ObjectKey(t), turn: t, f: f, hide: hide),
+                                    null => null,
+                                  },
+                                )
                               : const SizedBox(width: double.infinity),
                         ),
                       ],
@@ -900,7 +921,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
                       alignment: Alignment.centerRight,
                       padding: const EdgeInsets.only(right: 20),
                       decoration: BoxDecoration(color: Theme.of(context).colorScheme.errorContainer, borderRadius: BorderRadius.circular(16)),
-                      child: Icon(Icons.close_rounded, color: Theme.of(context).colorScheme.onErrorContainer),
+                      child: Icon(Icons.delete_outline_rounded, color: Theme.of(context).colorScheme.onErrorContainer),
                     ),
                     child: card,
                   )
@@ -1051,7 +1072,7 @@ class _QuickEntryPageState extends ConsumerState<QuickEntryPage> {
       return null;
     }
     _held = true;
-    unawaited(_speak());
+    unawaited(_speak(hold: true));
     return _PageHold(this);
   }
 
@@ -1357,7 +1378,7 @@ class _LineCard extends StatelessWidget {
                 tooltip: 'Bỏ $title khỏi nháp',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 onPressed: c.saving ? null : onRemove,
-                icon: Icon(Icons.close_rounded, size: 20, color: scheme.onSurfaceVariant),
+                icon: Icon(Icons.delete_outline_rounded, size: 22, color: scheme.onSurfaceVariant),
               ),
           ],
         ),

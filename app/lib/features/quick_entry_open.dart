@@ -21,7 +21,9 @@ import '../data/quick_entry/quick_prefs.dart';
 import '../data/quick_entry/voice_input.dart';
 import '../data/session.dart';
 import '../providers.dart';
+import 'quick_entry_preview.dart';
 import 'quick_entry_voice.dart';
+import 'registry.dart' show HomeLayout;
 import 'transactions.dart' show TransactionEditPage;
 
 /// Một bản nháp cho cả app: mọi màn Nhập nhanh đang mở (kể cả hai màn chồng nhau, lượt giữ để nói) dùng CHUNG một bộ điều khiển, nên không
@@ -154,12 +156,12 @@ class HoldTalk implements HoldAction {
   void _begin(Session session) {
     FocusManager.instance.primaryFocus?.unfocus();
     _c = _hub.attach(day: _day);
-    _target = DraftVoiceTarget(_c, allowed: () => voiceEnabled(_store, session, _voice.engine), day: () => _day);
+    _target = DraftVoiceTarget(_c, allowed: () => voiceEnabled(_store, session, _voice.engine), day: () => _day, commands: () => quickPrefsOf(_store).commands);
     final entry = _entry = OverlayEntry(
-      builder: (_) => _HoldPanel(voice: _voice, target: _target),
+      builder: (_) => _HoldPanel(voice: _voice, target: _target, f: _c.finance, hide: HomeLayout.of(_store).hideMoney),
     );
     Overlay.of(_context, rootOverlay: true).insert(entry);
-    unawaited(_voice.start(_target));
+    unawaited(_voice.start(_target, hold: true));
   }
 
   @override
@@ -204,9 +206,11 @@ class HoldTalk implements HoldAction {
 
 /// Lớp phủ trong lúc giữ để nói. Không nhận chạm.
 class _HoldPanel extends StatelessWidget {
-  const _HoldPanel({required this.voice, required this.target});
+  const _HoldPanel({required this.voice, required this.target, required this.f, required this.hide});
   final VoiceInput voice;
-  final VoiceTarget target;
+  final DraftVoiceTarget target;
+  final Finance f;
+  final bool hide;
 
   @override
   Widget build(BuildContext context) {
@@ -258,6 +262,8 @@ class _HoldPanel extends StatelessWidget {
                             const SizedBox(height: 8),
                             Text(body, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(height: 1.4)),
                           ],
+                          if (voice.busy && target.turn != null && !target.turn!.command && target.turn!.lines.isNotEmpty)
+                            SpokenTotals(lines: target.turn!.lines, f: f, hide: hide),
                           const SizedBox(height: 10),
                           Text('Thả để dừng · Kéo sang trái để hủy', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
                         ],

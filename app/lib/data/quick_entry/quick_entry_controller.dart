@@ -11,6 +11,7 @@ import '../tx_write.dart';
 import 'entry_draft.dart';
 import 'quick_entry_repo.dart';
 import 'quick_parser.dart';
+import 'spoken_turn.dart';
 
 /// Kết quả một lần bấm Lưu.
 class QuickSaveResult {
@@ -34,15 +35,36 @@ class QuickSaveResult {
   bool get wrote => saved.isNotEmpty || waiting > 0;
 }
 
-/// Kết quả nối một đoạn giọng nói vào nháp.
+/// Một lựa chọn khi lệnh nói còn mơ hồ hoặc cần xác nhận.
+class VoiceChoice {
+  const VoiceChoice(this.label, this.run);
+  final String label;
+  final VoiceAddResult Function() run;
+}
+
+/// Kết quả đưa một đoạn giọng nói vào nháp.
 class VoiceAddResult {
-  const VoiceAddResult.added(this.count, this.segment) : error = null;
-  const VoiceAddResult.refused(String this.error) : count = 0, segment = '';
+  const VoiceAddResult.added(this.count, this.segment, {this.unsure = 0}) : error = null, message = null, undo = null, choices = const [];
+  const VoiceAddResult.refused(String this.error) : count = 0, segment = '', unsure = 0, message = null, undo = null, choices = const [];
+
+  /// Lệnh sửa nháp đã chạy.
+  const VoiceAddResult.done(String this.message, this.undo) : count = 0, segment = '', unsure = 0, error = null, choices = const [];
+
+  /// Phải hỏi trước, chưa đổi gì.
+  const VoiceAddResult.ask(String this.message, this.choices) : count = 0, segment = '', unsure = 0, error = null, undo = null;
+
+  /// Số khoản đã thêm (0 = mọi khoản đã bị xoá trong lúc nghe).
   final int count;
   final String segment;
 
+  /// Số khoản nghe khác với dòng người dùng đã sửa: đã thêm nhưng chưa chọn.
+  final int unsure;
+
   /// Không thêm gì; lý do để hiện cho người dùng.
   final String? error;
+  final String? message;
+  final VoidCallback? undo;
+  final List<VoiceChoice> choices;
 }
 
 /// Kết quả đưa lại vào nháp các khoản máy chủ từ chối.
@@ -277,25 +299,54 @@ class QuickEntryController extends ChangeNotifier {
   /// Câu hỏi phạm vi của một lượt nói: sửa câu gõ không được làm mất.
   bool _spokenHint(BatchHint h) => h.lineIds.every((id) => lines.any((l) => l.id == id && l.source == EntrySource.voice));
 
+  /// Ngữ cảnh phân tích của nháp này ([day]: ngày đang chọn ở lịch).
+  QuickContext contextFor({DateTime? day}) => quickContextOf(finance, repo, _now(), day: day);
+
   /// Nối một đoạn giọng nói ĐÃ được chấp nhận vào nháp thành các dòng mới (nguồn [EntrySource.voice]). Chỉ vào nháp, không ghi sổ.
   /// Dòng đang có, kể cả dòng đã sửa, giữ nguyên ID, nguồn và nội dung: câu cũ không được phân tích lại.
   /// [day]: ngày đang chọn ở lịch, dùng cho khoản mà câu nói không nhắc ngày.
-  VoiceAddResult addSpoken(String transcript, {DateTime? day}) {
+  /// [turn]: phần tạm tính người dùng đã xem lúc nghe. Khoản đã xoá ở đó không được thêm (vẫn hoàn tác được), trường đã sửa được giữ.
+  VoiceAddResult addSpoken(String transcript, {DateTime? day, SpokenTurn? turn}) {
     if (_saving) return const VoiceAddResult.refused('Đang lưu — thử lại sau khi lưu xong');
     if (!sessionValid) return const VoiceAddResult.refused('Tài khoản đã đổi');
-    final r = parseSpokenEntry(transcript, quickContextOf(finance, repo, _now(), day: day), newId: newId);
+    final r = parseSpokenEntry(transcript, contextFor(day: day), newId: newId);
     if (r.error != null) return VoiceAddResult.refused(r.error!);
-    if (r.lines.isEmpty) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc gõ');
-    if (refuse(lines.length + r.lines.length) case final why?) return VoiceAddResult.refused(why);
+    if (r.lines.isEmpty && (turn?.lines.isEmpty ?? true)) return const VoiceAddResult.refused('Chưa nghe ra khoản nào — nói lại hoặc gõ');
+    final before = {for (final l in r.lines) l: l.id};
+    final unsure = turn?.update(r.lines, last: true) ?? 0;
+    final add = turn?.lines ?? r.lines;
+    if (refuse(lines.length + add.length) case final why?) return VoiceAddResult.refused(why);
     final segment = newId();
-    for (final l in r.lines) {
+    final ids = {for (final e in before.entries) e.value: e.key.id};
+    final here = {for (final l in add) l.id};
+    final base = lines.length;
+    for (final x in turn?.removed ?? const <({DraftLine line, int index})>[]) {
+      x.line.segment = segment;
+      _history.add(DraftRemoval._(nameOf(x.line), [(line: x.line, index: base + x.index, typed: false)], const []));
+    }
+    for (final l in add) {
       l.segment = segment;
     }
     draft
-      ..lines = [...lines, ...r.lines]
-      ..hints = [...draft.hints, ...r.hints];
+      ..lines = [...lines, ...add]
+      ..hints = [
+        ...draft.hints,
+        for (final h in r.hints)
+          if ([for (final id in h.lineIds) ids[id]].where(here.contains).toList() case final own when own.isNotEmpty)
+            BatchHint.fromJson({...h.toJson(), 'lineIds': own.cast<String>()}),
+      ];
     _changed();
-    return VoiceAddResult.added(r.lines.length, segment);
+    return VoiceAddResult.added(add.length, segment, unsure: unsure);
+  }
+
+  /// Trả các dòng về bản chụp trước khi một lệnh nói sửa chúng. Dòng đã ghi hoặc không còn trong nháp thì thôi.
+  void putBack(List<Map<String, dynamic>> snapshots) {
+    if (_saving || !sessionValid) return;
+    for (final m in snapshots) {
+      final i = lines.indexWhere((l) => l.id == m['id'] && !l.status.locked);
+      if (i >= 0) lines[i] = DraftLine.fromJson(m);
+    }
+    _changed();
   }
 
   /// Bỏ các dòng của lượt nói [segment] còn chưa ghi ("Bỏ lượt", "Bỏ đoạn vừa nói"): một bước hoàn tác. Dòng đã ghi luôn được giữ; dòng đã

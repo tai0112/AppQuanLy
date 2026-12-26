@@ -466,7 +466,7 @@ Dựa trên `8edf0d3`. Không đổi máy chủ, CSDL, quyền, App Group, bundl
 | C · Lối vào | Micro ở nút +, Tổng quan, danh sách, lịch, form; giữ để nói; màn cài đặt có xem trước, Hủy, Mặc định |
 | D · Hồi quy | Test mới cho cả ba đợt, xem 11.3 |
 
-Sau nâng cấp, nút + vẫn mở form và các nút micro mới đều tắt.
+Sau nâng cấp, nút + vẫn mở form và các nút micro mới đều tắt. (Phần micro đã đổi ở Voice 3.0, xem mục 12.)
 
 ### 11.2 Quy tắc cần giữ khi sửa tiếp
 
@@ -505,3 +505,54 @@ Ba tệp test cũ có sửa:
 
 - Người dùng: Cài đặt → Giao dịch → Tùy chỉnh Nhập nhanh và giọng nói → Mặc định → Lưu, hoặc tắt "Nhập bằng giọng nói".
 - Bản cũ đọc được nháp mới và bỏ qua hai trường `dropped`, `day`. Widget cũ bỏ qua khóa `lockAction`. ID thao tác lạ bị bộ lọc cấu hình loại ra.
+
+## 12. LinTin Voice 3.0, 26/12/2026
+
+### 12.1 Nguyên nhân đã kiểm trong mã
+
+- **Không thấy micro:** `voiceHome`, `voiceTx`, `voiceForm` mặc định `false`. Ngoài ra bản cũ chỉ ghi giá trị khác mặc định, nên "chưa chọn" và "đã tắt" giống hệt nhau trong kho.
+- **Chờ lâu sau khi nói xong:** app chỉ dựa vào `pauseFor` 5 giây của plugin. Mức âm thanh có sẵn trong bản vá `speech_to_text` nhưng chưa được dùng.
+
+### 12.2 Tệp theo chức năng
+
+| Chức năng | Tệp (`app/lib/`) |
+|---|---|
+| Mặc định micro, nâng cấp, gợi ý một lần | `data/quick_entry/quick_prefs.dart`, `quick_entry_repo.dart` |
+| Tự dừng | `data/quick_entry/voice_endpoint.dart`, `voice_input.dart`, `speech_engine_device.dart` |
+| Khoản tạm tính, xóa, hoàn tác, giữ ID | `data/quick_entry/spoken_turn.dart`, `features/quick_entry_preview.dart` |
+| Lệnh sửa nháp | `data/quick_entry/voice_commands.dart` |
+| Đưa vào nháp | `data/quick_entry/quick_entry_controller.dart`, `entry_draft.dart` |
+| Form, Nhập nhanh, khung nghe, cài đặt | `features/quick_entry_form.dart`, `quick_entry.dart`, `quick_entry_voice.dart`, `quick_entry_open.dart`, `quick_entry_settings.dart`, `transactions.dart` |
+
+### 12.3 Quy tắc cần giữ khi sửa tiếp
+
+- **Cài đặt có `v: 2` thì mọi giá trị micro được ghi rõ.** JSON không có `v` là của bản cũ: thiếu khóa nghĩa là không biết, giữ ẩn và gợi ý một lần. Không có JSON là chưa chọn, micro hiện.
+- **Tự dừng cần đủ ba điều:** đã có chữ, âm thanh yên đủ lâu sau tiếng nói, chữ thôi đổi 0,8 giây. Không có mức âm thanh đáng tin thì không tự cắt.
+- **Mọi đường dừng đi qua `_halt`.** Mỗi lượt gọi `stop` của dịch vụ tối đa một lần. Vé phiên bị hủy trước khi xử lý bản cuối.
+- **Bản tạm không ghi gì.** Nó chỉ nằm trong `SpokenTurn`, trong bộ nhớ. Nháp và form chỉ đổi khi có bản cuối.
+- **Dòng đã xóa để lại dấu trong `SpokenTurn`.** Bản cuối không ghép chắc với dòng đã sửa thì dòng đã sửa được giữ, khoản mới thêm vào nhưng chưa chọn.
+- **Lệnh chỉ chạy trên bản cuối và chỉ trên dòng chưa ghi sổ.**
+
+### 12.4 Giới hạn
+
+- Người dùng bản cũ từng bật rồi tắt micro và không đổi gì khác thì kho không còn dấu vết. Họ được coi như chưa chọn, nên micro hiện.
+- Đăng xuất xóa kho cài đặt (hành vi có từ trước), nên lựa chọn micro về mặc định khi đăng nhập lại.
+- Cách đổi mức âm thanh của iOS và Android về thang 0 đến 1, cùng các ngưỡng im lặng, mới được chọn theo tài liệu và thử bằng số giả. Phải chỉnh lại sau khi đo trên máy thật.
+- Chưa thử micro thật, iPhone, Galaxy A11, VoiceOver, TalkBack. Mốc 1,5 giây là mục tiêu, chưa phải số đo.
+
+### 12.5 Tắt hoặc quay lại
+
+Trong màn Tùy chỉnh Nhập nhanh và giọng nói có công tắc riêng cho: tự dừng, xem trước, nói liên tục, sửa nháp bằng lời. Tắt không xóa dữ liệu. Bản app cũ đọc được cài đặt mới và bỏ qua các khóa lạ.
+
+### 12.6 Kết quả kiểm tra (Flutter 3.50.1, Linux)
+
+| Việc | Kết quả |
+|---|---|
+| `flutter test`, chia ba phần | Mỗi phần đều có một lượt chạy trọn đạt hết: 727 + 793 + 985 = 2.505 đạt, 6 bỏ qua |
+| `flutter analyze` | Không có lỗi; 83 mục cảnh báo và gợi ý, bằng trước đợt này |
+| `flutter build web --release` | Dựng được |
+| `git diff --check` | Sạch |
+
+Phần thứ nhất cần ba lượt mới đạt hết. Hai lượt đầu, chạy song song, mỗi lượt hỏng một ca khác nhau: "lô 3 khoản" trong `quick_entry_save_test` và RP-031 trong `recent_photo_test`. Chạy riêng thì cả hai đều đạt. Hai ca này dùng đĩa và giờ thật nên nhạy với tải máy; đợt này không sửa chúng.
+
+Test mới: `voice3_core_test`, `voice3_timing_test` và nhóm "Voice 3.0" trong `quick_entry2_ui_test`. Tất cả dùng dịch vụ nhận diện giả.

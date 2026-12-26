@@ -66,6 +66,18 @@ class QuickContext {
   /// Quy tắc người dùng chủ động nhớ: cụm từ bỏ dấu → id danh mục.
   final Map<String, String> rules;
   final Map<DayPart, int> partMinutes;
+
+  /// Không tự điền ví mặc định: ví chỉ có khi câu nhắc tới.
+  QuickContext get bare => QuickContext(
+    now: now,
+    defaultDay: defaultDay,
+    accounts: accounts,
+    categories: categories,
+    defaultAccountId: null,
+    baseCurrency: baseCurrency,
+    rules: rules,
+    partMinutes: partMinutes,
+  );
 }
 
 class QuickParse {

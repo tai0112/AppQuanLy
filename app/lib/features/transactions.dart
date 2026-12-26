@@ -34,6 +34,7 @@ import '../data/tx_entry.dart';
 import '../data/tx_save_trace.dart';
 import '../data/tx_write.dart';
 import '../data/quick_entry/entry_draft.dart' show DraftLine;
+import '../data/quick_entry/quick_prefs.dart';
 import '../providers.dart';
 import 'camera_capture.dart';
 import 'common.dart';
@@ -43,9 +44,11 @@ import 'jars.dart' show JarLinkedTxnPage;
 import 'map/favorite_places_ui.dart';
 import 'map/location_picker.dart';
 import 'map/map_form_hints.dart';
+import 'quick_entry.dart' show quickEntryRepoOf;
 import 'quick_entry_form.dart';
 import 'quick_entry_open.dart';
-import 'quick_entry_voice.dart' show voiceInputProvider;
+import 'quick_entry_preview.dart' show MicHintCard;
+import 'quick_entry_voice.dart' show speechEngineProvider, voiceEnabled, voiceInputProvider;
 import 'recent_photo_card.dart';
 import 'registry.dart' show HomeLayout;
 import 'txn_conflicts.dart';
@@ -2615,7 +2618,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   /// Ví do người dùng tự chọn (khác ví mặc định điền sẵn).
   late bool _accountUser = widget.id != null || widget.preset['accountId'] is String;
 
-  /// Chỉ tạo khi người dùng bật micro trong form.
+  /// Chỉ tạo khi micro trong form đang hiện.
   FormVoice? _formVoice;
   FormVoice _voiceOf() => _formVoice ??= FormVoice(
     store: ref.read(storeProvider),
@@ -2624,6 +2627,12 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     day: () => _dateUser ? dateOnly(at) : null,
     onLine: _fillFromVoice,
   );
+
+  void _answerMicHint(bool show) {
+    final repo = quickEntryRepoOf(ref)..markMicHintSeen();
+    if (show) QuickPrefs.load(repo).withMics.save(repo);
+    ref.read(storeProvider).notifyRemoteApplied();
+  }
 
   /// Đưa một khoản nói vào form: trường trống / còn mặc định thì điền, trường người dùng (hoặc ảnh quét) đã có giá trị khác thì hỏi.
   /// Ảnh, địa điểm, lịch lặp, sự kiện không bị đụng tới.
@@ -3041,6 +3050,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
   }
 
   Future<void> _runSave(TxSaveTrace trace, {required bool again}) async {
+    if (_formVoice?.pending ?? false) {
+      showToast(context, 'Còn đoạn nói chưa chốt. Bấm Dừng, Hủy hoặc chọn dùng đoạn này trước khi lưu', error: true);
+      return;
+    }
     if (_calcOp != null && _calcLeft != null) {
       _evalCalc();
       if (_calcOp != null) return;
@@ -3898,7 +3911,10 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
     // Chỉ theo dõi các bảng màn này hiển thị (danh mục, tài khoản, tiền tệ, cài đặt). KHÔNG theo dõi bảng giao dịch:
     // lúc bấm Lưu, màn đang đóng không phải dựng lại / quét lại hàng nghìn giao dịch.
     ref.watchTables(const [E.appSettings, E.currencies, E.accounts, E.categories]);
-    final voiceForm = ref.watch(storeProvider.select((s) => quickPrefsOf(s).voiceForm));
+    final speech = ref.watch(speechEngineProvider), who = ref.watch(sessionProvider);
+    final (voiceForm, micHint) = ref.watch(
+      storeProvider.select((s) => (quickPrefsOf(s).voiceForm, widget.id == null && voiceEnabled(s, who, speech) && quickEntryRepoOf(ref).micHint)),
+    );
     final linkedRec = ref.read(storeProvider).get(E.transactions, widget.id);
     if (linkedRec != null && isJarLinked(ref.read(storeProvider), Txn(linkedRec))) return JarLinkedTxnPage(txn: Txn(linkedRec));
     final f = ref.read(financeProvider);
@@ -4239,6 +4255,7 @@ class _TransactionEditPageState extends ConsumerState<TransactionEditPage> {
                 ),
               ),
               if (voiceForm) FormVoicePanel(voice: _voiceOf()),
+              if (micHint) MicHintCard(onYes: () => _answerMicHint(true), onLater: () => _answerMicHint(false)),
               const SizedBox(height: 12),
               if (_dirHint != null || _scanNotice != null) ...[
                 _ScanHints(

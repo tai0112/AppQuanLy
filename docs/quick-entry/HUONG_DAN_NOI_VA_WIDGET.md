@@ -2,11 +2,11 @@
 
 Dành cho người dùng LinTin. Bản này cần được cài qua TestFlight trước; các bước trên iPhone viết theo thiết kế của iOS và **chưa được thử trên máy thật**, nên tên mục có thể khác đôi chút.
 
-## 1. Bật nút micro trong LinTin
+## 1. Bật, tắt nút micro trong LinTin
 
-Vào **Cài đặt → Giao dịch → Tùy chỉnh Nhập nhanh và giọng nói**. Bật những gì bạn cần rồi bấm **Lưu**. Chưa bấm Lưu thì chưa có gì đổi.
+Vào **Cài đặt → Giao dịch → Tùy chỉnh Nhập nhanh và giọng nói**. Chọn những gì bạn cần rồi bấm **Lưu**. Chưa bấm Lưu thì chưa có gì đổi.
 
-| Muốn | Bật |
+| Muốn | Công tắc |
 |---|---|
 | Chạm nút + để gõ nhanh, giữ nút + để nói | Ưu tiên nhập nhanh |
 | Micro trên thẻ Nhập nhanh ở Tổng quan | Micro ở Tổng quan |
@@ -14,13 +14,27 @@ Vào **Cài đặt → Giao dịch → Tùy chỉnh Nhập nhanh và giọng nó
 | Micro cạnh ô số tiền khi tạo giao dịch | Micro trong form giao dịch |
 | Giữ nút micro để nói, thả để dừng | Giữ nút micro để nói |
 
-Sau khi cập nhật, LinTin không tự bật các nút này. Mỗi tài khoản có cài đặt riêng, chế độ khách cũng vậy.
+Ba nút micro ở Tổng quan, Giao dịch và trong form **hiện sẵn** nếu bạn chưa từng đổi cài đặt này. Có nút không có nghĩa là LinTin đang nghe: LinTin chỉ nghe sau khi bạn chạm.
 
-**Giữ để nói:** giữ nút tới khi thấy "Đang nghe", nói, rồi thả tay. Kéo sang trái để hủy. Lần đầu tiên phải chạm để nói, vì iPhone cần hỏi quyền micro.
+Nếu bạn từng đổi cài đặt ở bản trước, LinTin giữ nguyên những gì bạn đang thấy. Khi không rõ bạn đã tắt micro hay chưa, form sẽ hỏi một lần: "Hiện micro khi nhập giao dịch". Chọn **Để sau** thì LinTin không hỏi lại, bạn vẫn bật được ở màn cài đặt trên.
+
+Mỗi tài khoản có cài đặt riêng, chế độ khách cũng vậy.
+
+### Ba cách nói
+
+- **Chạm để nói:** chạm micro, nói, rồi ngừng. LinTin tự dừng sau khoảng 1,5 giây im lặng. Câu còn dở như "ăn phở ba mươi" được đợi thêm. Nút **Dừng** luôn có. Chỗ ồn quá thì LinTin có thể không tự dừng, khi đó hãy bấm **Dừng**.
+
+- **Giữ để nói:** bật công tắc ở bảng trên. Giữ nút tới khi thấy "Đang nghe", nói, rồi thả tay. Kéo sang trái để hủy. Lần đầu tiên phải chạm để nói, vì iPhone cần hỏi quyền micro.
+- **Nói liên tục:** chỉ có trong màn Nhập nhanh. Bật ở menu ba chấm của màn đó hoặc trong cài đặt. Xong một câu thì LinTin nghe câu tiếp, tới khi bạn bấm **Kết thúc**, im lặng, hoặc hết 60 giây.
+
+### Hay bị cắt câu
+
+Vào cùng màn cài đặt, mục **Tự dừng khi ngừng nói**: chọn **Chậm · 2,5 giây**, hoặc tắt hẳn để chỉ dừng khi bạn bấm **Dừng**. Nhớ bấm **Lưu**.
 
 ## 2. Xem lại trước khi lưu
 
-- Bấm **×** để bỏ một khoản, hoặc vuốt khoản đó sang trái. Bỏ nhầm thì bấm **Hoàn tác**. Lời báo ẩn sau 5 giây, nhưng mũi tên hoàn tác ở thanh trên vẫn còn.
+- Trong lúc nói, các khoản nghe được hiện với chữ **Tạm tính**. Bạn bỏ hoặc sửa số tiền được ngay, khoản đã bỏ không tự quay lại.
+- Bấm **nút thùng rác** để bỏ một khoản, hoặc vuốt khoản đó sang trái. Bỏ nhầm thì bấm **Hoàn tác**. Lời báo ẩn sau 5 giây, nhưng mũi tên hoàn tác ở thanh trên vẫn còn.
 - Chạm **số tiền** để sửa ngay. Chạm ví, danh mục hoặc ngày để đổi.
 - **Bỏ lượt** bỏ mọi khoản của một lần nói. Khoản bạn đã sửa được giữ lại; bấm lần nữa thì LinTin hỏi trước khi bỏ.
 - Chưa bấm **Lưu** thì chưa có khoản nào vào sổ.
@@ -30,6 +44,18 @@ Sau khi cập nhật, LinTin không tự bật các nút này. Mỗi tài khoả
 - Nói một khoản, ví dụ "ăn phở ba mươi lăm nghìn": LinTin điền các ô còn trống. Chỉ nói "ba mươi lăm nghìn" thì chỉ điền số tiền.
 - Ô bạn đã nhập giá trị khác: LinTin hiện giá trị cũ và mới để bạn chọn. Mặc định giữ giá trị cũ.
 - Nói nhiều khoản: chọn một khoản cho form, **hoặc** chuyển tất cả sang nháp Nhập nhanh. Form đang nhập vẫn còn khi bạn quay lại.
+
+### Sửa nháp bằng lời
+
+Chỉ dùng trong Nhập nhanh, khi nháp đã có khoản. Lệnh không đụng tới giao dịch đã lưu và không lưu thay bạn.
+
+- "Sửa tiền phở thành 40 nghìn"
+- "Xóa khoản cà phê"
+- "Thêm tiền gửi xe 5 nghìn"
+- "Đổi tiền phở sang ví tiền mặt"
+- "Chuyển tất cả sang hôm qua": LinTin nêu số khoản và chờ bạn xác nhận.
+
+Có nhiều khoản cùng tên thì LinTin hỏi bạn chọn khoản nào. Làm nhầm thì bấm **Hoàn tác**. Không muốn dùng thì tắt **Sửa nháp bằng lời** trong cài đặt.
 
 ## 4. Thêm widget ra màn hình chính
 
@@ -79,7 +105,8 @@ Widget ở đây chỉ có biểu tượng và nhãn, không có số tiền hay
 
 - **Một widget:** Sửa tiện ích → Thao tác chính → Theo cấu hình, rồi chọn lại cấu hình cũ. LinTin không sửa các cấu hình bạn đã có.
 - **Một cấu hình:** mở cấu hình → Khôi phục mặc định → Lưu.
-- **Nút + và micro trong app:** màn cài đặt ở mục 1 → **Mặc định** → Lưu.
+- **Nút +:** màn cài đặt ở mục 1 → **Mặc định** → Lưu. Mặc định có hiện ba nút micro.
+- **Ẩn micro trong app:** tắt từng công tắc micro ở mục 1 → Lưu.
 - **Tắt hẳn giọng nói:** tắt **Nhập bằng giọng nói**. Mọi nút nói ngừng hoạt động, kể cả widget chưa kịp làm mới: bấm vào sẽ ra ô gõ kèm lời báo.
 
 Widget có thể đổi chậm vài phút sau khi lưu, do iPhone quyết định lúc làm mới.
